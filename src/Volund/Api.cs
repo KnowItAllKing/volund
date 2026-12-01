@@ -209,8 +209,9 @@ namespace Volund
         /// <summary>
         /// Raised on the game thread when a service's state changes (end of the self-check, a later in-game probe, a
         /// fault). Handlers that throw are logged and skipped; they never affect Volund or other handlers. A handler runs
-        /// as a Volund callback: it cannot claim motion, and registration changes it makes apply when it returns. A
-        /// fault is reported from the next frame's update, never from inside a physics step.
+        /// as a Volund callback: it cannot claim motion, and registration changes it makes apply when it returns.
+        /// Startup changes are delivered synchronously. Probe results and faults update <see cref="GetStatus"/>
+        /// immediately. Subscribers receive them on the next Volund Update, outside physics.
         /// </summary>
         public static event Action<ServiceStatus> StatusChanged
         {
@@ -230,7 +231,7 @@ namespace Volund
 
         // Subscribers, each held in its wrapper (consumer code is invoked only through the guard). Copy-on-write.
         private static Control.ConsumerAction<ServiceStatus>[] s_handlers = new Control.ConsumerAction<ServiceStatus>[0];
-        // Fault notifications waiting for the next frame's update (a fault can happen inside a physics step).
+        // Probe and fault notifications waiting for the next Volund Update.
         private static readonly Queue<ServiceStatus> s_pending = new Queue<ServiceStatus>();
 
         internal static event Action<ServiceStatus> Changed
@@ -304,7 +305,7 @@ namespace Volund
             return new ServiceStatus(service ?? "(null)", ServiceState.Unknown, null, $"'{service}' is not a Volund service.");
         }
 
-        /// <summary>Publish immediately. Probe and fault notifications wait for the next frame.</summary>
+        /// <summary>Publish immediately. Probe and fault notifications wait for the next Volund Update.</summary>
         internal static void Publish(IEnumerable<ServiceStatus> statuses, bool queue = false)
         {
             var changed = new List<ServiceStatus>();

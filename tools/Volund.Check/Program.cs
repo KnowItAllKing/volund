@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Volund.Checking;
 using Volund.Registry;
 
@@ -29,8 +31,9 @@ Usage:
       --quiet            print only the summary line
   volund-check coverage --volund <Volund.dll> [--json <file>]
       Fail if the built Volund.dll touches game members or installs patches outside the registry.
-  volund-check release-guard --volund <Volund.dll> [--testing <Volund.Testing.dll>]
-      Check the plugin GUID, and scan each selected DLL and its adjacent Volund.Contracts.dll for assembly-loading APIs.
+  volund-check release-guard --volund <Volund.dll> [--testing <Volund.Testing.dll>] [--scan <staging-root> [--json <scanned.json>]]
+      Check the plugin GUID and release DLLs. With --scan, also check every staged DLL recursively.
+      --json records the relative path and SHA-256 of the bytes scanned for packaging.
   volund-check list [--json <file>]
       List every registry entry (id, kind, services, target, expected, declaration).
 
@@ -200,19 +203,34 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             var paths = new List<string> { dll };
             if (opts.TryGetValue("--testing", out string testing)) paths.Add(testing);
             var libraries = paths.SelectMany(p => new[] { p, Path.Combine(Path.GetDirectoryName(p), "Volund.Contracts.dll") })
-                .Select(Path.GetFullPath).Distinct(StringComparer.Ordinal);
+                .Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal);
+            opts.TryGetValue("--json", out string manifest);
+            opts.TryGetValue("--scan", out string root);
+            if (manifest != null && root == null) return Fail(error, "--json requires --scan for release-guard.");
+            if (root != null)
+            {
+                if (!Directory.Exists(root)) return Fail(error, $"staging directory '{root}' does not exist.", usage: false);
+                foreach (string path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                    if (Path.GetExtension(path).Equals(".dll", StringComparison.OrdinalIgnoreCase))
+                        libraries.Add(Path.GetFullPath(path));
+            }
+            var scanned = new SortedDictionary<string, string>(StringComparer.Ordinal);
             bool refused = false;
             foreach (string library in libraries)
             {
                 if (!File.Exists(library)) return Fail(error, $"missing release input '{library}'.", usage: false);
-                foreach (string finding in AssemblyLoadGuard.Scan(library))
+                byte[] bytes = File.ReadAllBytes(library);
+                if (manifest != null)
+                    scanned.Add(Path.GetRelativePath(root, library).Replace(Path.DirectorySeparatorChar, '/'), Convert.ToHexString(SHA256.HashData(bytes)));
+                foreach (string finding in AssemblyLoadGuard.Scan(bytes))
                 {
                     error.WriteLine($"volund-check release-guard REFUSED | {library} | {finding}");
                     refused = true;
                 }
             }
             if (refused) return CheckReport.ExitBroken;
-            output.WriteLine($"volund-check release-guard ok | plugin GUID '{guid}' | assembly-load scan passed");
+            if (manifest != null) File.WriteAllText(manifest, JsonSerializer.Serialize(scanned));
+            output.WriteLine($"volund-check release-guard ok | plugin GUID '{guid}' | assembly-load scan passed ({libraries.Count} DLLs)");
             return CheckReport.ExitOk;
         }
 

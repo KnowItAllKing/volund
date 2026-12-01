@@ -121,7 +121,8 @@ namespace Volund.Game
 
         private void Update()
         {
-            // Fault notifications from the last physics steps reach subscribers here, outside any game update.
+            // Flush the inspection report before subscribers can cause another change.
+            _check?.FlushPendingWrite();
             ServiceStates.Deliver();
             ServiceGate.TryRun(ServiceNames.Items, "observing local inventory", Items.Observe);
             PlayerContacts.Observe();
@@ -157,6 +158,7 @@ namespace Volund.Game
 
         private static readonly Action s_shutdown = () =>
         {
+            Check?.FlushPendingWrite();
             try { LooseBodies.Stop(); CreatureBodies.Shutdown(); }
             catch (Exception e) { Warn("Volund: shutting down creature movement failed: " + e.Message); }
             try
@@ -186,13 +188,13 @@ namespace Volund.Game
         /// <summary>The start-up self-check (in-game probe results included), for services that skip what it found missing.</summary>
         internal static SelfCheck Check { get; private set; }
 
-        internal static void CompleteWorldTypes(string point)
+        internal static void CompleteWorldTypes(bool inspectingLocation)
         {
             if (Check == null || Check.PendingTypes.Count == 0) return;
             var loaded = ReflectionView.FromLoadedAssemblies();
             foreach (var name in Check.PendingTypes.Select(t => t.Assembly).Distinct())
                 loaded.RecordIdentity(Check.Report.Game, name);
-            Check.CompleteWorldTypes(loaded, point);
+            Check.CompleteWorldTypes(loaded, inspectingLocation);
         }
 
         private static GameIdentity Identity(ReflectionView loaded)

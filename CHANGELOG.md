@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- The startup self-check no longer loads an assembly by name to look for optional location components. It verifies the two types when their game assemblies are loaded and reports missing dependencies at world load.
+- The startup self-check no longer loads an assembly by name to look for optional location components. It checks the two types at plugin start if their assemblies are present. Otherwise, it checks at the first world probe or location inspection.
 - The live report records module version IDs without reading game files. Full-assembly type rename hints are available in the offline checker.
+- Probe results now reach `Api.StatusChanged` subscribers, including Volund’s player-hold handler, on the next Volund `Update`. In 0.6.0 subscribers heard during the probe. `Api.GetStatus` still reflects the result immediately.
 - Registry descriptions no longer name a consumer's tests. This wording change does not affect behavior.
 
 ## 0.6.0 (Valheim 1.0.32)

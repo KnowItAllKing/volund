@@ -45,8 +45,8 @@ public class LocationComponentTests
             Assert.True(LocationComponents.Allows(loaded[LocationComponents.LodFade].GetType(LocationComponents.LodFade.DeclaringType, true)));
             Assert.All(check.Report.Services, s => Assert.Equal(ServiceState.Available, s.State));
             check.Log("plugin start");
-            check.CompleteWorldTypes(new ReflectionView(loaded.Values), "first location inspection");
-            check.CompleteWorldTypes(new ReflectionView(loaded.Values), "first world probe");
+            check.CompleteWorldTypes(new ReflectionView(loaded.Values), inspectingLocation: true);
+            check.CompleteWorldTypes(new ReflectionView(loaded.Values), inspectingLocation: false);
             check.Log();
             Assert.Equal(new[]
             {
@@ -69,7 +69,7 @@ public class LocationComponentTests
             Assert.Equal(EntryOutcome.Deferred, check.ResultFor(LocationComponents.AssetHolder).Outcome);
             info.Clear();
             check.Log("plugin start");
-            check.CompleteWorldTypes(new ReflectionView(loaded.Values), "first world probe");
+            check.CompleteWorldTypes(new ReflectionView(loaded.Values), inspectingLocation: false);
             string point = other == LocationComponents.AssetHolder ? "first world probe" : "plugin start";
             Assert.Equal($"Volund: {other.Id} resolved at {point} ({other.DeclaringType}).",
                 Assert.Single(info, line => line.Contains(" resolved at ")));
@@ -118,7 +118,7 @@ public class LocationComponentTests
             guard.Enter();
             try
             {
-                check.CompleteWorldTypes(view, "first location inspection");
+                check.CompleteWorldTypes(view, inspectingLocation: true);
                 Assert.Empty(seen);
             }
             finally { guard.Exit(); }
@@ -148,6 +148,50 @@ public class LocationComponentTests
             Api.StatusChanged -= seen.Add;
             LocationComponents.LodFade.Resolved = null;
         }
+    }
+
+    private static class OtherTypes
+    {
+        internal static readonly TypeDependency Optional = Declare.Type("test.other-type", "Test a non-location optional type.",
+            "OtherAssembly", "OtherType", new[] { Need.Optional(ServiceCatalog.Bodies) });
+    }
+
+    [Fact]
+    public void AnUnrelatedOptionalTypeDoesNotWaitForWorldGeometry()
+    {
+        var catalog = Catalog.Build(new[] { ServiceCatalog.Bodies }, typeof(OtherTypes));
+        var check = new SelfCheck(catalog, null, null);
+        check.Run(new ReflectionView(Array.Empty<Assembly>()), null);
+        Assert.Equal(EntryOutcome.Missing, check.ResultFor(OtherTypes.Optional).Outcome);
+        Assert.Empty(check.PendingTypes);
+    }
+
+    [Fact]
+    public void FirstInspectionLeavesTheFileAloneUntilUpdateOrShutdownFlushesOnce()
+    {
+        var services = new[] { ServiceCatalog.Bodies, ServiceCatalog.LooseBodies, ServiceCatalog.SurfaceFootprints };
+        var catalog = Catalog.Build(services, typeof(LocationComponents));
+        var dir = Directory.CreateTempSubdirectory();
+        string path = Path.Combine(dir.FullName, "selfcheck.json");
+        try
+        {
+            var check = new SelfCheck(catalog, null, null) { ReportPath = path };
+            var view = new ReflectionView(Array.Empty<Assembly>());
+            check.Run(view, null);
+            string pending = File.ReadAllText(path);
+            check.CompleteWorldTypes(view, inspectingLocation: true);
+            Assert.Equal(EntryOutcome.Missing, check.ResultFor(LocationComponents.AssetHolder).Outcome);
+            Assert.Equal(pending, File.ReadAllText(path));
+            check.FlushPendingWrite();
+            Assert.NotEqual(pending, File.ReadAllText(path));
+            Assert.Equal(check.Report.ToJson(), File.ReadAllText(path));
+
+            File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch);
+            var written = File.GetLastWriteTimeUtc(path);
+            check.FlushPendingWrite();
+            Assert.Equal(written, File.GetLastWriteTimeUtc(path));
+        }
+        finally { dir.Delete(true); }
     }
 
     [Fact]

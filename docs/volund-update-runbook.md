@@ -134,7 +134,7 @@ Whenever Volund loads, it checks every registry entry against the running game b
 - A summary line in the BepInEx log (`BepInEx/LogOutput.log`), plus one warning per failed entry showing what was expected, what was found, the game version, and where it is declared.
 - A runtime JSON report with `"mode": "runtime"`, omitting the offline-only `exitCode` and `baseline` fields, at `BepInEx/volund-selfcheck.json`.
 
-If an optional location type's assembly is absent at startup, its entry stays `deferred`. On clients and dedicated servers, the world probe completes it once the `znetscene.instance` binding resolves and returns a scene. The first location inspection can also complete it. If the scene binding fails or the probes stop, the entry waits for a location inspection. The log names the point at which a type resolved.
+If an optional location type's assembly is absent at startup, its entry stays `deferred`. On clients and dedicated servers, the world probe completes it once the `znetscene.instance` binding resolves and returns a scene. The first location inspection can also complete it. If the scene binding fails or the probes stop, the entry waits for a location inspection. The log names the point at which a type resolved. A location inspection updates the live status immediately. Volund writes the report at the start of its next `Update`, before notifying subscribers. If Volund shuts down first, it flushes the pending report once active callbacks have returned.
 
 The live check verifies animator parameters when a local player first spawns. On a dedicated server, no local player spawns, so animator entries remain `deferred`—this is normal.
 
@@ -155,7 +155,7 @@ scripts/volund-check.sh list
 scripts/package.sh
 ```
 
-Volund's BepInEx plugin ID is `knowitallking.volund`, defined in `src/Volund/PluginIdentity.cs`. The packaging script checks the compiled plugin ID. Its release guard also inspects the IL in both package inputs, including both copies of the contracts DLL. Exit `1` lists the caller and forbidden loading operation. Exit `4` identifies a placeholder plugin ID.
+Volund's BepInEx plugin ID is `knowitallking.volund`, defined in `src/Volund/PluginIdentity.cs`. The packaging script checks the compiled plugin ID. Its release guard inspects every DLL staged for either archive, including both copies of the contracts DLL. Exit `1` identifies the prohibited reference, literal or native import. Exit `4` identifies a placeholder plugin ID.
 
 ## 8. Adding a new dependency
 

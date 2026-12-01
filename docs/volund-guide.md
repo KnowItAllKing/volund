@@ -441,7 +441,7 @@ Both `traversal-input` and `oriented-presentation` include dedicated off-game te
 
 Keep a few expected statuses in mind:
 - Deferred animator checks wait until a local player spawns.
-- A location type whose assembly is absent at startup stays deferred until a world probe or location inspection. A missing type then degrades the services that use it, and subscribers hear about the change on the next frame.
+- A location type whose assembly is absent at startup stays deferred until a world probe or location inspection. A missing type then degrades the services that use it, and subscribers hear about the change on the next Volund `Update`.
 - `awaiting-scenario` entries track behavioral assumptions rather than broken bindings. Each scenario ID names a manual in-game check; read the assumption in the report to see what to verify. This repository has no scenario runner.
 - If a claim is refused while the service reports `Available`, check the attempt's `Reason` and `Detail` instead.
 

@@ -114,6 +114,21 @@ namespace Volund.Tests
         }
 
         [Fact]
+        public void ADegradedServiceGetsANewWarningWhenDisabled()
+        {
+            var (check, warnings, _) = Run();
+            check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.Forward, EntryOutcome.Missing) });
+            check.Log();
+            check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.UpdateWalking, EntryOutcome.Missing) });
+            check.Log();
+            check.Log();
+            Assert.Single(warnings, w => w.StartsWith("Volund: walk: degraded"));
+            Assert.Single(warnings, w => w.StartsWith("Volund: walk: disabled"));
+            Assert.Equal(ServiceState.Disabled, Api.GetState("walk"));
+            ServiceStates.Deliver();
+        }
+
+        [Fact]
         public void AFailedProbeOnAnOptionalEntryDegradesAndRaisesStatusChanged()
         {
             var (check, _, _) = Run();

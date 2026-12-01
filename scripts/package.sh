@@ -25,7 +25,6 @@ check=tools/Volund.Check/bin/Release/net10.0/volund-check.dll
 plugin=src/Volund/bin/Release
 kit=src/Volund.Testing/bin/Release
 managed="$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)game"
-dotnet "$check" release-guard --volund "$plugin/Volund.dll" --testing "$kit/Volund.Testing.dll"
 dotnet "$check" coverage --volund "$plugin/Volund.dll"
 mkdir -p dist
 tmp=$(mktemp -d dist/.volund-XXXXXXXX)
@@ -58,6 +57,7 @@ cp "$icon" thunderstore/manifest.json thunderstore/README.md CHANGELOG.md LICENS
 cp "$plugin"/Volund{,.Contracts}.{dll,xml} "$tmp/plugin/plugins/Volund/"
 cp "$kit"/Volund.{Contracts,Testing}.{dll,xml} "$tmp/kit/"
 cp src/Volund.Testing/README.md LICENSE "$tmp/kit/"
-(cd "$tmp/plugin" && python3 -m zipfile -c "../Volund-$version.zip" *)
-(cd "$tmp/kit" && python3 -m zipfile -c "../Volund.Testing-$version.zip" *)
+dotnet "$check" release-guard --volund "$tmp/plugin/plugins/Volund/Volund.dll" --testing "$tmp/kit/Volund.Testing.dll" \
+    --scan "$tmp" --json "$tmp/scanned.json"
+python3 scripts/lib/archive-packages.py "$tmp" "$version"
 mv "$tmp"/*.zip "$tmp/RELEASE_NOTES.md" dist/

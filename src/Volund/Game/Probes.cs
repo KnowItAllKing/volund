@@ -35,7 +35,7 @@ namespace Volund.Game
             if (Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + 1f;
             if (_check.PendingTypes.Count != 0 && DiagnosticsDependencies.SceneInstance.Resolved != null && s_scene.Get(null) != null)
-                VolundPlugin.CompleteWorldTypes("first world probe");
+                VolundPlugin.CompleteWorldTypes(inspectingLocation: false);
             if (!Api.IsUsable(ServiceNames.Diagnostics)) return;
             ProbeAnimator();
             ProbeWorld(DependencyKind.Prefab, ProbePrefabs);

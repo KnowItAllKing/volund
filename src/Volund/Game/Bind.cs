@@ -27,8 +27,13 @@ namespace Volund.Game
         /// <summary>A static property getter through a typed delegate.</summary>
         internal static GameStaticGetter<TValue> StaticGetter<TValue>(PropertyDependency entry) => new GameStaticGetter<TValue>(entry);
 
-        internal static TDelegate Accessor<TDelegate>(PropertyDependency entry, MethodInfo accessor, string role) where TDelegate : Delegate
+        internal static TDelegate Accessor<TDelegate>(PropertyDependency entry, Type valueType, Type owner, bool setter = false) where TDelegate : Delegate
         {
+            PropertyInfo property = Resolved<PropertyInfo>(entry);
+            ExpectType(entry, valueType, entry.PropertyType, "value");
+            if (owner != null) ExpectOwner(entry, owner, property);
+            string role = setter ? "setter" : "getter";
+            MethodInfo accessor = setter ? property.GetSetMethod(true) : property.GetGetMethod(true);
             if (accessor == null) throw new DependencyUnavailableException(entry, $"the property has no {role}.");
             try
             {
@@ -190,25 +195,17 @@ namespace Volund.Game
 
         internal GameAccessor(PropertyDependency entry) => _entry = entry;
 
-        private PropertyInfo Checked()
-        {
-            PropertyInfo p = Bind.Resolved<PropertyInfo>(_entry);
-            Bind.ExpectType(_entry, typeof(TValue), _entry.PropertyType, "value");
-            Bind.ExpectOwner(_entry, typeof(TOwner), p);
-            return p;
-        }
-
         internal TValue Get(TOwner owner) =>
-            (_get ?? (_get = Bind.Accessor<Func<TOwner, TValue>>(_entry, Checked().GetGetMethod(true), "getter")))(owner);
+            (_get ?? (_get = Bind.Accessor<Func<TOwner, TValue>>(_entry, typeof(TValue), typeof(TOwner))))(owner);
 
         internal void Set(TOwner owner, TValue value) =>
-            (_set ?? (_set = Bind.Accessor<Action<TOwner, TValue>>(_entry, Checked().GetSetMethod(true), "setter")))(owner, value);
+            (_set ?? (_set = Bind.Accessor<Action<TOwner, TValue>>(_entry, typeof(TValue), typeof(TOwner), setter: true)))(owner, value);
 
         /// <summary>Binds the accessors the declaration needs without calling either (so a missing member fails before anything changes).</summary>
         internal void Resolve()
         {
-            if (_entry.NeedsGetter && _get == null) _get = Bind.Accessor<Func<TOwner, TValue>>(_entry, Checked().GetGetMethod(true), "getter");
-            if (_entry.NeedsSetter && _set == null) _set = Bind.Accessor<Action<TOwner, TValue>>(_entry, Checked().GetSetMethod(true), "setter");
+            if (_entry.NeedsGetter && _get == null) _get = Bind.Accessor<Func<TOwner, TValue>>(_entry, typeof(TValue), typeof(TOwner));
+            if (_entry.NeedsSetter && _set == null) _set = Bind.Accessor<Action<TOwner, TValue>>(_entry, typeof(TValue), typeof(TOwner), setter: true);
         }
     }
 
@@ -223,9 +220,7 @@ namespace Volund.Game
         internal TValue Get()
         {
             if (_get != null) return _get();
-            PropertyInfo p = Bind.Resolved<PropertyInfo>(_entry);
-            Bind.ExpectType(_entry, typeof(TValue), _entry.PropertyType, "value");
-            return (_get = Bind.Accessor<Func<TValue>>(_entry, p.GetGetMethod(true), "getter"))();
+            return (_get = Bind.Accessor<Func<TValue>>(_entry, typeof(TValue), owner: null))();
         }
     }
 }

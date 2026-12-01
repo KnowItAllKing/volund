@@ -5,6 +5,23 @@ namespace Volund.Tests;
 
 public class AssemblyLoadGuardTests
 {
+    [Fact]
+    public void StagingScanFindsAnUnlistedNestedDll()
+    {
+        string plugin = Fixture.FakeVolund();
+        string root = Path.GetDirectoryName(plugin);
+        string nested = Directory.CreateDirectory(Path.Combine(root, "extra", "nested")).FullName;
+        string stray = Path.Combine(nested, "Helper.DLL");
+        File.WriteAllBytes(stray, Fixture.CompileSource("Helper",
+            "public class Helper { public static object Lookup(string name) => System.Type.GetType(name); }", Array.Empty<string>()));
+        var error = new StringWriter();
+        string manifest = Path.Combine(root, "scanned.json");
+        Assert.Equal(Volund.Checking.CheckReport.ExitBroken, Program.Run(
+            new[] { "release-guard", "--volund", plugin, "--scan", root, "--json", manifest }, new StringWriter(), error));
+        Assert.Contains(stray, error.ToString());
+        Assert.False(File.Exists(manifest));
+    }
+
     [Theory]
     [InlineData("Volund")]
     [InlineData("Volund.Contracts")]
@@ -41,6 +58,7 @@ public class AssemblyLoadGuardTests
                 var error = new StringWriter();
                 Assert.Equal(Volund.Checking.CheckReport.ExitBroken, Program.Run(
                     new[] { "release-guard", "--volund", plugin, "--testing", kit }, new StringWriter(), error));
+                Assert.Contains("native module reference: fixture-native", error.ToString());
                 foreach (string site in sites) Assert.Contains(path + " | " + site, error.ToString());
             }
             finally { File.WriteAllBytes(path, original); }

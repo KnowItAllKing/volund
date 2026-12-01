@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Volund.Registry;
+using Volund.Registry.Dependencies;
 
 namespace Volund.Checking
 {
@@ -19,6 +20,7 @@ namespace Volund.Checking
         private readonly Action<string> _warn;
         private readonly Dictionary<Dependency, EntryResult> _results = new Dictionary<Dependency, EntryResult>();
 
+        private bool _writePending;
         private readonly HashSet<string> _warnedIds = new HashSet<string>();
         private readonly List<TypeDependency> _pendingTypes = new List<TypeDependency>();
         internal IReadOnlyList<TypeDependency> PendingTypes => _pendingTypes;
@@ -49,7 +51,8 @@ namespace Volund.Checking
                 foreach (Dependency d in _catalog.Entries)
                 {
                     EntryResult r;
-                    if (d is TypeDependency type && type.Needs.All(n => n.Kind == NeedKind.Optional) && !view.HasAssembly(type.Assembly))
+                    if (d is TypeDependency type && (type == LocationComponents.LodFade || type == LocationComponents.AssetHolder)
+                        && !view.HasAssembly(type.Assembly))
                     {
                         _pendingTypes.Add(type);
                         r = new EntryResult(type, EntryOutcome.Deferred, detail: $"Waiting for the game to load {type.Assembly} before checking world geometry.");
@@ -73,10 +76,12 @@ namespace Volund.Checking
         /// Records the outcome of an in-game probe for a deferred entry (an animator parameter seen on the live
         /// player, a prefab found by name), then republishes states and rewrites the report.
         /// </summary>
-        internal void ApplyProbe(IEnumerable<EntryResult> probed)
+        internal void ApplyProbe(IEnumerable<EntryResult> probed, bool deferWrite = false)
         {
             try
             {
+                // Other probes run in Update. Finish a preceding inspection's report before applying their results.
+                if (!deferWrite) FlushPendingWrite();
                 bool any = false;
                 foreach (EntryResult r in probed)
                 {
@@ -84,7 +89,7 @@ namespace Volund.Checking
                     _results[r.Entry] = r;
                     any = true;
                 }
-                if (any) Republish(fromProbe: true);
+                if (any) Republish(fromProbe: true, deferWrite: deferWrite);
             }
             catch (Exception e)
             {
@@ -93,7 +98,7 @@ namespace Volund.Checking
         }
 
         /// <summary>World geometry can now exist. An assembly still absent at this point is a missing dependency.</summary>
-        internal void CompleteWorldTypes(IMetadataView view, string point)
+        internal void CompleteWorldTypes(IMetadataView view, bool inspectingLocation)
         {
             if (_pendingTypes.Count == 0) return;
             var results = new List<EntryResult>();
@@ -104,8 +109,8 @@ namespace Volund.Checking
                 results.Add(result);
             }
             _pendingTypes.Clear();
-            ApplyProbe(results);
-            Log(point, results);
+            ApplyProbe(results, deferWrite: inspectingLocation);
+            Log(inspectingLocation ? "first location inspection" : "first world probe", results);
         }
 
         /// <summary>Named keys of the given kind still waiting for their in-game probe.</summary>
@@ -115,7 +120,7 @@ namespace Volund.Checking
 
         internal EntryResult ResultFor(Dependency d) => _results.TryGetValue(d, out EntryResult r) ? r : null;
 
-        private void Republish(bool fromProbe = false)
+        private void Republish(bool fromProbe = false, bool deferWrite = false)
         {
             List<EntryResult> ordered = _catalog.Entries.Select(d => _results[d]).ToList();
             Report.Results = ordered;
@@ -130,7 +135,8 @@ namespace Volund.Checking
                 }
             }
             ServiceStates.Publish(Report.Services, queue: fromProbe);
-            Write();
+            if (deferWrite) _writePending = true;
+            else Write();
         }
 
         private void FailEverything(string reason)
@@ -147,8 +153,15 @@ namespace Volund.Checking
             Write();
         }
 
+        /// <summary>Flush once at the next Update, or at shutdown after the active callback returns.</summary>
+        internal void FlushPendingWrite()
+        {
+            if (_writePending) Write();
+        }
+
         internal void Write()
         {
+            _writePending = false;
             Report.ReportPath = ReportPath;
             if (ReportPath == null) return;
             try
@@ -192,7 +205,7 @@ namespace Volund.Checking
                           $"expected {r.Entry.Expected}; found {r.Found ?? "nothing"}. {r.Detail} Needed by {needs}. Declared at {r.Entry.DeclaredAt}.");
                 }
                 foreach (ServiceStatus s in Report.Services.Where(s => s.State != ServiceState.Available))
-                    WarnOnce("service:" + s.Service, "Volund: " + s.Summary);
+                    WarnOnce("service:" + s.Service + ":" + s.State, "Volund: " + s.Summary);
             }
             catch (Exception e)
             {

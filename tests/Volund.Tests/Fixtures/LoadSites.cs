@@ -64,6 +64,24 @@ public static class LoadSites
         typeof(Assembly).GetMethod(nameof(Assembly.Load), new[] { typeof(string) }).Invoke(null, new object[] { name });
     public static Delegate NamedDelegate() =>
         Delegate.CreateDelegate(typeof(Func<string, Assembly>), typeof(Assembly), nameof(Assembly.Load));
+    public static string SimpleQualifiedName() => "Fixture.Type, Fixture";
+    public static object HarmonyCall(string name) => CodeInstruction.Call(name);
+    public static object UnreviewedTypedCall(Type type, string name) => CodeInstruction.Call(type, name);
+    public static object HarmonyFieldReference(string name) => AccessTools.FieldRefAccess<object, int>(name);
+    public static object HarmonyStructReference(string name) => AccessTools.StructFieldRefAccess<int, int>(name);
+    public static int HarmonyStaticReference(string name) => AccessTools.StaticFieldRefAccess<object, int>(name);
+    public static object Create(Assembly a, string name) => a.CreateInstance(name);
+    public static Assembly Satellite(Assembly a, System.Globalization.CultureInfo culture) => a.GetSatelliteAssembly(culture);
+    public static Type ModuleType(Module module, string name) => module.GetType(name);
+    public static Type[] ModuleTypes(Module module) => module.GetTypes();
+    public static Type[] ModuleFind(Module module, TypeFilter filter) => module.FindTypes(filter, null);
+    public static Type[] Exported(Assembly a) => a.GetExportedTypes();
+    public static object Defined(Assembly a) => a.DefinedTypes;
+    public static object ExportedProperty(Assembly a) => a.ExportedTypes;
+    public static object HarmonyAllTypes() => AccessTools.AllTypes();
+    public static object HarmonyAssemblyTypes(Assembly a) => AccessTools.GetTypesFromAssembly(a);
+    [System.Runtime.InteropServices.DllImport("fixture-native")]
+    public static extern int NativeFixture();
     public static string QualifiedVersion() => "Fixture.Type, Fixture, Version=1.0.0.0";
     public static string QualifiedCulture() => "Fixture.Type, Fixture, Culture=neutral";
     public static Type[] AllTypes(Assembly a) => a.GetTypes();

@@ -128,6 +128,8 @@ namespace Volund.Game
         {
             if (c.GetComponentInParent<IDestructible>() != null) return "destructible location part";
             if (c.GetComponentInParent<Animator>() || c.GetComponentInParent<Animation>()) return "animated location part";
+            // A consumer may inspect geometry before the next world probe tick.
+            VolundPlugin.CompleteWorldTypes();
             foreach (var script in c.GetComponentsInParent<Behaviour>(true))
             {
                 // The temple rock and waystone fade their LOD renderers. The location

@@ -45,7 +45,8 @@ namespace Volund.Game
                 {
                     ReportPath = Path.Combine(Paths.BepInExRootPath, ReportFileName),
                 };
-                _check.Run(ReflectionView.OfCurrentDomain(Catalog.Main.Entries.OfType<TypeDependency>()), Identity());
+                var loaded = ReflectionView.FromLoadedAssemblies();
+                _check.Run(loaded, Identity(loaded));
                 Check = _check;
                 if (_check.Report != null && Api.IsUsable(ServiceNames.Diagnostics))
                 {
@@ -187,7 +188,16 @@ namespace Volund.Game
         /// <summary>The start-up self-check (in-game probe results included), for services that skip what it found missing.</summary>
         internal static SelfCheck Check { get; private set; }
 
-        private static GameIdentity Identity()
+        internal static void CompleteWorldTypes()
+        {
+            if (Check == null || Check.PendingTypes.Count == 0) return;
+            var loaded = ReflectionView.FromLoadedAssemblies();
+            foreach (var name in Check.PendingTypes.Select(t => t.Assembly).Distinct())
+                RecordIdentity(Check.Report.Game, loaded, name);
+            Check.CompleteWorldTypes(loaded);
+        }
+
+        private static GameIdentity Identity(ReflectionView loaded)
         {
             var game = new GameIdentity();
             try
@@ -199,24 +209,28 @@ namespace Volund.Game
                 // Headless or early: no engine version.
             }
             foreach (string name in Catalog.Main.Entries.OfType<AssemblyTypeTarget>().Select(t => t.Assembly).Distinct().OrderBy(n => n))
-            {
-                Assembly a = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(x => x.GetName().Name == name);
-                if (a == null) continue;
-                var id = new AssemblyIdentity { Name = name, Mvid = a.ManifestModule.ModuleVersionId.ToString() };
-                try
-                {
-                    if (!string.IsNullOrEmpty(a.Location) && File.Exists(a.Location))
-                        using (var sha = SHA256.Create())
-                        using (FileStream f = File.OpenRead(a.Location))
-                            id.Sha256 = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
-                }
-                catch
-                {
-                    // Identity is best effort.
-                }
-                game.Assemblies.Add(id);
-            }
+                RecordIdentity(game, loaded, name);
             return game;
+        }
+
+        private static void RecordIdentity(GameIdentity game, ReflectionView loaded, string name)
+        {
+            Assembly a = loaded.GetAssembly(name);
+            if (a == null) return;
+            var id = new AssemblyIdentity { Name = name };
+            try
+            {
+                id.Mvid = a.ManifestModule.ModuleVersionId.ToString();
+                if (!string.IsNullOrEmpty(a.Location) && File.Exists(a.Location))
+                    using (var sha = SHA256.Create())
+                    using (FileStream f = File.OpenRead(a.Location))
+                        id.Sha256 = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+            }
+            catch
+            {
+                // Identity is best effort.
+            }
+            game.Assemblies.Add(id);
         }
     }
 }

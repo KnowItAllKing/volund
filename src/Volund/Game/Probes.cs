@@ -10,9 +10,8 @@ namespace Volund.Game
 {
     /// <summary>
     /// The in-game half of the self-check: data-side entries that only exist once the game is running. Animator
-    /// parameters are checked on the local player's animator when one first spawns (never on a dedicated server, where
-    /// they stay deferred); prefabs and environments when a world's scene and environment manager exist. Runs only
-    /// while the diagnostics service is usable; every probe runs behind <see cref="ServiceGate"/>.
+    /// parameters need a local player's controller. Optional location types can be checked once the world's scene
+    /// exists on either client or server. Prefab and environment keys use their respective managers.
     /// </summary>
     internal sealed class Probes
     {
@@ -35,6 +34,8 @@ namespace Volund.Game
         {
             if (Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + 1f;
+            if (_check.PendingTypes.Count != 0 && DiagnosticsDependencies.SceneInstance.Resolved != null && s_scene.Get(null) != null)
+                VolundPlugin.CompleteWorldTypes();
             if (!Api.IsUsable(ServiceNames.Diagnostics)) return;
             ProbeAnimator();
             ProbeWorld(DependencyKind.Prefab, ProbePrefabs);

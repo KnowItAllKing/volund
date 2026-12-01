@@ -134,6 +134,8 @@ Whenever Volund loads, it checks every registry entry against the running game b
 - A summary line in the BepInEx log (`BepInEx/LogOutput.log`), plus one warning per failed entry showing what was expected, what was found, the game version, and where it is declared.
 - A runtime JSON report with `"mode": "runtime"`, omitting the offline-only `exitCode` and `baseline` fields, at `BepInEx/volund-selfcheck.json`.
 
+If an optional location type's assembly is absent at startup, its entry stays `deferred` until the first world scene or location inspection. On clients and dedicated servers alike, the check then records the exact type or reports it missing.
+
 The live check verifies animator parameters when a local player first spawns. On a dedicated server, no local player spawns, so animator entries remain `deferred`—this is normal.
 
 Consumer mods inspect service availability through `Volund.Api.GetStatus(name)` and `Api.StatusChanged`. Operations that require a usable service throw `ServiceUnavailableException`; Boolean checks such as `PlayerMotion.TryStart` return `false`. Some operations use other fallbacks: `Wind.Register` may return an inactive handle, and `Health.TryHeal` returns the numeric HP gain (zero when unavailable). Volund never throws a `NullReferenceException` from a broken binding, and it never prevents other services or the game from running.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The startup self-check no longer loads an assembly by name to look for optional location components. It verifies the two types when their game assemblies are loaded and reports missing dependencies at world load.
+
 ## 0.6.0 (Valheim 1.0.32)
 
 First public release, verified offline against Valheim 1.0.32.

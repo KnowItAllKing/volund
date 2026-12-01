@@ -39,7 +39,11 @@ public class LocationComponentTests
                 "namespace SoftReferenceableAssets { public class ReferenceHolder {} }");
             var original = loaded[missing].GetType(missingType, true);
             var stillPresent = loaded[other].GetType(other.DeclaringType, true);
-            check.Run(new ReflectionView(loaded.Values), new GameIdentity());
+            check.Run(new ReflectionView(new[] { loaded[LocationComponents.LodFade] }), new GameIdentity());
+            Assert.Equal(EntryOutcome.Deferred, check.ResultFor(LocationComponents.AssetHolder).Outcome);
+            Assert.True(LocationComponents.Allows(loaded[LocationComponents.LodFade].GetType(LocationComponents.LodFade.DeclaringType, true)));
+            Assert.All(check.Report.Services, s => Assert.Equal(ServiceState.Available, s.State));
+            check.CompleteWorldTypes(new ReflectionView(loaded.Values));
             Assert.True(LocationComponents.Allows(original));
             Assert.True(LocationComponents.Allows(stillPresent));
             Assert.False(LocationComponents.Allows(loaded[LocationComponents.LodFade].GetType("MovingPart", true)));
@@ -51,7 +55,11 @@ public class LocationComponentTests
             }
             else loaded[missing] = Build(missing, "public class RenamedComponent {}");
 
-            check.Run(new ReflectionView(loaded.Values), new GameIdentity());
+            // The asset assembly can arrive at world load even if the type inside it has been renamed.
+            check.Run(new ReflectionView(new[] { loaded[LocationComponents.LodFade] }), new GameIdentity());
+            Assert.Equal(EntryOutcome.Deferred, check.ResultFor(LocationComponents.AssetHolder).Outcome);
+            check.CompleteWorldTypes(new ReflectionView(loaded.Values));
+            Assert.Empty(check.PendingTypes);
             check.Log();
             Assert.False(LocationComponents.Allows(original));
             Assert.True(LocationComponents.Allows(stillPresent));

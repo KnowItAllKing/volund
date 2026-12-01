@@ -19,6 +19,9 @@ namespace Volund.Checking
         private readonly Action<string> _warn;
         private readonly Dictionary<Dependency, EntryResult> _results = new Dictionary<Dependency, EntryResult>();
 
+        private readonly List<TypeDependency> _pendingTypes = new List<TypeDependency>();
+        internal IReadOnlyList<TypeDependency> PendingTypes => _pendingTypes;
+
         internal SelfCheck(Catalog catalog, Action<string> info, Action<string> warn)
         {
             _catalog = catalog;
@@ -40,9 +43,16 @@ namespace Volund.Checking
             try
             {
                 _results.Clear();
+                _pendingTypes.Clear();
                 foreach (Dependency d in _catalog.Entries)
                 {
-                    EntryResult r = EntryChecker.Check(d, view, CheckMode.Runtime);
+                    EntryResult r;
+                    if (d is TypeDependency type && type.Needs.All(n => n.Kind == NeedKind.Optional) && !view.HasAssembly(type.Assembly))
+                    {
+                        _pendingTypes.Add(type);
+                        r = new EntryResult(type, EntryOutcome.Deferred, detail: $"Waiting for the game to load {type.Assembly} before checking world geometry.");
+                    }
+                    else r = EntryChecker.Check(d, view, CheckMode.Runtime);
                     d.Resolved = r.Outcome == EntryOutcome.Ok ? r.Native : null;
                     _results[d] = r;
                 }
@@ -51,6 +61,7 @@ namespace Volund.Checking
             }
             catch (Exception e)
             {
+                _pendingTypes.Clear();
                 FailEverything("the self-check itself threw " + e.GetType().Name + ": " + e.Message);
             }
             return Report;
@@ -79,10 +90,26 @@ namespace Volund.Checking
             }
         }
 
-        /// <summary>Entries of the given kind still waiting for their in-game probe.</summary>
+        /// <summary>World geometry can now exist. An assembly still absent at this point is a missing dependency.</summary>
+        internal void CompleteWorldTypes(IMetadataView view)
+        {
+            if (_pendingTypes.Count == 0) return;
+            var results = new List<EntryResult>();
+            foreach (TypeDependency type in _pendingTypes)
+            {
+                var result = EntryChecker.Check(type, view, CheckMode.Runtime);
+                type.Resolved = result.Native;
+                results.Add(result);
+            }
+            _pendingTypes.Clear();
+            ApplyProbe(results);
+            Log();
+        }
+
+        /// <summary>Named keys of the given kind still waiting for their in-game probe.</summary>
         internal List<NamedKeyDependency> Deferred(DependencyKind kind) =>
             _results.Values.Where(r => r.Outcome == EntryOutcome.Deferred && r.Entry.Kind == kind)
-                .Select(r => (NamedKeyDependency)r.Entry).ToList();
+                .Select(r => r.Entry).OfType<NamedKeyDependency>().ToList();
 
         internal EntryResult ResultFor(Dependency d) => _results.TryGetValue(d, out EntryResult r) ? r : null;
 

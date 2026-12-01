@@ -30,6 +30,30 @@ namespace Volund.Tests
             return (check, warnings, reportPath);
         }
 
+        [Theory]
+        [InlineData("Volund")]
+        [InlineData("Volund.Contracts")]
+        [InlineData("Volund.Testing")]
+        public void DistributedLibrariesHaveNoDynamicAssemblyLoadReferences(string name)
+        {
+            string directory = name == "Volund.Testing" ? name : "Volund";
+            string dll = Path.Combine(RegistryTests.RepoRoot(), "src", directory, "bin", RegistryTests.Configuration, name + ".dll");
+            using var module = Mono.Cecil.ModuleDefinition.ReadModule(dll);
+            var forbidden = module.GetMemberReferences().OfType<Mono.Cecil.MethodReference>().Where(method =>
+                method.DeclaringType.FullName switch
+                {
+                    "System.Reflection.Assembly" => method.Name.StartsWith("Load", StringComparison.Ordinal) ||
+                        method.Name.StartsWith("ReflectionOnlyLoad", StringComparison.Ordinal) || method.Name == "UnsafeLoadFrom",
+                    "System.AppDomain" => method.Name == "Load" || method.Name.StartsWith("CreateInstance", StringComparison.Ordinal) ||
+                        method.Name.StartsWith("ExecuteAssembly", StringComparison.Ordinal),
+                    "System.Runtime.Loader.AssemblyLoadContext" => method.Name.StartsWith("Load", StringComparison.Ordinal),
+                    "System.Activator" => method.Name.StartsWith("CreateInstance", StringComparison.Ordinal) &&
+                        method.Parameters.FirstOrDefault()?.ParameterType.FullName == "System.String",
+                    _ => false
+                });
+            Assert.Empty(forbidden);
+        }
+
         [Fact]
         public void BeforeTheCheckServicesArePending()
         {

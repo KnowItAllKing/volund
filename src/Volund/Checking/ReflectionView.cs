@@ -35,24 +35,8 @@ namespace Volund.Checking
             }
         }
 
-        /// <summary>A view of everything loaded in the current AppDomain.</summary>
-        internal static ReflectionView OfCurrentDomain(IEnumerable<TypeDependency> typeEntries)
-        {
-            var view = new ReflectionView(AppDomain.CurrentDomain.GetAssemblies());
-            // Optional components have no compiled reference to bring their assembly in
-            // before plugin Awake. Ask the normal loader once for each such assembly.
-            foreach (string name in typeEntries.Select(t => t.Assembly).Distinct())
-            {
-                if (view.HasAssembly(name)) continue;
-                try { view._assemblies[name] = Assembly.Load(new AssemblyName(name)); }
-                catch (Exception e) when (e is System.IO.FileNotFoundException || e is System.IO.FileLoadException ||
-                    e is BadImageFormatException || e is TypeLoadException || e is System.Security.SecurityException)
-                {
-                    // Leave it absent so the self-check reports each affected optional entry.
-                }
-            }
-            return view;
-        }
+        /// <summary>Snapshot the assemblies already loaded for the self-check. Never request an assembly load.</summary>
+        internal static ReflectionView FromLoadedAssemblies() => new ReflectionView(AppDomain.CurrentDomain.GetAssemblies());
 
         internal Assembly GetAssembly(string name) => _assemblies.TryGetValue(name, out Assembly a) ? a : null;
 

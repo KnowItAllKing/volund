@@ -1,0 +1,6 @@
+<Project>
+  <!-- Copy to Environment.props or export VolundRefs in your shell. -->
+  <PropertyGroup>
+    <VolundRefs>/path/to/valheim-references</VolundRefs>
+  </PropertyGroup>
+</Project>

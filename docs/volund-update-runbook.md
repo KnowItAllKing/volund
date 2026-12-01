@@ -1,0 +1,165 @@
+# Updating Volund After a Game Patch
+
+Volund declares every dependency it has on Valheim's internals in a single registry under `src/Volund/Registry/Dependencies/*.cs`. Two checks read that registry:
+
+- The **offline checker** compares the registry against Valheim's assembly files without launching the game.
+- The **startup self-check** verifies the registry against the running game every time Volund loads.
+
+For release steps and recording additional verified game versions, see the [release procedure](releasing.md).
+
+## 1. Run the offline check
+
+```sh
+# Check the configured client assemblies:
+scripts/volund-check.sh
+
+# Or point directly at a Managed directory:
+scripts/volund-check.sh "/path/to/valheim_Data/Managed"
+```
+
+Keep your previous client and server reference assemblies outside the checkout so you can compare them against the new patch. Point `VolundRefs` at the updated reference directory (see the [README](../README.md#build-from-source)). If you pass a folder path on the command line, it must come first—running `scripts/volund-check.sh --quiet "/path"` is rejected as a usage error (exit `2`).
+
+The script builds the checker, prints a human-readable summary, and writes a JSON report to `out/volund-check/report.json`. Pass `--json FILE` to write the report elsewhere, or `--quiet` to print only the summary line. Valheim is never started.
+
+| Exit code | Meaning | Next step |
+|---|---|---|
+| `0` | Every offline-verifiable entry matches, and all existing method fingerprints match. Missing fingerprints are reported separately as `no-baseline`; packaging rejects them. | If the game version in the summary differs from `game.version` in `src/Volund/Registry/baseline.json`, follow [Section 1a](#1a-a-new-game-build-with-no-detected-changes-exit-0). Otherwise, nothing to fix—build and test the solution. |
+| `1` | At least one entry is `missing` or `changed`. Affected services would be disabled or degraded in game. | Follow [Section 3](#3-fix-a-missing-or-changed-entry-exit-1). |
+| `2` | Usage or tool error (bad argument, missing folder, unreadable baseline, or invalid registry). | Check the error message and fix the invocation or file. |
+| `3` | All signatures still match, but at least one hooked method body changed since the baseline. | Follow [Section 4](#4-review-a-changed-method-body-exit-3). |
+| `4` | (`release-guard` only) The plugin ID is still set to the placeholder value. | Follow [Section 7](#7-other-commands). |
+
+## 1a. A new game build with no detected changes (exit 0)
+
+Some Valheim updates only bump the version number or modify assets, leaving every declared member and hooked method body untouched. In that case, the offline check exits `0`, but the baseline file still records the old build.
+
+1. Compare the previous and updated assemblies in a local decompiler and note what changed.
+2. For an “also verified” documentation-only note, keep the existing baseline and continue to step 3. Only when preparing a new Volund release for this build, record its identity:
+
+   ```sh
+   scripts/volund-check.sh --update-baseline
+   ```
+
+   Method fingerprints stay identical; only `game.version` and each assembly's `mvid` and `sha256` change. Confirm this with `git diff src/Volund/Registry/baseline.json`, then commit the change with the game version in the commit message.
+3. Run the test suite and coverage check:
+
+   ```sh
+   dotnet test Volund.slnx -c Release
+   scripts/volund-check.sh coverage
+   ```
+
+4. Check the dedicated server assemblies as well. Because the server is compiled separately, its assemblies differ from the client's even on the same version. Run `scripts/volund-check.sh "<server>/valheim_server_Data/Managed"` against both the old and new server builds and compare the two reports—only differences between those two reports matter.
+   - Because the baseline tracks client builds, a server check may flag `body-changed` entries that are just client/server compile differences.
+   - As of 1.0.31 and 1.0.32, the only such entry is `health.rpcdamage`, where the dedicated server build inlines one local variable in `Character.RPC_Damage` with no behavioral difference.
+5. The offline check looks for animator parameter names in game code. The live check verifies the parameters on the player’s controller, which updated asset bundles can change. On your next test run in single player and on a dedicated server, inspect the self-check log line and `volund-selfcheck.json` (see [Section 6](#6-the-in-game-self-check)). Confirm that it reports the new game version and zero failed entries.
+
+## 2. Read the report
+
+The console summary names the game build and any affected services. The JSON report contains full details:
+
+- `verdict` (`ok`, `broken`, or `review`) and `exitCode` (matches the process exit code).
+- `game.version` (read from the game assemblies), `game.assemblies[]` (assembly name, module ID, and SHA-256 hash), and `baseline.game` (the build the stored method fingerprints came from).
+- `summary`: counts by status, plus `disabledServices`, `degradedServices`, and `servicesToReview` (usable services whose hooked method bodies changed).
+- `services[]`: each service's `state`, `failedRequired`, `failedOptional`, `bodyChanged`, and every registry entry it depends on.
+- `rechecks[]`: manual in-game checks to perform (the repository ships no scenario runner), along with the behavioral assumption each verifies and why it was triggered (for example, `character.update-walking body changed`).
+- `entries[]`: one object per registry entry:
+  - `id`: stable identifier (for example, `character.update-walking`).
+  - `kind`: `type`, `method`, `field`, `property`, `animator-parameter`, `prefab`, `environment`, or `assumption`.
+  - `status`: `ok`, `missing` (the assembly, type, member, or name is gone), `changed` (the name exists with a different shape), `unverifiable-offline` (can only be verified in a running game), or `error` (the check itself failed; treat as missing).
+  - `requiredBy` / `optionalFor`: services disabled vs. degraded if this entry fails.
+  - `expected` / `found`: the declared shape (for example, `instance void UpdateWalking(float)`) vs. what the game actually contains (`null` if missing), along with `candidates` (same-named overloads or types elsewhere) and a one-sentence `detail`.
+  - `declaredAt` (`file:line`) and `handle` (for example, `MotionDependencies.UpdateWalking`): where the dependency is declared. Search for the handle to find every usage.
+  - `body` (methods only): `status` (`unchanged`, `changed`, `no-baseline`, or `no-body`), hashes, instruction counts, and `referencesAdded`/`referencesRemoved` (members the method started or stopped referencing).
+  - `fix`: a short paragraph explaining how to resolve the issue.
+
+A service is **disabled** if any required entry fails, and **degraded** if only optional entries fail. A broken entry only affects the services that declare it.
+
+## 3. Fix a missing or changed entry (exit 1)
+
+For every entry marked `missing` or `changed`:
+
+1. **Locate the member.** Inspect the updated game assembly in a local decompiler. Search for the old name, inspect `candidates`, and look at `referencesAdded` on nearby changed method bodies—renamed members usually keep their callers.
+2. **Update renamed or reshaped members.** If only the name or signature changed while the behavior stayed the same, update the declaration at `declaredAt`. Use Volund's canonical type syntax:
+   - C# keywords for built-in types (`float`, `bool`)
+   - Namespace-qualified names (`UnityEngine.Vector3`)
+   - `+` for nested types (`HitData+DamageModifier`)
+   - `ref ` or `out ` prefixes on parameters
+
+   Then update every usage of the `handle`: bindings in `src/Volund/Game/`, Harmony hook methods whose parameters mirror the target, and delegate types passed to `Bind.Method`.
+3. **Handle semantic changes honestly.** If a member's behavior changed or it was removed without a replacement, do not paper over it. Either downgrade it to `Need.Optional(...)` and make the calling code degrade gracefully without it, or remove the feature that depended on it. Document the decision in `CHANGELOG.md`.
+4. **Fix missing animator parameters.** A `missing` animator-parameter entry means the game code no longer references that parameter string. Look for the updated name—usually near other `ZSyncAnimation.GetHash("...")` calls in the same class—and update the key.
+5. **Re-verify.** Re-run `scripts/volund-check.sh` until it exits `0` or `3`, then run the test suite and coverage check.
+
+> **Important:** Never edit `baseline.json` by hand, and never try to refresh it to silence exit `1`—the checker refuses `--update-baseline` while any entry is broken.
+
+## 4. Review a changed method body (exit 3)
+
+Exit `3` means every signature still matches, but the implementation of at least one method Volund hooks or calls has changed. Volund isn't necessarily broken, but behavior it relies on may have shifted.
+
+1. For each entry listed under `servicesToReview`, open the updated assembly in a local decompiler and inspect the code around `referencesAdded` and `referencesRemoved`.
+2. Re-run every scenario listed under `rechecks[]`. Each scenario verifies a behavioral assumption—such as call ordering, a threshold, or timing—that signatures alone cannot guarantee. Test these in game with a consumer mod; the off-game testing kit cannot verify live engine behavior.
+3. If everything still behaves as expected, bless the updated method bodies:
+
+   ```sh
+   scripts/volund-check.sh --update-baseline
+   ```
+
+   This rewrites `src/Volund/Registry/baseline.json` with the new fingerprints and game identity, then re-runs the report (which should now exit `0`). Commit the updated baseline with a message naming the game version and the scenarios that passed.
+4. If the behavior did change, update Volund's code (or the assumption's description) first, then bless the baseline.
+
+Note that compiler-generated names (such as lambdas and closures) are masked out during fingerprinting, so benign recompilations of unchanged game code will not trigger false positives.
+
+## 5. Assumptions and their scenarios
+
+Behavioral assumptions are registry entries with kind `assumption`. Because neither automated check can prove them, they report as `unverifiable-offline` offline or `awaiting-scenario` in game, and they never mark a service as failed. Each assumption names the in-game scenario that verifies it and the method entries it watches:
+
+| Assumption | Scenario ID | Watched methods |
+|---|---|---|
+| `motion.assume.owner-only` | `volund.motion.remote-player-untouched` | `character.custom-fixed-update`, `character.update-motion` |
+| `motion.assume.friction-reset` | `volund.motion.friction-restored-on-release` | `character.update-motion` |
+| `motion.assume.swim-exit-grace` | `volund.motion.swim-exit` | `character.update-motion`, `character.update-swimming` |
+| `motion.assume.ground-force-once` | `volund.motion.walk-drift-once` | `character.update-walking`, `character.apply-ground-force` |
+| `motion.assume.landing-damage` | `volund.motion.landing-damage-credit` | `character.update-ground-contact` |
+| `motion.assume.cutscene-tag` | `volund.motion.no-claim-in-cutscene` | `character.in-cutscene` |
+| `motion.assume.ground-contact-rule` | `volund.motion.landing-damage-credit` | `character.on-collision-stay` |
+| `health.assume.delivery` | `volund.health.hit` | `health.rpcdamage`, `health.apply`, `health.tick.stats`, `health.tick.wet`, `health.tick.burning`, `health.tick.smoke`, `health.tick.poison` |
+| `health.assume.corpse` | `volund.health.corpse` | `health.characterragdoll`, `health.humanoidragdoll`, `health.tomb`, `health.setuptomb` |
+
+For the cutscene and ground-contact checks, verify that motion claims are refused when entering a cutscene and that contact classification matches Valheim's landing-damage rule. For health, verify that each decoded hit reaches final HP subtraction once, periodic damage arrives as separate hits, and the owner initializes the ragdoll or tombstone while the victim is still readable.
+
+## 6. The in-game self-check
+
+Whenever Volund loads, it checks every registry entry against the running game before any service is used. It outputs:
+
+- A summary line in the BepInEx log (`BepInEx/LogOutput.log`), plus one warning per failed entry showing what was expected, what was found, the game version, and where it is declared.
+- A runtime JSON report with `"mode": "runtime"`, omitting the offline-only `exitCode` and `baseline` fields, at `BepInEx/volund-selfcheck.json`.
+
+The live check verifies animator parameters when a local player first spawns. On a dedicated server, no local player spawns, so animator entries remain `deferred`—this is normal.
+
+Consumer mods inspect service availability through `Volund.Api.GetStatus(name)` and `Api.StatusChanged`. Operations that require a usable service throw `ServiceUnavailableException`; Boolean checks such as `PlayerMotion.TryStart` return `false`. Some operations use other fallbacks: `Wind.Register` may return an inactive handle, and `Health.TryHeal` returns the numeric HP gain (zero when unavailable). Volund never throws a `NullReferenceException` from a broken binding, and it never prevents other services or the game from running.
+
+If something misbehaves in game even though the offline check passed, check `BepInEx/volund-selfcheck.json` to see what the live runtime actually saw. Compare its `game.assemblies[].sha256` hashes with the offline report to confirm both checked the same build.
+
+## 7. Other commands
+
+```sh
+# Verify Volund touches game internals only through registry bindings and hooks (exit 1 lists violations)
+scripts/volund-check.sh coverage
+
+# Dump every registry entry as JSON (id, kind, services, target, expected, declaration)
+scripts/volund-check.sh list
+
+# Build release packages (exits 4 if the plugin ID is still a placeholder)
+scripts/package.sh
+```
+
+Volund's BepInEx plugin ID is `knowitallking.volund`, defined in `src/Volund/PluginIdentity.cs`. The packaging script inspects the compiled plugin attribute and refuses to package a build with a placeholder ID.
+
+## 8. Adding a new dependency
+
+To add a new game dependency:
+
+1. Declare it as a `static readonly` field inside the relevant service's class under `src/Volund/Registry/Dependencies/` using `Declare.Type`, `Declare.Method`, `Declare.Field`, `Declare.Property`, `Declare.AnimatorParameter`, `Declare.Prefab`, `Declare.Environment`, or `Declare.Assumption`.
+2. Give it a stable lowercase ID, a one-line reason, and the services that rely on it (`Need.Required` or `Need.Optional`).
+3. Access the member exclusively through that declaration handle—using `Bind.Field<TOwner, TValue>(...)`, `Bind.Method<TDelegate>(...)`, `Bind.Property<T>(...)`, `Bind.StaticField<T>(...)`, or `Hooks.Prefix`/`Hooks.Postfix(service, entry, patch)`. Because Volund compiles against unpublicized game assemblies and `scripts/volund-check.sh coverage` rejects direct game-member references, nothing can bypass the registry.
+4. Run `scripts/volund-check.sh --update-baseline` once to record the new method's fingerprint, and commit `baseline.json` alongside your change.

@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/examples/">
+    <Project Path="examples/Glider.Rule/Glider.Rule.csproj" />
+    <Project Path="examples/Glider/Glider.csproj" />
+    <Project Path="examples/RopeSwing/RopeSwing.csproj" />
+    <Project Path="examples/Whetstone/Whetstone.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Volund.Contracts/Volund.Contracts.csproj" />
+    <Project Path="src/Volund.Testing/Volund.Testing.csproj" />
+    <Project Path="src/Volund/Volund.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Glider.Tests/Glider.Tests.csproj" />
+    <Project Path="tests/Volund.Testing.Tests/Volund.Testing.Tests.csproj" />
+    <Project Path="tests/Volund.Tests/Volund.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Volund.Check/Volund.Check.csproj" />
+  </Folder>
+</Solution>

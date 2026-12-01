@@ -1,0 +1,290 @@
+using System.Text.RegularExpressions;
+using Volund.Check;
+using Volund.Checking;
+using Volund.Registry;
+using Volund.Registry.Dependencies;
+
+namespace Volund.Tests
+{
+    /// <summary>The real registry: well-formed, findable, free of consumer vocabulary, and resolving against the game.</summary>
+    [Collection(SerialState.Name)]
+    public class RegistryTests
+    {
+        internal static string RepoRoot()
+        {
+            for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+                if (Directory.Exists(Path.Combine(d.FullName, "src", "Volund")))
+                    return d.FullName;
+            throw new InvalidOperationException("Repository root not found.");
+        }
+
+        internal static string Managed => typeof(RegistryTests).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .Cast<System.Reflection.AssemblyMetadataAttribute>().Single(a => a.Key == "Managed").Value;
+
+        internal static string Configuration => typeof(RegistryTests).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyConfigurationAttribute), false)
+            .Cast<System.Reflection.AssemblyConfigurationAttribute>().Single().Configuration;
+
+        [Fact]
+        public void MainCatalogBuildsAndIsValid()
+        {
+            Catalog c = Catalog.Main;
+            Assert.NotEmpty(c.Entries);
+            Assert.Equal(c.Entries.Count, c.Entries.Select(e => e.Id).Distinct().Count());
+            Assert.All(c.Entries, e => Assert.NotEmpty(e.Needs));
+            Assert.All(c.Entries, e => Assert.False(string.IsNullOrWhiteSpace(e.Why)));
+            Assert.Equal(new[] { "motion", "wind", "test-input", "diagnostics", "health", "items", "bodies", "loose-bodies", "equip-completion", "player-contacts", "player-speed", "player-pose", "surface-footprints", "oriented-presentation", "traversal-input", "growth" }, c.Services.Select(s => s.Id));
+        }
+
+        [Theory]
+        [InlineData("items.weight")]
+        [InlineData("items.unit-weight")]
+        [InlineData("items.armour")]
+        public void MissingFixedStatHookOnlyDegradesTheItemService(string id)
+        {
+            var entry = Catalog.Main.Entries.Single(e => e.Id == id);
+            Assert.Equal(NeedKind.Optional, entry.Needs.Single(n => n.Service == ServiceCatalog.Items).Kind);
+        }
+
+        [Theory]
+        [InlineData("UpdateGroundContact", "character.update-ground-contact")]
+        [InlineData("m_groundContact", "character.has-ground-contact")]
+        [InlineData("m_groundContactNormal", "character.ground-contact-normal")]
+        public void RenamedLandingBindingIsReportedAndMotionRemainsUsable(string memberName, string entryId)
+        {
+            string managed = RegistryTests.Managed;
+            if (!File.Exists(Path.Combine(managed, Assemblies.Valheim + ".dll"))) return;
+            using var view = new CecilView(managed);
+            var character = view.FindTypeDefinition(Assemblies.Valheim, "Character");
+            var members = character.Methods.Cast<Mono.Cecil.IMemberDefinition>().Concat(character.Fields);
+            members.Single(m => m.Name == memberName).Name = "RenamedGroundContact";
+
+            var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+            var missing = Assert.Single(report.Results, r => r.IsFailure);
+            Assert.Equal(entryId, missing.Entry.Id);
+            Assert.Equal(EntryOutcome.Missing, missing.Outcome);
+            var motion = report.Services.Single(s => s.Service == ServiceNames.Motion);
+            Assert.Equal(ServiceState.Degraded, motion.State);
+            Assert.True(motion.IsUsable);
+            Assert.Contains(missing.Entry.Id, motion.Summary);
+        }
+
+        [Fact]
+        public void FixedContactDependenciesCannotTakeDownOrdinaryThrows()
+        {
+            var spin = Catalog.Main.Entries.Single(e => e.Id == "rigidbody.angular-velocity");
+            Assert.Equal(NeedKind.Optional, spin.Needs.Single(n => n.Service == ServiceCatalog.LooseBodies).Kind);
+            foreach (var id in new[] { "body.natural-prefabs", "body.natural-prefab", "body.view-prefab-name", "body.ground-collider",
+                "body.stand-visual", "body.boss-stone-effect" })
+            {
+                var needs = Catalog.Main.Entries.Single(e => e.Id == id).Needs;
+                Assert.Equal(NeedKind.Optional, needs.Single(n => n.Service == ServiceCatalog.Bodies).Kind);
+                Assert.All(needs, n => Assert.Equal(n.Service == ServiceCatalog.SurfaceFootprints &&
+                    (id == "body.natural-prefabs" || id == "body.natural-prefab" || id == "body.view-prefab-name" || id == "body.ground-collider")
+                    ? NeedKind.Required : NeedKind.Optional, n.Kind));
+            }
+            foreach (var id in new[] { "loose.sweep", "loose.box-sweep", "loose.ground", "loose.zones", "loose.identity" })
+            {
+                var needs = Catalog.Main.Entries.Single(e => e.Id == id).Needs;
+                Assert.Equal(NeedKind.Optional, needs.Single(n => n.Service == ServiceCatalog.Bodies).Kind);
+                Assert.Equal(NeedKind.Required, needs.Single(n => n.Service == ServiceCatalog.LooseBodies).Kind);
+            }
+        }
+
+        [Fact]
+        public void ServiceNamesMatchTheCatalog()
+        {
+            Assert.Equal(new[] { ServiceNames.Motion, ServiceNames.Wind, ServiceNames.TestInput, ServiceNames.Diagnostics, ServiceNames.Health, ServiceNames.Items, ServiceNames.Bodies, ServiceNames.LooseBodies, ServiceNames.EquipCompletion, ServiceNames.PlayerContacts, ServiceNames.PlayerSpeed, ServiceNames.PlayerPose, ServiceNames.SurfaceFootprints, ServiceNames.OrientedPresentation, ServiceNames.TraversalInput, ServiceNames.Growth },
+                ServiceCatalog.All.Select(s => s.Id));
+        }
+
+        [Fact]
+        public void EveryDeclarationPointsAtItsSourceLine()
+        {
+            string root = RepoRoot();
+            foreach (Dependency d in Catalog.Main.Entries)
+            {
+                Match m = Regex.Match(d.DeclaredAt, @"^(src/Volund/Registry/Dependencies/\w+\.cs):(\d+)$");
+                Assert.True(m.Success, $"{d.Id}: unexpected declaration location '{d.DeclaredAt}'");
+                string[] lines = File.ReadAllLines(Path.Combine(root, m.Groups[1].Value));
+                int line = int.Parse(m.Groups[2].Value);
+                // The compiler records the line of the call's closing argument; the id is on or just above it.
+                string window = string.Join("\n", lines.Skip(Math.Max(0, line - 8)).Take(8));
+                Assert.True(window.Contains("\"" + d.Id + "\""), $"{d.Id}: id not found near {d.DeclaredAt}");
+                Assert.Contains(".", d.Handle);
+            }
+        }
+
+        [Fact]
+        public void EveryAssumptionNamesAScenarioAndWatchesMethods()
+        {
+            foreach (AssumptionDependency a in Catalog.Main.Entries.OfType<AssumptionDependency>())
+            {
+                Assert.Matches(@"^volund\.[a-z0-9.-]+$", a.Scenario);
+                Assert.NotEmpty(a.Watch);
+                Assert.All(a.Watch, w => Assert.IsType<MethodDependency>(w));
+            }
+        }
+
+        [Fact]
+        public void DeclaredTypeNamesAreCanonical()
+        {
+            foreach (Dependency d in Catalog.Main.Entries)
+            {
+                IEnumerable<string> types = d switch
+                {
+                    MethodDependency m => m.Parameters.Select(p => p.Type).Append(m.Returns),
+                    FieldDependency f => new[] { f.FieldType },
+                    PropertyDependency p => new[] { p.PropertyType },
+                    _ => new string[0],
+                };
+                Assert.All(types, t => Assert.Equal(TypeNames.Canonicalize(t), t));
+            }
+            Assert.Equal("float", TypeNames.Canonicalize("System.Single"));
+            Assert.Equal("System.Collections.Generic.List<EnvSetup>", TypeNames.Canonicalize("System.Collections.Generic.List< EnvSetup >"));
+            Assert.Equal("System.Collections.Generic.Dictionary<string,int[]>", TypeNames.Canonicalize("System.Collections.Generic.Dictionary<System.String, System.Int32[]>"));
+        }
+
+        [Fact]
+        public void InvalidDeclarationsAreRejected()
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() => Catalog.Build(FixtureServices.All, typeof(BadDeclarations)));
+            Assert.Contains("duplicate id 'dup'", ex.Message);
+            Assert.Contains("must be lower case", ex.Message);
+            Assert.Contains("belongs to no service", ex.Message);
+            Assert.Contains("unknown service 'stranger'", ex.Message);
+        }
+
+        private static class BadDeclarations
+        {
+            internal static readonly FieldDependency A = Declare.Field("dup", "x", "a", "T", "f", Scope.Instance, "int", new[] { Need.Required(FixtureServices.Walk) });
+            internal static readonly FieldDependency B = Declare.Field("dup", "x", "a", "T", "g", Scope.Instance, "int", new[] { Need.Required(FixtureServices.Walk) });
+            internal static readonly FieldDependency C = Declare.Field("Bad_Id", "x", "a", "T", "h", Scope.Instance, "int", new[] { Need.Required(FixtureServices.Walk) });
+            internal static readonly FieldDependency D = Declare.Field("no-service", "x", "a", "T", "i", Scope.Instance, "int", new Need[0]);
+            internal static readonly FieldDependency E = Declare.Field("stranger", "x", "a", "T", "j", Scope.Instance, "int", new[] { Need.Required(new Service("stranger", "?")) });
+        }
+
+        [Fact]
+        public void VolundProjectReferencesNoConsumer()
+        {
+            string csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Volund", "Volund.csproj"));
+            var references = System.Xml.Linq.XDocument.Parse(csproj).Descendants("ProjectReference");
+            Assert.Equal("../Volund.Contracts/Volund.Contracts.csproj", (string)Assert.Single(references).Attribute("Include"));
+            var contracts = System.Xml.Linq.XDocument.Load(Path.Combine(RepoRoot(), "src", "Volund.Contracts", "Volund.Contracts.csproj"));
+            Assert.Empty(contracts.Descendants("ProjectReference"));
+            Assert.Empty(contracts.Descendants("Reference"));
+            Assert.Empty(contracts.Descendants("PackageReference"));
+            Assert.DoesNotContain("Publicize", csproj);
+        }
+
+        /// <summary>The plugin id is written in exactly one place.</summary>
+        [Fact]
+        public void PluginIdIsDefinedExactlyOnce()
+        {
+            string root = RepoRoot();
+            var hits = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
+                .Concat(Directory.EnumerateFiles(Path.Combine(root, "tools"), "*.cs", SearchOption.AllDirectories))
+                .Concat(Directory.EnumerateFiles(Path.Combine(root, "tests"), "*.cs", SearchOption.AllDirectories))
+                .Concat(Directory.EnumerateFiles(Path.Combine(root, "examples"), "*.cs", SearchOption.AllDirectories))
+                .Where(f => !f.Contains("/bin/") && !f.Contains("/obj/"))
+                .SelectMany(f => File.ReadAllLines(f).Select((l, i) => (f, i, l)))
+                .Where(x => x.l.Contains("\"" + PluginIdentity.Guid + "\""))
+                .ToList();
+            var hit = Assert.Single(hits);
+            Assert.EndsWith(Path.Combine("src", "Volund", "PluginIdentity.cs"), hit.f);
+            Assert.Equal(PluginIdentity.Guid, Api.PluginGuid);
+        }
+
+        /// <summary>
+        /// The seeded registry against the real game assemblies, when the configured Managed assemblies are available. A failure
+        /// here after a game update means: follow docs/volund-update-runbook.md.
+        /// </summary>
+        [Fact]
+        public void RealGameResolvesEverySeededEntry()
+        {
+            string managed = RegistryTests.Managed;
+            if (!File.Exists(Path.Combine(managed, "assembly_valheim.dll"))) return; // no game references on this machine
+            using var view = new CecilView(managed);
+            string baselinePath = Path.Combine(RepoRoot(), "src", "Volund", "Registry", "baseline.json");
+            CheckReport report = OfflineChecker.Run(Catalog.Main, view, Baseline.Load(baselinePath), baselinePath);
+            var broken = report.Results.Where(r => r.IsFailure).Select(r => $"{r.Entry.Id}: {r.Detail}").ToList();
+            Assert.True(broken.Count == 0, "Entries no longer match the game (see docs/volund-update-runbook.md):\n" + string.Join("\n", broken));
+            Assert.All(report.Results.Where(r => r.Entry is MethodDependency), r =>
+            {
+                if (r.Native is Mono.Cecil.MethodDefinition method && method.IsInternalCall)
+                    Assert.Equal(BodyStatus.NoBody, r.Body.Status); // Unity implements these in its native player.
+                else Assert.NotNull(r.Body?.Current);
+            });
+        }
+    }
+
+    /// <summary>The release guard and the coverage scan, on fake Volund builds.</summary>
+    public class ReleaseAndCoverageTests
+    {
+        [Fact]
+        public void ReleaseGuardRefusesThePlaceholder()
+        {
+            Assert.Equal("knowitallking" + ".volund", PluginIdentity.Guid); // the publisher id, not a placeholder
+            Assert.Null(ReleaseGuard.Evaluate(PluginIdentity.Guid));
+            Assert.NotNull(ReleaseGuard.Evaluate(PluginIdentity.PlaceholderPrefix + "volund"));
+            Assert.NotNull(ReleaseGuard.Evaluate("placeholder.anything"));
+            Assert.NotNull(ReleaseGuard.Evaluate(""));
+            Assert.Null(ReleaseGuard.Evaluate("someone.volund"));
+        }
+
+        [Fact]
+        public void ReleaseGuardReadsTheBuiltAttribute()
+        {
+            var err = new StringWriter();
+            Assert.Equal(CheckReport.ExitPlaceholder, Program.Run(new[] { "release-guard", "--volund", Fixture.FakeVolund("GUID_PLACEHOLDER") }, new StringWriter(), err));
+            Assert.Contains("still the placeholder", err.ToString());
+            Assert.Equal(CheckReport.ExitOk, Program.Run(new[] { "release-guard", "--volund", Fixture.FakeVolund() }, new StringWriter(), new StringWriter()));
+        }
+
+        [Fact]
+        public void ReleaseGuardMatchesTheConfiguredIdentityOfTheBuiltPlugin()
+        {
+            string dll = Path.Combine(RegistryTests.RepoRoot(), "src", "Volund", "bin", RegistryTests.Configuration, "Volund.dll");
+            if (!File.Exists(dll)) return; // Volund not built on this machine
+            int expected = ReleaseGuard.Evaluate(PluginIdentity.Guid) == null ? CheckReport.ExitOk : CheckReport.ExitPlaceholder;
+            Assert.Equal(expected, Program.Run(new[] { "release-guard", "--volund", dll }, new StringWriter(), new StringWriter()));
+        }
+
+        [Fact]
+        public void CoverageAcceptsTypeReferencesOnly()
+        {
+            var output = new StringWriter();
+            Assert.Equal(CheckReport.ExitOk, Program.Run(new[] { "coverage", "--volund", Fixture.FakeVolund() }, output, new StringWriter(), FixtureDependencies.Catalog()));
+        }
+
+        [Fact]
+        public void CoverageRejectsDirectGameAccessAndAttributePatches()
+        {
+            var output = new StringWriter();
+            int exit = Program.Run(new[] { "coverage", "--volund", Fixture.FakeVolund("VIOLATIONS") }, output, new StringWriter(), FixtureDependencies.Catalog());
+            Assert.Equal(CheckReport.ExitBroken, exit);
+            string text = output.ToString();
+            Assert.Contains("calls Character.IsReady()", text);
+            Assert.Contains("[declared as character.is-ready]", text);
+            Assert.Contains("calls Character.get_Count()", text);
+            Assert.Contains("[HarmonyPatch]", text);
+        }
+    }
+
+    public class JsonWriterTests
+    {
+        [Fact]
+        public void WritesValidEscapedJson()
+        {
+            var w = new JsonWriter();
+            w.BeginObject().Prop("a", "x\"y\\z\n").Prop("b", 3).Prop("c", true).Prop("d", (string)null).Prop("e", new[] { "p", "q" });
+            w.Name("f").BeginArray().EndArray().Name("g").BeginObject().EndObject().EndObject();
+            var doc = System.Text.Json.JsonDocument.Parse(w.ToString()).RootElement;
+            Assert.Equal("x\"y\\z\n", doc.GetProperty("a").GetString());
+            Assert.Equal(3, doc.GetProperty("b").GetInt32());
+            Assert.Equal(2, doc.GetProperty("e").GetArrayLength());
+            Assert.Equal(0, doc.GetProperty("f").GetArrayLength());
+        }
+    }
+}

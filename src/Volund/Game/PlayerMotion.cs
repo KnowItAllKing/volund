@@ -1,0 +1,383 @@
+using System;
+using UnityEngine;
+using Volund.Control;
+using Volund.Game;
+
+namespace Volund
+{
+    /// <summary>
+    /// A controller's step: called once per physics tick, in the game's walking or swimming branch, for the player its
+    /// lease holds. Receives measurements; returns what to do this tick. Must not touch the player's body, velocity or
+    /// movement fields itself. Runs on the game thread; an exception ends the lease (<see cref="MotionEnd.Faulted"/>).
+    /// </summary>
+    public delegate MotionCommand MotionStep(in MotionFrame frame);
+
+    /// <summary>
+    /// Owned-player motion. A controller (an ability, a rope, a slide) claims the local player with
+    /// <see cref="TryStart"/>, gets one <see cref="MotionStep"/> call per physics tick while its lease lasts, and
+    /// answers with <see cref="MotionCommand.Walk"/> (the game walks, plus a drift), <see cref="MotionCommand.Drive"/>
+    /// (Volund writes the velocity the controller computed) or <see cref="MotionCommand.Finish"/>. Only Volund writes the
+    /// body. Competing claims are settled by <see cref="Source"/> rank before anything is paid; the loser is told once
+    /// why it ended. Units: metres, seconds, m/s, m/s². World space throughout.
+    ///
+    /// Authority: only the local player, only on the machine that owns it, never on a dedicated server (there is no
+    /// local player there, and the hooks are not installed). Every write re-checks ownership.
+    /// </summary>
+    public static class PlayerMotion
+    {
+        /// <summary>True when a Hold can observe native landings. When false, a Hold command finishes the lease.</summary>
+        public static bool HoldAvailable => MotionDriver.HoldAvailable;
+
+        /// <summary>
+        /// Claims <paramref name="player"/> for <paramref name="source"/>. Fails (returns false, charges nothing, sends
+        /// no end notification) when the service is unusable, the player is not this machine's own local player or is in a state no
+        /// controller may move (dead, teleporting, attached, asleep, in a cutscene or the intro, debug flying, riding,
+        /// sitting, steering, encumbered), or a holder of equal or higher rank holds it. Otherwise calls
+        /// <paramref name="tryPay"/> (if given) exactly once; false keeps the previous holder running and returns false.
+        /// On success the new lease holds the player before the pre-empted holder, if any, is told
+        /// (<see cref="MotionEnd.Preempted"/>). True includes a paid lease that ended during admission.
+        /// Check IsActive before storing it, or use Start for an explicit outcome. Its first frame starts from the body's actual velocity.
+        /// <paramref name="tryPay"/> must be synchronous and must not change the game; it cannot start another claim.
+        /// <paramref name="ended"/> is called exactly once when the lease ends, after the player is handed back.
+        /// </summary>
+        public static bool TryStart(Player player, Source source, MotionStep step, Action<MotionEnd> ended,
+            out MotionLease lease, Func<bool> tryPay = null) =>
+            MotionDriver.TryStart(player, source, step, ended, out lease, tryPay);
+
+        /// <summary>Start a portable controller. Started carries a live lease. EndedImmediately was admitted
+        /// and its end notification already ran. Refused carries the admission reason.</summary>
+        public static Contracts.StartResult<MotionLease> Start(Player player, Source source, Contracts.Step step,
+            Action<MotionEnd> ended, Func<bool> tryPay = null) =>
+            MotionDriver.Start(player, source, step, ended, tryPay);
+
+        /// <summary>Before the local player's next physics tick, reads the latest solve's ground contact.
+        /// Returns its world velocity at the player's feet in m/s. False without a current contact or an available reading.</summary>
+        public static bool TryGroundVelocity(Player player, out Vector3 velocity) => MotionDriver.TryGroundVelocity(player, out velocity);
+
+        /// <summary>True while some lease holds <paramref name="player"/>.</summary>
+        public static bool Controls(Player player) => MotionDriver.Controls(player);
+
+        /// <summary>The source holding <paramref name="player"/>, or <c>default</c> when none.</summary>
+        public static Source Holder(Player player) => MotionDriver.Holder(player);
+
+        /// <summary>
+        /// Registers a gate on <paramref name="player"/>: while <paramref name="gate"/> returns a reason (non-null),
+        /// claims from <paramref name="appliesTo"/> (every claimant when none are given) fail at admission, before
+        /// their payment is asked for, and a holder among them ends once with <see cref="MotionEnd.Blocked"/>, the reason
+        /// in <see cref="MotionLease.EndDetail"/>. Checked at each claim and once per physics tick for the holder. Gates
+        /// combine by logical OR; the best-ranked refusing gate gives the reason. A gate that throws refuses once and is
+        /// removed. Keep it cheap and free of game changes. Dispose the handle to remove the gate.
+        /// </summary>
+        public static MotionGate AddGate(Source owner, Player player, Func<Player, string> gate, params Source[] appliesTo) =>
+            MotionDriver.AddGate(owner, player, gate, appliesTo);
+
+        /// <summary>The gate's reason when the last <see cref="TryStart"/> was refused by a gate; otherwise null.</summary>
+        public static string LastRefusal => MotionDriver.LastRefusal;
+    }
+
+    /// <summary>A registered gate (see <see cref="PlayerMotion.AddGate"/>). Dispose to remove it.</summary>
+    public sealed class MotionGate : IDisposable
+    {
+        internal MotionGate(ClaimGates.Gate gate) => Gate = gate;
+
+        internal ClaimGates.Gate Gate { get; }
+
+        /// <summary>The registering source.</summary>
+        public Source Owner => Gate.Owner;
+
+        /// <summary>Removes the gate.</summary>
+        public void Dispose() => MotionDriver.RemoveGate(this);
+    }
+
+    /// <summary>
+    /// A claim on the local player's movement, from <see cref="PlayerMotion.TryStart"/>. Dispose to release it: the game
+    /// takes the player back at once, keeping momentum (gravity, collision mode and the game's own walking velocity are
+    /// restored; a fall the controller was judging is credited as height). Idempotent. Game thread only.
+    /// </summary>
+    public sealed class MotionLease : IDisposable
+    {
+        internal MotionLease(LeaseCore core, StepCallback step)
+        {
+            Core = core;
+            Step = step;
+        }
+
+        internal LeaseCore Core { get; }
+        internal StepCallback Step { get; }
+
+        /// <summary>Who holds this lease.</summary>
+        public Source Source => Core.Source;
+
+        /// <summary>True until the lease ends.</summary>
+        public bool IsActive => Core.IsActive;
+
+        /// <summary>Why it ended; null while active.</summary>
+        public MotionEnd? EndReason => Core.EndReason;
+
+        /// <summary>When a gate ended the lease (<see cref="MotionEnd.Blocked"/>), the gate's reason; otherwise null.</summary>
+        public string EndDetail => Core.EndDetail;
+
+        /// <summary>
+        /// Measurements as of now, outside the physics tick (for a holder deciding something between ticks, such as a
+        /// release key, that needs the result of the last physics step: its contacts and the body's velocity after it).
+        /// False when the lease is not active, when called from inside a Volund callback (a step, a wind sample), or when
+        /// the player cannot be read; a lease that may no longer hold the player is ended then (its end callback runs).
+        /// <see cref="MotionFrame.Dt"/> is the fixed step.
+        /// </summary>
+        public bool TryMeasure(out MotionFrame frame) => MotionDriver.TryMeasure(this, out frame);
+
+        /// <summary>Releases the player (<see cref="MotionEnd.Released"/>). No effect once ended.</summary>
+        public void Dispose() => MotionDriver.Release(this);
+    }
+
+    /// <summary>What a step asks for this tick. Create with <see cref="Walk"/>, <see cref="Drive"/> or <see cref="Finish"/>.</summary>
+    public readonly struct MotionCommand
+    {
+        /// <summary>Pass as <c>friction</c> to <see cref="Drive"/> to leave the game's own body friction for this tick.</summary>
+        public const float GameFriction = -1f;
+
+        internal enum Kinds { None = 0, Walk, Drive, Finish }
+
+        /// <summary>Hold still for this solve. Incoming momentum returns on the next step or owned handback.
+        /// Native landing consumes the component into the ground. A displaced hold adds the last solve's push once. Keep the native fall peak.</summary>
+        public static MotionCommand Hold() => new MotionCommand(Kinds.Drive, Vector3.zero, BodyMode.ControllerGravity,
+            0, FallMode.Vanilla, MotionPose.Coasting, hold: true);
+
+        /// <summary>Whether this command requests a hold with momentum preserved.</summary>
+        public bool HoldsMomentum { get; }
+
+        private MotionCommand(Kinds kind, Vector3 velocity, BodyMode body, float friction, FallMode fall, MotionPose pose, bool hold = false)
+        {
+            HoldsMomentum = hold;
+            Kind = kind;
+            Velocity = velocity;
+            Body = body;
+            Friction = friction;
+            Fall = fall;
+            Pose = pose;
+        }
+
+        internal Kinds Kind { get; }
+
+        /// <summary>The drift (Walk) or the velocity to drive (Drive), m/s.</summary>
+        public Vector3 Velocity { get; }
+
+        /// <summary>Drive only.</summary>
+        public BodyMode Body { get; }
+
+        /// <summary>Drive only: the player's own static and dynamic friction (combined by minimum), or <see cref="GameFriction"/>.</summary>
+        public float Friction { get; }
+
+        /// <summary>Drive only.</summary>
+        public FallMode Fall { get; }
+
+        /// <summary>Drive only.</summary>
+        public MotionPose Pose { get; }
+
+        /// <summary>True for Walk.</summary>
+        public bool IsWalk => Kind == Kinds.Walk;
+
+        /// <summary>True for Drive.</summary>
+        public bool IsDrive => Kind == Kinds.Drive;
+
+        /// <summary>True for Finish.</summary>
+        public bool IsFinish => Kind == Kinds.Finish;
+
+        /// <summary>
+        /// The game's own walking (or swimming) runs this tick: running, jumping, dodging, attacking all work. In the
+        /// walking branch <paramref name="driftMetresPerSecond"/> is added once to the velocity the game wants, where
+        /// moving ground and knockback are added. Coming from Drive, the game's walking velocity starts from the actual one.
+        /// </summary>
+        public static MotionCommand Walk(Vector3 driftMetresPerSecond) =>
+            new MotionCommand(Kinds.Walk, driftMetresPerSecond, BodyMode.EngineGravity, GameFriction, FallMode.Vanilla, MotionPose.Airborne);
+
+        /// <summary>
+        /// The game's walking or swimming branch is skipped this tick and the body gets <paramref name="velocity"/>.
+        /// Collisions are still resolved by the physics engine. Facing, look direction, the synchronised animator
+        /// (<paramref name="pose"/>), last position and, out of swim depth, the end of the swimming state are updated as
+        /// the skipped branch would. See <see cref="BodyMode"/> and <see cref="FallMode"/>; <paramref name="friction"/> is
+        /// 0..1 or <see cref="GameFriction"/>.
+        /// </summary>
+        public static MotionCommand Drive(Vector3 velocity, BodyMode body, float friction, FallMode fall, MotionPose pose) =>
+            new MotionCommand(Kinds.Drive, velocity, body, friction, fall, pose);
+
+        /// <summary>Ends the lease (<see cref="MotionEnd.Released"/>); the game's own branch runs this tick.</summary>
+        public static MotionCommand Finish() =>
+            new MotionCommand(Kinds.Finish, Vector3.zero, BodyMode.EngineGravity, GameFriction, FallMode.Vanilla, MotionPose.Airborne);
+    }
+
+    /// <summary>A contact the physics engine reported for the player during the step after the previous Drive.</summary>
+    public readonly struct MotionContact
+    {
+        internal MotionContact(Vector3 normal, Vector3 surfaceVelocity, float massRatio, bool ground)
+        {
+            Normal = normal;
+            SurfaceVelocity = surfaceVelocity;
+            MassRatio = massRatio;
+            Ground = ground;
+        }
+
+        /// <summary>Unit normal pointing out of the surface toward the player.</summary>
+        public Vector3 Normal { get; }
+
+        /// <summary>The surface's own velocity at the contact after the step (zero for static ground and pieces).</summary>
+        public Vector3 SurfaceVelocity { get; }
+
+        /// <summary>Player mass / surface mass for a dynamic surface that recoils; 0 for static or kinematic ones.</summary>
+        public float MassRatio { get; }
+
+        /// <summary>A contact the game counts as ground (near the feet), the kind its own landing damage covers.</summary>
+        public bool Ground { get; }
+    }
+
+    /// <summary>One wind source's acceleration on the player this tick, before any stance factor.</summary>
+    public readonly struct WindContribution
+    {
+        internal WindContribution(Source source, Vector3 acceleration)
+        {
+            Source = source;
+            Acceleration = acceleration;
+        }
+
+        /// <summary>The registering wind source.</summary>
+        public Source Source { get; }
+
+        /// <summary>m/s², world space.</summary>
+        public Vector3 Acceleration { get; }
+    }
+
+    /// <summary>
+    /// Measurements for one step, taken in the game's walking or swimming branch after the preceding physics step
+    /// (contacts and velocity are that step's result). Read-only; valid only during the call it was passed to.
+    /// </summary>
+    public readonly struct MotionFrame
+    {
+        private readonly FrameData _d;
+
+        internal MotionFrame(in FrameData d) => _d = d;
+
+        /// <summary>The controlled player (identity only; never write to it).</summary>
+        public Player Player => _d.Player;
+
+        /// <summary>Fixed step, seconds.</summary>
+        public float Dt => _d.Dt;
+
+        /// <summary>Monotonic simulation time, seconds.</summary>
+        public double Time => _d.Time;
+
+        /// <summary>The player's position (feet).</summary>
+        public Vector3 Position => _d.Position;
+
+        /// <summary>The body's centre.</summary>
+        public Vector3 Center => _d.Center;
+
+        /// <summary>The body's actual velocity after the preceding physics step.</summary>
+        public Vector3 Velocity => _d.Velocity;
+
+        /// <summary>True when this lease's previous step returned Drive (<see cref="PreviousCommand"/> is then valid).</summary>
+        public bool HasPreviousCommand => _d.HasPreviousCommand;
+
+        /// <summary>The velocity this lease drove on its previous step (before engine gravity, if <see cref="PreviousBody"/> was EngineGravity).</summary>
+        public Vector3 PreviousCommand => _d.PreviousCommand;
+
+        /// <summary>The body mode of the previous Drive.</summary>
+        public BodyMode PreviousBody => _d.PreviousBody;
+
+        /// <summary>
+        /// True when the previous Drive was on the immediately preceding physics tick, so <see cref="Velocity"/> and the
+        /// contacts are exactly what the physics engine made of it.
+        /// </summary>
+        public bool PreviousCommandFresh => _d.PreviousFresh;
+
+        /// <summary>
+        /// True when the previous Drive's physics step has not run yet (a measurement taken inside the physics tick that
+        /// wrote it, before the solve). Its result arrives in the next step's frame; a holder must not treat the missing
+        /// contacts as "no collision".
+        /// </summary>
+        public bool PreviousStepPending => _d.PreviousStepPending;
+
+        /// <summary>This hold exceeded 0.10 m/s post-solve or moved over 1 cm from its first tick.
+        /// Choose the next motion this step. Repeating Hold here releases the lease.</summary>
+        public bool HoldDisplaced => _d.HoldDisplaced;
+
+        /// <summary>World gravity, m/s².</summary>
+        public Vector3 Gravity => _d.Gravity;
+
+        /// <summary>The game's ground test (recent ground contact).</summary>
+        public bool OnGround => _d.OnGround;
+
+        /// <summary>
+        /// Seconds since the body last touched the ground, as of the end of the previous tick (0 while in contact). Unlike
+        /// <see cref="OnGround"/>, which stays true for 0.2 s after the last contact, this tells a controller at once
+        /// that the body has left a ledge or crest.
+        /// </summary>
+        public float GroundContactAge => _d.GroundContactAge;
+
+        /// <summary>The last ground contact normal the game recorded.</summary>
+        public Vector3 GroundNormal => _d.GroundNormal;
+
+        /// <summary>Velocity of the moving body the player stands on at their feet (zero on static ground or in the air).</summary>
+        public Vector3 SupportVelocity => _d.SupportVelocity;
+
+        /// <summary>Movement input, world space (the game's move direction, length 0..1).</summary>
+        public Vector3 Input => _d.Input;
+
+        /// <summary>The player's facing (forward vector).</summary>
+        public Vector3 Facing => _d.Facing;
+
+        /// <summary>Crouching.</summary>
+        public bool Crouching => _d.Crouching;
+
+        /// <summary>The player's own run speed, m/s.</summary>
+        public float RunSpeed => _d.RunSpeed;
+
+        /// <summary>Which game branch this step replaces or precedes.</summary>
+        public MotionBranch Branch => _d.Branch;
+
+        /// <summary>The body is in swim depth.</summary>
+        public bool InSwimDepth => _d.InSwimDepth;
+
+        /// <summary>Touching water at any positive depth, including wading.</summary>
+        public bool InWater => _d.InWater;
+
+        /// <summary>True when the portable lease sampled the optional water-contact query.</summary>
+        public bool WaterContactKnown => _d.WaterContactKnown;
+
+        /// <summary>The game counts the player as swimming (in swim depth, or within its grace period after leaving it).</summary>
+        public bool Swimming => _d.Swimming;
+
+        /// <summary>Sum of every wind source's acceleration at <see cref="Center"/>, m/s² (no stance factor).</summary>
+        public Vector3 Wind => _d.Wind;
+
+        /// <summary>Number of wind sources contributing to <see cref="Wind"/>.</summary>
+        public int WindCount => _d.WindCount;
+
+        /// <summary>One wind source's contribution, best-ranked first; <paramref name="index"/> below <see cref="WindCount"/>.</summary>
+        public WindContribution WindAt(int index) =>
+            (uint)index < (uint)_d.WindCount ? _d.WindSources[index] : throw new ArgumentOutOfRangeException(nameof(index));
+
+        /// <summary>Contacts from the step after the previous Drive (zero unless <see cref="PreviousCommandFresh"/>).</summary>
+        public int ContactCount => _d.ContactCount;
+
+        /// <summary>One contact; <paramref name="index"/> below <see cref="ContactCount"/>.</summary>
+        public MotionContact ContactAt(int index) =>
+            (uint)index < (uint)_d.ContactCount ? _d.Contacts[index] : throw new ArgumentOutOfRangeException(nameof(index));
+    }
+
+    /// <summary>The mutable data behind a <see cref="MotionFrame"/>, filled in place each tick (no allocation).</summary>
+    internal struct FrameData
+    {
+        internal Player Player;
+        internal float Dt;
+        internal double Time;
+        internal Vector3 Position, Center, Velocity, PreviousCommand, Gravity, GroundNormal, SupportVelocity, Input, Facing, Wind;
+        internal bool HoldDisplaced, HasPreviousCommand, PreviousFresh, PreviousStepPending, OnGround, Crouching, InSwimDepth, InWater, WaterContactKnown, Swimming;
+        internal BodyMode PreviousBody;
+        internal float RunSpeed, GroundContactAge;
+        internal MotionBranch Branch;
+        internal WindContribution[] WindSources;
+        internal int WindCount;
+        internal MotionContact[] Contacts;
+        internal int ContactCount;
+    }
+}

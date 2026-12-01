@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Volund.Testing: an off-game stand-in for the game side of Volund's motion service, for consumers' unit tests.
+    It compiles Volund's own game-free Control sources (the arbiter, admission, gates, wind factors, the callback guard
+    and its wrappers, the tick flow), the same files Volund.dll is built from, so it cannot drift from the contract.
+    Test-only: nothing references it from a game build, and it is never deployed. See README.md for what it is not.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <DefineConstants>$(DefineConstants);VOLUND_TEST_KIT</DefineConstants>
+    <AssemblyName>Volund.Testing</AssemblyName>
+    <RootNamespace>Volund.Testing</RootNamespace>
+    <Nullable>disable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Volund/Game/ContractAdapter.cs" Link="ContractAdapter.cs" />
+    <Compile Include="../Volund/Control/**/*.cs" LinkBase="Volund/Control" />
+    <Compile Include="../Volund/Bodies/**/*.cs" LinkBase="Volund/Bodies" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Volund.Contracts/Volund.Contracts.csproj" />
+  </ItemGroup>
+</Project>

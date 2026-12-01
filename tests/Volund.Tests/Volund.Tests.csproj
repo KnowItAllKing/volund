@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Off-game tests for Volund's registry, offline checker and self-check logic. Fixture "games" are compiled from
+       Fixtures/*.cs with Roslyn during the run; assembly integration checks read the external Managed references selected by VolundRefs. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="Managed" Value="$(LibDir)game" />
+    <ProjectReference Include="../../src/Volund/Volund.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/Volund.Testing/Volund.Testing.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../tools/Volund.Check/Volund.Check.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/Volund.Testing/ItemsKit.cs" Link="Kit/ItemsKit.cs" />
+    <Compile Include="../../src/Volund.Testing/HealthKit.cs" Link="Kit/HealthKit.cs" />
+    <Compile Remove="Fixtures/**" />
+    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

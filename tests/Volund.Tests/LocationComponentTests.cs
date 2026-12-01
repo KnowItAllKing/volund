@@ -1,0 +1,85 @@
+using System.Reflection;
+using Mono.Cecil;
+using Volund.Check;
+using Volund.Checking;
+using Volund.Registry;
+using Volund.Registry.Dependencies;
+
+namespace Volund.Tests;
+
+[Collection(SerialState.Name)]
+public class LocationComponentTests
+{
+    [Theory]
+    [InlineData("LodFadeInOut", false)]
+    [InlineData("SoftReferenceableAssets.ReferenceHolder", false)]
+    [InlineData("SoftReferenceableAssets.ReferenceHolder", true)]
+    public void LosingAnOptionalComponentDisablesOnlyItsAllowance(string missingType, bool missingAssembly)
+    {
+        var services = new[] { ServiceCatalog.Bodies, ServiceCatalog.LooseBodies, ServiceCatalog.SurfaceFootprints };
+        var catalog = Catalog.Build(services, typeof(LocationComponents));
+        var entries = catalog.Entries.Cast<TypeDependency>().ToArray();
+        var missing = entries.Single(t => t.DeclaringType == missingType);
+        var other = entries.Single(t => t != missing);
+        var warnings = new List<string>();
+        var check = new SelfCheck(catalog, _ => { }, warnings.Add);
+        var dir = Directory.CreateTempSubdirectory("volund-location-");
+        try
+        {
+            var loaded = new Dictionary<TypeDependency, Assembly>();
+            Assembly Build(TypeDependency entry, string source)
+            {
+                var bytes = Fixture.CompileSource(entry.Assembly, source, Array.Empty<string>());
+                File.WriteAllBytes(Path.Combine(dir.FullName, entry.Assembly + ".dll"), bytes);
+                return Assembly.Load(bytes);
+            }
+            loaded[LocationComponents.LodFade] = Build(LocationComponents.LodFade,
+                "public class LodFadeInOut {} public class MovingPart : LodFadeInOut {}");
+            loaded[LocationComponents.AssetHolder] = Build(LocationComponents.AssetHolder,
+                "namespace SoftReferenceableAssets { public class ReferenceHolder {} }");
+            var original = loaded[missing].GetType(missingType, true);
+            var stillPresent = loaded[other].GetType(other.DeclaringType, true);
+            check.Run(new ReflectionView(loaded.Values), new GameIdentity());
+            Assert.True(LocationComponents.Allows(original));
+            Assert.True(LocationComponents.Allows(stillPresent));
+            Assert.False(LocationComponents.Allows(loaded[LocationComponents.LodFade].GetType("MovingPart", true)));
+
+            if (missingAssembly)
+            {
+                loaded.Remove(missing);
+                File.Delete(Path.Combine(dir.FullName, missing.Assembly + ".dll"));
+            }
+            else loaded[missing] = Build(missing, "public class RenamedComponent {}");
+
+            check.Run(new ReflectionView(loaded.Values), new GameIdentity());
+            check.Log();
+            Assert.False(LocationComponents.Allows(original));
+            Assert.True(LocationComponents.Allows(stillPresent));
+            Assert.Contains(warnings, w => w.Contains(missing.Id) && w.Contains(missingType));
+            using var files = new CecilView(dir.FullName);
+            var offline = OfflineChecker.Run(catalog, files, null, null);
+            foreach (var report in new[] { check.Report, offline })
+            {
+                var failure = Assert.Single(report.Results, r => r.IsFailure);
+                Assert.Equal(EntryOutcome.Missing, failure.Outcome);
+                Assert.Same(missing, failure.Entry);
+                Assert.Equal(EntryOutcome.Ok, report.Results.Single(r => r.Entry == other).Outcome);
+                Assert.All(report.Services, s => Assert.Equal(ServiceState.Degraded, s.State));
+            }
+        }
+        finally
+        {
+            foreach (var t in entries) t.Resolved = null;
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FixedSurfaceHasNoCompiledReferenceToEitherOptionalType()
+    {
+        using var module = ModuleDefinition.ReadModule(Path.Combine(RegistryTests.RepoRoot(), "src", "Volund", "bin", RegistryTests.Configuration, "Volund.dll"));
+        Assert.DoesNotContain(module.AssemblyReferences, a => a.Name == LocationComponents.AssetHolder.Assembly);
+        Assert.DoesNotContain(module.GetTypeReferences(), t =>
+            t.FullName == LocationComponents.LodFade.DeclaringType || t.FullName == LocationComponents.AssetHolder.DeclaringType);
+    }
+}

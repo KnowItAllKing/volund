@@ -1,0 +1,204 @@
+using Volund.Testing;
+using WhetstoneExample;
+
+namespace Volund.Testing.Tests
+{
+    public class ItemsTests
+    {
+        private readonly ItemsKit kit = new();
+        private readonly ItemsKit.Inventory bag;
+        private readonly ItemsKit.Stack blade, stones;
+        private readonly ItemRecord record;
+        private readonly ItemRef weapon, source;
+        public ItemsTests()
+        {
+            bag = kit.Bag(2);
+            blade = bag.Add(1);
+            stones = bag.Add(2);
+            blade.CustomData["other"] = "unchanged";
+            Assert.Equal(ItemResult.Ok, kit.Session.Register(new Source("sample", "edge"), 1, out record));
+            Assert.Equal(ItemResult.Absent, bag.Capture(record, blade, out weapon));
+            bag.Capture(record, stones, out source);
+        }
+
+        [Fact]
+        public void WhetstoneConsumesOnceAndSurvivesTransferAndReload()
+        {
+            var id = Guid.NewGuid();
+            Assert.Equal(ItemResult.Ok, Whetstone.Sharpen(kit.Session,id,weapon,source));
+            Assert.Equal(ItemResult.AlreadyCommitted, Whetstone.Sharpen(kit.Session,id,weapon,source));
+            Assert.Equal(1, stones.Count);
+            Assert.Equal(1, bag.Notifications);
+            // Drops, stands and saved bags carry a serialized record. Graves and handoffs can
+            // transfer the complete item instead. The game scenarios exercise the actual routes.
+            var drop = kit.Bag(2);
+            drop.Load(bag.Save());
+            var chest = kit.Bag(2);
+            Assert.True(drop.Transfer(drop.Stacks[0],chest));
+            var grave = kit.Bag(2);
+            grave.Load(chest.Save());
+            var tradingPartner = kit.Bag(2);
+            Assert.True(grave.Transfer(grave.Stacks[0],tradingPartner));
+            var stand = kit.Bag(2);
+            stand.Load(tradingPartner.Save());
+            tradingPartner.Load(stand.Save());
+            var restored = tradingPartner.Stacks[0];
+            Assert.Equal(ItemResult.Ok,tradingPartner.Capture(record,restored,out var item));
+            Assert.Equal("1",item.Value);
+            Assert.Equal("unchanged",restored.CustomData["other"]);
+        }
+
+        [Fact]
+        public void UnavailableServiceRefusesExistingAndNewHandles()
+        {
+            kit.Disable();
+            Assert.Equal(ItemResult.Unusable,kit.Session.Register(new Source("new","key"),1,out _));
+            Assert.Equal(ItemResult.Unusable,bag.Capture(record,blade,out _));
+            Assert.Equal(ItemResult.Unusable,kit.Session.Commit(Guid.NewGuid(),weapon,"no"));
+            Assert.Equal(0,bag.Notifications);
+        }
+
+        [Fact]
+        public async Task CommitFromAnotherThreadCannotSpend()
+        {
+            var result = await Task.Factory.StartNew(() => Whetstone.Sharpen(kit.Session,Guid.NewGuid(),weapon,source),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Assert.Equal(ItemResult.Unusable,result);
+            Assert.Equal(2,stones.Count);
+        }
+
+        [Fact]
+        public void RecaptureAfterMoveHasOriginalIdentity()
+        {
+            var replacement = bag.Move(blade);
+            bag.Capture(record,replacement,out var fresh);
+            Assert.Equal(weapon.Identity,fresh.Identity);
+            Assert.Equal(ItemResult.Stale,kit.Session.Commit(Guid.NewGuid(),weapon,"old"));
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),fresh,"fresh"));
+        }
+
+        [Fact]
+        public void SplitRefusalDoesNotSpendOrWrite()
+        {
+            kit.Session.Register(new Source("example","reserved"),1,out var rule,split: (value,count) => false);
+            bag.Capture(rule,stones,out var initial);
+            kit.Session.Commit(Guid.NewGuid(),initial,"reserved");
+            bag.Capture(rule,stones,out var captured);
+            var before = bag.Save();
+            Assert.Equal(ItemResult.Refused,kit.Session.Commit(Guid.NewGuid(),weapon,"paid",captured,null,1));
+            Assert.Equal(before,bag.Save());
+        }
+
+        [Fact]
+        public void EquipmentCallbackCannotCommitOrTransferAuthority()
+        {
+            ItemResult nested = ItemResult.Ok;
+            kit.Session.Register(new Source("example","equip"),1,out var rule,equip: (value,slot) =>
+            {
+                nested = kit.Session.Commit(Guid.NewGuid(),weapon,"nested");
+                bag.Owned = false;
+                return true;
+            });
+            bag.Capture(rule,blade,out var before);
+            kit.Session.Commit(Guid.NewGuid(),before,"gate");
+            Assert.False(bag.TryEquip(blade,"right"));
+            Assert.False(blade.Equipped);
+            Assert.Equal(ItemResult.Busy,nested);
+        }
+
+        [Fact]
+        public void FutureAndForeignPayloadsSurviveReloadAndRejectedMerge()
+        {
+            var roomy = kit.Bag(4);
+            var src = roomy.Add(2);
+            src.CustomData["volund.item/sample/edge"] = "300:future";
+            src.CustomData["third-party"] = "opaque";
+            roomy.Load(roomy.Save());
+            var restored = roomy.Stacks[0];
+            Assert.Equal(ItemResult.UnknownVersion,roomy.Capture(record,restored,out var unknown));
+            Assert.Equal(ItemResult.UnknownVersion,kit.Session.Commit(Guid.NewGuid(),unknown,"overwrite"));
+            Assert.False(roomy.Merge(restored,roomy.Add(1)));
+            Assert.Equal(src.CustomData,restored.CustomData);
+        }
+
+        [Theory]
+        [InlineData("move", ItemResult.Stale)]
+        [InlineData("metadata", ItemResult.Stale)]
+        [InlineData("container", ItemResult.ForeignOwner)]
+        [InlineData("other-bag", ItemResult.DifferentInventory)]
+        [InlineData("equipped", ItemResult.Equipped)]
+        [InlineData("count", ItemResult.InvalidCount)]
+        [InlineData("full", ItemResult.Full)]
+        [InlineData("future", ItemResult.UnknownVersion)]
+        public void RefusalsLeaveBothStacksUntouched(string failure, ItemResult expected)
+        {
+            ItemRef other = source;
+            int count = 1;
+            switch (failure)
+            {
+                case "move": bag.Move(stones); break;
+                case "metadata": stones.CustomData["other"] = "changed"; break;
+                case "container": bag.Owned = false; break;
+                case "other-bag":
+                    var foreign = kit.Bag(1);
+                    foreign.Capture(record,foreign.Add(1),out other);
+                    break;
+                case "equipped": stones.Equipped = true; break;
+                case "count": count = 3; break;
+                case "future":
+                    stones.CustomData["volund.item/sample/edge"] = "27:future";
+                    Assert.Equal(ItemResult.UnknownVersion,bag.Capture(record,stones,out other));
+                    break;
+            }
+            bag.PrepareReturn(record,stones,"old",out var displaced);
+            var before = bag.Save();
+            Assert.Equal(expected,kit.Session.Commit(Guid.NewGuid(),weapon,"1",other,null,count,
+                failure == "full" ? displaced : null));
+            Assert.Equal(before,bag.Save());
+            Assert.Equal(0,bag.Notifications);
+        }
+
+        [Fact]
+        public void EquippedDestinationRequiresOptInAndPreservesDictionaryIdentity()
+        {
+            blade.Equipped = true;
+            bag.Capture(record,blade,out var captured);
+            var foreignReference = blade.CustomData;
+            Assert.Equal(ItemResult.Equipped,kit.Session.Commit(Guid.NewGuid(),captured,"charged"));
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),captured,"charged",allowEquippedDestination:true));
+            Assert.Same(foreignReference,blade.CustomData);
+            Assert.Equal("unchanged",foreignReference["other"]);
+        }
+
+        [Fact]
+        public void DisplacedUnitTakesTheLastConsumedStacksSlot()
+        {
+            bag.PrepareReturn(record,stones,"previous setting",out var displaced);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),weapon,"new setting",source,null,2,displaced));
+            bag.Capture(record,bag.Stacks[1],out var returned);
+            Assert.Equal("previous setting",returned.Value);
+            Assert.Equal(1,returned.Count);
+            Assert.Equal(1,bag.Notifications);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SplitCopiesPayloadAndMergeRequiresAgreement(bool customRule)
+        {
+            var roomy = kit.Bag(3);
+            var stack = roomy.Add(3);
+            kit.Session.Register(new Source("sample","charge"),1,out var charge,
+                customRule ? (left,right) => left == right || right == "spent" : null, (value,n) => n == 1);
+            roomy.Capture(charge,stack,out var before);
+            kit.Session.Commit(Guid.NewGuid(),before,"lit");
+            Assert.Null(roomy.Split(stack,2));
+            var part = roomy.Split(stack,1);
+            Assert.True(roomy.Merge(part,stack));
+            part = roomy.Split(stack,1);
+            roomy.Capture(charge,stack,out before);
+            kit.Session.Commit(Guid.NewGuid(),before,"spent");
+            Assert.Equal(customRule,roomy.Merge(part,stack));
+        }
+    }
+}

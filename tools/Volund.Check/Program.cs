@@ -1,0 +1,225 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Volund.Checking;
+using Volund.Registry;
+
+namespace Volund.Check
+{
+    /// <summary>
+    /// Command line. Exit codes (also in docs/volund-update-runbook.md):
+    ///   0 everything verifiable is ok;
+    ///   1 something moved (an entry is missing or changed) or coverage found a violation;
+    ///   2 usage or tool error (bad arguments, unreadable files, invalid registry);
+    ///   3 structure ok but method bodies changed since the baseline (review needed);
+    ///   4 release guard: the plugin GUID is still the placeholder.
+    /// </summary>
+    internal static class Program
+    {
+        internal const string Usage =
+@"volund-check: check Volund's game dependencies without running the game.
+
+Usage:
+  volund-check [check] --assemblies <Managed dir> [--baseline <file>] [--json <file>] [--update-baseline] [--quiet]
+      Check every registry entry against the game assemblies in <Managed dir>.
+      --baseline         body-fingerprint baseline (default: src/Volund/Registry/baseline.json under the repo)
+      --json             also write the JSON report to <file>
+      --update-baseline  bless the current method bodies as the new baseline (refused while anything is broken)
+      --quiet            print only the summary line
+  volund-check coverage --volund <Volund.dll> [--json <file>]
+      Fail if the built Volund.dll touches game members or installs patches outside the registry.
+  volund-check release-guard --volund <Volund.dll>
+      Fail (exit 4) while the built plugin GUID is still the placeholder.
+  volund-check list [--json <file>]
+      List every registry entry (id, kind, services, target, expected, declaration).
+
+Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies changed (review), 4 placeholder id.";
+
+        internal static int Main(string[] args)
+        {
+            try
+            {
+                return Run(args, Console.Out, Console.Error);
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("volund-check: tool error: " + e);
+                return CheckReport.ExitUsage;
+            }
+        }
+
+        internal static int Run(string[] args, TextWriter output, TextWriter error, Catalog catalog = null)
+        {
+            var list = new List<string>(args);
+            string command = list.Count > 0 && !list[0].StartsWith("-") ? list[0] : "check";
+            if (list.Count > 0 && list[0] == command) list.RemoveAt(0);
+            var opts = new Dictionary<string, string>();
+            var flags = new HashSet<string>();
+            for (int i = 0; i < list.Count; i++)
+            {
+                string a = list[i];
+                if (a == "-h" || a == "--help")
+                {
+                    output.WriteLine(Usage);
+                    return CheckReport.ExitOk;
+                }
+                if (a == "--update-baseline" || a == "--quiet") flags.Add(a);
+                else if (a.StartsWith("--") && i + 1 < list.Count) opts[a] = list[++i];
+                else return Fail(error, $"unexpected argument '{a}'.");
+            }
+
+            try
+            {
+                catalog = catalog ?? Catalog.Main;
+            }
+            catch (Exception e)
+            {
+                return Fail(error, e.Message, usage: false);
+            }
+
+            switch (command)
+            {
+                case "check": return Check(opts, flags, catalog, output, error);
+                case "coverage": return CoverageCommand(opts, catalog, output, error);
+                case "release-guard": return ReleaseGuardCommand(opts, output, error);
+                case "list": return ListCommand(opts, catalog, output);
+                default: return Fail(error, $"unknown command '{command}'.");
+            }
+        }
+
+        private static int Fail(TextWriter error, string message, bool usage = true)
+        {
+            error.WriteLine("volund-check: " + message);
+            if (usage) error.WriteLine(Usage);
+            return CheckReport.ExitUsage;
+        }
+
+        private static int Check(Dictionary<string, string> opts, HashSet<string> flags, Catalog catalog, TextWriter output, TextWriter error)
+        {
+            if (!opts.TryGetValue("--assemblies", out string dir)) return Fail(error, "--assemblies <Managed dir> is required.");
+            if (!Directory.Exists(dir)) return Fail(error, $"assemblies folder '{dir}' does not exist.", usage: false);
+            string baselinePath = opts.TryGetValue("--baseline", out string bp) ? bp : DefaultBaseline();
+            opts.TryGetValue("--json", out string jsonPath);
+
+            Baseline baseline;
+            try
+            {
+                baseline = Baseline.Load(baselinePath);
+            }
+            catch (Exception e)
+            {
+                return Fail(error, $"baseline '{baselinePath}' is unreadable: {e.Message}", usage: false);
+            }
+
+            using var view = new CecilView(Path.GetFullPath(dir));
+            CheckReport report = OfflineChecker.Run(catalog, view, baseline, baselinePath);
+            report.ReportPath = jsonPath;
+
+            if (flags.Contains("--update-baseline"))
+            {
+                if (report.AnyFailure)
+                {
+                    WriteOutputs(report, jsonPath, flags, output);
+                    error.WriteLine("volund-check: refusing to update the baseline while entries are missing or changed; fix the registry first.");
+                    return CheckReport.ExitBroken;
+                }
+                if (baselinePath == null) return Fail(error, "no baseline path; pass --baseline <file>.", usage: false);
+                OfflineChecker.MakeBaseline(report).Save(baselinePath);
+                // Re-run against the new baseline so the printed report shows the blessed state.
+                report = OfflineChecker.Run(catalog, view, Baseline.Load(baselinePath), baselinePath);
+                report.ReportPath = jsonPath;
+                output.WriteLine($"volund-check: baseline written to {baselinePath} ({report.Results.Count(r => r.Body?.Current != null)} method fingerprints, game {report.Game.Version ?? "unknown"}).");
+            }
+
+            WriteOutputs(report, jsonPath, flags, output);
+            return report.ExitCode;
+        }
+
+        private static void WriteOutputs(CheckReport report, string jsonPath, HashSet<string> flags, TextWriter output)
+        {
+            if (jsonPath != null)
+            {
+                string d = Path.GetDirectoryName(Path.GetFullPath(jsonPath));
+                if (!string.IsNullOrEmpty(d)) Directory.CreateDirectory(d);
+                File.WriteAllText(jsonPath, report.ToJson());
+            }
+            output.Write(flags.Contains("--quiet") ? report.SummaryLine() + Environment.NewLine : report.ToText());
+        }
+
+        /// <summary>Walks up from the working directory to the repository's committed baseline.</summary>
+        internal static string DefaultBaseline()
+        {
+            for (DirectoryInfo d = new DirectoryInfo(Directory.GetCurrentDirectory()); d != null; d = d.Parent)
+            {
+                string candidate = Path.Combine(d.FullName, "src", "Volund", "Registry", "baseline.json");
+                if (Directory.Exists(Path.Combine(d.FullName, "src", "Volund"))) return candidate;
+            }
+            return null;
+        }
+
+        private static int CoverageCommand(Dictionary<string, string> opts, Catalog catalog, TextWriter output, TextWriter error)
+        {
+            if (!opts.TryGetValue("--volund", out string dll)) return Fail(error, "--volund <Volund.dll> is required.");
+            if (!File.Exists(dll)) return Fail(error, $"'{dll}' does not exist.", usage: false);
+            List<Coverage.Violation> violations = Coverage.Scan(dll, catalog);
+            if (opts.TryGetValue("--json", out string jsonPath))
+            {
+                var w = new JsonWriter();
+                w.BeginObject().Prop("schema", 1).Prop("mode", "coverage").Prop("volund", dll).Prop("violations", violations.Count);
+                w.Name("items").BeginArray();
+                foreach (Coverage.Violation v in violations)
+                    w.BeginObject().Prop("where", v.Where).Prop("what", v.What).Prop("rule", v.Rule).Prop("declaredAs", v.Declared).EndObject();
+                w.EndArray().EndObject();
+                File.WriteAllText(jsonPath, w + "\n");
+            }
+            if (violations.Count == 0)
+            {
+                output.WriteLine($"volund-check coverage ok | {dll} reaches the game only through the registry");
+                return CheckReport.ExitOk;
+            }
+            output.WriteLine($"volund-check coverage FAILED | {violations.Count} violation(s) in {dll}");
+            foreach (Coverage.Violation v in violations)
+                output.WriteLine($"  {v.Where}: {v.What} ({v.Rule}){(v.Declared != null ? " [declared as " + v.Declared + "]" : " [not declared]")}");
+            return CheckReport.ExitBroken;
+        }
+
+        private static int ReleaseGuardCommand(Dictionary<string, string> opts, TextWriter output, TextWriter error)
+        {
+            if (!opts.TryGetValue("--volund", out string dll)) return Fail(error, "--volund <Volund.dll> is required.");
+            if (!File.Exists(dll)) return Fail(error, $"'{dll}' does not exist.", usage: false);
+            string guid = ReleaseGuard.ReadGuid(dll);
+            if (guid == null) return Fail(error, $"no [BepInPlugin] attribute found in '{dll}'.", usage: false);
+            string refusal = ReleaseGuard.Evaluate(guid);
+            if (refusal == null)
+            {
+                output.WriteLine($"volund-check release-guard ok | plugin GUID '{guid}'");
+                return CheckReport.ExitOk;
+            }
+            error.WriteLine("volund-check release-guard REFUSED | " + refusal);
+            return CheckReport.ExitPlaceholder;
+        }
+
+        private static int ListCommand(Dictionary<string, string> opts, Catalog catalog, TextWriter output)
+        {
+            var w = new JsonWriter();
+            w.BeginObject().Prop("schema", 1).Prop("mode", "list");
+            w.Name("services").BeginArray();
+            foreach (Service s in catalog.Services) w.BeginObject().Prop("id", s.Id).Prop("description", s.Description).EndObject();
+            w.EndArray();
+            w.Name("entries").BeginArray();
+            foreach (Dependency d in catalog.Entries)
+            {
+                w.BeginObject().Prop("id", d.Id).Prop("kind", d.Kind.ToString()).Prop("requiredBy", d.RequiredBy.Select(s => s.Id))
+                    .Prop("optionalFor", d.OptionalFor.Select(s => s.Id)).Prop("target", d.Target).Prop("expected", d.Expected)
+                    .Prop("why", d.Why).Prop("declaredAt", d.DeclaredAt).Prop("handle", d.Handle);
+                if (d is AssumptionDependency a) w.Prop("scenario", a.Scenario).Prop("watches", a.Watch.Select(x => x.Id));
+                w.EndObject();
+            }
+            w.EndArray().EndObject();
+            if (opts.TryGetValue("--json", out string jsonPath)) File.WriteAllText(jsonPath, w + "\n");
+            else output.Write(w + "\n");
+            return CheckReport.ExitOk;
+        }
+    }
+}

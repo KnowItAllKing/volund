@@ -1,0 +1,535 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using UnityEngine;
+using Volund.Control;
+using Volund.Game;
+using Volund.Registry;
+using D = Volund.Registry.Dependencies.HealthDependencies;
+using M = Volund.Registry.Dependencies.MotionDependencies;
+
+namespace Volund
+{
+    /// <summary>Unavailable permits a native fallback. Submitted includes a game call which threw after entry.</summary>
+    public enum HealthSubmission
+    {
+        /// <summary>Volund could not provide health services before the native call. The caller may use its fallback.</summary>
+        Unavailable,
+        /// <summary>The request failed its eligibility checks.</summary>
+        Refused,
+        /// <summary>The request entered the ordinary game path.</summary>
+        Submitted
+    }
+
+    /// <summary>Damage and healing on a character owned by this machine. Call on the game thread.</summary>
+    public static class Health
+    {
+        private static bool _installed;
+        /// <summary>Whether owner health hooks are installed and usable. Check before submitting to choose a vanilla fallback.</summary>
+        public static bool Installed => _installed && Api.IsUsable(ServiceNames.Health);
+        private const string DeathKey = "volund.health.death.v1";
+        private static readonly DamageRules Rules = new DamageRules(Callbacks.Guard, VolundPlugin.Warn);
+        private static readonly GameField<Character,ZNetView> View = Bind.Field<Character,ZNetView>(M.NView);
+        private static readonly GameMethod<Func<ZNetView,bool>> Valid = Bind.Method<Func<ZNetView,bool>>(M.ZNetViewIsValid);
+        private static readonly GameMethod<Func<ZNetView,bool>> Owner = Bind.Method<Func<ZNetView,bool>>(M.ZNetViewIsOwner);
+        private static readonly GameMethod<Func<Character,bool>> Dead = Bind.Method<Func<Character,bool>>(M.IsDead);
+        private static readonly GameMethod<Func<Character,float>> Hp = Bind.Method<Func<Character,float>>(D.HealthValue);
+        private static readonly GameMethod<Action<Character,float,bool>> Heal = Bind.Method<Action<Character,float,bool>>(D.Heal);
+        private static readonly GameMethod<Action<Character,HitData,bool,bool,HitData.DamageModifier>> Apply =
+            Bind.Method<Action<Character,HitData,bool,bool,HitData.DamageModifier>>(D.Apply);
+        private static readonly GameField<HitData,HitData.HitType> Kind = Bind.Field<HitData,HitData.HitType>(D.Kind);
+        private static readonly GameField<HitData,short> Tier = Bind.Field<HitData,short>(D.Tier);
+        private static readonly GameField<HitData,ZDOID> AttackerId = Bind.Field<HitData,ZDOID>(D.AttackerId);
+        private static readonly GameMethod<Func<HitData,Character>> Attacker = Bind.Method<Func<HitData,Character>>(D.Attacker);
+        private static readonly GameMethod<Func<HitData,bool>> HaveAttacker = Bind.Method<Func<HitData,bool>>(D.HaveAttacker);
+        private static readonly GameField<HitData,HitData.DamageTypes> Channels = Bind.Field<HitData,HitData.DamageTypes>(D.Channels);
+        private delegate string FormatId(ref ZDOID id);
+        private static readonly GameMethod<FormatId> IdText = Bind.Method<FormatId>(D.FormatId);
+        private delegate float TypedTotal(ref HitData.DamageTypes damage);
+        private delegate void Scale(ref HitData.DamageTypes damage, float factor);
+        private static readonly GameMethod<TypedTotal> Total = Bind.Method<TypedTotal>(D.TypedTotal);
+        private static readonly GameMethod<Scale> Multiply = Bind.Method<Scale>(D.Scale);
+        private static readonly GameMethod<Func<ZNetView,ZDO>> Zdo = Bind.Method<Func<ZNetView,ZDO>>(D.GetZdo);
+        private static readonly GameMethod<Action<ZDO,string,string>> Write = Bind.Method<Action<ZDO,string,string>>(D.Write);
+        private static readonly GameMethod<Func<ZDO,string,string,string>> Read = Bind.Method<Func<ZDO,string,string,string>>(D.Read);
+
+        private static bool Owned(ZNetView view) => view && Valid.Call(view) && Owner.Call(view);
+        private static bool Owned(object subject) => subject is Character c && c && Owned(View.Get(c));
+        private static bool Ready(object subject) => Owned(subject) && !Dead.Call((Character)subject) && Hp.Call((Character)subject) > 0;
+        private static readonly ConditionalWeakTable<Character,ConditionalWeakTable<HitData,DamageDelivery>> Deliveries =
+            new ConditionalWeakTable<Character,ConditionalWeakTable<HitData,DamageDelivery>>();
+
+        private static DamageDelivery Delivery(Character c, HitData hit) =>
+            Deliveries.GetOrCreateValue(c).GetValue(hit, _ => new DamageDelivery());
+
+        private static DamageCause Cause(Character c, HitData hit, DamageDelivery delivery) =>
+            new DamageCause(c, Attacker.Call(hit), Kind.Get(hit).ToString(), Tier.Get(hit), HaveAttacker.Call(hit), delivery.Id, delivery.Marker, delivery.StatusTick);
+
+        /// <summary>Register an owner-side damage rule until disposal. Source priority and ordinal key determine its order.</summary>
+        public static IDisposable Intercept(Source source, DamageStage stage, Func<DamageCause,float,DamageChange> rule) =>
+            Rules.Add(source, stage, rule);
+
+        private static readonly GameMethod<Action<Character,HitData>> RoutedHit = Bind.Method<Action<Character,HitData>>(D.Damage);
+
+        /// <summary>Route an owned hit through the ordinary damage RPC.</summary>
+        public static bool TryHit(Character target, HitData hit) => TryHit(target, hit, out _);
+
+        /// <summary>Route an owned hit and report whether the game was called.</summary>
+        public static bool TryHit(Character target, HitData hit, out HealthSubmission status) =>
+            Submit(target, hit, null, true, out status);
+
+        /// <summary>Apply direct damage with an optional lethal-hit marker.</summary>
+        public static bool TryDamage(Character target, HitData hit, string marker = null) =>
+            TryDamage(target, hit, marker, out _);
+
+        /// <summary>Apply owned direct damage and report whether the game was called.</summary>
+        public static bool TryDamage(Character target, HitData hit, string marker, out HealthSubmission status) =>
+            Submit(target, hit, marker, false, out status);
+
+        private static bool Submit(Character target, HitData hit, string marker, bool routed, out HealthSubmission status)
+        {
+            var outcome = HealthSubmission.Unavailable;
+            bool ok = Installed && ServiceGate.Run(ServiceNames.Health, "submitting owned damage", () =>
+            {
+                if (hit == null || Callbacks.Guard.InCallback || Callbacks.Guard.ShutdownPending || !Ready(target))
+                {
+                    outcome = HealthSubmission.Refused;
+                    return false;
+                }
+                if (routed)
+                {
+                    var send = RoutedHit.Call;
+                    outcome = HealthSubmission.Submitted;
+                    send(target, hit);
+                }
+                else
+                {
+                    var apply = Apply.Call;
+                    Delivery(target, hit).Marker = marker;
+                    outcome = HealthSubmission.Submitted;
+                    apply(target, hit, false, false, HitData.DamageModifier.Normal);
+                }
+                return true;
+            }, false);
+            status = outcome;
+            return ok;
+        }
+
+        private sealed class HealRequest
+        {
+            internal Character Target;
+            internal Source Cause;
+            internal float Amount;
+            internal HealScaling Scaling;
+            internal bool Used;
+            internal ConsumerFunc<float,Source,bool> Payment;
+        }
+        [ThreadStatic] private static HealRequest pendingHeal;
+        [ThreadStatic] private static HealRequest currentHeal;
+
+        /// <summary>Cause of an active Volund heal while the game's Heal method executes.</summary>
+        public static Source HealingCause => currentHeal?.Cause ?? default;
+
+        /// <summary>Return HP restored. An optional payment receives the capped HP gain inside the ordinary healing path.</summary>
+        public static float TryHeal(Character target, float amount, Source cause, HealScaling scaling = HealScaling.Respect, bool showText = false,
+            Func<float,bool> tryPay = null) => TryHeal(target, amount, cause, out _, scaling, showText, tryPay);
+
+        /// <summary>Return observed HP gain and distinguish an unavailable provider from a refused heal.</summary>
+        public static float TryHeal(Character target, float amount, Source cause, out HealthSubmission status,
+            HealScaling scaling = HealScaling.Respect, bool showText = false, Func<float,bool> tryPay = null)
+        {
+            status = HealthSubmission.Unavailable;
+            if (!Installed) return 0;
+            var outcome = HealthSubmission.Unavailable;
+            var payment = tryPay == null ? null : ConsumerFunc<float,Source,bool>.Narrowed<float>(tryPay);
+            float gained = ServiceGate.Run(ServiceNames.Health, "healing an owned character", () =>
+            {
+                if (!cause.IsValid || !(amount > 0) || float.IsInfinity(amount) || Callbacks.Guard.InCallback ||
+                    Callbacks.Guard.ShutdownPending || !Ready(target))
+                {
+                    outcome = HealthSubmission.Refused;
+                    return 0f;
+                }
+                var heal = Heal.Call;
+                float before = Hp.Call(target);
+                var previous = pendingHeal;
+                pendingHeal = new HealRequest { Target = target, Cause = cause, Amount = amount, Scaling = scaling, Payment = payment };
+                try { outcome = HealthSubmission.Submitted; heal(target, amount, showText); }
+                finally { pendingHeal = previous; }
+                return Owned(target) ? Math.Max(0, Hp.Call(target) - before) : 0f;
+            }, 0f);
+            status = outcome;
+            return gained;
+        }
+
+        private static void BeginHeal(Character __instance, out HealRequest __state)
+        {
+            __state = currentHeal;
+            currentHeal = pendingHeal?.Target == __instance ? pendingHeal : null;
+            pendingHeal = null;
+        }
+
+        private static void EndHeal(HealRequest __state) => currentHeal = __state;
+
+        private static readonly GameMethod<Func<Character,float>> MaxHp = Bind.Method<Func<Character,float>>(D.MaxHp);
+
+        // Priority.High bonuses have run; ordinary-priority shield prefixes may now divert all or part of the request.
+        private static void BeforeDiversion(Character __instance, ref float hp)
+        {
+            if (Installed && currentHeal != null && ReferenceEquals(currentHeal.Target, __instance))
+                hp = HealAdmission.BeforeDiversion(currentHeal.Scaling, currentHeal.Amount, hp);
+        }
+
+        private static float AdmitHeal(float scaled, Character target, float before)
+        {
+            var request = currentHeal;
+            if (request == null || !ReferenceEquals(request.Target, target)) return scaled;
+            if (request.Used || Callbacks.Guard.InCallback) return 0;
+            request.Used = true;
+            return HealthBoundary.AdmitHeal(scaled, () =>
+                HealAdmission.Admit(before, MaxHp.Call(target), HealAdmission.Amount(request.Scaling, request.Amount, scaled),
+                    request.Payment, request.Cause, Callbacks.Guard, c => Ready(c) && Hp.Call((Character)c) == before,
+                    target, VolundPlugin.Warn));
+        }
+
+        private static IEnumerable<CodeInstruction> HealIL(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        {
+            return Rewrite(instructions, D.RpcHeal, code => RewriteHeal(code, generator));
+        }
+
+        private static List<CodeInstruction> RewriteHeal(List<CodeInstruction> code, ILGenerator generator)
+        {
+            int first = Anchor(code, D.MaxHp) - 4;
+            if (code[first].opcode != OpCodes.Ldloc_0 || code[first + 1].opcode != OpCodes.Ldarg_2 ||
+                code[first + 2].opcode != OpCodes.Add)
+                throw new InvalidOperationException("health.rpcheal: expected current health plus the heal amount.");
+            var start = new CodeInstruction(OpCodes.Ldarg_2).MoveLabelsFrom(code[first]);
+            Label proceed = generator.DefineLabel();
+            AddLabel(code[first], proceed);
+            code.InsertRange(first, new[] { start, new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldloc_0),
+                CodeInstruction.Call(typeof(Health), nameof(AdmitHeal)), new CodeInstruction(OpCodes.Dup),
+                new CodeInstruction(OpCodes.Starg_S, (byte)2), new CodeInstruction(OpCodes.Ldc_R4, 0f),
+                new CodeInstruction(OpCodes.Bgt, proceed), new CodeInstruction(OpCodes.Ret) });
+            return code;
+        }
+
+        private static MethodInfo Patch(string name) => typeof(Health).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic);
+        internal static void Install()
+        {
+            // Resolve passthrough delegates before a transpiler can place them in the game's call path.
+            _ = RoutedHit.Call;
+            _ = Apply.Call;
+            if (!Application.isBatchMode) _ = TombSetup.Call;
+            var s = ServiceCatalog.Health;
+            foreach (var tick in new[] { D.Stats, D.Wet }) Hooks.Transpiler(s, tick, Patch(nameof(RoutedStatusIL)));
+            foreach (var tick in new[] { D.Poison, D.Burning, D.Smoke }) Hooks.Transpiler(s, tick, Patch(nameof(DirectStatusIL)));
+            Hooks.Prefix(s, D.RpcDamage, Patch(nameof(DecodeStatus)), Priority.First);
+            Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(EarlyIL)));
+            Hooks.Prefix(s, D.Apply, Patch(nameof(BeginApply)), Priority.First);
+            Hooks.Prefix(s, D.Apply, Patch(nameof(FallPrefix)), Priority.Normal);
+            Hooks.Transpiler(s, D.Apply, Patch(nameof(FinalIL)));
+            Hooks.Finalizer(s, D.Apply, Patch(nameof(EndApply)));
+            Hooks.Postfix(s, D.SetHealth, Patch(nameof(ClearOnRecovery)));
+            Hooks.Postfix(s, D.CharacterRagdoll, Patch(nameof(RagdollCreated)));
+            Hooks.Postfix(s, D.HumanoidRagdoll, Patch(nameof(RagdollCreated)));
+            if (!Application.isBatchMode) Hooks.Transpiler(s, D.Tomb, Patch(nameof(TombIL)));
+            Hooks.Prefix(s, D.Heal, Patch(nameof(BeginHeal)), Priority.First);
+            Hooks.Finalizer(s, D.Heal, Patch(nameof(EndHeal)));
+            Hooks.Prefix(s, D.RpcHeal, Patch(nameof(BeforeDiversion)), Priority.High - 1);
+            Hooks.Transpiler(s, D.RpcHeal, Patch(nameof(HealIL)));
+            _installed = Api.IsUsable(ServiceNames.Health);
+        }
+        internal static void Shutdown() { _installed = false; Rules.Clear(); }
+
+        private static readonly GameMethod<Func<Character,bool>> DebugFlying = Bind.Method<Func<Character,bool>>(M.IsDebugFlying);
+        private static readonly GameMethod<Func<Character,bool>> Teleporting = Bind.Method<Func<Character,bool>>(M.IsTeleporting);
+        private static readonly GameMethod<Func<Character,bool>> Cutscene = Bind.Method<Func<Character,bool>>(M.InCutscene);
+        private delegate bool IsCinematicPlaying();
+        private static readonly GameMethod<IsCinematicPlaying> Cinematic = Bind.Method<IsCinematicPlaying>(D.Cinematic);
+        private static bool BeginApply(Character __instance, HitData hit, out DamageDelivery __state)
+        {
+            __state = null;
+            if (!Installed || hit == null) return true;
+            var delivery = Delivery(__instance, hit);
+            if (!delivery.BeginApply()) return false;
+            __state = delivery;
+            return true;
+        }
+
+        private static void EndApply(DamageDelivery __state)
+        {
+            if (__state == null) return;
+            __state.Settle(Callbacks.Guard, VolundPlugin.Warn);
+        }
+
+        private static bool FallPrefix(Character __instance, HitData hit, bool __runOriginal) => !__runOriginal || !Installed || !Rules.HasFallRules ||
+            ServiceGate.Run(ServiceNames.Health, "applying fall protection before shields", () =>
+            {
+                if (hit == null || Kind.Get(hit) != HitData.HitType.Fall) return true;
+                if (!Ready(__instance)) return false;
+                if (DebugFlying.Call(__instance) || Teleporting.Call(__instance) || Cutscene.Call(__instance) || Cinematic.Call()) return true;
+                var delivery = Delivery(__instance, hit);
+                ref var channels = ref Channels.Ref(hit);
+                var field = Bind.Resolved<FieldInfo>(D.GenericDamage);
+                object boxed = channels;
+                float before = (float)field.GetValue(boxed);
+                if (!(before > 0)) return true;
+                float after = Rules.Run(DamageStage.FallBeforeShields, Cause(__instance, hit, delivery), before, Ready, delivery);
+                if (!Ready(__instance)) return false;
+                if (after != before)
+                {
+                    boxed = channels;
+                    field.SetValue(boxed, after);
+                    channels = (HitData.DamageTypes)boxed;
+                }
+                return true;
+            }, true);
+
+        private static bool Early(Character c, HitData hit) => HealthBoundary.BeforeResistance(() =>
+        {
+            if (!Ready(c)) return false;
+            var delivery = Delivery(c, hit);
+            ref var channels = ref Channels.Ref(hit);
+            float original = Total.Call(ref channels);
+            if (original > 0)
+            {
+                float result = Rules.Run(DamageStage.BeforeResistance, Cause(c, hit, delivery), original, Ready, delivery);
+                if (!(result > 0) || !Ready(c)) return false;
+                if (original != result) Multiply.Call(ref channels, result / original);
+            }
+            return true;
+        });
+
+        private static float Final(float amount, Character c, HitData hit) => HealthBoundary.Final(amount, () =>
+        {
+            if (!Ready(c)) return 0;
+            var delivery = Delivery(c, hit);
+            float remaining = Rules.Run(DamageStage.Final, Cause(c, hit, delivery), amount, Ready, delivery);
+            if (remaining == 0 && Ready(c) && delivery.PaymentAccepted) delivery.Applied = true;
+            return remaining;
+        });
+
+        private static int Anchor(List<CodeInstruction> code, MethodDependency method, int count = 1)
+        {
+            var matches = code.Select((instruction, index) => new { instruction, index })
+                .Where(x => x.instruction.Calls(Bind.Resolved<MethodInfo>(method))).ToArray();
+            if (matches.Length != count) throw new InvalidOperationException($"Expected {count} calls to {method.Id}, found {matches.Length}.");
+            return matches[count - 1].index;
+        }
+
+        [ThreadStatic] private static Character routedStatusVictim;
+
+        private static void DecodeStatus(Character __instance, HitData hit)
+        {
+            if (!ReferenceEquals(routedStatusVictim, __instance) || hit == null) return;
+            routedStatusVictim = null;
+            Delivery(__instance, hit).StatusTick = true;
+        }
+
+        private static void RoutedStatus(Character victim, HitData hit)
+        {
+            var previous = routedStatusVictim;
+            routedStatusVictim = victim;
+            try { RoutedHit.Call(victim, hit); }
+            finally { routedStatusVictim = previous; }
+        }
+
+        private static void DirectStatus(Character victim, HitData hit, bool text, bool effects, HitData.DamageModifier mod)
+        {
+            Delivery(victim, hit).StatusTick = true;
+            Apply.Call(victim, hit, text, effects, mod);
+        }
+
+        private static IEnumerable<CodeInstruction> RoutedStatusIL(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCall(instructions, D.Damage, nameof(RoutedStatus));
+
+        private static IEnumerable<CodeInstruction> DirectStatusIL(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCall(instructions, D.Apply, nameof(DirectStatus));
+
+        private static IEnumerable<CodeInstruction> ReplaceCall(IEnumerable<CodeInstruction> instructions, MethodDependency target, string replacement)
+        {
+            return Rewrite(instructions, target, code =>
+            {
+                int call = Anchor(code, target);
+                code[call] = CodeInstruction.Call(typeof(Health), replacement).MoveLabelsFrom(code[call]);
+                return code;
+            });
+        }
+
+        // HarmonyX exposes List<Label> against Mono mscorlib. The netstandard reference facade omits that forwarded type.
+        private static void AddLabel(CodeInstruction instruction, Label label)
+        {
+            var labels = (System.Collections.IList)typeof(CodeInstruction).GetField("labels").GetValue(instruction);
+            labels.Add(label);
+        }
+
+        private static bool ContinueRouted(Character target) => !Api.IsUsable(ServiceNames.Health) ||
+            ServiceGate.Run(ServiceNames.Health, "returning to routed damage", () => Owned(target), true);
+
+        private static IEnumerable<CodeInstruction> EarlyIL(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        {
+            return Rewrite(instructions, D.RpcDamage, code => RewriteRouted(code, generator));
+        }
+
+        private static List<CodeInstruction> RewriteRouted(List<CodeInstruction> code, ILGenerator generator)
+        {
+            // ApplyDamage returns to a caller that applies split status damage. A final callback can have destroyed
+            // the victim or transferred its view. Stop that caller too before it touches the status manager.
+            int after = Anchor(code, D.Apply) + 1;
+            Label split = generator.DefineLabel();
+            var check = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[after]);
+            AddLabel(code[after], split);
+            code.InsertRange(after, new[] { check, CodeInstruction.Call(typeof(Health), nameof(ContinueRouted)),
+                new CodeInstruction(OpCodes.Brtrue, split), new CodeInstruction(OpCodes.Ret) });
+            int i = Anchor(code, D.Modifiers) - 2;
+            if (code[i].opcode != OpCodes.Ldarg_0 || code[i + 1].opcode != OpCodes.Ldloc_2)
+                throw new InvalidOperationException("health.rpcdamage: unexpected resistance operands.");
+            Label proceed = generator.DefineLabel();
+            var start = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[i]);
+            AddLabel(code[i], proceed);
+            code.InsertRange(i, new[] { start, new CodeInstruction(OpCodes.Ldarg_2), CodeInstruction.Call(typeof(Health), nameof(Early)),
+                new CodeInstruction(OpCodes.Brtrue, proceed), new CodeInstruction(OpCodes.Ret) });
+            return code;
+        }
+
+        private static IEnumerable<CodeInstruction> FinalIL(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        {
+            return Rewrite(instructions, D.Apply, code => RewriteApply(code, generator));
+        }
+
+        private static IEnumerable<CodeInstruction> Rewrite(IEnumerable<CodeInstruction> instructions, MethodDependency target,
+            Func<List<CodeInstruction>, List<CodeInstruction>> rewrite)
+        {
+            var original = instructions.ToList();
+            if (!Api.IsUsable(ServiceNames.Health)) return original;
+            try
+            {
+                return rewrite(original.Select(i => new CodeInstruction(i)).ToList());
+            }
+            catch (Exception e)
+            {
+                ServiceStates.Fault(ServiceNames.Health, "matching " + target.Id + " IL", e);
+                return original;
+            }
+        }
+
+        private static List<CodeInstruction> RewriteApply(List<CodeInstruction> code, ILGenerator generator)
+        {
+            int write = Anchor(code, D.SetHealth);
+            // Preserve the actual SetHealth call and its Harmony chain. Record only a confirmed transition through zero.
+            var witness = generator.DeclareLocal(typeof(bool));
+            code.InsertRange(write + 1, new[] { new CodeInstruction(OpCodes.Ldloc, witness), new CodeInstruction(OpCodes.Ldarg_0),
+                new CodeInstruction(OpCodes.Ldarg_1), CodeInstruction.Call(typeof(Health), nameof(RecordDeath)) });
+            code.InsertRange(write, new[] { new CodeInstruction(OpCodes.Dup), new CodeInstruction(OpCodes.Ldarg_0),
+                CodeInstruction.Call(typeof(Health), nameof(CouldKill)), new CodeInstruction(OpCodes.Stloc, witness) });
+            var totalMethod = Bind.Resolved<MethodInfo>(D.Total);
+            int total = HealthAnchors.ScaledTotal(code.Count, i => code[i].Calls(totalMethod),
+                i => code[i].opcode == OpCodes.Stloc_1);
+            int read = Anchor(code, D.HealthValue) - 1;
+            // Reuse the actual scaled-damage local; fail installation when the compiler changes either anchor.
+            if (total < 0 || read <= total || code[read].opcode != OpCodes.Ldarg_0)
+                throw new InvalidOperationException("health.apply: unexpected scaled damage or current-health operand.");
+            // The native showDamageText condition is the first instruction after the minimum-hit return.
+            // Preserve the original unscaled display local unless a final rule actually changes the HP amount.
+            int display = code.FindIndex(total + 2, read - total - 2, i => i.opcode == OpCodes.Ldarg_2);
+            if (display < 1 || code[display - 1].opcode != OpCodes.Ret)
+                throw new InvalidOperationException("health.apply: missing post-threshold damage text gate.");
+            var start = new CodeInstruction(OpCodes.Ldloc_1).MoveLabelsFrom(code[display]);
+            var residual = generator.DeclareLocal(typeof(float));
+            Label unchanged = generator.DefineLabel();
+            AddLabel(code[display], unchanged);
+            code.InsertRange(display, new[] { start, new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldarg_1),
+                CodeInstruction.Call(typeof(Health), nameof(Final)), new CodeInstruction(OpCodes.Stloc, residual),
+                new CodeInstruction(OpCodes.Ldloc, residual), new CodeInstruction(OpCodes.Ldloc_1),
+                new CodeInstruction(OpCodes.Beq, unchanged), new CodeInstruction(OpCodes.Ldloc, residual),
+                new CodeInstruction(OpCodes.Dup), new CodeInstruction(OpCodes.Stloc_1), new CodeInstruction(OpCodes.Stloc_0),
+                new CodeInstruction(OpCodes.Ldloc_1), new CodeInstruction(OpCodes.Ldc_R4, 0f),
+                new CodeInstruction(OpCodes.Bgt, unchanged), new CodeInstruction(OpCodes.Ret) });
+            code.InsertRange(total + 2, new[] { new CodeInstruction(OpCodes.Ldloc_1), new CodeInstruction(OpCodes.Ldarg_0),
+                new CodeInstruction(OpCodes.Ldarg_1), CodeInstruction.Call(typeof(Health), nameof(Scaled)) });
+            return code;
+        }
+
+        private static void Scaled(float amount, Character c, HitData hit)
+        {
+            if (amount <= 0.1f && Installed)
+                ServiceGate.TryRun(ServiceNames.Health, "settling absorbed fall damage", () =>
+                {
+                    if (Ready(c)) Delivery(c, hit).Scaled(amount);
+                });
+        }
+
+        private static bool CouldKill(float proposed, Character target) => proposed <= 0 &&
+            ServiceGate.Run(ServiceNames.Health, "checking lethal damage", () => Ready(target), false);
+
+        private static void RecordDeath(bool alive, Character c, HitData hit)
+        {
+            Delivery(c, hit).Applied = true;
+            if (alive) ServiceGate.TryRun(ServiceNames.Health, "recording lethal damage", () =>
+            {
+                if (!Owned(c) || Hp.Call(c) > 0) return;
+                var delivery = Delivery(c, hit);
+                var attacker = AttackerId.Get(hit);
+                string record = FormattableString.Invariant($"{delivery.Id:N}|{Kind.Get(hit)}|{IdText.Call(ref attacker)}|{Tier.Get(hit)}|{delivery.Marker}");
+                Write.Call(Zdo.Call(View.Get(c)), DeathKey, record);
+            });
+        }
+
+        /// <summary>Replicated lethal record on the victim or corpse: hit GUID, HitType, attacker ZDOID, tool tier separated by pipes.</summary>
+        private static string DeathRecord(ZNetView view) => ServiceGate.Run(ServiceNames.Health, "reading lethal damage",
+            () => view && Valid.Call(view) ? Read.Call(Zdo.Call(view), DeathKey, "") : "", "");
+
+        /// <summary>Read the confirmed lethal hit from the victim or a replicated corpse view, including on observers.</summary>
+        public static bool TryReadDeath(ZNetView view, out LethalHit hit) => LethalHit.TryRead(DeathRecord(view), out hit);
+
+        /// <summary>Read the last lethal hit from a character's replicated network view.</summary>
+        public static bool TryReadDeath(Character target, out LethalHit hit)
+        {
+            var view = ServiceGate.Run(ServiceNames.Health, "reading the victim view", () => target ? View.Get(target) : null, null);
+            return TryReadDeath(view, out hit);
+        }
+
+        private static void ClearOnRecovery(Character __instance, float health)
+        {
+            if (!(health > 0)) return;
+            ServiceGate.TryRun(ServiceNames.Health, "clearing an earlier death", () =>
+            {
+                if (!Owned(__instance) || Hp.Call(__instance) <= 0) return;
+                var view = View.Get(__instance);
+                if (DeathRecord(view).Length != 0) Write.Call(Zdo.Call(view), DeathKey, "");
+            });
+        }
+
+        private static void CopyCorpse(Component corpse, Character victim) => ServiceGate.TryRun(ServiceNames.Health, "copying lethal damage", () =>
+        {
+            if (!corpse || !Owned(victim)) return;
+            var view = corpse.GetComponent<ZNetView>();
+            if (Owned(view)) Write.Call(Zdo.Call(view), DeathKey, DeathRecord(View.Get(victim)));
+        });
+
+        private static void RagdollCreated(Character __instance, Ragdoll ragdoll) => CopyCorpse(ragdoll, __instance);
+
+        private static IEnumerable<CodeInstruction> TombIL(IEnumerable<CodeInstruction> instructions)
+        {
+            return Rewrite(instructions, D.Tomb, code =>
+            {
+                int setup = Anchor(code, D.SetupTomb);
+                var player = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[setup]);
+                code[setup] = CodeInstruction.Call(typeof(Health), nameof(SetupTomb));
+                code.Insert(setup, player);
+                return code;
+            });
+        }
+
+        private static readonly GameMethod<Action<TombStone,string,long>> TombSetup = Bind.Method<Action<TombStone,string,long>>(D.SetupTomb);
+        private static void SetupTomb(TombStone tomb, string name, long id, Player player)
+        {
+            TombSetup.Call(tomb, name, id);
+            CopyCorpse(tomb, player);
+        }
+    }
+}

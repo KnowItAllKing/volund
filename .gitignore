@@ -1,0 +1,16 @@
+bin/
+obj/
+dist/
+out/
+/lib/
+/ref/
+Environment.props
+*.dll
+*.pdb
+*.user
+*.suo
+.idea/
+.vscode/
+.vs/
+.DS_Store
+TestResults/

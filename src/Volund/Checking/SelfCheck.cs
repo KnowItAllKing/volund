@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Volund.Registry;
+
+namespace Volund.Checking
+{
+    /// <summary>
+    /// The start-up self-check, without any game or BepInEx code so it runs in unit tests: checks every entry against
+    /// the loaded assemblies, records the resolved members on the entries, computes and publishes service states, and
+    /// writes the report. Data-side entries stay <see cref="EntryOutcome.Deferred"/> until an in-game probe calls
+    /// <see cref="ApplyProbe"/>. Nothing here throws to its caller.
+    /// </summary>
+    internal sealed class SelfCheck
+    {
+        private readonly Catalog _catalog;
+        private readonly Action<string> _info;
+        private readonly Action<string> _warn;
+        private readonly Dictionary<Dependency, EntryResult> _results = new Dictionary<Dependency, EntryResult>();
+
+        internal SelfCheck(Catalog catalog, Action<string> info, Action<string> warn)
+        {
+            _catalog = catalog;
+            _info = info ?? (_ => { });
+            _warn = warn ?? (_ => { });
+        }
+
+        internal CheckReport Report { get; private set; }
+
+        /// <summary>Where the JSON report is written; null to skip writing.</summary>
+        internal string ReportPath { get; set; }
+
+        /// <summary>
+        /// Runs the structural checks and publishes service states. On an unexpected exception every service is
+        /// disabled with that reason and the report says so.
+        /// </summary>
+        internal CheckReport Run(IMetadataView view, GameIdentity game)
+        {
+            try
+            {
+                _results.Clear();
+                foreach (Dependency d in _catalog.Entries)
+                {
+                    EntryResult r = EntryChecker.Check(d, view, CheckMode.Runtime);
+                    d.Resolved = r.Outcome == EntryOutcome.Ok ? r.Native : null;
+                    _results[d] = r;
+                }
+                Report = new CheckReport { Mode = "runtime", Game = game ?? new GameIdentity() };
+                Republish();
+            }
+            catch (Exception e)
+            {
+                FailEverything("the self-check itself threw " + e.GetType().Name + ": " + e.Message);
+            }
+            return Report;
+        }
+
+        /// <summary>
+        /// Records the outcome of an in-game probe for a deferred entry (an animator parameter seen on the live
+        /// player, a prefab found by name), then republishes states and rewrites the report.
+        /// </summary>
+        internal void ApplyProbe(IEnumerable<EntryResult> probed)
+        {
+            try
+            {
+                bool any = false;
+                foreach (EntryResult r in probed)
+                {
+                    if (!_results.ContainsKey(r.Entry)) continue;
+                    _results[r.Entry] = r;
+                    any = true;
+                }
+                if (any) Republish(preserveFaults: true);
+            }
+            catch (Exception e)
+            {
+                _warn("Volund: applying an in-game probe failed: " + e);
+            }
+        }
+
+        /// <summary>Entries of the given kind still waiting for their in-game probe.</summary>
+        internal List<NamedKeyDependency> Deferred(DependencyKind kind) =>
+            _results.Values.Where(r => r.Outcome == EntryOutcome.Deferred && r.Entry.Kind == kind)
+                .Select(r => (NamedKeyDependency)r.Entry).ToList();
+
+        internal EntryResult ResultFor(Dependency d) => _results.TryGetValue(d, out EntryResult r) ? r : null;
+
+        private void Republish(bool preserveFaults = false)
+        {
+            List<EntryResult> ordered = _catalog.Entries.Select(d => _results[d]).ToList();
+            Report.Results = ordered;
+            Report.ServiceDefinitions = _catalog.Services.ToList();
+            Report.Services = ServiceStatusRules.EvaluateAll(_catalog.Services, ordered);
+            if (preserveFaults)
+            {
+                for (int i = 0; i < Report.Services.Count; i++)
+                {
+                    var live = ServiceStates.Get(Report.Services[i].Service);
+                    if (live.Failures.Any(f => f.Outcome == "faulted")) Report.Services[i] = live;
+                }
+            }
+            ServiceStates.Publish(Report.Services);
+            Write();
+        }
+
+        private void FailEverything(string reason)
+        {
+            Report = Report ?? new CheckReport { Mode = "runtime" };
+            Report.ServiceDefinitions = _catalog?.Services.ToList() ?? new List<Service>();
+            Report.Services = Report.ServiceDefinitions
+                .Select(s => new ServiceStatus(s.Id, ServiceState.Disabled,
+                    new[] { new DependencyFailure("self-check", true, "a completed self-check", null, reason, "error", null) },
+                    $"{s.Id}: disabled because {reason}"))
+                .ToList();
+            ServiceStates.Publish(Report.Services);
+            _warn("Volund: " + reason);
+            Write();
+        }
+
+        internal void Write()
+        {
+            Report.ReportPath = ReportPath;
+            if (ReportPath == null) return;
+            try
+            {
+                string dir = Path.GetDirectoryName(ReportPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(ReportPath, Report.ToJson());
+                ServiceStates.ReportPath = ReportPath;
+            }
+            catch (Exception e)
+            {
+                _warn($"Volund: could not write the self-check report to {ReportPath}: {e.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Log lines for the current state: one summary line, then one line per failed entry (warnings) with expected,
+        /// found, game version and where it is declared.
+        /// </summary>
+        internal void Log()
+        {
+            try
+            {
+                _info(Report.SummaryLine() + (ReportPath != null ? " | report " + ReportPath : ""));
+                foreach (EntryResult r in Report.Results.Where(r => r.IsFailure))
+                {
+                    string needs = string.Join(", ", r.Entry.Needs.Select(n => $"{n.Service.Id} ({n.Kind.ToString().ToLowerInvariant()})"));
+                    _warn($"Volund: {r.Entry.Id} {EntryOutcomes.Name(r.Outcome)} in game {Report.Game.Version ?? "unknown"}: {r.Entry.Target}; " +
+                          $"expected {r.Entry.Expected}; found {r.Found ?? "nothing"}. {r.Detail} Needed by {needs}. Declared at {r.Entry.DeclaredAt}.");
+                }
+                foreach (ServiceStatus s in Report.Services.Where(s => s.State != ServiceState.Available))
+                    _warn("Volund: " + s.Summary);
+            }
+            catch (Exception e)
+            {
+                _warn("Volund: logging the self-check failed: " + e.Message);
+            }
+        }
+    }
+}

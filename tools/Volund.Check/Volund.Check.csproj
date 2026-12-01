@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    volund-check: checks Volund's dependency registry against game assemblies on disk, without running the game.
+    Reads assemblies with Mono.Cecil (never loads them for execution). The registry and the matching logic are
+    Volund's own game-free sources, compiled in here, so this tool and the in-game self-check agree by construction.
+    Run it through scripts/volund-check.sh.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>volund-check</AssemblyName>
+    <RootNamespace>Volund.Check</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/Volund/**/*.cs" Exclude="../../src/Volund/Game/**;../../src/Volund/obj/**;../../src/Volund/bin/**" LinkBase="Volund" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Volund.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Volund.Contracts/Volund.Contracts.csproj" />
+  </ItemGroup>
+</Project>

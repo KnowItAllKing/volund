@@ -1,0 +1,243 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Volund.Control;
+
+namespace Volund.Testing
+{
+    /// <summary>A bag with mutable authority, capacity and equipment state. ItemSession makes the edit decisions.</summary>
+    public sealed class ItemsKit
+    {
+        /// <summary>Item service shared by this kit's inventories.</summary>
+        public ItemSession Session { get; } = new ItemSession(new CallbackGuard(null)) { Enabled = true, FixedStatsEnabled = true };
+        /// <summary>Set availability of the optional prefab stat bindings.</summary>
+        public void SetFixedStatsAvailable(bool available) => Session.FixedStatsEnabled = available;
+        /// <summary>Read registered unit weight and armour for the prefab.</summary>
+        public bool FixedStats(string prefab, out float unitWeight, out float armour) =>
+            Session.TryFixedStats(prefab, out unitWeight, out armour);
+
+        /// <summary>Simulated stack and its persistent per-item data.</summary>
+        public sealed class Stack
+        {
+            /// <summary>Persistent string values attached to the stack.</summary>
+            public Dictionary<string,string> CustomData { get; internal set; } = new Dictionary<string,string>();
+            /// <summary>Number of units in this stack.</summary>
+            public int Count { get; internal set; }
+            /// <summary>Inventory cell index.</summary>
+            public int Position { get; set; }
+            /// <summary>Item kind used when matching compatible stacks.</summary>
+            public string Kind { get; set; } = "item";
+            /// <summary>Maximum units per stack.</summary>
+            public int Limit { get; set; } = 50;
+            /// <summary>Whether this stack occupies an equipment slot.</summary>
+            public bool Equipped { get; set; }
+            internal string Slot;
+        }
+
+        /// <summary>Scripted inventory with ownership checks and item-record operations.</summary>
+        public sealed class Inventory
+        {
+            private sealed class Storage : ItemBag
+            {
+                internal readonly Inventory Inventory;
+                internal Storage(Inventory inventory) => Inventory = inventory;
+                internal override object Identity => this;
+                internal override bool Owned => Inventory.Owned;
+                internal override bool Contains(object item) => Inventory._stacks.Contains((Stack)item);
+                internal override object Revision(object item) => (((Stack)item).Position,((Stack)item).Kind);
+                internal override IEnumerable<object> Candidates(object source) => Inventory._stacks.FindAll(t => t.Kind == ((Stack)source).Kind);
+                internal override int Room(object item) => ((Stack)item).Limit - ((Stack)item).Count;
+                internal override int Count(object item) => ((Stack)item).Count;
+                internal override bool Equipped(object item) => ((Stack)item).Equipped;
+                internal override Dictionary<string,string> Data(object item) => ((Stack)item).CustomData;
+                internal override void SetCount(object item, int count)
+                {
+                    var stack = (Stack)item;
+                    stack.Count = count;
+                    if (count == 0) Inventory._stacks.Remove(stack);
+                }
+                internal override void Changed() => Inventory.Notifications++;
+                internal override object PrepareReturn(object template, object freed)
+                {
+                    int cell = freed is Stack source ? source.Position : Inventory.FreeCell();
+                    if (!InBounds(cell,0,Inventory.Capacity,1) || Inventory._stacks.Any(s => s != freed && s.Position == cell)) return null;
+                    var item = Copy((Stack)template,1);
+                    item.Position = cell;
+                    return item;
+                }
+                internal override void Insert(object prepared) => Inventory._stacks.Add((Stack)prepared);
+            }
+
+            private readonly ItemSession _session;
+            private readonly Storage _storage;
+            private readonly List<Stack> _stacks = new List<Stack>();
+            /// <summary>Number of cells in the simulated inventory.</summary>
+            public int Capacity { get; }
+            /// <summary>Override the next free cell reported by the simulated inventory.</summary>
+            public int? SuggestedCell { get; set; }
+            private int FreeCell() => SuggestedCell ?? Enumerable.Range(0,Capacity)
+                .Where(pos => !_stacks.Any(s => s.Position == pos)).DefaultIfEmpty(-1).First();
+            /// <summary>Whether the simulated local peer owns this object.</summary>
+            public bool Owned { get; set; } = true;
+            /// <summary>Number of inventory change notifications delivered.</summary>
+            public int Notifications { get; private set; }
+            /// <summary>Stacks currently in the bag.</summary>
+            public IReadOnlyList<Stack> Stacks => _stacks;
+            internal Inventory(ItemSession session, int capacity)
+            {
+                _session = session;
+                Capacity = capacity;
+                _storage = new Storage(this);
+            }
+            /// <summary>Create a stack with the given count at the suggested or next free cell.</summary>
+            public Stack Add(int count)
+            {
+                var stack = new Stack { Count = count, Position = FreeCell() };
+                _stacks.Add(stack);
+                return stack;
+            }
+            /// <summary>Prepare a detached single item from the template and its record value.</summary>
+            public ItemResult PrepareReturn(ItemRecord schema, Stack template, string value, out ReturnedItem output)
+            {
+                var detached = Copy(template,1);
+                return _session.Prepare(schema, detached, detached.CustomData, value, out output);
+            }
+            /// <summary>Capture a reference to the stack using the supplied record schema.</summary>
+            public ItemResult Capture(ItemRecord schema, Stack stack, out ItemRef item) =>
+                _session.Capture(_storage, stack, schema, out item);
+            /// <summary>Pass a complete item to another container or peer.</summary>
+            public bool Transfer(Stack stack, Inventory destination)
+            {
+                if (!Owned || !_stacks.Contains(stack) || destination._stacks.Count >= destination.Capacity) return false;
+                _stacks.Remove(stack);
+                var copy = Copy(stack,stack.Count);
+                copy.Position = destination.FreeCell();
+                destination._stacks.Add(copy);
+                return true;
+            }
+            /// <summary>Replace the stack instance and transfer tracked item references.</summary>
+            public Stack Move(Stack stack)
+            {
+                int index = _stacks.IndexOf(stack);
+                var replacement = Copy(stack, stack.Count);
+                _session.Follow(stack,replacement);
+                return _stacks[index] = replacement;
+            }
+            /// <summary>Read the equipped stack in the named slot when locally owned.</summary>
+            public Stack Equipped(string slot) => Owned ? _stacks.Find(s => s.Equipped && s.Slot == slot) : null;
+
+            /// <summary>Try to equip the stack in the requested slot.</summary>
+            public bool TryEquip(Stack stack, string slot)
+            {
+                if (!Owned || !_stacks.Contains(stack) || !_session.MayEquip(stack.CustomData,slot,
+                    schema => schema.Active && Owned && _stacks.Contains(stack))) return false;
+                var previous = Equipped(slot);
+                if (previous != null) previous.Equipped = false;
+                stack.Slot = slot;
+                stack.Equipped = true;
+                _session.Notify(ItemEventKind.Equipped,stack,stack.CustomData,slot);
+                return true;
+            }
+
+            /// <summary>Take the requested units from a stack if its record permits splitting.</summary>
+            public Stack Split(Stack stack, int count)
+            {
+                if (!Owned || !_stacks.Contains(stack) || count < 1 || count >= stack.Count || _stacks.Count >= Capacity ||
+                    !_session.Allow(stack.CustomData, null, count)) return null;
+                var part = Copy(stack,count);
+                part.Position = FreeCell();
+                stack.Count -= count;
+                _stacks.Add(part);
+                _session.Notify(ItemEventKind.Split,part,part.CustomData,_stacks.IndexOf(part).ToString());
+                return part;
+            }
+            /// <summary>Plan and apply a pickup into compatible stacks and available cells.</summary>
+            public bool Pickup(Stack ground)
+            {
+                if (!Owned || ground.Count < 1 || _stacks.Contains(ground)) return false;
+                var plan = new PickupPlan<Stack>(ground.Count,_stacks.Where(s => s.Kind == ground.Kind),
+                    s => s.Limit - s.Count,s => _session.Allow(ground.CustomData,s.CustomData,1),
+                    _stacks.Count < Capacity ? ground.Limit : 0);
+                if (!plan.Fits) return false;
+                while (ground.Count > 0)
+                {
+                    var target = plan.Next();
+                    if (target == null)
+                    {
+                        var remainder = Copy(ground,ground.Count);
+                        remainder.Position = FreeCell();
+                        _stacks.Add(remainder);
+                        ground.Count = 0;
+                    }
+                    else { target.Count++; ground.Count--; }
+                }
+                return true;
+            }
+
+            /// <summary>Whether the records permit two dropped stacks to merge.</summary>
+            public bool WorldMergeAllowed(Stack from,Stack to) => ItemSession.WorldMerge(from.CustomData,to.CustomData);
+
+            /// <summary>Replace the stack while applying the registered upgrade data rules.</summary>
+            public bool Upgrade(Stack old)
+            {
+                if (!Owned || !_stacks.Contains(old) || !_session.UpgradeData(old.CustomData,out var data)) return false;
+                var replacement = Copy(old,old.Count);
+                replacement.CustomData = data;
+                _stacks[_stacks.IndexOf(old)] = replacement;
+                return true;
+            }
+            /// <summary>Move as many units as fit between compatible, authorized stacks.</summary>
+            public bool Merge(Stack source, Stack destination)
+            {
+                if (!Owned || source == destination || !_stacks.Contains(source) || !_stacks.Contains(destination) ||
+                    !_session.Allow(source.CustomData, destination.CustomData, source.Count)) return false;
+                int units = System.Math.Min(source.Count,destination.Limit - destination.Count);
+                if (source.Kind != destination.Kind || units <= 0) return false;
+                destination.Count += units;
+                source.Count -= units;
+                if (source.Count == 0) _stacks.Remove(source);
+                _session.Notify(ItemEventKind.Merged,destination,destination.CustomData,_stacks.IndexOf(destination).ToString());
+                return true;
+            }
+            private static Stack Copy(Stack stack, int count) => new Stack { Count = count,
+                Kind = stack.Kind, Limit = stack.Limit, Position = stack.Position, CustomData = new Dictionary<string,string>(stack.CustomData) };
+            /// <summary>Serialize the stacks, cells and custom data for a simulated reload.</summary>
+            public byte[] Save()
+            {
+                using var stream = new MemoryStream();
+                using var writer = new BinaryWriter(stream);
+                writer.Write(_stacks.Count);
+                foreach (var stack in _stacks)
+                {
+                    writer.Write(stack.Count);
+                    writer.Write(stack.Kind);
+                    writer.Write(stack.Position);
+                    writer.Write(stack.Limit);
+                    writer.Write(stack.CustomData.Count);
+                    foreach (var pair in stack.CustomData) { writer.Write(pair.Key); writer.Write(pair.Value); }
+                }
+                return stream.ToArray();
+            }
+            /// <summary>Replace the bag contents from bytes produced by Save.</summary>
+            public void Load(byte[] bytes)
+            {
+                _stacks.Clear();
+                using var reader = new BinaryReader(new MemoryStream(bytes));
+                int size = reader.ReadInt32();
+                for (int i = 0; i < size; i++)
+                {
+                    var stack = Add(reader.ReadInt32());
+                    stack.Kind = reader.ReadString();
+                    stack.Position = reader.ReadInt32();
+                    stack.Limit = reader.ReadInt32();
+                    int entries = reader.ReadInt32();
+                    for (int j = 0; j < entries; j++) stack.CustomData.Add(reader.ReadString(), reader.ReadString());
+                }
+            }
+        }
+        /// <summary>Simulate a self-check or hook installation failure without changing stored item data.</summary>
+        public void Disable() => Session.Enabled = false;
+        /// <summary>Create an empty inventory with the specified number of cells.</summary>
+        public Inventory Bag(int capacity) => new Inventory(Session, capacity);
+    }
+}

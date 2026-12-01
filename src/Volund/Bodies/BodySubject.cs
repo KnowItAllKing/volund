@@ -1,0 +1,224 @@
+using System;
+using System.Numerics;
+using Volund.Control;
+
+namespace Volund.Bodies
+{
+    /// <summary>Experimental. One loaded incarnation of a non-player dynamic body. A replacement
+    /// view gets a different handle, including when it has the same network identity.</summary>
+    public sealed class BodySubject
+    {
+        internal readonly IBodyAdapter Adapter;
+        private readonly MotionArbiter _claims;
+
+        internal BodySubject(IBodyAdapter adapter, CallbackGuard guard, Action<string> warn)
+        {
+            Adapter = adapter;
+            _claims = new MotionArbiter((lease, reason, successor) => adapter.End(successor != null), warn, guard)
+            {
+                Authority = subject => adapter.Authority,
+            };
+        }
+
+        /// <summary>Acquires a dormant lease. Higher ranked sources preempt lower ranked ones.
+        /// The step runs only on owned fixed ticks after activation. End notifications run once.
+        /// Callbacks must never transfer ownership, unload the scene, or destroy the body synchronously.</summary>
+        internal BodyLease Claim(Source source, Func<BodyFrame, float, Vector3> step, Action<MotionEnd> ended)
+        {
+            if (step == null) throw new ArgumentNullException(nameof(step));
+            var wrapped = new ConsumerFunc<BodyFrame, float, Vector3>(step);
+            Admission result = _claims.TryStart(this, source, ended, null, null,
+                core => core.Payload = new BodyLease(_claims, core, wrapped), out var lease);
+            return result == Admission.Admitted && _claims.Verify(lease) ? (BodyLease)lease.Payload : null;
+        }
+
+        /// <summary>Registers a refusal for the named claimant sources. Return null to allow the
+        /// claim. A transfer, release or shutdown during the callback cancels that decision.</summary>
+        public IDisposable Gate(Source owner, Source[] claimants, Func<BodySubject, string> refusal)
+        {
+            var gate = ClaimGates.Create(owner, this, claimants == null ? null : (Source[])claimants.Clone(),
+                ConsumerFunc<object, Source, string>.Narrowed<BodySubject>(refusal));
+            _claims.Guard.DeferRegistration(() => _claims.Gates.Insert(gate));
+            return new GateRegistration(_claims, gate);
+        }
+
+        private sealed class GateRegistration : IDisposable
+        {
+            private readonly MotionArbiter _claims;
+            private readonly ClaimGates.Gate _gate;
+            internal GateRegistration(MotionArbiter claims, ClaimGates.Gate gate) { _claims = claims; _gate = gate; }
+            public void Dispose() => _claims.Guard.Defer(() => _claims.Gates.Remove(_gate));
+        }
+
+        /// <summary>Whether the named source holds the active body lease.</summary>
+        public bool IsClaimedBy(Source source) => _claims.Active is LeaseCore core &&
+            core.IsActive && core.Source.SameKey(source) && Adapter.Authority == null;
+
+        internal bool CanClaim(Source source) => !_claims.Closed && !_claims.Admitting &&
+            (_claims.Active == null || Source.CompareRank(source, _claims.Active.Source) <= 0);
+
+        internal bool SuppressDecision()
+        {
+            var core = _claims.Active;
+            if (core == null) return false;
+            if (!_claims.Verify(core)) return true;
+            var lease = (BodyLease)core.Payload;
+            return lease.Enabled || !lease.PassiveReservation;
+        }
+
+        // True consumes the vanilla locomotion branch. A failed post-callback decision consumes
+        // this tick too: resuming a branch chosen before the callback could write on a former owner.
+        internal bool FixedStep(float dt)
+        {
+            var core = _claims.Active;
+            if (core == null) return false;
+            if (!_claims.Verify(core)) return true;
+            var lease = (BodyLease)core.Payload;
+            if (!lease.Enabled) return false;
+            if (!_claims.CheckGates(core)) return true;
+            BodyFrame frame = Adapter.Measure();
+            if (!lease.Step.Call(_claims.Guard, frame, dt, _claims.Decision, core, out var velocity, out var error))
+                return true;
+            if (error != null || !float.IsFinite(velocity.LengthSquared()))
+            {
+                _claims.StepFaulted(core, error ?? "invalid velocity");
+                return true;
+            }
+            if (lease.StopSpin && Adapter is IBodySpin spin) spin.StopSpin();
+            Adapter.Write(velocity);
+            ++lease.CommandsApplied;
+            return true;
+        }
+
+        internal void Check()
+        {
+            if (_claims.Active != null) _claims.Verify(_claims.Active);
+        }
+
+        internal void Close()
+        {
+            _claims.Close();
+            _claims.Guard.Defer(() => _claims.End(_claims.Active, MotionEnd.WorldLeft));
+        }
+    }
+
+    /// <summary>Experimental. Measurements from the current owned fixed step, in world space.</summary>
+    public readonly struct BodyFrame
+    {
+        /// <summary>World-space location of the creature centre in metres.</summary>
+        public readonly Vector3 Center;
+        /// <summary>Body velocity after the last physics solve, in metres per second.</summary>
+        public readonly Vector3 SolvedVelocity;
+        /// <summary>World gravity in metres per second squared.</summary>
+        public readonly Vector3 Gravity;
+        /// <summary>Most recent support normal from the locomotion solver.</summary>
+        public readonly Vector3 ContactNormal;
+        /// <summary>World velocity of the supporting body at the creature centre.</summary>
+        public readonly Vector3 SupportVelocity;
+        /// <summary>Observed contact count since the previous fixed-step command.</summary>
+        public readonly int ContactCount;
+        /// <summary>Point and normal of the steepest observed contact, if ContactCount is positive.</summary>
+        public readonly Vector3 ContactPoint, SteepestNormal;
+        /// <summary>Dynamic mass in kilograms.</summary>
+        public readonly float Mass;
+        /// <summary>Whether vanilla reports ground support this step.</summary>
+        public readonly bool Supported;
+
+        /// <summary>Scene queries for this body, when the adapter supplies them.</summary>
+        public readonly IBodyPath Path;
+        /// <summary>Bounding radius of the measured body in metres.</summary>
+        public readonly float Radius;
+        /// <summary>Vertical distance from the body centre to the bottom of its bounds, in metres.</summary>
+        public readonly float Bottom;
+
+        internal BodyFrame(Vector3 center, Vector3 velocity, Vector3 gravity, Vector3 normal, float mass, bool supported,
+            int contacts = 0, Vector3 point = default, Vector3 steepest = default, Vector3 supportVelocity = default,
+            IBodyPath path = null, float radius = 0, float bottom = 0)
+        {
+            Path = path;
+            Radius = radius;
+            Bottom = bottom;
+            Center = center;
+            SolvedVelocity = velocity;
+            Gravity = gravity;
+            ContactNormal = normal;
+            Mass = mass;
+            Supported = supported;
+            ContactCount = contacts;
+            ContactPoint = point;
+            SteepestNormal = steepest;
+            SupportVelocity = supportVelocity;
+        }
+    }
+
+    /// <summary>Experimental. A single ranked writer. Disposal and activation are idempotent.</summary>
+    public sealed class BodyLease : IDisposable
+    {
+        private readonly MotionArbiter _claims;
+        private readonly LeaseCore _core;
+        internal readonly ConsumerFunc<BodyFrame, float, Vector3> Step;
+        internal bool Enabled;
+        internal bool PassiveReservation, StopSpin;
+        private bool _locomotionPaused;
+        /// <summary>Zero angular velocity on successful commands to a loose body. Collisions still resolve normally.</summary>
+        public void SuppressSpinWhileDriven() => StopSpin = true;
+
+        /// <summary>Allow normal AI while a dormant reservation awaits its commit.</summary>
+        public void DeferControlUntilActivation() => PassiveReservation = true;
+
+        /// <summary>Stop an owned creature's locomotion and suppress new AI decisions during a reservation.
+        /// Physics and collisions continue. Spring or velocity commands still require activation.</summary>
+        public bool PauseLocomotion()
+        {
+            if (_claims.Guard.InCallback || Enabled || !(Subject.Adapter is IBodyLocomotion movement) ||
+                !_claims.Verify(_core) || !_claims.CheckGates(_core) || !_claims.Verify(_core)) return false;
+            if (!_locomotionPaused) movement.StopLocomotion();
+            _locomotionPaused = true;
+            PassiveReservation = false;
+            return true;
+        }
+
+        internal BodyLease(MotionArbiter claims, LeaseCore core, ConsumerFunc<BodyFrame, float, Vector3> step)
+        {
+            _claims = claims;
+            _core = core;
+            Step = step;
+        }
+
+        /// <summary>Enables fixed-step commands if this is still the current owned lease.</summary>
+        public bool Activate()
+        {
+            if (_claims.Guard.InCallback || !_claims.Verify(_core)) return false;
+            Enabled = true;
+            return true;
+        }
+
+        /// <summary>Identifies the loaded body held by this lease.</summary>
+        public BodySubject Subject => (BodySubject)_core.Subject;
+        /// <summary>True until this lease ends.</summary>
+        public bool IsActive => _core.IsActive;
+        /// <summary>Successful fixed-step velocity writes on this lease.</summary>
+        public long CommandsApplied { get; internal set; }
+
+        /// <summary>Ends this lease once, deferred when called inside a callback.</summary>
+        public void Dispose() => _claims.Guard.Defer(() => _claims.End(_core, MotionEnd.Released));
+    }
+
+    internal interface IBodyLocomotion
+    {
+        void StopLocomotion();
+    }
+
+    internal interface IBodySpin
+    {
+        void StopSpin();
+    }
+
+    internal interface IBodyAdapter
+    {
+        MotionEnd? Authority { get; }
+        BodyFrame Measure();
+        void Write(Vector3 velocity);
+        void End(bool successor);
+    }
+}

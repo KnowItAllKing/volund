@@ -1,0 +1,222 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using BepInEx;
+using BepInEx.Logging;
+using UnityEngine;
+using Volund.Checking;
+using Volund.Control;
+using Volund.Registry;
+using Volund.Registry.Dependencies;
+
+namespace Volund.Game
+{
+    /// <summary>
+    /// Volund's BepInEx entry point. Not part of the API: consumers use <see cref="Api"/>. On load it runs the
+    /// start-up self-check, publishes service states, logs one summary line (plus a warning per failure) and writes
+    /// <c>BepInEx/volund-selfcheck.json</c>. Nothing here throws past the plugin; a crash in the check disables
+    /// every service with that reason instead.
+    /// </summary>
+    [BepInPlugin(PluginIdentity.Guid, PluginIdentity.Name, PluginIdentity.Version)]
+    public sealed class VolundPlugin : BaseUnityPlugin
+    {
+        /// <summary>File name of the self-check report, written next to BepInEx's LogOutput.log.</summary>
+        internal const string ReportFileName = "volund-selfcheck.json";
+
+        private static ManualLogSource s_log;
+        private static readonly GameMethod<Func<bool, string>> s_versionString = Bind.Method<Func<bool, string>>(DiagnosticsDependencies.GetVersionString);
+
+        private SelfCheck _check;
+        private Probes _probes;
+
+        internal static void LogInfo(string message) => s_log?.LogInfo(message);
+        internal static void Warn(string message) => s_log?.LogWarning(message);
+
+        private void Awake()
+        {
+            s_log = Logger;
+            Callbacks.Warn = Warn;
+            try
+            {
+                ServiceStates.HandlerError = Warn;
+                _check = new SelfCheck(Catalog.Main, LogInfo, Warn)
+                {
+                    ReportPath = Path.Combine(Paths.BepInExRootPath, ReportFileName),
+                };
+                _check.Run(ReflectionView.OfCurrentDomain(Catalog.Main.Entries.OfType<TypeDependency>()), Identity());
+                Check = _check;
+                if (_check.Report != null && Api.IsUsable(ServiceNames.Diagnostics))
+                {
+                    _check.Report.Game.Version = ServiceGate.Run(ServiceNames.Diagnostics, "reading the game version",
+                        () => s_versionString.Call(false), null);
+                    _check.Write();
+                }
+                _check.Log();
+                _probes = new Probes(_check);
+                InstallServices();
+            }
+            catch (Exception e)
+            {
+                // SelfCheck catches its own failures; this is the last line of defence for everything around it.
+                Logger.LogError("Volund: start-up failed: " + e);
+            }
+        }
+
+        /// <summary>
+        /// Installs the services' hooks once their states are known. A dedicated server (batch mode, no graphics) has no
+        /// local player: no player hooks are installed there and no lease can start.
+        /// </summary>
+        private static void InstallServices()
+        {
+            bool headless = Application.isBatchMode;
+            ServiceGate.TryRun(ServiceNames.PlayerContacts, "checking character contact layers", PlayerContacts.CheckLayers);
+            ServiceGate.TryRun(ServiceNames.Health, "installing owner health hooks", Health.Install);
+            if (!Api.IsUsable(ServiceNames.Health)) Hooks.Remove(ServiceCatalog.Health);
+            ServiceGate.TryRun(ServiceNames.EquipCompletion, "installing timed equip completion", Items.InstallEquipCompletion);
+            ServiceGate.TryRun(ServiceNames.Items, "installing inventory hooks", Items.Install);
+            LooseBodies.Start();
+            try { CreatureBodies.Install(); }
+            catch (Exception e) { ServiceStates.Fault(ServiceNames.Bodies, "installing creature movement hooks", e); }
+            try
+            {
+                MotionDriver.Install(headless);
+            }
+            catch (Exception e)
+            {
+                ServiceStates.Fault(ServiceNames.Motion, "installing the motion service", e);
+            }
+            try
+            {
+                WindDriver.Install(headless);
+            }
+            catch (Exception e)
+            {
+                ServiceStates.Fault(ServiceNames.Wind, "installing the wind service", e);
+            }
+            try
+            {
+                TestInputDriver.Install(headless);
+            }
+            catch (Exception e)
+            {
+                ServiceStates.Fault(ServiceNames.TestInput, "installing the test-input service", e);
+            }
+            // Each of the two services installs behind its own fault boundary inside.
+            PlayerHoldsDriver.Install(headless);
+            if (!headless)
+            {
+                ServiceGate.TryRun(ServiceNames.Growth, "installing native maturity clocks", Growth.Install);
+                if (!Api.IsUsable(ServiceNames.Growth)) Hooks.Remove(ServiceCatalog.Growth);
+                ServiceGate.TryRun(ServiceNames.TraversalInput, "installing traversal input", TraversalFrame.InstallInput);
+                ServiceGate.TryRun(ServiceNames.OrientedPresentation, "installing oriented presentation", TraversalFrame.InstallVisual);
+                if (!Api.IsUsable(ServiceNames.TraversalInput)) Hooks.Remove(ServiceCatalog.TraversalInput);
+                if (!Api.IsUsable(ServiceNames.OrientedPresentation)) Hooks.Remove(ServiceCatalog.OrientedPresentation);
+            }
+            s_log?.LogInfo($"Volund services: growth {Api.GetState(ServiceNames.Growth)}, player-speed {Api.GetState(ServiceNames.PlayerSpeed)}, player-pose {Api.GetState(ServiceNames.PlayerPose)}, player-contacts {Api.GetState(ServiceNames.PlayerContacts)}, health {Api.GetState(ServiceNames.Health)}, motion {Api.GetState(ServiceNames.Motion)}, wind {Api.GetState(ServiceNames.Wind)}, " +
+                           $"test-input {Api.GetState(ServiceNames.TestInput)}; role {(headless ? "dedicated server (player hooks not installed)" : "client")}.");
+        }
+
+        private void FixedUpdate() => LooseBodies.FixedStep(Time.fixedDeltaTime);
+
+        private void Update()
+        {
+            // Fault notifications from the last physics steps reach subscribers here, outside any game update.
+            ServiceStates.Deliver();
+            ServiceGate.TryRun(ServiceNames.Items, "observing local inventory", Items.Observe);
+            PlayerContacts.Observe();
+            PlayerHoldsDriver.Observe();
+            MotionDriver.Watchdog();
+            CreatureBodies.Sweep();
+            try
+            {
+                MotionDriver.SweepRegistrations();
+                WindDriver.SweepRegistrations();
+            }
+            catch (Exception e)
+            {
+                Logger.LogError("Volund: clearing registrations of departed players failed: " + e);
+            }
+            try
+            {
+                _probes?.Tick();
+            }
+            catch (Exception e)
+            {
+                Logger.LogError("Volund: in-game probe failed: " + e);
+                _probes = null;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            // Visible at once to every decision (even inside a running callback); the unload itself, including the hook
+            // removal, waits until no callback runs. The player is handed back before the hooks go.
+            Callbacks.Guard.RequestShutdown(s_shutdown);
+        }
+
+        private static readonly Action s_shutdown = () =>
+        {
+            try { LooseBodies.Stop(); CreatureBodies.Shutdown(); }
+            catch (Exception e) { Warn("Volund: shutting down creature movement failed: " + e.Message); }
+            try
+            {
+                MotionDriver.ShutdownNow();
+            }
+            catch (Exception e)
+            {
+                Warn("Volund: shutting the motion service down failed: " + e.Message);
+            }
+            try
+            {
+                WindDriver.ShutdownNow();
+            }
+            catch (Exception e)
+            {
+                Warn("Volund: shutting the wind service down failed: " + e.Message);
+            }
+            TraversalFrame.Shutdown();
+            PlayerContacts.Shutdown();
+            PlayerHoldsDriver.Shutdown();
+            Items.Shutdown();
+            Health.Shutdown();
+            Hooks.UnpatchAll();
+        };
+
+        /// <summary>The start-up self-check (in-game probe results included), for services that skip what it found missing.</summary>
+        internal static SelfCheck Check { get; private set; }
+
+        private static GameIdentity Identity()
+        {
+            var game = new GameIdentity();
+            try
+            {
+                game.Unity = Application.unityVersion;
+            }
+            catch
+            {
+                // Headless or early: no engine version.
+            }
+            foreach (string name in Catalog.Main.Entries.OfType<AssemblyTypeTarget>().Select(t => t.Assembly).Distinct().OrderBy(n => n))
+            {
+                Assembly a = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(x => x.GetName().Name == name);
+                if (a == null) continue;
+                var id = new AssemblyIdentity { Name = name, Mvid = a.ManifestModule.ModuleVersionId.ToString() };
+                try
+                {
+                    if (!string.IsNullOrEmpty(a.Location) && File.Exists(a.Location))
+                        using (var sha = SHA256.Create())
+                        using (FileStream f = File.OpenRead(a.Location))
+                            id.Sha256 = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+                }
+                catch
+                {
+                    // Identity is best effort.
+                }
+                game.Assemblies.Add(id);
+            }
+            return game;
+        }
+    }
+}

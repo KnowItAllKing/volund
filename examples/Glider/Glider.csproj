@@ -1,0 +1,30 @@
+<Project>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>GliderExample</AssemblyName>
+    <RootNamespace>GliderExample</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <MSBuildWarningsAsMessages>MSB3277;MSB3243</MSBuildWarningsAsMessages>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(LibDir)bepinex/BepInEx.dll" Private="false" />
+    <Reference Include="$(LibDir)jotunn/Jotunn.dll" Private="false" />
+    <Reference Include="$(LibDir)game/UnityEngine.InputLegacyModule.dll" Private="false" />
+    <Reference Include="$(LibDir)game/assembly_valheim.dll" Private="false" />
+    <Reference Include="$(LibDir)game/UnityEngine.dll" Private="false" />
+    <Reference Include="$(LibDir)game/UnityEngine.CoreModule.dll" Private="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Glider.Rule/Glider.Rule.csproj" />
+    <ProjectReference Include="../../src/Volund.Contracts/Volund.Contracts.csproj" Private="false" />
+    <ProjectReference Include="../../src/Volund/Volund.csproj" Private="false" />
+  </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup Condition="!Exists('$(LibDir)jotunn/Jotunn.dll')">
+    <BuildDependsOn>SkipGliderWithoutJotunn</BuildDependsOn>
+  </PropertyGroup>
+  <Target Name="SkipGliderWithoutJotunn">
+    <Message Importance="high" Text="Skipping the Glider plugin example because $(LibDir)jotunn/Jotunn.dll is missing." />
+  </Target>
+</Project>

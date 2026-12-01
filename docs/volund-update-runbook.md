@@ -40,7 +40,7 @@ Some Valheim updates only bump the version number or modify assets, leaving ever
    scripts/volund-check.sh --update-baseline
    ```
 
-   Method fingerprints stay identical; only `game.version` and each assembly's `mvid` and `sha256` change. Confirm this with `git diff src/Volund/Registry/baseline.json`, then commit the change with the game version in the commit message.
+   Method fingerprints stay identical. The offline baseline records the new `game.version` and the `mvid` and `sha256` of each updated assembly. Confirm this with `git diff src/Volund/Registry/baseline.json`, then commit the change with the game version in the commit message.
 3. Run the test suite and coverage check:
 
    ```sh
@@ -58,7 +58,7 @@ Some Valheim updates only bump the version number or modify assets, leaving ever
 The console summary names the game build and any affected services. The JSON report contains full details:
 
 - `verdict` (`ok`, `broken`, or `review`) and `exitCode` (matches the process exit code).
-- `game.version` (read from the game assemblies), `game.assemblies[]` (assembly name, module ID, and SHA-256 hash), and `baseline.game` (the build the stored method fingerprints came from).
+- `game.version` (read from the game assemblies), `game.assemblies[]` (assembly name, module version ID (MVID), and an offline SHA-256 file hash), and `baseline.game` (the build the stored method fingerprints came from).
 - `summary`: counts by status, plus `disabledServices`, `degradedServices`, and `servicesToReview` (usable services whose hooked method bodies changed).
 - `services[]`: each service's `state`, `failedRequired`, `failedOptional`, `bodyChanged`, and every registry entry it depends on.
 - `rechecks[]`: manual in-game checks to perform (the repository ships no scenario runner), along with the behavioral assumption each verifies and why it was triggered (for example, `character.update-walking body changed`).
@@ -134,13 +134,13 @@ Whenever Volund loads, it checks every registry entry against the running game b
 - A summary line in the BepInEx log (`BepInEx/LogOutput.log`), plus one warning per failed entry showing what was expected, what was found, the game version, and where it is declared.
 - A runtime JSON report with `"mode": "runtime"`, omitting the offline-only `exitCode` and `baseline` fields, at `BepInEx/volund-selfcheck.json`.
 
-If an optional location type's assembly is absent at startup, its entry stays `deferred` until the first world scene or location inspection. On clients and dedicated servers alike, the check then records the exact type or reports it missing.
+If an optional location type's assembly is absent at startup, its entry stays `deferred`. On clients and dedicated servers, the world probe completes it once the `znetscene.instance` binding resolves and returns a scene. The first location inspection can also complete it. If the scene binding fails or the probes stop, the entry waits for a location inspection. The log names the point at which a type resolved.
 
 The live check verifies animator parameters when a local player first spawns. On a dedicated server, no local player spawns, so animator entries remain `deferred`—this is normal.
 
 Consumer mods inspect service availability through `Volund.Api.GetStatus(name)` and `Api.StatusChanged`. Operations that require a usable service throw `ServiceUnavailableException`; Boolean checks such as `PlayerMotion.TryStart` return `false`. Some operations use other fallbacks: `Wind.Register` may return an inactive handle, and `Health.TryHeal` returns the numeric HP gain (zero when unavailable). Volund never throws a `NullReferenceException` from a broken binding, and it never prevents other services or the game from running.
 
-If something misbehaves in game even though the offline check passed, check `BepInEx/volund-selfcheck.json` to see what the live runtime actually saw. Compare its `game.assemblies[].sha256` hashes with the offline report to confirm both checked the same build.
+If something misbehaves in game even though the offline check passed, check `BepInEx/volund-selfcheck.json` to see what the live runtime actually saw. After world load, match assemblies by name and compare their nonempty `game.assemblies[].mvid` values with an offline report from the same client or server build. An MVID match means the modules report the same build identifier. It cannot establish byte-for-byte equality or rule out edits that preserved the MVID. Schema 1 makes `sha256` optional. Only the offline checker opens the DLL files to hash their bytes.
 
 ## 7. Other commands
 
@@ -155,7 +155,7 @@ scripts/volund-check.sh list
 scripts/package.sh
 ```
 
-Volund's BepInEx plugin ID is `knowitallking.volund`, defined in `src/Volund/PluginIdentity.cs`. The packaging script inspects the compiled plugin attribute and refuses to package a build with a placeholder ID.
+Volund's BepInEx plugin ID is `knowitallking.volund`, defined in `src/Volund/PluginIdentity.cs`. The packaging script checks the compiled plugin ID. Its release guard also inspects the IL in both package inputs, including both copies of the contracts DLL. Exit `1` lists the caller and forbidden loading operation. Exit `4` identifies a placeholder plugin ID.
 
 ## 8. Adding a new dependency
 

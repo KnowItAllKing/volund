@@ -19,6 +19,7 @@ namespace Volund.Checking
         private readonly Action<string> _warn;
         private readonly Dictionary<Dependency, EntryResult> _results = new Dictionary<Dependency, EntryResult>();
 
+        private readonly HashSet<string> _warnedIds = new HashSet<string>();
         private readonly List<TypeDependency> _pendingTypes = new List<TypeDependency>();
         internal IReadOnlyList<TypeDependency> PendingTypes => _pendingTypes;
 
@@ -43,6 +44,7 @@ namespace Volund.Checking
             try
             {
                 _results.Clear();
+                _warnedIds.Clear();
                 _pendingTypes.Clear();
                 foreach (Dependency d in _catalog.Entries)
                 {
@@ -82,7 +84,7 @@ namespace Volund.Checking
                     _results[r.Entry] = r;
                     any = true;
                 }
-                if (any) Republish(preserveFaults: true);
+                if (any) Republish(fromProbe: true);
             }
             catch (Exception e)
             {
@@ -98,7 +100,7 @@ namespace Volund.Checking
             foreach (TypeDependency type in _pendingTypes)
             {
                 var result = EntryChecker.Check(type, view, CheckMode.Runtime);
-                type.Resolved = result.Native;
+                type.Resolved = result.Outcome == EntryOutcome.Ok ? result.Native : null;
                 results.Add(result);
             }
             _pendingTypes.Clear();
@@ -113,13 +115,13 @@ namespace Volund.Checking
 
         internal EntryResult ResultFor(Dependency d) => _results.TryGetValue(d, out EntryResult r) ? r : null;
 
-        private void Republish(bool preserveFaults = false)
+        private void Republish(bool fromProbe = false)
         {
             List<EntryResult> ordered = _catalog.Entries.Select(d => _results[d]).ToList();
             Report.Results = ordered;
             Report.ServiceDefinitions = _catalog.Services.ToList();
             Report.Services = ServiceStatusRules.EvaluateAll(_catalog.Services, ordered);
-            if (preserveFaults)
+            if (fromProbe)
             {
                 for (int i = 0; i < Report.Services.Count; i++)
                 {
@@ -127,7 +129,7 @@ namespace Volund.Checking
                     if (live.Failures.Any(f => f.Outcome == "faulted")) Report.Services[i] = live;
                 }
             }
-            ServiceStates.Publish(Report.Services);
+            ServiceStates.Publish(Report.Services, queue: fromProbe);
             Write();
         }
 
@@ -162,6 +164,11 @@ namespace Volund.Checking
             }
         }
 
+        private void WarnOnce(string key, string message)
+        {
+            if (_warnedIds.Add(key)) _warn(message);
+        }
+
         /// <summary>
         /// Log the summary and failures. At a type check, also log which types resolved at that point.
         /// </summary>
@@ -181,11 +188,11 @@ namespace Volund.Checking
                 foreach (EntryResult r in Report.Results.Where(r => r.IsFailure))
                 {
                     string needs = string.Join(", ", r.Entry.Needs.Select(n => $"{n.Service.Id} ({n.Kind.ToString().ToLowerInvariant()})"));
-                    _warn($"Volund: {r.Entry.Id} {EntryOutcomes.Name(r.Outcome)} in game {Report.Game.Version ?? "unknown"}: {r.Entry.Target}; " +
+                    WarnOnce("entry:" + r.Entry.Id, $"Volund: {r.Entry.Id} {EntryOutcomes.Name(r.Outcome)} in game {Report.Game.Version ?? "unknown"}: {r.Entry.Target}; " +
                           $"expected {r.Entry.Expected}; found {r.Found ?? "nothing"}. {r.Detail} Needed by {needs}. Declared at {r.Entry.DeclaredAt}.");
                 }
                 foreach (ServiceStatus s in Report.Services.Where(s => s.State != ServiceState.Available))
-                    _warn("Volund: " + s.Summary);
+                    WarnOnce("service:" + s.Service, "Volund: " + s.Summary);
             }
             catch (Exception e)
             {

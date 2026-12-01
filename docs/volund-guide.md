@@ -441,13 +441,13 @@ Both `traversal-input` and `oriented-presentation` include dedicated off-game te
 
 Keep a few expected statuses in mind:
 - Deferred animator checks wait until a local player spawns.
-- World-data checks wait until a world loads.
+- A location type whose assembly is absent at startup stays deferred until a world probe or location inspection. A missing type then degrades the services that use it, and subscribers hear about the change on the next frame.
 - `awaiting-scenario` entries track behavioral assumptions rather than broken bindings. Each scenario ID names a manual in-game check; read the assumption in the report to see what to verify. This repository has no scenario runner.
 - If a claim is refused while the service reports `Available`, check the attempt's `Reason` and `Detail` instead.
 
 ### For Volund maintainers
 
-Run `scripts/volund-check.sh` against your updated reference assemblies (or pass the updated `Managed` directory directly) and review `out/volund-check/report.json`. Compare its assembly SHA-256 hashes against the runtime report to ensure both checked the same build.
+Run `scripts/volund-check.sh` against your updated reference assemblies (or pass the updated `Managed` directory directly) and review `out/volund-check/report.json`. Match each assembly by name and compare its module version ID (`mvid`) with the runtime report after world load. The [update runbook](volund-update-runbook.md#6-the-in-game-self-check) explains the limits of that comparison.
 
 - **Exit `1` (broken dependency):** Follow `declaredAt`, `candidates`, and `handle` to update the declaration and all call sites.
 - **Exit `2` (tool/usage error):** Fix the command invocation or input file.

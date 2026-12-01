@@ -38,7 +38,7 @@ The portable contract major version is `1` (`Volund.Contracts.ContractVersion.Ma
 
 ### What the self-check reads and writes
 
-The self-check reads game and Unity metadata from assemblies already loaded and hashes the assembly files named in its registry with SHA-256. It writes one report, `BepInEx/volund-selfcheck.json`, and updates it when deferred checks finish. It does not request assembly loads, contact network services or modify game files.
+Volund never asks for an assembly to be loaded. It inspects game and Unity types, which can cause the runtime to resolve those types' dependencies as it would for any mod. The self-check reads no game files and contacts no network services. It writes one JSON report, `BepInEx/volund-selfcheck.json`, and updates it when deferred checks finish.
 
 At startup, Volund runs a self-check against its registry of game dependencies. If a game update moves or changes a required member, the services that depend on it report themselves as unavailable and name the failed entry. If an optional dependency fails, only the features relying on it degrade while everything else keeps working. Check `Volund.Api.GetStatus` and the BepInEx log before requesting a lease. Operations that require a usable service throw `ServiceUnavailableException`; Boolean checks such as `PlayerMotion.TryStart` return `false`. If motion is unavailable, `PlayerMotion.Start` returns `Refused` with reason `ServiceUnusable` (or `Shutdown` if the provider is closing).
 

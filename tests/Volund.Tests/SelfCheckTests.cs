@@ -30,30 +30,6 @@ namespace Volund.Tests
             return (check, warnings, reportPath);
         }
 
-        [Theory]
-        [InlineData("Volund")]
-        [InlineData("Volund.Contracts")]
-        [InlineData("Volund.Testing")]
-        public void DistributedLibrariesHaveNoDynamicAssemblyLoadReferences(string name)
-        {
-            string directory = name == "Volund.Testing" ? name : "Volund";
-            string dll = Path.Combine(RegistryTests.RepoRoot(), "src", directory, "bin", RegistryTests.Configuration, name + ".dll");
-            using var module = Mono.Cecil.ModuleDefinition.ReadModule(dll);
-            var forbidden = module.GetMemberReferences().OfType<Mono.Cecil.MethodReference>().Where(method =>
-                method.DeclaringType.FullName switch
-                {
-                    "System.Reflection.Assembly" => method.Name.StartsWith("Load", StringComparison.Ordinal) ||
-                        method.Name.StartsWith("ReflectionOnlyLoad", StringComparison.Ordinal) || method.Name == "UnsafeLoadFrom",
-                    "System.AppDomain" => method.Name == "Load" || method.Name.StartsWith("CreateInstance", StringComparison.Ordinal) ||
-                        method.Name.StartsWith("ExecuteAssembly", StringComparison.Ordinal),
-                    "System.Runtime.Loader.AssemblyLoadContext" => method.Name.StartsWith("Load", StringComparison.Ordinal),
-                    "System.Activator" => method.Name.StartsWith("CreateInstance", StringComparison.Ordinal) &&
-                        method.Parameters.FirstOrDefault()?.ParameterType.FullName == "System.String",
-                    _ => false
-                });
-            Assert.Empty(forbidden);
-        }
-
         [Fact]
         public void BeforeTheCheckServicesArePending()
         {
@@ -147,6 +123,8 @@ namespace Volund.Tests
             try
             {
                 check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.Forward, EntryOutcome.Missing, detail: "no such parameter") });
+                Assert.Empty(seen);
+                ServiceStates.Deliver();
             }
             finally
             {
@@ -175,6 +153,24 @@ namespace Volund.Tests
             Assert.Equal("missing", entry.GetProperty("status").GetString());
             Assert.Equal("deferred", root.GetProperty("entries").EnumerateArray().Single(e => e.GetProperty("id").GetString() == "prefab.rock").GetProperty("status").GetString());
             Assert.Equal(path, Api.ReportPath);
+        }
+
+        [Fact]
+        public void RuntimeIdentityHasTheOfflineModuleIdWithoutAFileHash()
+        {
+            var game = Fixture.LoadGame();
+            var loaded = new ReflectionView(new[] { game });
+            var identity = new GameIdentity();
+            loaded.RecordIdentity(identity, Fixture.GameAssembly);
+            using var disk = new CecilView(Fixture.GameDir());
+            var offline = disk.Identity(Fixture.GameAssembly);
+            var report = new CheckReport { Mode = "runtime", Game = identity };
+            using var json = JsonDocument.Parse(report.ToJson());
+            var entry = json.RootElement.GetProperty("game").GetProperty("assemblies")[0];
+            Assert.Equal(game.ManifestModule.ModuleVersionId.ToString(), entry.GetProperty("mvid").GetString());
+            Assert.Equal(offline.Mvid, entry.GetProperty("mvid").GetString());
+            Assert.False(entry.TryGetProperty("sha256", out _));
+            Assert.Equal(64, offline.Sha256.Length);
         }
 
         [Fact]

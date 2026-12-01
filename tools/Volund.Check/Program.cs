@@ -29,8 +29,8 @@ Usage:
       --quiet            print only the summary line
   volund-check coverage --volund <Volund.dll> [--json <file>]
       Fail if the built Volund.dll touches game members or installs patches outside the registry.
-  volund-check release-guard --volund <Volund.dll>
-      Fail (exit 4) while the built plugin GUID is still the placeholder.
+  volund-check release-guard --volund <Volund.dll> [--testing <Volund.Testing.dll>]
+      Check the plugin GUID, and scan each selected DLL and its adjacent Volund.Contracts.dll for assembly-loading APIs.
   volund-check list [--json <file>]
       List every registry entry (id, kind, services, target, expected, declaration).
 
@@ -191,13 +191,29 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             string guid = ReleaseGuard.ReadGuid(dll);
             if (guid == null) return Fail(error, $"no [BepInPlugin] attribute found in '{dll}'.", usage: false);
             string refusal = ReleaseGuard.Evaluate(guid);
-            if (refusal == null)
+            if (refusal != null)
             {
-                output.WriteLine($"volund-check release-guard ok | plugin GUID '{guid}'");
-                return CheckReport.ExitOk;
+                error.WriteLine("volund-check release-guard REFUSED | " + refusal);
+                return CheckReport.ExitPlaceholder;
             }
-            error.WriteLine("volund-check release-guard REFUSED | " + refusal);
-            return CheckReport.ExitPlaceholder;
+
+            var paths = new List<string> { dll };
+            if (opts.TryGetValue("--testing", out string testing)) paths.Add(testing);
+            var libraries = paths.SelectMany(p => new[] { p, Path.Combine(Path.GetDirectoryName(p), "Volund.Contracts.dll") })
+                .Select(Path.GetFullPath).Distinct(StringComparer.Ordinal);
+            bool refused = false;
+            foreach (string library in libraries)
+            {
+                if (!File.Exists(library)) return Fail(error, $"missing release input '{library}'.", usage: false);
+                foreach (string finding in AssemblyLoadGuard.Scan(library))
+                {
+                    error.WriteLine($"volund-check release-guard REFUSED | {library} | {finding}");
+                    refused = true;
+                }
+            }
+            if (refused) return CheckReport.ExitBroken;
+            output.WriteLine($"volund-check release-guard ok | plugin GUID '{guid}' | assembly-load scan passed");
+            return CheckReport.ExitOk;
         }
 
         private static int ListCommand(Dictionary<string, string> opts, Catalog catalog, TextWriter output)

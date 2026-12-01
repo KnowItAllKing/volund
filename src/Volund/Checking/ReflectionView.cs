@@ -38,7 +38,23 @@ namespace Volund.Checking
         /// <summary>Snapshot the assemblies already loaded for the self-check. Never request an assembly load.</summary>
         internal static ReflectionView FromLoadedAssemblies() => new ReflectionView(AppDomain.CurrentDomain.GetAssemblies());
 
-        internal Assembly GetAssembly(string name) => _assemblies.TryGetValue(name, out Assembly a) ? a : null;
+        private Assembly GetAssembly(string name) => _assemblies.TryGetValue(name, out Assembly a) ? a : null;
+
+        internal void RecordIdentity(GameIdentity game, string name)
+        {
+            Assembly a = GetAssembly(name);
+            if (a == null) return;
+            var id = new AssemblyIdentity { Name = name };
+            try
+            {
+                id.Mvid = a.ManifestModule.ModuleVersionId.ToString();
+            }
+            catch
+            {
+                // Identity is best effort.
+            }
+            game.Assemblies.Add(id);
+        }
 
         public bool HasAssembly(string assembly) => _assemblies.ContainsKey(assembly);
 
@@ -53,30 +69,10 @@ namespace Volund.Checking
             return view;
         }
 
-        public IReadOnlyList<string> FindTypesBySimpleName(string assembly, string simpleName)
-        {
-            Assembly a = GetAssembly(assembly);
-            if (a == null) return new string[0];
-            return LoadableTypes(a).Where(t => TypeNames.StripArity(t.Name) == simpleName).Select(Format).OrderBy(x => x).ToList();
-        }
+        // Only the offline checker searches an entire assembly for rename candidates.
+        public IReadOnlyList<string> FindTypesBySimpleName(string assembly, string simpleName) => Array.Empty<string>();
 
         public bool? TypeUsesString(string assembly, string canonicalType, string literal) => null;
-
-        private static IEnumerable<Type> LoadableTypes(Assembly a)
-        {
-            try
-            {
-                return a.GetTypes();
-            }
-            catch (ReflectionTypeLoadException e)
-            {
-                return e.Types.Where(t => t != null);
-            }
-            catch
-            {
-                return new Type[0];
-            }
-        }
 
         private static TypeView Describe(Type t)
         {

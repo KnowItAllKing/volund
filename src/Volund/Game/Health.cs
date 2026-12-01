@@ -360,7 +360,8 @@ namespace Volund
             });
         }
 
-        // HarmonyX exposes List<Label> against Mono mscorlib. The netstandard reference facade omits that forwarded type.
+        // HarmonyX exposes List<Label> from Mono mscorlib. Direct access and WithLabels(Label) both fail
+        // with CS7069 against the netstandard facade, so append through the non-generic IList.
         private static void AddLabel(CodeInstruction instruction, Label label)
         {
             var labels = (System.Collections.IList)typeof(CodeInstruction).GetField("labels").GetValue(instruction);

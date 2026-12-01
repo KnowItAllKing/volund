@@ -304,10 +304,8 @@ namespace Volund
             return new ServiceStatus(service ?? "(null)", ServiceState.Unknown, null, $"'{service}' is not a Volund service.");
         }
 
-        /// <summary>Publishes new statuses and raises <see cref="Changed"/> for each one whose state or failures changed.</summary>
-        internal static void Publish(IEnumerable<ServiceStatus> statuses) => Publish(statuses, queue: false);
-
-        private static void Publish(IEnumerable<ServiceStatus> statuses, bool queue)
+        /// <summary>Publish immediately. Probe and fault notifications wait for the next frame.</summary>
+        internal static void Publish(IEnumerable<ServiceStatus> statuses, bool queue = false)
         {
             var changed = new List<ServiceStatus>();
             lock (s_lock)
@@ -318,19 +316,18 @@ namespace Volund
                     s_states[s.Service] = s;
                     if (old == null || old.State != s.State || old.Summary != s.Summary) changed.Add(s);
                 }
-            }
-            if (queue)
-            {
-                lock (s_lock)
+                if (queue)
+                {
                     foreach (ServiceStatus s in changed) s_pending.Enqueue(s);
-                return;
+                    return;
+                }
             }
             foreach (ServiceStatus s in changed)
                 if (!Raise(s)) return;
         }
 
         /// <summary>
-        /// Raises the queued fault notifications (the plugin calls this once per frame, outside physics). Stops at the
+        /// Raises the queued status notifications (the plugin calls this once per frame, outside physics). Stops at the
         /// first failed decision (a subscriber requested unloading): nothing more is delivered.
         /// </summary>
         internal static void Deliver()

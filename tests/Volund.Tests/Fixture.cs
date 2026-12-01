@@ -69,6 +69,7 @@ namespace Volund.Tests
             string dir = Path.Combine(Path.GetTempPath(), "volund-tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             string path = Path.Combine(dir, "Volund.dll");
+            File.WriteAllBytes(Path.Combine(dir, "Volund.Contracts.dll"), CompileSource("Volund.Contracts", "", Array.Empty<string>()));
             File.WriteAllBytes(path, Compile("Volund", "FakeVolund.cs", symbols, GamePath()));
             return path;
         }

@@ -25,7 +25,7 @@ check=tools/Volund.Check/bin/Release/net10.0/volund-check.dll
 plugin=src/Volund/bin/Release
 kit=src/Volund.Testing/bin/Release
 managed="$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)game"
-dotnet "$check" release-guard --volund "$plugin/Volund.dll"
+dotnet "$check" release-guard --volund "$plugin/Volund.dll" --testing "$kit/Volund.Testing.dll"
 dotnet "$check" coverage --volund "$plugin/Volund.dll"
 mkdir -p dist
 tmp=$(mktemp -d dist/.volund-XXXXXXXX)

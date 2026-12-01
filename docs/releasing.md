@@ -26,3 +26,8 @@ These are manual steps for the maintainer. For a newly verified game build that 
    ```
 
 6. Upload `dist/Volund-<version>.zip` to Thunderstore. The separate testing kit stays on the [GitHub Release](https://github.com/KnowItAllKing/volund/releases) for mod developers.
+
+## Before the next release
+
+- Run once with only BepInEx and Volund on a client and on a dedicated server. Load a world on the client and allow the server to start its world before anyone joins. Keep each process's `body.location-asset-holder resolved at` log line and the final JSON entry. A line naming `first world probe` or `first location inspection` confirms the deferred path ran. If it says `plugin start`, record that the deferred path is still unobserved on that process. Another plugin can cause the runtime to resolve the assembly before Volund starts.
+- Run the offline checker against the dedicated server as well as the client. On Valheim 1.0.32 the server's `health.rpcdamage` body differs from the client baseline both at Volund 0.6.0 and on this branch. Review that difference and exercise owner-routed damage on the server. A server-specific fingerprint would distinguish a new server change from the known client/server difference. With only the client baseline, a later change could be mistaken for the known difference.

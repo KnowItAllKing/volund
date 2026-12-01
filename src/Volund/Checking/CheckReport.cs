@@ -55,7 +55,7 @@ namespace Volund.Checking
     {
         internal string Name;
         internal string Mvid;
-        internal string Sha256;
+        internal string Sha256; // Optional in schema 1. Only the offline checker hashes assembly files.
         internal string FileVersion;
     }
 

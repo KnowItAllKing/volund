@@ -1,8 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Reflection;
-using System.Security.Cryptography;
 using BepInEx;
 using BepInEx.Logging;
 using UnityEngine;
@@ -193,7 +191,7 @@ namespace Volund.Game
             if (Check == null || Check.PendingTypes.Count == 0) return;
             var loaded = ReflectionView.FromLoadedAssemblies();
             foreach (var name in Check.PendingTypes.Select(t => t.Assembly).Distinct())
-                RecordIdentity(Check.Report.Game, loaded, name);
+                loaded.RecordIdentity(Check.Report.Game, name);
             Check.CompleteWorldTypes(loaded, point);
         }
 
@@ -209,28 +207,8 @@ namespace Volund.Game
                 // Headless or early: no engine version.
             }
             foreach (string name in Catalog.Main.Entries.OfType<AssemblyTypeTarget>().Select(t => t.Assembly).Distinct().OrderBy(n => n))
-                RecordIdentity(game, loaded, name);
+                loaded.RecordIdentity(game, name);
             return game;
-        }
-
-        private static void RecordIdentity(GameIdentity game, ReflectionView loaded, string name)
-        {
-            Assembly a = loaded.GetAssembly(name);
-            if (a == null) return;
-            var id = new AssemblyIdentity { Name = name };
-            try
-            {
-                id.Mvid = a.ManifestModule.ModuleVersionId.ToString();
-                if (!string.IsNullOrEmpty(a.Location) && File.Exists(a.Location))
-                    using (var sha = SHA256.Create())
-                    using (FileStream f = File.OpenRead(a.Location))
-                        id.Sha256 = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
-            }
-            catch
-            {
-                // Identity is best effort.
-            }
-            game.Assemblies.Add(id);
         }
     }
 }

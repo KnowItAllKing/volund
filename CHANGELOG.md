@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The startup self-check no longer loads an assembly by name to look for optional location components. It verifies the two types when their game assemblies are loaded and reports missing dependencies at world load.
+- The live report records module version IDs without reading game files. Full-assembly type rename hints are available in the offline checker.
 - Registry descriptions no longer name a consumer's tests. This wording change does not affect behavior.
 
 ## 0.6.0 (Valheim 1.0.32)

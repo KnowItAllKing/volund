@@ -91,7 +91,7 @@ namespace Volund.Checking
         }
 
         /// <summary>World geometry can now exist. An assembly still absent at this point is a missing dependency.</summary>
-        internal void CompleteWorldTypes(IMetadataView view)
+        internal void CompleteWorldTypes(IMetadataView view, string point)
         {
             if (_pendingTypes.Count == 0) return;
             var results = new List<EntryResult>();
@@ -103,7 +103,7 @@ namespace Volund.Checking
             }
             _pendingTypes.Clear();
             ApplyProbe(results);
-            Log();
+            Log(point, results);
         }
 
         /// <summary>Named keys of the given kind still waiting for their in-game probe.</summary>
@@ -163,14 +163,21 @@ namespace Volund.Checking
         }
 
         /// <summary>
-        /// Log lines for the current state: one summary line, then one line per failed entry (warnings) with expected,
-        /// found, game version and where it is declared.
+        /// Log the summary and failures. At a type check, also log which types resolved at that point.
         /// </summary>
-        internal void Log()
+        internal void Log(string typeCheckPoint = null, IEnumerable<EntryResult> checkedEntries = null)
         {
             try
             {
                 _info(Report.SummaryLine() + (ReportPath != null ? " | report " + ReportPath : ""));
+                if (typeCheckPoint != null)
+                {
+                    foreach (EntryResult r in checkedEntries ?? Report.Results)
+                    {
+                        if (r.Entry is TypeDependency type && r.Outcome == EntryOutcome.Ok)
+                            _info($"Volund: {type.Id} resolved at {typeCheckPoint} ({type.DeclaringType}).");
+                    }
+                }
                 foreach (EntryResult r in Report.Results.Where(r => r.IsFailure))
                 {
                     string needs = string.Join(", ", r.Entry.Needs.Select(n => $"{n.Service.Id} ({n.Kind.ToString().ToLowerInvariant()})"));

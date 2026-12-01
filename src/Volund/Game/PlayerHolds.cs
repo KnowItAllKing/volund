@@ -54,8 +54,8 @@ namespace Volund
     /// The local player's crouch key, sneak state and jump (service <see cref="ServiceNames.PlayerPose"/>), and the
     /// <see cref="MotionPose.LowSlide"/> Drive pose. Three separate holds, so a consumer states each effect for exactly as
     /// long as it needs it: the visible crouch animation follows grounded low-slide Drives; <see cref="SuppressSneak"/>
-    /// keeps the player from counting as sneaking (on every peer) for the whole form; <see cref="ClaimJump"/> makes a jump
-    /// press one native jump, never a dodge, from before the lease that drives the form is even admitted.
+    /// keeps the player from counting as sneaking (on every peer) while held; <see cref="ClaimJump"/> makes a jump
+    /// press one native jump, never a dodge, even before the motion lease starts.
     /// Every call is refused (null) when the service is not usable or shut down, the player is not the local player, the
     /// source is invalid or already holding, or the call comes from inside a Volund callback.
     /// </summary>

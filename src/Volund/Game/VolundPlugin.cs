@@ -54,7 +54,7 @@ namespace Volund.Game
                         () => s_versionString.Call(false), null);
                     _check.Write();
                 }
-                _check.Log();
+                _check.Log("plugin start");
                 _probes = new Probes(_check);
                 InstallServices();
             }
@@ -188,13 +188,13 @@ namespace Volund.Game
         /// <summary>The start-up self-check (in-game probe results included), for services that skip what it found missing.</summary>
         internal static SelfCheck Check { get; private set; }
 
-        internal static void CompleteWorldTypes()
+        internal static void CompleteWorldTypes(string point)
         {
             if (Check == null || Check.PendingTypes.Count == 0) return;
             var loaded = ReflectionView.FromLoadedAssemblies();
             foreach (var name in Check.PendingTypes.Select(t => t.Assembly).Distinct())
                 RecordIdentity(Check.Report.Game, loaded, name);
-            Check.CompleteWorldTypes(loaded);
+            Check.CompleteWorldTypes(loaded, point);
         }
 
         private static GameIdentity Identity(ReflectionView loaded)

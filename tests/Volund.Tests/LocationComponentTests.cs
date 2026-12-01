@@ -22,7 +22,8 @@ public class LocationComponentTests
         var missing = entries.Single(t => t.DeclaringType == missingType);
         var other = entries.Single(t => t != missing);
         var warnings = new List<string>();
-        var check = new SelfCheck(catalog, _ => { }, warnings.Add);
+        var info = new List<string>();
+        var check = new SelfCheck(catalog, info.Add, warnings.Add);
         var dir = Directory.CreateTempSubdirectory("volund-location-");
         try
         {
@@ -43,7 +44,15 @@ public class LocationComponentTests
             Assert.Equal(EntryOutcome.Deferred, check.ResultFor(LocationComponents.AssetHolder).Outcome);
             Assert.True(LocationComponents.Allows(loaded[LocationComponents.LodFade].GetType(LocationComponents.LodFade.DeclaringType, true)));
             Assert.All(check.Report.Services, s => Assert.Equal(ServiceState.Available, s.State));
-            check.CompleteWorldTypes(new ReflectionView(loaded.Values));
+            check.Log("plugin start");
+            check.CompleteWorldTypes(new ReflectionView(loaded.Values), "first location inspection");
+            check.CompleteWorldTypes(new ReflectionView(loaded.Values), "first world probe");
+            check.Log();
+            Assert.Equal(new[]
+            {
+                "Volund: body.location-lod-fade resolved at plugin start (LodFadeInOut).",
+                "Volund: body.location-asset-holder resolved at first location inspection (SoftReferenceableAssets.ReferenceHolder)."
+            }, info.Where(line => line.Contains(" resolved at ")));
             Assert.True(LocationComponents.Allows(original));
             Assert.True(LocationComponents.Allows(stillPresent));
             Assert.False(LocationComponents.Allows(loaded[LocationComponents.LodFade].GetType("MovingPart", true)));
@@ -58,7 +67,12 @@ public class LocationComponentTests
             // The asset assembly can arrive at world load even if the type inside it has been renamed.
             check.Run(new ReflectionView(new[] { loaded[LocationComponents.LodFade] }), new GameIdentity());
             Assert.Equal(EntryOutcome.Deferred, check.ResultFor(LocationComponents.AssetHolder).Outcome);
-            check.CompleteWorldTypes(new ReflectionView(loaded.Values));
+            info.Clear();
+            check.Log("plugin start");
+            check.CompleteWorldTypes(new ReflectionView(loaded.Values), "first world probe");
+            string point = other == LocationComponents.AssetHolder ? "first world probe" : "plugin start";
+            Assert.Equal($"Volund: {other.Id} resolved at {point} ({other.DeclaringType}).",
+                Assert.Single(info, line => line.Contains(" resolved at ")));
             Assert.Empty(check.PendingTypes);
             check.Log();
             Assert.False(LocationComponents.Allows(original));

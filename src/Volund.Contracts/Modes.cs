@@ -43,8 +43,8 @@ namespace Volund.Contracts
         /// Carried along the ground in the low crouched pose: the game's walking velocity follows the body as in
         /// <see cref="Coasting"/>; on the ground the crouch animation shows without the player counting as sneaking, and
         /// the wind in the frame is each source's crouch share. Needs the player-pose service; without it the pose behaves
-        /// as <see cref="Coasting"/> (full wind, no animation). For the rest of a form, airborne steps and the moments
-        /// before the first Drive included, hold <c>PlayerPose.SuppressSneak</c> and <c>PlayerPose.ClaimJump</c>.
+        /// as <see cref="Coasting"/> (full wind, no animation). To keep the same input behavior in the air and
+        /// before the first Drive, hold <c>PlayerPose.SuppressSneak</c> and <c>PlayerPose.ClaimJump</c>.
         /// </summary>
         LowSlide = 4,
 

@@ -17,7 +17,7 @@ namespace Volund.Registry.Dependencies
             Game, "Version", "GetVersionString", Scope.Static, "string", new[] { "bool" }, DiagnosticsOnly);
 
         internal static readonly MethodDependency TimedBlock = Declare.Method("humanoid.block-attack",
-            "Fingerprint the native timed-parry branch. After a change run boss.bearer.disarm and server.bearer.disarm.",
+            "Fingerprint the native timed-parry branch. After a change, rerun the consumer scenarios that exercise a timed parry, in single player and on a dedicated server.",
             Game, "Humanoid", "BlockAttack", Scope.Instance, "bool", new[] { "HitData", "Character" }, new[] { Need.Optional(Diagnostics) });
 
         internal static readonly FieldDependency Animator = Declare.Field("character.animator",

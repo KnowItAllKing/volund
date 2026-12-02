@@ -397,7 +397,7 @@ public partial class BodyHoldTests
         Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         s.Kit.Link(s.Owner, s.Kit.Server).Hold();
         Assert.True(s.OwnerScope.Refresh(s.Body.Key));
-        s.Kit.Load(s.Payer, s.Body); s.Kit.Handoff(s.Body, s.Payer);
+        TransferLeavingFormerViewStale(s);
         Assert.True(s.Kit.RunUntil(() => s.P.Steps > 0, 2.5f));
         s.Kit.RunUntil(() => false, .12f);
         var before = LiveSends(s, s.Payer);

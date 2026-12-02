@@ -53,8 +53,8 @@ namespace Volund
             operations.Values.Count(op => op.Identity == payer) + receipts.Values.Count(r => r.Identity == payer);
         private readonly Dictionary<ObjectKey, Operation> byTarget = new Dictionary<ObjectKey, Operation>();
         internal int CountOwner(PeerConnection owner) => operations.Values.Count(op => Current(op) == owner);
-        internal IEnumerable<(ObjectKey Target, PeerConnection Owner, double Deadline, long Revision)> Running =>
-            operations.Values.Where(o => o.Phase == Phase.Running).Select(o => (o.Frame.Target, Current(o), o.Frame.Deadline, o.Frame.Revision));
+        internal IEnumerable<(ObjectKey Target, PeerConnection Owner, double Deadline, long Revision, bool Sent)> Running =>
+            operations.Values.Where(o => o.Phase == Phase.Running).Select(o => (o.Frame.Target, Current(o), o.Frame.Deadline, o.Frame.Revision, o.LastSent != 0));
         internal void EndOverflow(ObjectKey key) => End(byTarget[key], "Owner renewal capacity reached");
 
         private void Server(PeerConnection from, HoldFrame f)
@@ -272,7 +272,7 @@ namespace Volund
                 return true;
             }
             if (!byTarget.TryGetValue(key, out var op) || Current(op) != to ||
-                op.LastSent == 0 && service.AwaitingCapacity(key, op.Frame.Revision) ||
+                service.AwaitingCapacity(key) ||
                 !service.Authority.Allows(this, op.Frame, to, World.Now)) return false;
             var f = op.Frame.Copy(HoldOp.Live);
             service.Stamp(f, to);

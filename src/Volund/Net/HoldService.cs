@@ -116,22 +116,37 @@ namespace Volund.Net
         // former owner. Wait through a game ownership sweep before ending a paid hold.
         internal const double OverflowGrace = 2.5;
         private readonly Dictionary<ObjectKey, (long Revision, double Since)> overflow = new();
-        internal bool AwaitingCapacity(ObjectKey key, long revision) =>
-            overflow.TryGetValue(key, out var pending) && pending.Revision == revision;
+        private readonly HashSet<ObjectKey> waitingForSlot = new();
+        internal bool AwaitingCapacity(ObjectKey key) => waitingForSlot.Contains(key);
 
         private void EndOverflow()
         {
             var owners = scopes.Values.SelectMany(s => s.Running).Where(o => o.Owner.Peer != 0).GroupBy(o => o.Owner);
             var excess = new HashSet<ObjectKey>();
+            waitingForSlot.Clear();
             foreach (var group in owners.Where(g => g.Count() > HoldDispatch.OwnerLimit))
-            foreach (var op in group.OrderBy(o => o.Deadline).ThenBy(o => o.Revision).Skip(HoldDispatch.OwnerLimit))
             {
-                if (!AwaitingCapacity(op.Target, op.Revision))
-                    overflow[op.Target] = (op.Revision, World.Now);
-                if (World.Now < overflow[op.Target].Since + OverflowGrace)
-                    excess.Add(op.Target);
-                else
-                    Targets[op.Target].EndOverflow(op.Target);
+                // A previously granted body keeps its slot during the grace period.
+                // Delay new grants so keeping it alive cannot exhaust the renewal budget.
+                int slots = HoldDispatch.OwnerLimit - group.Count(o => o.Sent);
+                int rank = 0;
+                foreach (var op in group.OrderBy(o => o.Deadline).ThenBy(o => o.Revision))
+                {
+                    if (++rank <= HoldDispatch.OwnerLimit)
+                    {
+                        if (op.Sent) continue;
+                        if (slots > 0) slots--;
+                        else waitingForSlot.Add(op.Target);
+                        continue;
+                    }
+                    if (!op.Sent) waitingForSlot.Add(op.Target);
+                    if (!overflow.TryGetValue(op.Target, out var prior) || prior.Revision != op.Revision)
+                        overflow[op.Target] = (op.Revision, World.Now);
+                    if (World.Now < overflow[op.Target].Since + OverflowGrace)
+                        excess.Add(op.Target);
+                    else
+                        Targets[op.Target].EndOverflow(op.Target);
+                }
             }
             foreach (var key in overflow.Keys.Where(key => !excess.Contains(key)).ToArray())
                 overflow.Remove(key);
@@ -148,7 +163,7 @@ namespace Volund.Net
                 foreach (var scope in scopes.Values.ToArray()) scope.Reset();
                 probes.Clear(); ProbeEpoch = Guid.Empty; LastProbe = -1; nextProbe = 0;
                 Authority.Clear();
-                Targets.Clear(); overflow.Clear();
+                Targets.Clear(); overflow.Clear(); waitingForSlot.Clear();
                 Dispatch = new HoldDispatch();
             }
             SendProbe();

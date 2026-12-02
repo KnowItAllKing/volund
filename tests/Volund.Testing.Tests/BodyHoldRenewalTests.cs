@@ -160,11 +160,13 @@ public partial class BodyHoldTests
         var s = new Setup(stationary: true); var t = s.Start();
         Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         Assert.True(s.PayerScope.Release(t.Id));
-        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) == null, 1));
+        Assert.True(s.Kit.RunUntil(() => s.Kit.Trace.Any(e => e.Kind == "receive" && e.To == s.Owner.Peer &&
+            Message(e)?.Op == HoldOp.Empty), 1));
         var clear = Message(s.Kit.Trace.Last(e => e.Kind == "receive" && e.To == s.Owner.Peer && Message(e)?.Op == HoldOp.Empty));
         var revision = s.Body.Views[s.Owner].DataRevision;
         s.OwnerScope.Receive(s.Owner.Protocol.Connection(s.Kit.Server.Peer), true, clear);
         Assert.Equal(revision, s.Body.Views[s.Owner].DataRevision);
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) == null, 1));
     }
 
     [Fact]
@@ -275,5 +277,38 @@ public partial class BodyHoldTests
         s.OwnerScope.Receive(s.Owner.Protocol.Connection(s.Kit.Server.Peer), true, clear);
         Assert.Equal(revision, s.Body.Views[s.Owner].DataRevision);
         Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Kit.Server));
+    }
+
+    [Fact]
+    public void AFullOwnerKeepsItsCurrentDriversUntilEarlierArrivalsHaveRoom()
+    {
+        var g = new Population(120, true);
+        var kit = g.Kit;
+        Assert.True(kit.RunUntil(() => g.Bodies.All(b => b.DataSeenBy(g.Destination, HoldNote.Name) != null), 1));
+        void Move(IEnumerable<KitObject> bodies)
+        {
+            foreach (var b in bodies)
+            {
+                kit.Load(g.Destination, b);
+                kit.Handoff(b, g.Destination, kit.Server);
+            }
+        }
+        var existing = g.Bodies.Skip(20).ToArray();
+        Move(existing);
+        Assert.True(kit.RunUntil(() => existing.All(b => b.Loaded(g.Destination).Motion.Writes > 0), 5));
+        Move(g.Bodies.Take(20));
+        var before = existing.Select(b => b.Loaded(g.Destination).Motion.Writes).ToArray();
+        for (int step = 1; step <= 120; step++)
+        {
+            kit.Step();
+            for (int i = 0; i < existing.Length; i++)
+                Assert.Equal(before[i] + step, existing[i].Loaded(g.Destination).Motion.Writes);
+            Assert.All(g.Bodies.Take(20), b => Assert.Equal(0, b.Loaded(g.Destination).Motion.Writes));
+        }
+        Assert.True(kit.RunUntil(() => g.Bodies.Take(20).All(b => b.Loaded(g.Destination).Motion.Writes > 0), 2));
+        g.AssertContinuous(g.Bodies.Take(100));
+        Assert.Equal(Enumerable.Range(100, 20),
+            g.Outcomes.Where(o => o.Result.Kind == HoldOutcomeKind.Ended).Select(o => o.Index).Order());
+        Assert.Equal(0, g.Refunds);
     }
 }

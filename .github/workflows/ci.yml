@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 # The game (depot manifest and assembly hash), the downloader, the loader pack and the helper library are pinned by
-# version and SHA-256. The actions and the .NET SDK (10.0.x) are pinned by major version only. To move to a
-# new game build, update the manifest and hashes here together with the compatibility table in README.md. A depot manifest id is listed under "InstalledDepots" in the server install's
-# steamapps/appmanifest_896660.acf.
+# version and SHA-256. The actions and the .NET SDK (10.0.x) are pinned by major version only. To move to a new game
+# build, update the manifest and hashes here together with the compatibility table in README.md. A depot manifest id is
+# listed under "InstalledDepots" in the server install's steamapps/appmanifest_896660.acf.
 #
 # CI can download only the dedicated server, so the server build fills both $VolundRefs/server and $VolundRefs/game.
 # Tests that need the genuine client build skip, and only the listed ones may. The client build and its baseline are

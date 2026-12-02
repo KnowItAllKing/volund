@@ -126,7 +126,7 @@ namespace Volund
             d.Steps = Array.AsReadOnly(new[] { snapshot });
             d.Until = until;
             d.Note = HoldNote.Encode(f, scopeId);
-            World.Write(body, HoldNote.Name, d.Note);
+            PublishChangedNote(d);
             // The first applied physics command supplies the start receipt.
         }
         internal void Renew(HoldFrame f)
@@ -139,12 +139,17 @@ namespace Volund
             {
                 d.Until = Math.Max(d.Until, f.Probe + Math.Min(confirm, f.ConfirmFor));
                 // A newer whole-object update can displace the owner's note.
-                if (!d.Note.AsSpan().SequenceEqual(World.Read(f.Target, HoldNote.Name)))
-                    World.Write(d.Body, HoldNote.Name, d.Note);
+                PublishChangedNote(d);
                 return;
             }
             f.Op = HoldOp.Refresh;
             channel.ToServer(f.Encode());
+        }
+
+        private void PublishChangedNote(Driver driver)
+        {
+            if (!driver.Note.AsSpan().SequenceEqual(World.Read(driver.Key, HoldNote.Name)))
+                World.Write(driver.Body, HoldNote.Name, driver.Note);
         }
 
         private void SendReady(Driver d)

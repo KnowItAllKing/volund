@@ -12,7 +12,7 @@ namespace Volund.Net
         internal const double UrgencySeconds = 1.25;
         // Allow another renewal after a loss, including the age of its echoed probe.
         internal static double MinimumConfirmation(double resend) =>
-            resend + Math.Max(1, resend) + .5;
+            Math.Max(resend + Math.Max(1, resend) + .5, 2 * resend + 1);
         internal const int PerSecond = 50;
         internal static int AdmissionLimit(double interval) => (int)(PerSecond * Math.Min(.5, interval));
         internal const int OwnerLimit = PerSecond / 2 * HoldRenewals.BatchSize;

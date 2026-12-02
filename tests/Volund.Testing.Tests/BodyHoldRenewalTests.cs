@@ -11,10 +11,10 @@ public partial class BodyHoldTests
     [InlineData(100, .2, 1.7)]
     [InlineData(1, .5, 2)]
     [InlineData(100, .5, 2)]
-    [InlineData(1, 1.5, 3.5)]
-    [InlineData(100, 1.5, 3.5)]
-    [InlineData(1, 2, 4.5)]
-    [InlineData(100, 2, 4.5)]
+    [InlineData(1, 1.5, 4)]
+    [InlineData(100, 1.5, 4)]
+    [InlineData(1, 2, 5)]
+    [InlineData(100, 2, 5)]
     public void MinimumLeaseKeepsEveryStartedBodyMovingAcrossALostRenewal(int count, double resend, double threshold)
     {
         Assert.Throws<ArgumentException>(() => new Population(count, true, resend, Math.BitDecrement(threshold)));
@@ -29,6 +29,7 @@ public partial class BodyHoldTests
         var motions = group.Bodies.Select(b => b.Loaded(group.Destination).Motion).ToArray();
         var writes = motions.Select(m => m.Writes).ToArray();
         var link = kit.Link(kit.Server, group.Destination);
+        bool delayed = false;
         int cut = kit.Trace.Count;
         bool dropped = false;
         double end = kit.Elapsed + 12;
@@ -47,7 +48,16 @@ public partial class BodyHoldTests
                 }
                 writes[i] = motions[i].Writes;
             }
-            if (kit.Elapsed < end - 8 || dropped || writes.Any(w => w == 0)) continue;
+            if (!delayed && writes.All(w => w > 0))
+            {
+                delayed = true;
+                foreach (var direction in new[] { link, kit.Link(group.Destination, kit.Server) })
+                {
+                    direction.Delay = count == 1 ? .3 : .1;
+                    direction.Jitter = .05;
+                }
+            }
+            if (kit.Elapsed < end - 6 || dropped || writes.Any(w => w == 0)) continue;
             if (kit.Trace.Skip(cut).Any(t => t.Kind == "drop" && t.To == group.Destination.Peer && IsRenewal(t)))
             { link.Loss = 0; dropped = true; }
             else { link.Loss = 1; cut = kit.Trace.Count; }
@@ -55,6 +65,45 @@ public partial class BodyHoldTests
         Assert.True(dropped);
         Assert.Equal(count, group.Charges);
         Assert.Equal(count, group.Outcomes.Count);
+    }
+
+    [Theory]
+    [InlineData(.2, 1.7)]
+    [InlineData(.5, 2)]
+    [InlineData(1, 3)]
+    [InlineData(1.5, 4)]
+    [InlineData(2, 5)]
+    public void OneLostRenewalAtEightPhasesKeepsTheDriverAtTheMinimum(double resend, double minimum)
+    {
+        Assert.Throws<ArgumentException>(() => new Population(1, false, resend, Math.BitDecrement(minimum)));
+        for (int phase = 0; phase < 8; phase++)
+        {
+            var g = new Population(1, false, resend, minimum, moving: true);
+            var kit = g.Kit;
+            var owner = g.Destination;
+            var down = kit.Link(kit.Server, owner);
+            foreach (var link in new[] { down, kit.Link(owner, kit.Server) })
+            {
+                link.Delay = .3;
+                link.Jitter = .05;
+            }
+            var motion = g.Bodies[0].Loaded(owner).Motion;
+            int writes = motion.Writes;
+            Assert.True(writes > 0);
+            double loseAfter = kit.Elapsed + 3 + phase * resend / 8;
+            double finish = loseAfter + 3 * resend + 1;
+            int lost = 0;
+            while (kit.Elapsed < finish)
+            {
+                if (kit.Elapsed >= loseAfter && lost == 0) down.Loss = 1;
+                int cut = kit.Trace.Count;
+                kit.Step();
+                lost += kit.Trace.Skip(cut).Count(e => e.Kind == "drop" && e.To == owner.Peer && IsRenewal(e));
+                if (lost > 0) down.Loss = 0;
+                Assert.Equal(++writes, motion.Writes);
+            }
+            Assert.Equal(1, lost);
+        }
     }
 
     [Fact]
@@ -164,7 +213,14 @@ public partial class BodyHoldTests
             Message(e)?.Op == HoldOp.Empty), 1));
         var clear = Message(s.Kit.Trace.Last(e => e.Kind == "receive" && e.To == s.Owner.Peer && Message(e)?.Op == HoldOp.Empty));
         var revision = s.Body.Views[s.Owner].DataRevision;
-        s.OwnerScope.Receive(s.Owner.Protocol.Connection(s.Kit.Server.Peer), true, clear);
+        var connection = s.Owner.Protocol.Connection(s.Kit.Server.Peer);
+        s.OwnerScope.Receive(connection, true, clear);
+        Assert.Equal(revision, s.Body.Views[s.Owner].DataRevision);
+        // An in-flight object update can restore old bytes after the clear.
+        s.Kit.SetData(s.Body, s.Owner, HoldNote.Name, s.Body.DataSeenBy(s.Payer, HoldNote.Name));
+        revision = s.Body.Views[s.Owner].DataRevision;
+        s.OwnerScope.Receive(connection, true, clear);
+        Assert.Null(s.Body.DataSeenBy(s.Owner, HoldNote.Name));
         Assert.Equal(revision, s.Body.Views[s.Owner].DataRevision);
         Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) == null, 1));
     }
@@ -221,8 +277,10 @@ public partial class BodyHoldTests
         Assert.Equal(new[] { urgent, first, retry, ordinary, clear }, order);
     }
 
-    [Fact]
-    public void OverflowRequiresTwoAndAHalfUninterruptedSecondsOnTheSameOwner()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OverflowRequiresTwoAndAHalfUninterruptedSecondsOnTheSameOwner(bool changeOwner)
     {
         var g = new Population(101, true);
         var kit = g.Kit;
@@ -235,10 +293,19 @@ public partial class BodyHoldTests
         kit.Server.Holds.Service.Update();
         kit.RunUntil(() => false, 2.3f);
         Assert.Equal(101, g.Outcomes.Count);
-        var last = g.Bodies.Last();
-        kit.Handoff(last, null, kit.Server);
-        kit.Step();
-        kit.Handoff(last, g.Destination, kit.Server);
+        if (changeOwner)
+        {
+            var next = kit.Clients[0];
+            next.ReferencePosition = g.Destination.ReferencePosition;
+            foreach (var body in g.Bodies) kit.Handoff(body, next, kit.Server);
+        }
+        else
+        {
+            // Keep the excess body's revision fixed while it regains a renewal slot.
+            kit.Handoff(g.Bodies[0], null, kit.Server);
+            kit.Step();
+            kit.Handoff(g.Bodies[0], g.Destination, kit.Server);
+        }
         kit.Server.Holds.Service.Update();
         kit.RunUntil(() => false, 2.46f);
         Assert.Equal(101, g.Outcomes.Count);
@@ -310,5 +377,62 @@ public partial class BodyHoldTests
         Assert.Equal(Enumerable.Range(100, 20),
             g.Outcomes.Where(o => o.Result.Kind == HoldOutcomeKind.Ended).Select(o => o.Index).Order());
         Assert.Equal(0, g.Refunds);
+    }
+
+    [Fact]
+    public void RelogBeforePaymentAbortsAtTheConnectionChange()
+    {
+        var s = new Setup();
+        s.Kit.Link(s.Kit.Server, s.Payer).Hold();
+        var ticket = s.Request();
+        Assert.True(s.Kit.RunUntil(() => s.O.Reservations == 1, .5f));
+        s.Kit.Relog(s.Payer);
+        s.Kit.Step();
+        Assert.False(ticket.Pending);
+        Assert.Equal(HoldOutcomeKind.Aborted, Assert.Single(s.Outcomes));
+        Assert.Equal(0, s.Debits);
+    }
+
+    [Fact]
+    public void AdmissionWithdrawsAnUnacknowledgedClearBeforeReservingAgain()
+    {
+        var s = new Setup(stationary: true);
+        var first = s.Start();
+        s.ServerScope.Release(first.Id);
+        Assert.True(s.Kit.RunUntil(() => s.Kit.Trace.Any(e => e.Kind == "send" && e.To == s.Owner.Peer &&
+            Message(e)?.Op == HoldOp.Empty), .5f));
+        var up = s.Kit.Link(s.Owner, s.Kit.Server);
+        up.Loss = 1;
+        s.Kit.Step();
+        Assert.Contains(s.Kit.Trace, e => e.Kind == "drop" && e.From == s.Owner.Peer);
+        up.Loss = 0;
+        var next = s.Request();
+        Assert.True(s.Kit.RunUntil(() => !next.Pending, .5f));
+        Assert.Equal(HoldOutcomeKind.Committed, s.Outcomes.Last());
+        Assert.Equal(2, s.Debits);
+    }
+
+    [Fact]
+    public void FullRestoreInFlightAtReassignmentKeepsTheIdenticalNoteRevision()
+    {
+        var s = new Setup(stationary: true); s.Start();
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
+        var before = s.Body.Views[s.Owner].DataRevision;
+        s.Kit.Unload(s.Owner, s.Body);
+        s.Kit.Load(s.Owner, s.Body);
+        s.Kit.Link(s.Kit.Server, s.Owner).Delay = .2;
+        var cut = s.Kit.Trace.Count;
+        Assert.True(s.OwnerScope.Refresh(s.Body.Key));
+        Assert.True(s.Kit.RunUntil(() => s.Kit.Trace.Skip(cut).Any(e => e.Kind == "send" &&
+            e.To == s.Owner.Peer && Message(e)?.Op == HoldOp.Live), .2f));
+        s.Kit.Handoff(s.Body, s.Payer, s.Kit.Server);
+        Assert.True(s.Kit.RunUntil(() => s.O.Restorations == 1, .3f));
+        Assert.Equal(s.Owner.Peer, s.Body.OwnerSeenBy(s.Owner));
+        Assert.Equal(before, s.Body.Views[s.Owner].DataRevision);
+        for (int i = 0; i < 40; i++)
+        {
+            s.Kit.Step();
+            Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Kit.Server));
+        }
     }
 }

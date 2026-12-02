@@ -112,8 +112,11 @@ public partial class BodyHoldTests
         // A receipt belongs only to the payer. A server-side decision with an unrelated key leaves the reservation in place.
         s.ServerScope.Receive(fromPayer, false, unrelated);
         Assert.Equal(1, CountEntries(s.ServerScope, "operations"));
-        var instruction = unrelated.Copy(HoldOp.Empty);
+        var instruction = unrelated.Copy(HoldOp.Revoke);
         s.OwnerScope.Receive(s.Owner.Protocol.Connection(s.Kit.Server.Peer), false, instruction);
+        var writes = s.Body.Loaded(s.Owner).Motion.Writes;
+        s.Kit.Step();
+        Assert.Equal(writes + 1, s.Body.Loaded(s.Owner).Motion.Writes);
         Assert.Equal(1, s.OwnerScope.Read(s.Body.Key, new()));
         foreach (var op in new[] { HoldOp.Offer, HoldOp.Live, HoldOp.Revoke })
             Assert.All(s.Kit.Trace.Where(e => e.Kind == "send" && e.To == s.Owner.Peer).Select(Message).Where(m => m?.Op == op),
@@ -184,6 +187,7 @@ public partial class BodyHoldTests
         Assert.Equal(0, s.PayerScope.Read(s.Body.Key, new()));
         s.Kit.Load(s.Payer, s.Body);
         Assert.Equal(1, s.PayerScope.Read(s.Body.Key, new()));
+        Assert.False(s.PayerScope.Refresh(s.Body.Key));
         var note = s.Body.DataSeenBy(s.Payer, HoldNote.Name);
         var mismatch = (byte[])note.Clone();
         mismatch[64] ^= 1;

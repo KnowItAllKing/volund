@@ -13,7 +13,7 @@ namespace Volund
     {
         /// <summary>Seconds between repeated owner snapshots.</summary>
         public double ResendSeconds { get; set; } = .5;
-        /// <summary>Maximum real seconds a local command can use an unrenewed confirmation. Minimum is ResendSeconds + max(1, ResendSeconds) + 0.5.</summary>
+        /// <summary>Maximum real seconds a local command can use an unrenewed confirmation. For resend interval R, the minimum is max(R + max(1, R) + 0.5, 2R + 1).</summary>
         public double ConfirmSeconds { get; set; } = 2;
         /// <summary>Maximum accepted duration in world seconds.</summary>
         public double MaxSeconds { get; set; } = 60;

@@ -213,9 +213,10 @@ public class KillDeliveryTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ADeferredNoticeStaysBoundToTheOriginalConnection(bool replace)
+    [InlineData(false,false)]
+    [InlineData(true,false)]
+    [InlineData(false,true)]
+    public void ADeferredNoticeStaysBoundToTheOriginalConnectionAndPlayer(bool replace, bool changePlayer)
     {
         var k = World(2); var owner = k.Clients[0]; var helper = k.Clients[1];
         var link = k.Link(k.Server,helper);
@@ -226,10 +227,20 @@ public class KillDeliveryTests
         Kill(k,owner,helper.ReportedPlayerId);
         Assert.True(k.RunUntil(() => reports == 1,2));
         Assert.Equal(0,notices);
-        if (replace) k.Relog(helper,helper.Peer);
+        if (replace)
+        {
+            var old = k.Server.Protocol.Connection(helper.Peer);
+            k.Relog(helper,helper.Peer);
+            for (int i = 0; i < 10; i++) k.StepTransport();
+            var current = k.Server.Protocol.Connection(helper.Peer);
+            Assert.True(k.Server.Protocol.IsCurrent(current));
+            Assert.Equal(old.Peer,current.Peer);
+            Assert.NotEqual(old,current);
+        }
+        if (changePlayer) helper.ReportedPlayerId++;
         link.QueuedBytes = 0;
         for (int i = 0; i < 12; i++) k.Step();
-        Assert.Equal(replace ? 0 : 1,notices);
+        Assert.Equal(replace || changePlayer ? 0 : 1,notices);
     }
 
     [Fact]

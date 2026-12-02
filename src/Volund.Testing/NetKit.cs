@@ -375,6 +375,19 @@ namespace Volund.Testing
         /// <summary>Advance transport time, deliver due frames, then run one update per machine.</summary>
         public void Step(float seconds = .02f)
         {
+            StepTransport(seconds);
+            Server.Kills.Delivery.Update();
+            foreach (var client in Clients) client.Kills.Delivery.Update();
+            Server.Requests.Router.Update();
+            foreach (var client in Clients) client.Requests.Router.Update();
+            TickBodies(seconds);
+            if (objectViolation != null) throw new InvalidOperationException(objectViolation);
+            if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
+        }
+
+        // Let a replacement connection finish its handshake before the next service update.
+        internal void StepTransport(float seconds = .02f)
+        {
             if (!(seconds > 0) || float.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
             WorldTime += seconds;
             Elapsed += seconds;
@@ -396,13 +409,6 @@ namespace Volund.Testing
             foreach (var old in retired.ToArray()) { retired.Remove(old); old.Update(); }
             Server.Protocol.Update();
             foreach (var client in Clients) client.Protocol.Update();
-            Server.Kills.Delivery.Update();
-            foreach (var client in Clients) client.Kills.Delivery.Update();
-            Server.Requests.Router.Update();
-            foreach (var client in Clients) client.Requests.Router.Update();
-            TickBodies(seconds);
-            if (objectViolation != null) throw new InvalidOperationException(objectViolation);
-            if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
         }
 
         /// <summary>Advance by default steps until the condition holds or the deadline passes.</summary>

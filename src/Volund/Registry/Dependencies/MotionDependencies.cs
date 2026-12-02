@@ -130,7 +130,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency PlayerIsSleeping = Declare.Method("player.is-sleeping",
             "A sleeping player is not controlled.",
-            Game, "Player", "IsSleeping", Scope.Instance, "bool", new string[0], MotionOnly);
+            Game, "Player", "IsSleeping", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Optional(ServiceCatalog.WorldClock) });
 
         internal static readonly MethodDependency PlayerGetDoodadController = Declare.Method("player.get-doodad-controller",
             "A player steering something (ship, cart) is not controlled.",
@@ -162,7 +162,7 @@ namespace Volund.Registry.Dependencies
             "The local player: the only character this machine may control, push or feed test input to.",
             Game, "Player", "m_localPlayer", Scope.Static, "Player",
             new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.TestInput), Need.Optional(Diagnostics), Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.PlayerContacts),
-                Need.Required(ServiceCatalog.PlayerSpeed), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.DamageCredit) });
+                Need.Required(ServiceCatalog.PlayerSpeed), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Optional(ServiceCatalog.WorldClock), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly FieldDependency Body = Declare.Field("character.body",
             "The player's rigidbody: velocity, gravity and collision mode are written through it.",
@@ -174,7 +174,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency NView = Declare.Field("character.nview",
             "The player's network view, for the ownership check.",
-            Game, "Character", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.PeerChannel) });
+            Game, "Character", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests) });
 
         internal static readonly FieldDependency ZAnim = Declare.Field("character.zanim",
             "The synchronised animator: a driven player's pose is written here so other players see it.",

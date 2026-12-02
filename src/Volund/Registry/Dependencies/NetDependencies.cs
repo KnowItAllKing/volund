@@ -2,7 +2,7 @@ namespace Volund.Registry.Dependencies
 {
     internal static class NetDependencies
     {
-        private static readonly Need[] Required = { Need.Required(ServiceCatalog.PeerChannel) };
+        private static readonly Need[] Required = { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests) };
         private static readonly Need[] Guard = { Need.Required(ServiceCatalog.AdminListGuard) };
         internal static readonly MethodDependency QueueSize = Declare.Method("net.socket-queue", "Leave room for world sync.",
             Assemblies.Valheim, "ISocket", "GetSendQueueSize", Scope.Instance, "int", System.Array.Empty<string>(), Required);
@@ -31,7 +31,7 @@ namespace Volund.Registry.Dependencies
             "Keep incoming list snapshots off the server.", Assemblies.Valheim, "ZNet", "RPC_AdminList", Scope.Instance, "void", new[] { "ZRpc", "ZPackage" }, Guard);
 
         internal static readonly MethodDependency Server = Declare.Method("net.is-server",
-            "Determine this world's role.", Assemblies.Valheim, "ZNet", "IsServer", Scope.Instance, "bool", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.AdminListGuard), Need.Required(ServiceCatalog.DamageCredit) });
+            "Determine this world's role.", Assemblies.Valheim, "ZNet", "IsServer", Scope.Instance, "bool", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.AdminListGuard), Need.Required(ServiceCatalog.WorldClock), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly MethodDependency Package = Declare.Method("net.package-create",
             "Wrap an encoded frame.", Assemblies.Valheim, "ZPackage", ".ctor", Scope.Instance, "void", new[] { "byte[]" }, new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.DamageCredit) });

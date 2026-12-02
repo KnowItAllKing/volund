@@ -20,8 +20,10 @@ namespace Volund
         Unavailable,
         /// <summary>A previously admitted effect stopped.</summary>
         Ended,
-        /// <summary>The local sender exceeded its budget.</summary>
-        RateLimited
+        /// <summary>The requesting connection exceeded its submission or active request budget.</summary>
+        RateLimited,
+        /// <summary>The target owner connection left.</summary>
+        OwnerLeft
     }
 
     /// <summary>A final answer or a separate best-effort end notification.</summary>
@@ -61,7 +63,7 @@ namespace Volund
         { Id = id; From = from; Target = target; Body = body; Payload = payload; }
         /// <summary>Original request identifier.</summary>
         public Guid Id { get; }
-        /// <summary>Server-observed requester, or local peer with unavailable connection fields.</summary>
+        /// <summary>Requester identity sampled by the server. Local host fields come from its character.</summary>
         public PeerIdentity From { get; }
         /// <summary>World-session identifier.</summary>
         public ObjectKey Target { get; }
@@ -94,7 +96,8 @@ namespace Volund
         internal ConsumerAction<OwnerAnswer> Answered, Ended;
         internal Guid Token;
         internal PeerConnection Owner;
-        internal double Deadline;
+        internal long OwnerPeer;
+        internal double Deadline, ListenerUntil;
         internal bool Local;
         internal readonly System.Collections.Generic.Dictionary<(PeerConnection, Guid), OwnerAnswer> EarlyEnds = new System.Collections.Generic.Dictionary<(PeerConnection, Guid), OwnerAnswer>();
     }

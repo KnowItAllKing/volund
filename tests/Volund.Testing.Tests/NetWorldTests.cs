@@ -8,7 +8,7 @@ public class NetWorldTests
     [Fact]
     public void SweepVisitsServerThenConnectedPeersAndKeepsAnActiveOwner()
     {
-        var k = new NetKit(2) { SweepOwnership = true };
+        var k = new NetKit(2) { SweepOwnership = true, DedicatedServer = false };
         var a = k.Clients[0]; var b = k.Clients[1];
         k.Server.ReferencePosition = Vector3.Zero;
         var o = k.Spawn("drop", Vector3.Zero, null);
@@ -71,7 +71,7 @@ public class NetWorldTests
         {
             starts++;
             Assert.NotEqual(oldServer, server.Peer);
-            Assert.Equal(server.Peer, p.Key.User);
+            Assert.Equal(1, p.Key.User);
             Assert.Null(k.Find(key));
             Assert.Same(p, k.Find(p.Key));
             Assert.Null(p.Loaded(server));
@@ -84,6 +84,9 @@ public class NetWorldTests
         Assert.Equal(0, p.Owner); Assert.Equal(7, p.Data["v"][0]);
         Assert.Equal("body", p.Prefab); Assert.True(p.Persistent);
         Assert.Equal(new Vector3(2, 3, 4), p.Position);
+        var loadedKey = p.Key;
+        k.RestartServer();
+        Assert.Equal(loadedKey, p.Key);
     }
 
     [Theory]
@@ -107,6 +110,41 @@ public class NetWorldTests
     }
 
     [Fact]
+    public void TwoActiveClaimsDriveUntilTheOldOwnerReceivesTheRevision()
+    {
+        var k = new NetKit(2);
+        var a = k.Clients[0]; var b = k.Clients[1];
+        var record = k.Spawn("body", default, a);
+        var key = new Source("fixture", "drive");
+        Assert.True(record.Loaded(a).Motion.Claim(key, (_, _) => Vector3.One, _ => { }).Activate());
+        k.Handoff(record, b);
+        k.Load(b, record);
+        Assert.Equal(a.Peer, record.OwnerSeenBy(a));
+        Assert.Equal(b.Peer, record.OwnerSeenBy(b));
+        Assert.True(record.Loaded(b).Motion.Claim(key, (_, _) => Vector3.One, _ => { }).Activate());
+        Assert.Throws<InvalidOperationException>(() => k.Step());
+    }
+
+    [Fact]
+    public void LossOnEachHopDelaysOwnerKnowledgeUntilResend()
+    {
+        var k = new NetKit(2); var a = k.Clients[0]; var b = k.Clients[1];
+        var o = k.Spawn("body", default, a);
+        k.Link(b, k.Server).Loss = 1;
+        k.Handoff(o, b);
+        k.Step(1);
+        Assert.Equal(a.Peer, o.OwnerSeenBy(k.Server));
+        k.Link(b, k.Server).Loss = 0;
+        k.Link(k.Server, a).Hold();
+        k.Step(1); k.Step(1);
+        Assert.Equal(b.Peer, o.OwnerSeenBy(k.Server));
+        Assert.Equal(a.Peer, o.OwnerSeenBy(a));
+        k.Link(k.Server, a).Release();
+        k.Step();
+        Assert.Equal(b.Peer, o.OwnerSeenBy(a));
+    }
+
+    [Fact]
     public void MonitorDetectsOwnershipRequestEvenIfGuardCaughtIt()
     {
         var k = new NetKit(0); var o = k.Spawn("body", default, k.Server);
@@ -114,5 +152,59 @@ public class NetWorldTests
         k.Server.Requests.Handle(key, r => { k.Server.RequestOwnership(o); return OwnerVerdict.Admit(); });
         k.Server.Requests.Send(key, o.Key, Array.Empty<byte>(), 2, _ => { });
         Assert.Throws<InvalidOperationException>(() => k.Step());
+    }
+    [Fact]
+    public void ADelayedOlderRevisionCannotUndoANewerAssignment()
+    {
+        var k = new NetKit(3) { OwnerSyncDelay = 0 };
+        var a = k.Clients[0]; var b = k.Clients[1]; var c = k.Clients[2];
+        var record = k.Spawn("body", default, a);
+        var upstream = k.Link(b, k.Server);
+        upstream.Reorder = 100;
+        k.Handoff(record, b); k.Step();
+        Assert.Equal(a.Peer, record.OwnerSeenBy(k.Server));
+        upstream.Reorder = 0;
+        k.Handoff(record, c, b); k.Step(); k.Step();
+        Assert.Equal(c.Peer, record.OwnerSeenBy(k.Server));
+        k.Step(101);
+        foreach (var machine in k.Clients.Append(k.Server)) Assert.Equal(c.Peer, record.OwnerSeenBy(machine));
+    }
+    [Fact]
+    public void RestartClearsOwnerUpdatesAndClockSessionBeforeReusingARecordKey()
+    {
+        var k = new NetKit(2);
+        var a = k.Clients[0]; var b = k.Clients[1];
+        var record = k.Spawn("body", Vector3.Zero, a);
+        k.RestartServer();
+        var recurringKey = record.Key;
+        k.Handoff(record, a, k.Server);
+        k.Load(a, record);
+        for (int i = 0; i < 12; i++) k.Step();
+        k.Link(b, k.Server).Hold();
+        k.Handoff(record, b);
+        Assert.Equal(a.Peer, record.OwnerSeenBy(a));
+        Assert.Equal(a.Peer, record.OwnerSeenBy(k.Server));
+        Assert.Equal(b.Peer, record.OwnerSeenBy(b));
+
+        k.JumpWorldTime(100);
+        k.JumpWorldTime(-2);
+        Assert.True(k.Server.Clock.Now > k.Server.Clock.RawNow);
+        long previousServer = k.Server.Peer;
+        var answers = new List<OwnerAnswer>();
+        k.Server.Requests.Send(new Source("fixture", "restart"), recurringKey, Array.Empty<byte>(), 5, answers.Add);
+        k.ServerStarted += server =>
+        {
+            Assert.NotEqual(previousServer, server.Peer);
+            Assert.Null(server.Clock.Now);
+            Assert.Same(record, k.Find(recurringKey));
+            Assert.Null(record.Loaded(a));
+            Assert.Equal(0, record.OwnerSeenBy(server));
+        };
+        k.RestartServer();
+        Assert.Equal(OwnerAnswerKind.Unavailable, Assert.Single(answers).Kind);
+        Assert.Equal(k.WorldTime, k.Server.Clock.Now);
+        k.Link(b, k.Server).Release();
+        k.Step(3); k.Step();
+        Assert.All(k.Clients.Append(k.Server), m => Assert.Equal(0, record.OwnerSeenBy(m)));
     }
 }

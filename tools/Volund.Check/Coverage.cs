@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using Mono.Cecil;
@@ -26,7 +28,10 @@ namespace Volund.Check
         private static readonly HashSet<string> OwnershipCallers = new HashSet<string>();
         private static bool TakesOwnership(string type, string member) =>
             type == "ZDO" && (member == "SetOwner" || member == "SetOwnerInternal") ||
-            type == "ZNetView" && member == "ClaimOwnership";
+            type == "ZNetView" && member == "ClaimOwnership" ||
+            type == "ZDOExtraData" && member is "SetOwner" or "ReleaseOwner" ||
+            type == "ZDO" && member == "set_Owner" ||
+            type == "ItemDrop" && member == "RequestOwn";
 
         internal sealed class Violation
         {
@@ -36,11 +41,38 @@ namespace Volund.Check
             internal string Declared; // registry entry id, when the member is declared
         }
 
-        internal static List<Violation> Scan(string volundDll, Catalog catalog)
+        private static HashSet<string> Helpers(IEnumerable<string> directories)
+        {
+            var result = new HashSet<string>();
+            foreach (var directory in directories.Distinct())
+            {
+                using var view = new CecilView(directory);
+                var game = view.Assembly("assembly_valheim");
+                if (game == null) throw new FileNotFoundException("Ownership scan needs assembly_valheim.dll in " + directory);
+                var methods = game.MainModule.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).ToArray();
+                var targets = methods.Where(m => TakesOwnership(m.DeclaringType.FullName, m.Name)).Select(m => m.FullName).ToHashSet();
+                for (int depth = 0; depth < 2; depth++)
+                {
+                    var calls = methods.Where(m => m.Body.Instructions.Any(i => i.Operand is MethodReference callee &&
+                        targets.Contains(callee.FullName))).ToArray();
+                    foreach (var m in calls)
+                    {
+                        targets.Add(m.FullName);
+                        result.Add(m.DeclaringType.FullName + "." + m.Name);
+                    }
+                }
+            }
+            return result;
+        }
+
+        internal static List<Violation> Scan(string volundDll, Catalog catalog, params string[] gameDirectories)
         {
             var found = new List<Violation>();
-            var ownershipBindings = catalog.Entries.OfType<MethodDependency>()
-                .Where(d => TakesOwnership(d.DeclaringType, d.Name)).Select(d => d.Handle).ToHashSet();
+            var helpers = Helpers(gameDirectories);
+            var ownershipBindings = catalog.Entries.OfType<MemberDependency>()
+                .Where(d => TakesOwnership(d.DeclaringType, d.Name) || helpers.Contains(d.DeclaringType + "." + d.Name) ||
+                    d is PropertyDependency { NeedsSetter: true } && TakesOwnership(d.DeclaringType, "set_" + d.Name)).ToDictionary(d => d.Handle);
+            var unread = ownershipBindings.Keys.ToHashSet();
             using AssemblyDefinition a = AssemblyDefinition.ReadAssembly(volundDll, new ReaderParameters { InMemory = true });
             foreach (TypeDefinition t in a.MainModule.GetTypes())
             {
@@ -50,16 +82,22 @@ namespace Volund.Check
                     string where = t.FullName + "::" + m.Name;
                     CheckAttributes(m.CustomAttributes, where, found);
                     if (!m.HasBody) continue;
+                    bool gameType = m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldtoken && i.Operand is TypeReference type && IsGame(type));
                     foreach (Instruction i in m.Body.Instructions)
                     {
                         bool ownership = i.Operand is MethodReference target && IsGame(target.DeclaringType) &&
-                            TakesOwnership(target.DeclaringType.FullName, target.Name) ||
+                            (TakesOwnership(target.DeclaringType.FullName, target.Name) || helpers.Contains(target.DeclaringType.FullName + "." + target.Name)) ||
                             (i.OpCode == OpCodes.Ldsfld || i.OpCode == OpCodes.Ldsflda) && i.Operand is FieldReference binding &&
-                            ownershipBindings.Contains(binding.DeclaringType.Name + "." + binding.Name);
+                            ownershipBindings.ContainsKey(binding.DeclaringType.Name + "." + binding.Name) && !PatchTarget(i);
+                        if (i.Operand is FieldReference field && (i.OpCode == OpCodes.Ldsfld || i.OpCode == OpCodes.Ldsflda))
+                            unread.Remove(field.DeclaringType.Name + "." + field.Name);
                         if (ownership && !OwnershipCallers.Contains(m.FullName))
                             found.Add(new Violation { Where = where, What = i.Operand.ToString(), Rule = "ownership-taking member" });
                         if (i.Operand is MethodReference mr)
                         {
+                            if (gameType && (mr.DeclaringType.FullName == "System.Type" && mr.Name is "GetMethod" or "GetField" or "GetProperty" or "GetMember" ||
+                                mr.DeclaringType.FullName == "System.Linq.Expressions.Expression" && mr.Parameters.Any(p => p.ParameterType.MetadataType == MetadataType.String)))
+                                found.Add(new Violation { Where = where, What = mr.FullName, Rule = "named lookup in a method obtaining a game type; use a registry binding" });
                             if (IsGame(mr.DeclaringType))
                                 found.Add(new Violation { Where = where, What = "calls " + CecilView.FormatMethod(mr), Rule = "direct game member access; use a binding (Game/Bind.cs)", Declared = Declared(catalog, mr.DeclaringType, MemberName(mr.Name)) });
                             else if (mr.DeclaringType.FullName == "HarmonyLib.Harmony" && s_patchCalls.Contains(mr.Name) && !IsInstaller(t))
@@ -72,9 +110,22 @@ namespace Volund.Check
                     }
                 }
             }
+            foreach (string handle in unread)
+            {
+                var entry = ownershipBindings[handle];
+                found.Add(new Violation { Where = handle, What = entry.Target, Declared = entry.Id, Rule = "ownership-taking declaration" });
+            }
             return found;
         }
 
+        // Installing a prefix on Player.UpdatePlacement does not invoke the target.
+        private static bool PatchTarget(Instruction field)
+        {
+            var next = field.Next;
+            while (next != null && (next.OpCode == OpCodes.Ldstr || next.OpCode == OpCodes.Ldc_I4_0 || next.OpCode == OpCodes.Ldc_I4_1)) next = next.Next;
+            return next?.Operand is MethodReference m && next.OpCode == OpCodes.Call &&
+                m.DeclaringType.FullName == "Volund.Game.TraversalFrame" && m.Name == "Hook";
+        }
         private static bool IsInstaller(TypeDefinition t)
         {
             for (TypeDefinition x = t; x != null; x = x.DeclaringType)

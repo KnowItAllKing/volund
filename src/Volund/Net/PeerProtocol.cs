@@ -86,6 +86,9 @@ namespace Volund.Net
              (links.TryGetValue(connection.Peer, out var link) && link.Version == version && link.Generation == connection.Generation) ||
              (indirect.TryGetValue(connection.Peer, out var remote) && remote.Generation == connection.Generation));
 
+        internal bool MatchesMembership(long peer, long serverGeneration) =>
+            members.TryGetValue(peer, out long stamp) && stamp == serverGeneration;
+        internal bool HasLink(long peer) => links.ContainsKey(peer);
         internal long Session => session;
         internal PeerConnection Connection(long peer)
         {

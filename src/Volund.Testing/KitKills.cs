@@ -17,7 +17,7 @@ namespace Volund.Testing
             public long Player(PeerConnection c) => c.Peer == machine.Peer
                 ? machine.kit.DedicatedServer ? 0 : machine.ReportedPlayerId
                 : machine.TryIdentify(c, out var who) ? who.ReportedPlayerId : 0;
-            public bool Live(OwnerRequest r) => r.Body is KitInstance body && body.Record.Owner == machine.Peer &&
+            public bool Live(OwnerRequest r) => r.Body is KitInstance body && body.Record.OwnerSeenBy(machine) == machine.Peer &&
                 ReferenceEquals(body.Record.Loaded(machine), body) && body.Health.Health > 0 && machine.Connected;
             public object Decode(byte[] data, ObjectKey attacker) => BitConverter.ToSingle(data, 4);
             public bool Apply(OwnerRequest r, byte[] data, ObjectKey attacker, CreditTag credit)

@@ -9,6 +9,9 @@ namespace Volund
     {
         /// <summary>Requests handled by a loaded body owner.</summary>
         public const string OwnerRequests = "owner-requests";
+        /// <summary>World time, schedule inputs and server sleep limits.</summary>
+        public const string WorldClock = "world-clock";
+
         /// <summary>Protects the live server admin list from incoming snapshots.</summary>
         public const string AdminListGuard = "admin-list-guard";
         /// <summary>Connection-based byte channels and server admin checks.</summary>

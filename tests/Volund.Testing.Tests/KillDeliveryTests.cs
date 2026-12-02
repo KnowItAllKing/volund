@@ -407,6 +407,9 @@ public class KillDeliveryTests
         { stages.Add("final"); return DamageChange.Replace(damage / 2); });
         var answer = new List<OwnerAnswer>();
         var ticket = host.Kills.RequestHit(body.Key,30,new CreditTag(222,Source),answer.Add);
+        Assert.True(ticket.Pending);
+        Assert.Empty(answer);
+        k.Step();
         Assert.False(ticket.Pending);
         Assert.Equal(OwnerAnswerKind.Admitted,Assert.Single(answer).Kind);
         Assert.Equal(new[] {"first","second","final"},stages);
@@ -423,6 +426,9 @@ public class KillDeliveryTests
         owner.Kills.AcceptCredit(Source,_ => { gates++; return null; });
         var answers = new List<OwnerAnswer>();
         var ticket = caller.Kills.RequestHit(body.Key,100,new CreditTag(2,Source,new string('é',33)),answers.Add);
+        Assert.True(ticket.Pending);
+        Assert.Empty(answers);
+        k.Step();
         Assert.False(ticket.Pending);
         var answer = Assert.Single(answers);
         Assert.Equal((OwnerAnswerKind.Refused,"CreditTooLarge"),(answer.Kind,answer.Reason));

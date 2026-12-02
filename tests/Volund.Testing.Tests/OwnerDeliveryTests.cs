@@ -46,6 +46,7 @@ public class OwnerDeliveryTests
         caller.Requests.Handle(Key, r => { request = r; return OwnerVerdict.Admit(); });
         var answers = new List<OwnerAnswer>(); var ends = new List<OwnerAnswer>();
         var t = caller.Requests.Send(Key, o.Key, Array.Empty<byte>(), 3, answers.Add, ends.Add);
+        k.Step();
         k.OwnerSyncDelay = 0; k.Handoff(o, caller); k.Load(caller, o);
         Assert.True(k.RunUntil(() => !t.Pending, 2));
         Assert.Equal(OwnerAnswerKind.Admitted, Assert.Single(answers).Kind);
@@ -88,6 +89,7 @@ public class OwnerDeliveryTests
         var key = invalid == 1 ? default : invalid == 2 ? new Source("x", new string('é', 257)) : Key;
         var answers = new List<OwnerAnswer>();
         c.Requests.Send(key, invalid == 0 ? default : o.Key, Array.Empty<byte>(), 3, answers.Add);
+        k.Step();
         Assert.Equal(OwnerAnswerKind.Unavailable, Assert.Single(answers).Kind);
     }
 
@@ -140,17 +142,18 @@ public class OwnerDeliveryTests
     }
 
     [Fact]
-    public void ReplacingOwnerConnectionBeforeExecutionCompletesAsUnavailable()
+    public void ReplacingOwnerConnectionBeforeExecutionCompletesAsOwnerLeft()
     {
         var k = World(); var owner = k.Clients[0]; var o = k.Spawn("body", default, owner);
         var answers = new List<OwnerAnswer>();
         var t = k.Server.Requests.Send(Key, o.Key, Array.Empty<byte>(), 2, answers.Add);
+        k.Step();
         k.Relog(owner, owner.Peer); k.Load(owner, o);
         int calls = 0;
         owner.Requests.Handle(Key, _ => { calls++; return OwnerVerdict.Admit(); });
         k.Step(); k.Step(); k.Step();
         Assert.False(t.Pending);
-        Assert.Equal(OwnerAnswerKind.Unavailable, Assert.Single(answers).Kind);
+        Assert.Equal(OwnerAnswerKind.OwnerLeft, Assert.Single(answers).Kind);
         Assert.Equal(0, calls);
     }
 }

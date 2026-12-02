@@ -44,6 +44,7 @@ namespace Volund.Testing
             internal View WithData(Vector3 position, Dictionary<string, byte[]> fields) => new(Revision, Owner, unchecked(DataRevision + 1), position, fields);
         }
         internal readonly Dictionary<KitMachine, View> Views = new();
+        internal readonly Dictionary<KitMachine, double> ReceivedSummaryExpiry = new();
         internal int RevisionSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Revision : 0;
         internal KitObject(ObjectKey key, string prefab, Vector3 at, bool persistent, KitMachine owner)
         { Key = key; Prefab = prefab; Position = at; Persistent = persistent; Owner = owner?.Peer ?? 0; }
@@ -91,6 +92,8 @@ namespace Volund.Testing
         private sealed class HealthReplica(KitMachine machine, KitObject record) : HealthKit.Record
         {
             internal override double Elapsed => machine.kit.Elapsed;
+            // The game's owner takes over expiry when Health.State opens the exact ledger.
+            internal override void UseOwnerLedger() => record.ReceivedSummaryExpiry.Remove(machine);
             protected override byte[] Read(string key) => record.DataSeenBy(machine,key);
             protected override void Write(string key, byte[] bytes)
             {
@@ -255,6 +258,7 @@ namespace Volund.Testing
             // Each fixture write supplies a new array. ZDOHelper.InitAndSet compares array identity
             // (client 143-159, dedicated 158-174), so equal bytes can still advance the revision.
             var fields = new Dictionary<string, byte[]>(view.Fields) { [key] = (byte[])value.Clone() };
+            if (key == HealthKit.Record.SummaryKey) record.ReceivedSummaryExpiry.Remove(writer);
             Publish(record, writer, view.WithData(view.Position, fields));
         }
 
@@ -266,6 +270,7 @@ namespace Volund.Testing
             if (!machine.Connected || !record.Views.TryGetValue(machine, out var view) || !view.Fields.ContainsKey(key)) return false;
             var fields = new Dictionary<string, byte[]>(view.Fields);
             fields.Remove(key);
+            if (key == HealthKit.Record.SummaryKey) record.ReceivedSummaryExpiry.Remove(machine);
             // ZDO.Remove (both 837-840) only erases local data. An owner can publish the change
             // by calling IncreaseDataRevision (both 587-595).
             if (view.Owner == machine.Peer) Publish(record, machine, view.WithData(view.Position, fields));
@@ -370,18 +375,27 @@ namespace Volund.Testing
                         received = ReadData(received, seen, u.To, out ownerMoved);
                     else received = seen.WithOwner(received.Revision, received.Owner);
                 }
-                if (newData && u.To.Version != 0 && received.Fields.TryGetValue(HealthKit.Record.SummaryKey,out var summary)
-                    && Control.CreditSummary.Decode(summary,u.To.WorldTime).Empty)
-                {
-                    var fields = new Dictionary<string, byte[]>(received.Fields);
-                    fields.Remove(HealthKit.Record.SummaryKey);
-                    received = new KitObject.View(received.Revision,received.Owner,received.DataRevision,received.Position,fields);
-                }
+                if (newData && u.To.Version != 0) received = TrackReceivedSummary(u.Record,u.To,received);
                 if (u.To == Server || ownerMoved)
                     Publish(u.Record, u.To, received);
                 else u.Record.Views[u.To] = received;
                 RefreshAuthority(u.Record);
             }
+        }
+
+        private static KitObject.View TrackReceivedSummary(KitObject record, KitMachine receiver, KitObject.View view)
+        {
+            record.ReceivedSummaryExpiry.Remove(receiver);
+            if (!view.Fields.TryGetValue(HealthKit.Record.SummaryKey,out var bytes)) return view;
+            var summary = Control.CreditSummary.Decode(bytes,receiver.WorldTime);
+            if (!summary.Empty)
+            {
+                record.ReceivedSummaryExpiry[receiver] = summary.Expires;
+                return view;
+            }
+            var fields = new Dictionary<string, byte[]>(view.Fields);
+            fields.Remove(HealthKit.Record.SummaryKey);
+            return new KitObject.View(view.Revision,view.Owner,view.DataRevision,view.Position,fields);
         }
 
         private static KitObject.View ReadData(KitObject.View incoming, KitObject.View seen, KitMachine receiver, out bool ownerMoved)
@@ -505,6 +519,7 @@ namespace Volund.Testing
                 var record = snapshot.Restore();
                 record.Owner = 0;
                 record.Views.Clear();
+                record.ReceivedSummaryExpiry.Clear();
                 if (Server.Version != 0) record.Data.Remove(HealthKit.Record.SummaryKey);
                 record.Views[Server] = new KitObject.View(1, 0, 1, record.Position, record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value?.Clone()));
                 record.Key = new ObjectKey(1, ++nextObject);
@@ -523,8 +538,7 @@ namespace Volund.Testing
                 if (machine.Version == 0) continue;
                 if (pair.Value.Owner == machine.Peer && record.Loaded(machine) == null)
                     machine.FlushUnloadedCredit(record);
-                if (!record.Views[machine].Fields.TryGetValue(HealthKit.Record.SummaryKey,out var bytes)) continue;
-                if (Control.CreditSummary.Decode(bytes,machine.WorldTime).Empty)
+                if (record.ReceivedSummaryExpiry.TryGetValue(machine,out var expires) && machine.WorldTime >= expires)
                     RemoveData(record,machine,HealthKit.Record.SummaryKey);
             }
         }

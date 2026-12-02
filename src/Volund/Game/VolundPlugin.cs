@@ -74,6 +74,9 @@ namespace Volund.Game
         {
             ServiceGate.TryRun(ServiceNames.AdminListGuard, "protecting the server admin list", AdminListGuard.Install);
             ServiceGate.TryRun(ServiceNames.PeerChannel, "installing peer channel", PeerNetwork.Install);
+            ServiceGate.TryRun(ServiceNames.ServerRecords, "installing record replication filters", RecordService.Install);
+            if (!Api.IsUsable(ServiceNames.ServerRecords))
+                Warn("server-records unavailable. Existing vehicles in the loaded world may replicate. No new records will be created.");
             ServiceGate.TryRun(ServiceNames.OwnerRequests, "installing owner requests", OwnerNetwork.Install);
             ServiceGate.TryRun(ServiceNames.WorldClock, "installing world clock", ClockDriver.Install);
             ServiceGate.TryRun(ServiceNames.BodyHolds, "installing body holds", HoldNetwork.Install);
@@ -137,6 +140,8 @@ namespace Volund.Game
             _check?.FlushPendingWrite();
             if (!ServiceGate.TryRun(ServiceNames.PeerChannel, "updating peer connections", PeerNetwork.Instance.Tick))
                 PeerNetwork.Instance.Protocol.ExpireQueries();
+            if (!ServiceGate.TryRun(ServiceNames.ServerRecords, "updating records", RecordService.Tick))
+                RecordService.CancelRegistrations();
             OwnerNetwork.Update();
             ClockDriver.Update();
             HoldNetwork.Update();
@@ -205,6 +210,7 @@ namespace Volund.Game
             PlayerHoldsDriver.Shutdown();
             Items.Shutdown();
             Health.Shutdown();
+            RecordService.Stop();
             HoldNetwork.Stop();
             Health.CloseRequests();
             Kills.Stop();

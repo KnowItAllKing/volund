@@ -329,8 +329,15 @@ namespace Volund.Testing
         /// <summary>Restart the server protocol and reconnect the clients that were online.</summary>
         public void RestartServer()
         {
+            SaveWorld();
+            RestartFromSave();
+        }
+
+        private void RestartFromSave()
+        {
             var online = Clients.Where(c => c.Connected).ToArray();
             foreach (var c in online) Disconnect(c);
+            Server.CloseRecordScopes();
             Skipping = false;
             skipNumber++;
             Server.Clock.Restart();
@@ -338,6 +345,7 @@ namespace Volund.Testing
             Server.RestartProtocol();
             Server.Peer = ++nextPeer;
             RestartObjects();
+            LoadRecords();
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             ServerStarted?.Invoke(Server);
             Server.Clock.Observe();
@@ -353,8 +361,8 @@ namespace Volund.Testing
         public IReadOnlyList<KitMachine> Clients { get; }
         /// <summary>Schedule seed shared with admitted clients.</summary>
         public int Seed { get; }
-        /// <summary>Current world identity.</summary>
-        public long WorldUid { get; }
+        /// <summary>Current world identity. <see cref="SwitchWorld"/> changes it.</summary>
+        public long WorldUid { get; private set; }
         /// <summary>Server world time.</summary>
         public double WorldTime { get; private set; }
         /// <summary>Timestamped transport events and frame bytes in delivery order.</summary>
@@ -377,6 +385,8 @@ namespace Volund.Testing
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             var machines = new List<KitMachine>();
             Clients = machines.AsReadOnly();
+            vehicles = new Vehicles(this);
+            LoadRecords();
             for (int i = 0; i < clients; i++)
             {
                 int version = i < options.ClientVersions.Count ? options.ClientVersions[i] : PeerProtocol.Version;
@@ -514,6 +524,8 @@ namespace Volund.Testing
         public void Step(float seconds = .02f)
         {
             StepTransport(seconds);
+            Server.TickRecords();
+            foreach (var client in Clients) client.TickRecords();
             Server.Kills.Delivery.Update();
             foreach (var client in Clients) client.Kills.Delivery.Update();
             Server.Requests.Router.Update();

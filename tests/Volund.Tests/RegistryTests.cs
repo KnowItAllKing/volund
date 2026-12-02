@@ -34,7 +34,7 @@ namespace Volund.Tests
             Assert.Equal(c.Entries.Count, c.Entries.Select(e => e.Id).Distinct().Count());
             Assert.All(c.Entries, e => Assert.NotEmpty(e.Needs));
             Assert.All(c.Entries, e => Assert.False(string.IsNullOrWhiteSpace(e.Why)));
-            Assert.Equal(new[] { "motion", "wind", "test-input", "diagnostics", "health", "items", "bodies", "loose-bodies", "equip-completion", "player-contacts", "player-speed", "player-pose", "surface-footprints", "oriented-presentation", "traversal-input", "growth", "peer-channel", "admin-list-guard", "owner-requests", "world-clock", "damage-credit", "body-holds" }, c.Services.Select(s => s.Id));
+            Assert.Equal(new[] { "motion", "wind", "test-input", "diagnostics", "health", "items", "bodies", "loose-bodies", "equip-completion", "player-contacts", "player-speed", "player-pose", "surface-footprints", "oriented-presentation", "traversal-input", "growth", "peer-channel", "admin-list-guard", "owner-requests", "world-clock", "damage-credit", "server-records", "body-holds" }, c.Services.Select(s => s.Id));
         }
 
         [Theory]
@@ -124,6 +124,25 @@ namespace Volund.Tests
             Assert.Equal(ServiceState.Available, report.Services.Single(s => s.Service == healthy).State);
         }
 
+        [Theory]
+        [InlineData("ZDOMan", "CreateSyncList")]
+        [InlineData("ZDOMan", "SendDestroyed")]
+        [InlineData("ZRoutedRpc", "RouteRPC")]
+        [InlineData("ZDOExtraData", "GetData")]
+        public void MissingOutboundFilterDisablesRecordsInBothRoles(string type, string method)
+        {
+            foreach (string path in new[] { Managed, Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Managed)), "server") })
+            {
+                using var view = new CecilView(path);
+                var definition = view.FindTypeDefinition(Assemblies.Valheim, type);
+                Assert.NotNull(definition);
+                definition.Methods.Single(m => m.Name == method).Name = "RemovedMember";
+                var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+                Assert.Equal(ServiceState.Disabled, report.Services.Single(s => s.Service == ServiceNames.ServerRecords).State);
+                Assert.True(report.Services.Single(s => s.Service == ServiceNames.PeerChannel).IsUsable);
+            }
+        }
+
         [Fact]
         public void SteamBackendConstantValueChangesItsFingerprint()
         {
@@ -139,7 +158,7 @@ namespace Volund.Tests
         [Fact]
         public void ServiceNamesMatchTheCatalog()
         {
-            Assert.Equal(new[] { ServiceNames.Motion, ServiceNames.Wind, ServiceNames.TestInput, ServiceNames.Diagnostics, ServiceNames.Health, ServiceNames.Items, ServiceNames.Bodies, ServiceNames.LooseBodies, ServiceNames.EquipCompletion, ServiceNames.PlayerContacts, ServiceNames.PlayerSpeed, ServiceNames.PlayerPose, ServiceNames.SurfaceFootprints, ServiceNames.OrientedPresentation, ServiceNames.TraversalInput, ServiceNames.Growth, ServiceNames.PeerChannel, ServiceNames.AdminListGuard, ServiceNames.OwnerRequests, ServiceNames.WorldClock, ServiceNames.DamageCredit, ServiceNames.BodyHolds },
+            Assert.Equal(new[] { ServiceNames.Motion, ServiceNames.Wind, ServiceNames.TestInput, ServiceNames.Diagnostics, ServiceNames.Health, ServiceNames.Items, ServiceNames.Bodies, ServiceNames.LooseBodies, ServiceNames.EquipCompletion, ServiceNames.PlayerContacts, ServiceNames.PlayerSpeed, ServiceNames.PlayerPose, ServiceNames.SurfaceFootprints, ServiceNames.OrientedPresentation, ServiceNames.TraversalInput, ServiceNames.Growth, ServiceNames.PeerChannel, ServiceNames.AdminListGuard, ServiceNames.OwnerRequests, ServiceNames.WorldClock, ServiceNames.DamageCredit, ServiceNames.ServerRecords, ServiceNames.BodyHolds },
                 ServiceCatalog.All.Select(s => s.Id));
         }
 

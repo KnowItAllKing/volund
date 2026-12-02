@@ -25,6 +25,21 @@ public class OwnershipGuardTests
         Assert.Contains(violations, v => v.What.Contains("::ClaimOwnership("));
     }
 
+    [Fact]
+    public void EachBoundRecordOwnershipDelegateCanOnlyBeReadByItsOwnMethod()
+    {
+        string dll = Path.Combine(Directory.CreateTempSubdirectory("volund-record-owner-").FullName, "Volund.dll");
+        File.WriteAllBytes(dll, Fixture.CompileSource("Volund",
+            "namespace Volund.Game { class RecordService { static readonly System.Action<object> Owner, ReleaseFields; static readonly System.Func<object> NewObject; " +
+            "public void Reown(object handle) => Owner(handle); public void ClearFields(object handle) => ReleaseFields(handle); public object Create() => NewObject(); " +
+            "public void Elsewhere(object handle) => Owner(handle); public void Swapped(object handle) => ReleaseFields(handle); public object Copy() => NewObject(); } }",
+            Array.Empty<string>()));
+        var violations = Coverage.Scan(dll, FixtureDependencies.Catalog(), Fixture.CoverageGame, Fixture.CoverageGame);
+        Assert.Equal(new[] { "Volund.Game.RecordService::Copy", "Volund.Game.RecordService::Elsewhere", "Volund.Game.RecordService::Swapped" },
+            violations.Select(v => v.Where).OrderBy(w => w, StringComparer.Ordinal));
+        Assert.All(violations, v => Assert.Equal("ownership-taking member", v.Rule));
+    }
+
     private static class OwnershipFixture
     {
         internal static readonly MethodDependency Write = Declare.Method("fixture.write", "Fixture for the ownership scan.",
@@ -44,6 +59,68 @@ public class OwnershipGuardTests
         Assert.Equal("Adapter::Bind", violation.Where);
         Assert.Equal("ownership-taking member", violation.Rule);
     }
+
+    private static class RecordDependencies
+    {
+        internal static readonly MethodDependency Reown = Declare.Method("fixture.reown", "Fixture for the single allowed caller.",
+            Fixture.GameAssembly, "ZDO", "SetOwner", Scope.Instance, "void", new[] { "long" },
+            new[] { Need.Required(FixtureServices.Walk) });
+        internal static readonly MethodDependency Other = Declare.Method("fixture.other-owner", "A second ownership binding.",
+            Fixture.GameAssembly, "ZDO", "SetOwnerInternal", Scope.Instance, "void", new[] { "long" },
+            new[] { Need.Required(FixtureServices.Walk) });
+    }
+
+    [Fact]
+    public void OnlyTheRecordServiceStaticConstructorMayLoadOnlyItsOwnershipBinding()
+    {
+        var catalog = Catalog.Build(FixtureServices.All, typeof(RecordDependencies));
+        string dll = Path.Combine(Directory.CreateTempSubdirectory("volund-reown-").FullName, "Volund.dll");
+        File.WriteAllBytes(dll, Fixture.CompileSource("Volund",
+            "namespace Volund.Registry.Dependencies { class RecordDependencies { internal static readonly object Reown = new object(), Other = new object(); } }" +
+            "namespace Volund.Game { class RecordService { static readonly object Owner = Volund.Registry.Dependencies.RecordDependencies.Reown; " +
+            "static readonly object Second = Volund.Registry.Dependencies.RecordDependencies.Other; " +
+            "public object Again() => Volund.Registry.Dependencies.RecordDependencies.Reown; } " +
+            "class Elsewhere { static readonly object Copy = Volund.Registry.Dependencies.RecordDependencies.Reown; } }",
+            Array.Empty<string>()));
+        var violations = Coverage.Scan(dll, catalog, Fixture.CoverageGame, Fixture.CoverageGame);
+        Assert.Equal(new[]
+        {
+            ("Volund.Game.Elsewhere::.cctor", "RecordDependencies.Reown"),
+            ("Volund.Game.RecordService::.cctor", "RecordDependencies.Other"),
+            ("Volund.Game.RecordService::Again", "RecordDependencies.Reown"),
+        }, violations.Select(v => (v.Where, v.What.Substring(v.What.LastIndexOf(' ') + 1).Replace("Volund.Registry.Dependencies.", "").Replace("::", ".")))
+            .OrderBy(v => v.Item1, StringComparer.Ordinal));
+        Assert.All(violations, v => Assert.Equal("ownership-taking member", v.Rule));
+    }
+
+    [Fact]
+    public void TheBuiltLibraryHasExactlyOneOwnershipBindingAndOneReaderOfIt()
+    {
+        string dll = Path.Combine(RegistryTests.RepoRoot(), "src", "Volund", "bin", RegistryTests.Configuration, "Volund.dll");
+        Assert.True(File.Exists(dll), $"{dll} is missing: build src/Volund first.");
+        string server = Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(RegistryTests.Managed)), "server");
+        Assert.DoesNotContain(Coverage.Scan(dll, Catalog.Main, RegistryTests.Managed, server), v => v.Rule.StartsWith("ownership-taking"));
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(dll);
+        var loads = new List<(string Method, string Field)>();
+        foreach (var type in module.GetTypes())
+        foreach (var method in type.Methods.Where(m => m.HasBody))
+        foreach (var i in method.Body.Instructions)
+            if ((i.OpCode == Mono.Cecil.Cil.OpCodes.Ldsfld || i.OpCode == Mono.Cecil.Cil.OpCodes.Ldsflda) &&
+                i.Operand is Mono.Cecil.FieldReference f &&
+                (f.DeclaringType.Name == "RecordDependencies" && f.Name is "Reown" or "Create" or "ClearFields" ||
+                f.DeclaringType.FullName == "Volund.Game.RecordService" && f.Name is "Owner" or "NewObject" or "ReleaseFields"))
+                loads.Add((method.FullName, f.DeclaringType.Name + "." + f.Name));
+        Assert.Equal(new[]
+        {
+            ("System.Object Volund.Game.RecordService::Create()", "RecordService.NewObject"),
+            ("System.Void Volund.Game.RecordService::.cctor()", "RecordDependencies.ClearFields"),
+            ("System.Void Volund.Game.RecordService::.cctor()", "RecordDependencies.Create"),
+            ("System.Void Volund.Game.RecordService::.cctor()", "RecordDependencies.Reown"),
+            ("System.Void Volund.Game.RecordService::ClearFields(System.Object)", "RecordService.ReleaseFields"),
+            ("System.Void Volund.Game.RecordService::Reown(System.Object)", "RecordService.Owner"),
+        }, loads.OrderBy(l => l.Method, StringComparer.Ordinal).ThenBy(l => l.Field, StringComparer.Ordinal));
+    }
+
     private static class SetterFixtures
     {
         private static Need[] Required => new[] { Need.Required(FixtureServices.Walk) };

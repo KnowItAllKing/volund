@@ -24,8 +24,19 @@ namespace Volund.Check
             "Patch", "PatchAll", "PatchAllUncategorized", "PatchCategory", "CreateClassProcessor", "CreateProcessor", "CreateReversePatcher",
         };
 
-        // Exact IL caller signatures; an exception here never waives the registry rule.
-        private static readonly HashSet<string> OwnershipCallers = new HashSet<string>();
+        // Exact IL caller signatures, each with the ownership bindings it may load. An exception here never waives
+        // the registry rule. The record store's one caller binds creating, clearing and re-owning its own vehicles.
+        private static readonly Dictionary<string, HashSet<string>> OwnershipCallers = new Dictionary<string, HashSet<string>>
+        {
+            ["System.Void Volund.Game.RecordService::.cctor()"] = new HashSet<string> { "RecordDependencies.Reown", "RecordDependencies.Create", "RecordDependencies.ClearFields" },
+        };
+        // Each bound ownership delegate of the store and the only method that may read it.
+        private static readonly Dictionary<string, string> RecordDelegates = new Dictionary<string, string>
+        {
+            ["Owner"] = "System.Void Volund.Game.RecordService::Reown(System.Object)",
+            ["NewObject"] = "System.Object Volund.Game.RecordService::Create()",
+            ["ReleaseFields"] = "System.Void Volund.Game.RecordService::ClearFields(System.Object)",
+        };
         private static bool TakesOwnership(string type, string member) =>
             type == "ZDO" && (member == "SetOwner" || member == "SetOwnerInternal") ||
             type == "ZNetView" && member == "ClaimOwnership" ||
@@ -92,10 +103,14 @@ namespace Volund.Check
                         bool ownership = i.Operand is MethodReference target && IsGame(target.DeclaringType) &&
                             (TakesOwnership(target.DeclaringType.FullName, target.Name) || helpers.Contains(target.DeclaringType.FullName + "." + target.Name)) ||
                             (i.OpCode == OpCodes.Ldsfld || i.OpCode == OpCodes.Ldsflda) && i.Operand is FieldReference binding &&
-                            ownershipBindings.ContainsKey(binding.DeclaringType.Name + "." + binding.Name) && !PatchTarget(i);
+                            ownershipBindings.ContainsKey(binding.DeclaringType.Name + "." + binding.Name) && !PatchTarget(i) &&
+                            !(OwnershipCallers.TryGetValue(m.FullName, out var allowed) && allowed.Contains(binding.DeclaringType.Name + "." + binding.Name));
+                        ownership |= (i.OpCode == OpCodes.Ldsfld || i.OpCode == OpCodes.Ldsflda) && i.Operand is FieldReference bound &&
+                            bound.DeclaringType.FullName == "Volund.Game.RecordService" && RecordDelegates.TryGetValue(bound.Name, out string reader) &&
+                            m.FullName != reader;
                         if (i.Operand is FieldReference field && (i.OpCode == OpCodes.Ldsfld || i.OpCode == OpCodes.Ldsflda))
                             unread.Remove(field.DeclaringType.Name + "." + field.Name);
-                        if (ownership && !OwnershipCallers.Contains(m.FullName))
+                        if (ownership)
                             found.Add(new Violation { Where = where, What = i.Operand.ToString(), Rule = "ownership-taking member" });
                         if (i.Operand is MethodReference mr)
                         {

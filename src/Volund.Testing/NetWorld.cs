@@ -58,13 +58,20 @@ namespace Volund.Testing
         /// <summary>Session-scoped object identifier.</summary>
         public ObjectKey Key { get; internal set; }
         /// <summary>Prefab name.</summary>
-        public string Prefab { get; }
+        public string Prefab { get; set; }
         /// <summary>World position.</summary>
-        public Vector3 Position { get; set; }
+        public Vector3 Position
+        {
+            get => position;
+            set { position = value; IndexedPosition = value; }
+        }
+        private Vector3 position;
+        /// <summary>A point in the sector list that contains this object. Load rebuilds this index from Position.</summary>
+        public Vector3 IndexedPosition { get; set; }
         /// <summary>Include this prefab in distant-sector searches.</summary>
         public bool Distant { get; set; }
         /// <summary>Whether unload on the owner retains the record.</summary>
-        public bool Persistent { get; }
+        public bool Persistent { get; set; }
         /// <summary>Last ownership assignment made by the fixture. Use OwnerSeenBy for machine decisions.</summary>
         public long Owner { get; internal set; }
         /// <summary>Replicated fixture data.</summary>
@@ -143,7 +150,14 @@ namespace Volund.Testing
 
     public sealed partial class NetKit
     {
-        private readonly Dictionary<ObjectKey, KitObject> objects = new Dictionary<ObjectKey, KitObject>();
+        // ObjectKey has no hash of its own. The default one reads only the user ID, which every record object shares.
+        private readonly Dictionary<ObjectKey, KitObject> objects = new(KeyComparer.Instance);
+        private sealed class KeyComparer : IEqualityComparer<ObjectKey>
+        {
+            internal static readonly KeyComparer Instance = new();
+            public bool Equals(ObjectKey a, ObjectKey b) => a.User == b.User && a.Id == b.Id;
+            public int GetHashCode(ObjectKey key) => HashCode.Combine(key.User, key.Id);
+        }
         private readonly Dictionary<KitObject, KitMachine> drivers = new Dictionary<KitObject, KitMachine>();
         private sealed class OwnerUpdate
         {
@@ -306,6 +320,8 @@ namespace Volund.Testing
 
         private void QueueOwner(KitObject record, KitMachine from, KitMachine to)
         {
+            // The server's sync filter keeps the store's own record objects off every client, whatever its position.
+            if (bookVehicles.Contains(record)) return;
             if (from == Server && !InSyncArea(to, record)) return;
             var view = record.Views[from];
             if (record.Views.TryGetValue(to, out var other) && !Newer(view, other))
@@ -339,7 +355,7 @@ namespace Volund.Testing
             }
             foreach (var u in updates.OrderBy(u => u.Due).ToArray())
             {
-                if (Find(u.Record.Key) != u.Record || !u.From.Connected || !u.To.Connected ||
+                if (Find(u.Record.Key) != u.Record || bookVehicles.Contains(u.Record) || !u.From.Connected || !u.To.Connected ||
                     u.Record.Views.TryGetValue(u.To, out var seen) && !Newer(u.View, seen) ||
                     !u.InTransit && u.From == Server && !InSyncArea(u.To, u.Record, nearOnly: busyNear.Contains(u.To)))
                 { updates.Remove(u); continue; }
@@ -520,23 +536,27 @@ namespace Volund.Testing
         private void RestartObjects()
         {
             // ZDO.Load (client line 1321) assigns a fresh ID. Ownership is not saved.
-            var prior = objects.Values.ToArray();
+            foreach (var record in objects.Values)
+            {
+                foreach (var replica in record.Instances.Values) Retire(replica);
+                record.Instances.Clear();
+                record.Views.Clear();
+            }
             objects.Clear();
             drivers.Clear();
             sweepTimer = 0;
             updates.Clear();
             nextObject = 0;
-            foreach (var record in prior)
+            if (selectedSave < 0) return;
+            foreach (var snapshot in saves[selectedSave])
             {
-                foreach (var replica in record.Instances.Values) Retire(replica);
-                record.Instances.Clear();
+                var record = snapshot.Restore();
                 record.Owner = 0;
                 if (Server.Version != 0) record.Data.Remove(Volund.Net.HoldNote.Name);
                 record.Views.Clear();
                 record.ReceivedSummaryExpiry.Clear();
                 if (Server.Version != 0) record.Data.Remove(HealthKit.Record.SummaryKey);
                 record.Views[Server] = new KitObject.View(1, 0, 1, record.Position, record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value?.Clone()));
-                if (!record.Persistent) continue;
                 record.Key = new ObjectKey(1, ++nextObject);
                 objects.Add(record.Key, record);
             }
@@ -585,7 +605,7 @@ namespace Volund.Testing
         {
             // ZDOMan.FindSectorObjects 1194ff and ZoneSystem.ZonesWithinRadius.
             int sx = Sector(peer.ReferencePosition.X), sz = Sector(peer.ReferencePosition.Z);
-            int index = SectorIndex(Sector(record.Position.X), Sector(record.Position.Z));
+            int index = SectorIndex(Sector(record.IndexedPosition.X), Sector(record.IndexedPosition.Z));
             // ZoneSystem.SectorToIndex maps every out-of-grid sector to the same bucket.
             double radius = NearDistance + (record.Distant ? .8 : .5);
             for (int x = -NearDistance; x <= NearDistance; x++)

@@ -606,7 +606,7 @@ In `NetKit`, `Spawn` seeds the creator’s and server’s records and loads the 
 
 The fixture’s `record.Position` and `record.Data` expose the server’s world state. For a change that other machines must learn through sync, use `SetPosition(record, writer, position)` or `SetData(record, writer, key, bytes)` on the writer’s locally owned copy. Read it with `PositionSeenBy` or `DataSeenBy`. A moving `KitInstance.Motion` claim also publishes position changes. With unchanged or older data, only a newer owner revision changes the receiver’s owner. Newer data supplies the position and owner, even when its owner revision is older. Each `SetData` publishes a fresh byte array. `RemoveData` erases a field locally and marks an owned record dirty. Both game builds keep previously received byte fields that a later packet omits. An observer can use `RemoveData` for local cleanup. A moving former owner can therefore put itself back in the server’s record after a sweep. Recheck the current connection and loaded body before resuming an effect. The dual-drive monitor checks actual claim writes on each machine.
 
-Enable `SweepOwnership` to run the game’s ordered sweep. Fixtures with clients default to a dedicated server. Set `DedicatedServer = false` for a host. Restart numbers persistent records from (1, 1) and clears owners and instances. An old key can name a different record after a restart.
+Enable `SweepOwnership` to run the game’s ordered sweep. Fixtures with clients default to a dedicated server. Set `DedicatedServer = false` for a host. Restart numbers persistent records from (1, 1) and clears owners and instances. An old key can name a different record after a restart. `SaveWorld` snapshots every persistent record as the server holds it, and `RestartServer` saves before it restarts. `CrashServer` reopens the last completed save. `RestoreBackup` reopens the selected snapshot, including ordinary records, server records and global keys.
 
 ## Scheduling by world time
 
@@ -645,6 +645,88 @@ A bound at or before the start ends a forward skip at the start time on the next
 The last-priority postfix covers beds and the server's `sleep` command. Harmony also runs it when a prefix skips the original method, using the stored target. Outside a library callback, a later postfix can still raise the target. When a callback starts the skip, all postfixes finish before Volund applies the deferred limits. If a limit shortens the target Volund observed, the deferred write caps a later postfix’s increase and preserves any lower target it wrote. The `skiptime` command and direct clock writes bypass sleep limits.
 
 In `NetKit`, give each machine a day length with `Clock.SetEnvironment(secondsPerDay)`. Step once for native peer info. The kit advances server time on each step even with zero clients. An empty dedicated game server pauses its clock. `Clock.RawNow` on each client advances between server time samples, sent every two seconds with the configured link delay and jitter. Set `ClockOffset` to test a boundary or correction. Use `StartSleepSkip(target)` and step frames to test server progress and client catch-up. Pass `fromBed: false` to model a console skip. `Server.Clock.SkipTarget(target)` evaluates limits alone. If called inside a callback, its immediate return is the pending target. Read `LastSkipTarget` after the callback returns for the result. `Clock.Update()` delivers queued events without advancing the fixture.
+
+## Saving character progress in a world
+
+Register the same scope on the host or dedicated server and on each participating client. Keep the plugin GUID and scope name stable, because they select the records. Priority has no effect on storage. Registering a source that is already open on that machine throws `ArgumentException`. Dispose the old registration first.
+
+```csharp
+var progress = ServerRecords.Register(new Source("example.progress", "completions"));
+var reports = Channels.Open(new Source("example.progress", "reports"), 16, OnReport);
+
+byte[] Increment(RecordView before)
+{
+    int count = before.Bytes.Length == 0 ? 0 : BitConverter.ToInt32(before.Bytes, 0);
+    return BitConverter.GetBytes(checked(count + 1));
+}
+
+// Server side. A client, or the host's own player through its loopback, reports an achievement with its event ID.
+void OnReport(ChannelMessage message)
+{
+    if (!Peers.IsServer || message.Payload.Length != 16 || !ServerAdmits(message)) return;
+    progress.TryApply(message.Connection, new Guid(message.Payload), Increment);
+}
+
+// Server code that already knows the character, including single player or the host's own character.
+RecordWrite Award(long playerId, Guid eventId) =>
+    progress.TryApply(RecordSubject.Character(playerId), eventId, Increment);
+```
+
+`message.Connection` names the connection the server received the report on. On a host, the host player's own report arrives through the loopback with a local connection handle, and the connection overload accepts it for the host's character. A default or stale handle gets `Refused` and the callback does not run. `ServerAdmits` stands for your own check that the event really happened. A record is only as trustworthy as that check.
+
+Give each achievement event an ID when you create it, and retry the same event with that ID. `AlreadyApplied` means the server committed that grant earlier and did not run the callback again. Each record remembers its last 1024 successful grant IDs across saves. A retry after 1024 newer grants runs again, so keep a sequence number or checkpoint in your payload if older retries are possible. Return the whole new payload from the callback. A thrown callback, an oversized payload or a refused binding leaves the revision and grant history unchanged. External effects inside the callback have their own lifetime.
+
+`TryRead` sees a grant at once on the server. Each scope holds up to 4096 subjects, its world record included. Every character that ever received progress in that scope counts, even after it leaves for good, and there is no removal. A public server with many short-lived players can reach the limit. Each record allows up to 16,384 bytes of mod data. Set `RecordOptions.MaxBytes` for a smaller limit. Use `RecordSubject.World` for shared progress. The subject overload needs exactly one platform account among the connected players reporting that character. The connection overload pins the grant to that connection generation.
+
+A world save includes every grant made before Volund's save-start handler ran. A write from a later `WorldSaveStarted` subscriber waits for the next save. Failed or overlapping saves have the same limits as other world objects. An orderly shutdown saves the world. A crash loses changes since the last completed save. Restoring a backup rolls back progress, grant history, bindings and committed latches together, the same way it rolls back the world. Copying the world to another server carries them along.
+
+### Who can read a character
+
+The first successful grant binds that scope's character record to the account of the connection reporting its player ID. Until that first grant, any connection that reports the player ID can claim it. Clients report their own player IDs, and every player can see the others'. Rebind with an administrator command if the wrong account got there first.
+
+What the binding is worth depends on the backend:
+- On Steam, the account ID comes from the socket. After the first grant, another Steam account cannot read, receive grants for or latch as that character by reporting its player ID. Valheim starts its ticket check before admission but can admit the connection before Steam confirms the ticket.
+- On crossplay (PlayFab), Volund has no socket-bound ID and uses the account ID the client sends, the same one Valheim uses for its own admin list. That ID and the player ID are visible to other players. A modified client that sends both can read the record and receive grants as that character. The binding there only keeps honest clients apart.
+- On other sockets Volund uses the socket's host name, which for an address-based socket is the client's address. The binding then changes whenever the address changes.
+- On a host, the host's character is bound to the local platform account. A Steam account is spelled the way a Steam socket reports it, without the `Steam_` prefix.
+
+A refused binding gets `Refused` or a null read. Each scope logs at most one binding warning per ten seconds, however often a client tries. An administrator who has verified ownership can call `scope.Rebind(playerId, newPlatformUser)` on the server. It changes who may receive future snapshots and grants. Bytes already delivered stay with their recipient. A backend change can change the spelling of an account ID. Gate any command that calls `Rebind`.
+
+Clients call `RequestOwn` for their current character. `OwnChanged` delivers the latest revision after a change, coalescing writes within one server update. `RequestWorld` reads the world record when the server registered the scope with `WorldRecordPublic = true`. Each snapshot carries its own copy of the bytes, the subject, revision, world UID and server session. Discard cached views on leaving the world. A read returns null for a missing record, a refusal, a disconnect or a five-second timeout. Ask again after a lost update. When a request fails at once (no server, 128 requests already pending, or an invalid latch key), its callback runs before the request method returns.
+
+### World latches and protected keys
+
+Call `TryLatch(key, holderPlayerId)` on the server when the server decides who qualifies. Act only on `Latched`. Later callers get `AlreadyLatched` and the first holder. Latches are permanent for the world. There is no removal, and only a backup restore rolls one back. Keys are 1 to 64 UTF-8 bytes and compare case-sensitively. Each scope holds at most 4096 latches, server and client latches together. At the bound every new latch and claim gets `Refused`.
+
+Clients can latch only what the server's registration allows. List exact keys in `RecordOptions.ClientLatchKeys` or key prefixes in `RecordOptions.ClientLatchPrefixes`, each 1 to 64 UTF-8 bytes and case-sensitive. Both lists are empty by default, so clients can latch nothing. The scope copies both lists at registration. A client's latch is that client's own decision. Volund records the connection's reported player ID as the holder and checks only its binding. A prefix lets clients spend the scope's whole latch budget, so put client prefixes in a scope of their own if the server also needs latches.
+
+A client calls `RequestLatch(key, 0, answered)` to latch at once. A finite positive duration asks for a temporary claim instead. The server caps it at 60 seconds and returns the deadline it granted, in server monotonic seconds. Finish preparation and call `CommitLatch` before that deadline, or `ReleaseLatch` to let someone else go. Expiry, disconnect and a server restart end a claim. One connection holds at most 16 claims across all scopes. A claim on a key gives other callers `Busy`, the server's `TryLatch` included. The server's wait is bounded. Its first `Busy` on a key starts a wait that ends at that claim's deadline. A `TryLatch` at or after the deadline wins even over a newer claim, as long as it comes within 60 seconds of the deadline. If the server makes no `TryLatch` on the key in that time, it has stopped waiting, so the wait is forgotten and a later claim gets the usual `Busy`. An unanswered commit can still have succeeded. Latching and an external effect such as spawning an object are separate operations.
+
+Use `WorldKeys.Protect(source, "example.")` on the server to drop incoming set and remove requests for keys with that prefix. Matching ignores case, including for keys that carry a value after a space. Server changes still work, and on a host so do the host player's own changes. Protected keys are still sent to every client. On a dedicated server, the client that owns a boss usually sets its defeat key, so protecting a vanilla boss prefix blocks normal progress. Dispose the registration to release its prefix.
+
+### How records are stored
+
+Volund registers an empty network prefab and keeps one object per record or latch in zone (255,255), at (16320, 0, 16320). That zone is inside the saved grid and far beyond the playable world, so no player's active area reaches it in an unmodified world. A load assigns fresh object IDs and clears ownership. The server finds its objects by prefab, position, scope and subject or latch key, and takes ownership again. During play it serves records from memory.
+
+At the start of every world save, the server checks every live object. It removes every object with the record prefab that it did not write, wherever it is, and every other object positioned in zone (255,255). It takes the objects out of the sector list that actually holds them and marks those chunks for saving. A forged record therefore never reaches the next load, even when a client has listed it under another sector. If a mod enlarges the world past about 16 km, anything built in that zone disappears at the next save. The check costs about 27 ns per live object on .NET 10 on a development machine, which is about 27 ms per million objects. Valheim's runtime is slower.
+
+The server then rewrites only the objects that need it. It encodes a record again only after a grant or a rebind changed it, or after another mod edited its stored bytes in place. An unchanged object is rewritten only if something touched it: a peer's data, an ownership change, a move, a cleared persistent flag, a changed sector list or an in-place edit of its stored bytes. Untouched objects stay in the previous snapshot of their chunk. At the bounds of one scope (4096 records of 16 KB with full grant histories), an unchanged save compares 128 MB and writes nothing. That took 22 ms on .NET 10 on a development machine. A save after every record changed encodes and writes 128 MB, which took 82 ms there. The server keeps each payload and grant history in memory, and the world object holds the encoded copy, so that scope takes about 256 MB.
+
+On opening a world, Volund sets aside any object it cannot use: undecodable bytes, an inconsistent grant history, a binding that does not match its subject, a misplaced or transient object, or a record beyond the scope's limit. Two readable copies of one subject can only come from a save made while Volund's protection was off or after a fault (see the end of this section). In such a save a modified client could already change the record, by editing the original or by deleting it and planting a replacement, so a copy proves nothing either way. Volund keeps the copy with the highest revision. When several copies share that revision, it keeps one if they are identical and uses none if they differ, so that subject then has no record. Copies of a latch keep their holder when they agree, and none is used when they don't. The order in which the world lists the copies never changes the result.
+
+Volund logs one line for each subject that had copies, naming the subject, the number of copies and what it kept. It then logs every set-aside object once, with the reason, scope, player ID, latch key and its bytes in base64, so that a server owner can copy a record back by hand. There is no restore command. One object's line carries at most 65,536 bytes of the object. One world load writes at most 1,000 lines and 1,048,576 bytes to the log in all, counting every line with its fixed text, and every line is printable ASCII. A line that a limit shortened says which limit, and a last line counts the lines the load limit left out. Every sound record in every scope stays available, and the next save removes the set-aside objects. Records in an older or unprotected save carry no proof of origin. Restore a known-good backup if their contents are in doubt.
+
+### Replication
+
+Distance cannot keep records private because clients report their own reference positions. The server leaves record objects out of every object send to a peer: initial, periodic, distant and forced sends, sector invalidations, its own destroy notices and routed calls, and links to a record object inside an ordinary object's data. A routed call that a peer sends is forwarded unchanged, also when it comes back to the same peer, so it never shows which IDs are records. A client can still destroy or overwrite a record object if it guesses the ID. The server reads from memory and repairs the object at the next save. A client that overwrites an object and then watches for later updates of it can tell that it was a record object, because a record object never comes back. It gains nothing from that. IDs of replaced record objects stay hidden until the world session ends, so a client that keeps destroying them grows that list by one entry each.
+
+Check `Api.GetStatus(ServiceNames.ServerRecords)` after a game update. If the filters cannot install, Volund logs a warning, creates no record objects and does not register the prefab. Objects already in the save become ordinary game objects. Any client that reports a position near zone (255,255) receives them, with every character's player ID, bound account ID, grant IDs and payload, and any client can change or destroy them. A dedicated server destroys one that is moved into its own active area, because the prefab is unknown. Removing Volund from the server has the same effect. Volund does not clear these objects, because the next save would then overwrite the only copy. Keep a backup before upgrading, and keep remote players off that world until protection is available again.
+
+If one of Volund's filters throws after installation, the server drops the affected packet, link, notice or routed call and never falls back to sending it. That peer's world data for that frame is skipped. The records API becomes unavailable. A fault at world load or during a save has the same effect. On a host, a fault in an earlier world carries over to every world loaded later in the same process. Until the server restarts:
+- What still holds: the filters keep every record object the server knows off the wire, and keep peers' data off those objects. No client reads or edits a genuine record.
+- What does not hold: nothing removes foreign record objects and nothing re-creates deleted ones. The open world keeps its save-time repair only until the repair itself fails, and a world loaded after the fault gets none. A modified client can destroy a genuine record object by ID, and the next save drops that record. It can plant a forged record object in zone (255,255), and the next save keeps it. After a restart Volund reads such a forgery as genuine, and a forged copy with a higher revision wins over the genuine one.
+
+A restart ends this state. From then on Volund indexes, sweeps and repairs again. It does not undo what a client did while the service was faulted. If you cannot rule that out, restore a backup taken before the fault. Volund has no recovery mechanism of its own for this state.
 
 ## Diagnosing service issues after a game update
 

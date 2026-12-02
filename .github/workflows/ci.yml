@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Every external input is pinned. To move to a new game build, update the manifest and hashes here together with the
+# compatibility table in README.md. A depot manifest id is listed under "InstalledDepots" in the server install's
+# steamapps/appmanifest_896660.acf.
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  # Valheim dedicated server 1.0.32 (Steam build 27032955), Windows depot. The server is free with anonymous login.
+  # It ships the same Unity modules as the client; its assembly_valheim.dll is a separate server build.
+  VALHEIM_APP: "896660"
+  VALHEIM_DEPOT: "896662"
+  VALHEIM_MANIFEST: "1640657097212620836"
+  VALHEIM_ASSEMBLY_SHA256: acac158e958e25d0e214b267197a956ee53f896d28d436c1fbab3f26d01bfc1d
+  DEPOTDOWNLOADER_VERSION: "3.4.0"
+  DEPOTDOWNLOADER_SHA256: a999dec66b4850fc961bd50366696d23c2d0fad7b18790e6a5647b2f19097a53
+  BEPINEX_PACK_VERSION: "5.4.2360"
+  BEPINEX_PACK_SHA256: 6bca77b1016acfe0ffaebb6534c84b12ae8d12e5a96abbf59ec6e4526204fc6f
+  JOTUNN_VERSION: "2.30.2"
+  JOTUNN_SHA256: 8aae92da2be0eb6820cd4cf57e2f6c1d6ad0d738d4915966e7c3d7a94e9a9b0f
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Point VolundRefs outside the checkout
+        run: echo "VolundRefs=$RUNNER_TEMP/valheim-refs" >> "$GITHUB_ENV"
+
+      - name: Restore game references
+        id: refs-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/valheim-refs
+          key: valheim-refs-${{ env.VALHEIM_MANIFEST }}-bepinex-${{ env.BEPINEX_PACK_VERSION }}-jotunn-${{ env.JOTUNN_VERSION }}
+
+      - name: Download game references
+        if: steps.refs-cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          fetch() { curl -fsSL --retry 3 -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }
+          extract() {  # extract <zip> <member regex> <dest dir>: flattens matches into dest (handles backslash paths)
+            python3 -I -c '
+          import os, re, sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1]); n = 0
+          for name in z.namelist():
+              if re.fullmatch(sys.argv[2], name.replace("\\", "/")):
+                  open(os.path.join(sys.argv[3], os.path.basename(name.replace("\\", "/"))), "wb").write(z.read(name)); n += 1
+          sys.exit(0 if n else "no members matched " + sys.argv[2])
+          ' "$@"
+          }
+          mkdir -p depotdownloader valheim-server "$VolundRefs/game" "$VolundRefs/bepinex" "$VolundRefs/jotunn"
+
+          # Game: only the Managed DLLs from the pinned server manifest (a few MB instead of the 2 GB server).
+          fetch depotdownloader.zip \
+            "https://github.com/SteamRE/DepotDownloader/releases/download/DepotDownloader_${DEPOTDOWNLOADER_VERSION}/DepotDownloader-linux-x64.zip" \
+            "$DEPOTDOWNLOADER_SHA256"
+          extract depotdownloader.zip 'DepotDownloader' depotdownloader
+          chmod +x depotdownloader/DepotDownloader
+          echo 'regex:(?i)^valheim_server_Data/Managed/[^/]+\.dll$' > filelist.txt
+          depotdownloader/DepotDownloader -app "$VALHEIM_APP" -depot "$VALHEIM_DEPOT" -manifest "$VALHEIM_MANIFEST" \
+            -filelist filelist.txt -dir valheim-server
+          managed=$(find valheim-server -type d -iname Managed -path '*valheim_server_Data*' | head -n1)
+          [ -n "$managed" ] || { echo "::error::Managed folder not found in the depot download"; exit 1; }
+          cp "$managed"/*.dll "$VolundRefs/game/"
+          echo "$VALHEIM_ASSEMBLY_SHA256  $VolundRefs/game/assembly_valheim.dll" | sha256sum -c -
+
+          fetch bepinex.zip \
+            "https://thunderstore.io/package/download/denikson/BepInExPack_Valheim/${BEPINEX_PACK_VERSION}/" \
+            "$BEPINEX_PACK_SHA256"
+          extract bepinex.zip 'BepInExPack_Valheim/BepInEx/core/[^/]+\.dll' "$VolundRefs/bepinex"
+
+          fetch jotunn.zip \
+            "https://thunderstore.io/package/download/ValheimModding/Jotunn/${JOTUNN_VERSION}/" \
+            "$JOTUNN_SHA256"
+          extract jotunn.zip 'plugins/Jotunn\.dll' "$VolundRefs/jotunn"
+
+          for f in game/assembly_utils.dll game/UnityEngine.CoreModule.dll game/UnityEngine.PhysicsModule.dll \
+                   bepinex/BepInEx.dll bepinex/0Harmony.dll jotunn/Jotunn.dll; do
+            [ -f "$VolundRefs/$f" ] || { echo "::error::Missing $f"; exit 1; }
+          done
+
+      - name: Build
+        run: dotnet build Volund.slnx -c Release
+
+      - name: Test
+        run: dotnet test Volund.slnx -c Release --no-build --logger trx --results-directory TestResults
+
+      - name: Registry coverage
+        run: scripts/volund-check.sh coverage
+
+      # The baseline tracks client builds. Against the server build, the runbook's known compile difference
+      # (health.rpcdamage) reports body-changed and exit code 3; anything beyond that fails.
+      - name: Offline registry check
+        run: |
+          set +e
+          scripts/volund-check.sh --quiet --json "$RUNNER_TEMP/check.json"
+          code=$?
+          set -e
+          [ "$code" -eq 0 ] && exit 0
+          [ "$code" -eq 3 ] || exit "$code"
+          python3 -I - "$RUNNER_TEMP/check.json" <<'PY'
+          import json, sys
+          known = {"health.rpcdamage"}
+          entries = json.load(open(sys.argv[1]))["entries"]
+          bad = [f'{e["id"]}: status {e["status"]}' for e in entries if e["status"] not in ("ok", "unverifiable-offline")]
+          bad += [f'{e["id"]}: body changed' for e in entries
+                  if (e.get("body") or {}).get("status") == "changed" and e["id"] not in known]
+          for line in bad:
+              print(f"::error::{line}")
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: TestResults
+          if-no-files-found: ignore

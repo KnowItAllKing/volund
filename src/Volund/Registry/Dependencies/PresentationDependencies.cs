@@ -22,7 +22,7 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency Time = Declare.Method("surface.clock",
             "Expire replicated visual frames on the shared game clock.", Assemblies.Valheim, "ZNet", "GetTimeSeconds", Scope.Instance, "double", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.WorldClock), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.BodyHolds) });
 
-        internal static readonly PropertyDependency Net = Declare.Property("surface.net", "Find the shared clock.", Assemblies.Valheim, "ZNet", "instance", Scope.Static, "ZNet", true, false, new[] { Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.WorldClock), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.BodyHolds) });
+        internal static readonly PropertyDependency Net = Declare.Property("surface.net", "Find the shared clock.", Assemblies.Valheim, "ZNet", "instance", Scope.Static, "ZNet", true, false, new[] { Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.WorldClock), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.ServerRecords), Need.Required(ServiceCatalog.BodyHolds) });
 
         internal static readonly MethodDependency GetEnd = Declare.Method("surface.get-end",
             "Read the presentation expiry.", Assemblies.Valheim, "ZDO", "GetLong", Scope.Instance, "long", new[] { "string", "long" }, Required);

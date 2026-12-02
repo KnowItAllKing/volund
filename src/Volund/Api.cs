@@ -7,6 +7,8 @@ namespace Volund
     /// <summary>Names of the services Volund offers. Pass these to <see cref="Api.GetStatus"/> and friends.</summary>
     public static class ServiceNames
     {
+        /// <summary>World-backed server records, latches and protected keys.</summary>
+        public const string ServerRecords = "server-records";
         /// <summary>Replicated timed body holds.</summary>
         public const string BodyHolds = "body-holds";
         /// <summary>Requests handled by a loaded body owner.</summary>

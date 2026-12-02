@@ -10,6 +10,7 @@ namespace Volund.Registry
     /// <summary>The services Volund offers. Each dependency declares which of these need it.</summary>
     internal static class ServiceCatalog
     {
+        internal static readonly Service ServerRecords = new Service(ServiceNames.ServerRecords, "World-backed character progress and latches.");
         internal static readonly Service BodyHolds = new Service(ServiceNames.BodyHolds, "Replicated timed body holds.");
         internal static readonly Service OwnerRequests = new Service(ServiceNames.OwnerRequests, "Requests to a loaded body owner.");
         internal static readonly Service AdminListGuard = new Service(ServiceNames.AdminListGuard, "Protect the server admin list.");
@@ -52,7 +53,7 @@ namespace Volund.Registry
 
         internal static readonly Service WorldClock = new Service(ServiceNames.WorldClock, "World time, schedule inputs and server sleep limits.");
 
-        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, AdminListGuard, OwnerRequests, WorldClock, DamageCredit, BodyHolds };
+        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, AdminListGuard, OwnerRequests, WorldClock, DamageCredit, ServerRecords, BodyHolds };
     }
 
     /// <summary>
@@ -67,6 +68,7 @@ namespace Volund.Registry
         {
             typeof(GrowthDependencies),
             typeof(NetDependencies),
+            typeof(RecordDependencies),
             typeof(OwnerDependencies),
             typeof(MotionDependencies),
             typeof(HealthDependencies),

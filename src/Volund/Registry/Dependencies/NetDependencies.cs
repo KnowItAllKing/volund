@@ -31,13 +31,13 @@ namespace Volund.Registry.Dependencies
             "Keep incoming list snapshots off the server.", Assemblies.Valheim, "ZNet", "RPC_AdminList", Scope.Instance, "void", new[] { "ZRpc", "ZPackage" }, Guard);
 
         internal static readonly MethodDependency Server = Declare.Method("net.is-server",
-            "Determine this world's role.", Assemblies.Valheim, "ZNet", "IsServer", Scope.Instance, "bool", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.AdminListGuard), Need.Required(ServiceCatalog.WorldClock) });
+            "Determine this world's role.", Assemblies.Valheim, "ZNet", "IsServer", Scope.Instance, "bool", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.AdminListGuard), Need.Required(ServiceCatalog.WorldClock), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly MethodDependency Package = Declare.Method("net.package-create",
-            "Wrap an encoded frame.", Assemblies.Valheim, "ZPackage", ".ctor", Scope.Instance, "void", new[] { "byte[]" }, Required);
+            "Wrap an encoded frame.", Assemblies.Valheim, "ZPackage", ".ctor", Scope.Instance, "void", new[] { "byte[]" }, new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly MethodDependency Bytes = Declare.Method("net.package-bytes",
-            "Copy an admitted frame.", Assemblies.Valheim, "ZPackage", "GetArray", Scope.Instance, "byte[]", System.Array.Empty<string>(), Required);
+            "Copy an admitted frame.", Assemblies.Valheim, "ZPackage", "GetArray", Scope.Instance, "byte[]", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly MethodDependency Size = Declare.Method("net.package-size",
             "Check a frame before copying.", Assemblies.Valheim, "ZPackage", "Size", Scope.Instance, "int", System.Array.Empty<string>(), Required);
@@ -55,9 +55,9 @@ namespace Volund.Registry.Dependencies
             "Determine which ticket check the game used.", Assemblies.Valheim, "ZNet", "m_onlineBackend", Scope.Static, "OnlineBackendType", Required);
 
         internal static readonly PropertyDependency KeyUser = Declare.Property("net.key-user",
-            "Expand the process-local user table index.", Assemblies.Valheim, "ZDOID", "UserID", Scope.Instance, "long", true, false, Required);
+            "Expand the process-local user table index.", Assemblies.Valheim, "ZDOID", "UserID", Scope.Instance, "long", true, false, new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly PropertyDependency KeyId = Declare.Property("net.key-id",
-            "Read the object counter.", Assemblies.Valheim, "ZDOID", "ID", Scope.Instance, "uint", true, false, Required);
+            "Read the object counter.", Assemblies.Valheim, "ZDOID", "ID", Scope.Instance, "uint", true, false, new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit) });
     }
 }

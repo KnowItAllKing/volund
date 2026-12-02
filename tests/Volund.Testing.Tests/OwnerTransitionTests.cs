@@ -444,9 +444,14 @@ public class OwnerTransitionTests
         k.Step(1.5f);
         Assert.Equal(2, m.Remaining);
         socket.QueuedBytes = 0;
+        int traceStart = k.Trace.Count;
         k.Server.Requests.Router.Update();
-        Assert.Equal(.5, m.Remaining, 6);
         Assert.Empty(Table(k.Server, "outbox"));
+        var messages = k.Trace.Skip(traceStart).Where(e => e.Kind == "send" && e.To == Caller.Peer)
+            .Select(e => Convert.FromBase64String(e.Data))
+            .Select(frame => OwnerWire.Decode(frame.AsSpan(11 + BitConverter.ToUInt16(frame, 9)).ToArray()));
+        var sent = Assert.Single(messages, sent => sent?.Id == m.Id && sent.Op == m.Op);
+        Assert.Equal(.5, sent.Remaining, 6);
     }
 
     [Theory]

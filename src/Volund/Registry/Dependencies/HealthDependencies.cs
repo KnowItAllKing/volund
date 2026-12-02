@@ -4,6 +4,11 @@ namespace Volund.Registry.Dependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.Health) };
 
+        internal static readonly MethodDependency LoadedCharacters = Declare.Method("health.loaded-characters","Select floors for already loaded characters.",
+            Assemblies.Valheim,"Character","GetAllCharacters",Scope.Static,"System.Collections.Generic.List<Character>",System.Array.Empty<string>(),Required);
+        internal static readonly MethodDependency CharacterAwake = Declare.Method("health.loaded-character","Select floors when a character finishes loading.",
+            Assemblies.Valheim,"Character","Awake",Scope.Instance,"void",System.Array.Empty<string>(),Required);
+
         internal static readonly FieldDependency GenericDamage = Declare.Field("health.fall-channel",
             "Preserve other channels while paying the generic fall amount.", Assemblies.Valheim, "HitData+DamageTypes",
             "m_damage", Scope.Instance, "float", Required);
@@ -13,7 +18,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency RpcDamage = Declare.Method("health.rpcdamage",
             "Run the early rule on the receiving owner.", Assemblies.Valheim, "Character", "RPC_Damage", Scope.Instance, "void",
-            new[] { "long", "HitData" }, Required);
+            new[] { "long", "HitData" }, new[] { Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly MethodDependency Damage = Declare.Method("health.damage",
             "Submit owner-local impact damage through the combat pipeline.", Assemblies.Valheim, "Character", "Damage", Scope.Instance, "void",

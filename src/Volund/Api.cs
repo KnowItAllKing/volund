@@ -18,6 +18,8 @@ namespace Volund
         public const string AdminListGuard = "admin-list-guard";
         /// <summary>Connection-based byte channels and server admin checks.</summary>
         public const string PeerChannel = "peer-channel";
+        /// <summary>Owner-side hit contributions and kill reports.</summary>
+        public const string DamageCredit = "damage-credit";
 
         /// <summary>Persistent age credit at native plant and animal maturity checks.</summary>
         public const string Growth = "growth";

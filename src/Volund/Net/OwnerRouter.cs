@@ -17,6 +17,11 @@ namespace Volund.Net
         void Warn(string text);
     }
 
+    internal interface IOwnerOperation
+    {
+        OwnerVerdict Apply(OwnerRequest request);
+    }
+
     internal sealed class OwnerRouter
     {
         private const int WindowCapacity = 4096;
@@ -89,6 +94,17 @@ namespace Volund.Net
         private readonly Queue<double> sends = new Queue<double>();
         private long session;
         private bool closed;
+        private readonly Dictionary<Source, IOwnerOperation> operations = new Dictionary<Source, IOwnerOperation>();
+        internal delegate void Returned(OwnerAnswer answer);
+        internal delegate bool StillPending();
+        private readonly Queue<(OwnerWire Request, double Deadline, StillPending Valid, Returned Done)> work =
+            new Queue<(OwnerWire, double, StillPending, Returned)>();
+        internal void Register(Source key, IOwnerOperation operation)
+        {
+            if (handlers.ContainsKey(Name(key))) throw new ArgumentException("Duplicate owner handler.", nameof(key));
+            operations.Add(Name(key), operation);
+        }
+
         internal OwnerRouter(IOwnerWorld world, PeerProtocol peers, CallbackGuard guard, Action<ChannelMessage> receive = null)
         {
             this.world = world; this.peers = peers; this.guard = guard;
@@ -97,10 +113,17 @@ namespace Volund.Net
         }
         private static Source Name(Source key) => new Source(key.PluginGuid, key.Name);
         private static bool Valid(Source key) => key.IsValid && OwnerWire.Fits(key.PluginGuid, 512) && OwnerWire.Fits(key.Name, 512);
+        internal OwnerRequestTicket Refuse(string reason, Action<OwnerAnswer> answered)
+        {
+            var ticket = new OwnerRequestTicket(world.NewId(), this, answered, null) { Deadline = double.PositiveInfinity };
+            submissions.Enqueue(() => Finish(ticket, OwnerAnswerKind.Refused, new OwnerAnswer(ticket.Id, OwnerAnswerKind.Refused, reason:reason)));
+            return ticket;
+        }
         internal IDisposable Handle(Source key, Func<OwnerRequest, OwnerVerdict> callback)
         {
             if (!Valid(key)) throw new ArgumentException("Invalid handler key.", nameof(key));
             var h = new Handler { Router = this, Key = Name(key), Callback = ConsumerFunc<OwnerRequest, object, OwnerVerdict>.Narrowed<OwnerRequest>(callback) };
+            if (operations.ContainsKey(h.Key)) throw new ArgumentException("Reserved owner handler.", nameof(key));
             handlers.Add(h.Key, h);
             return h;
         }
@@ -146,8 +169,7 @@ namespace Volund.Net
                 }
                 ticket.Token = m.Token = world.NewId();
                 m.From = peers.IsServer ? world.Identity(peers.Local) : localIdentity;
-                var answer = Invoke(m).From(peers.Connection(peers.Local));
-                Finish(ticket, answer.Kind, answer);
+                InvokeWhenReady(m, ticket.Deadline, () => ticket.Pending, a => Finish(ticket, a.Kind, a.From(peers.Connection(peers.Local))));
             }
             else if (peers.IsServer) Start(m, default);
             else if (!Post(peers.Connection(peers.Server), m, ticket.Deadline)) Finish(ticket, OwnerAnswerKind.Unavailable);
@@ -241,20 +263,37 @@ namespace Volund.Net
             t.Ended = null;
             Finish(t, OwnerAnswerKind.Unavailable);
         }
+        internal void InvokeWhenReady(OwnerWire m, double deadline, StillPending valid, Returned done)
+        {
+            // Native operations must execute outside protocol and consumer callbacks so ordinary health
+            // rules and payments run. Public owner handlers retain their synchronous guarded dispatch.
+            if (operations.ContainsKey(Name(m.Key)) && guard.InCallback)
+            {
+                if (work.Count < 128) work.Enqueue((m, deadline, valid, done));
+                else done(new OwnerAnswer(m.Id, OwnerAnswerKind.Refused, peers.Local, "Owner queue full"));
+            }
+            else done(Invoke(m));
+        }
+
         private OwnerAnswer Invoke(OwnerWire m)
         {
             long owner = world.Owner(m.Target);
             object body = owner == peers.Local ? world.Loaded(m.Target) : null;
             if (!world.Available) return new OwnerAnswer(m.Id, OwnerAnswerKind.Unavailable);
             if (body == null) return new OwnerAnswer(m.Id, OwnerAnswerKind.OwnerChanged, owner);
-            if (!handlers.TryGetValue(Name(m.Key), out var handler)) return new OwnerAnswer(m.Id, OwnerAnswerKind.Refused, owner, "NoHandler");
+            operations.TryGetValue(Name(m.Key), out var operation);
+            if (!handlers.TryGetValue(Name(m.Key), out var handler) && operation == null) return new OwnerAnswer(m.Id, OwnerAnswerKind.Refused, owner, "NoHandler");
             handled.Expire(world.Now);
             if (handled.Contains(m.Id) || handled.Count >= WindowCapacity)
                 return new OwnerAnswer(m.Id, OwnerAnswerKind.Refused, owner, "Duplicate or full request window");
             handled.Remember(m.Id, world.Now);
             var request = new OwnerRequest(m.Id, m.From, m.Target, body, m.Payload)
                 { Session = session, Token = m.Token, ReturnTo = peers.Connection(m.From.Peer) };
-            bool live = handler.Callback.Call<object>(guard, request, null, null, null, out var verdict, out string error);
+            OwnerVerdict verdict;
+            string error = null;
+            bool live = true;
+            if (operation == null) live = handler.Callback.Call<object>(guard, request, null, null, null, out verdict, out error);
+            else verdict = operation.Apply(request);
             if (error != null) world.Warn(error);
             if (!live || closed || error != null || (verdict.Reply?.Length ?? 0) > 512 || !OwnerWire.Fits(verdict.Reason, 512))
                 return new OwnerAnswer(m.Id, OwnerAnswerKind.Refused, owner, "Handler failed");
@@ -350,8 +389,9 @@ namespace Volund.Net
             if (owner == 0 || owner == peers.Local)
             {
                 r.Request.Token = r.Token;
-                var answer = owner == 0 ? new OwnerAnswer(r.Request.Id, OwnerAnswerKind.OwnerChanged) : Invoke(r.Request).From(peers.Connection(peers.Local));
-                Final(r, answer);
+                if (owner == 0) Final(r, new OwnerAnswer(r.Request.Id, OwnerAnswerKind.OwnerChanged));
+                else InvokeWhenReady(r.Request, r.Deadline, () => routes.ContainsKey(r.Token) &&
+                    (r.Caller.Peer == 0 || peers.IsCurrent(r.Caller)), a => Final(r, a.From(peers.Connection(peers.Local))));
                 return;
             }
             routes.Remove(r.Token);
@@ -451,8 +491,9 @@ namespace Volund.Net
                     offers.Remove(m.Token);
                     if (world.Now >= offer.At + m.Remaining || !Valid(m.Key)) return;
                     executed.Remember(m.Token, world.Now);
-                    var result = Invoke(m);
-                    Post(peers.Connection(peers.Server), Answer(m.Id, m.Token, result, OwnerOp.Verdict), offer.At + m.Remaining);
+                    var server = peers.Connection(peers.Server);
+                    InvokeWhenReady(m, offer.At + m.Remaining, () => peers.IsCurrent(server), answer =>
+                        Post(server, Answer(m.Id, m.Token, answer, OwnerOp.Verdict), offer.At + m.Remaining));
                     break;
                 case OwnerOp.Final:
                     if (pending.TryGetValue(m.Id, out var ticket) && (AllowedVerdict(m.Kind) || m.Kind == OwnerAnswerKind.OwnerLeft || m.Kind == OwnerAnswerKind.RateLimited))
@@ -476,6 +517,7 @@ namespace Volund.Net
                 session = peers.Session;
                 foreach (var ticket in pending.Values.ToArray()) Finish(ticket, OwnerAnswerKind.Unavailable);
                 foreach (var effect in effects.Values.ToArray()) StopListening(effect, "Disconnected");
+                work.Clear();
                 routes.Clear(); offers.Clear(); handled.Clear(); executed.Clear(); callers.Clear(); sends.Clear();
                 destinations.Clear(); outbox.Clear(); identities.Clear(); localIdentity = default; identityRevision = 0;
                 DrainSubmissions();
@@ -485,6 +527,14 @@ namespace Volund.Net
             DrainSubmissions();
             Trim(sends);
             RetrySends();
+            if (!guard.InCallback)
+            {
+                for (int i = work.Count; i > 0 && work.Count > 0; i--)
+                {
+                    var item = work.Dequeue();
+                    if (world.Now < item.Deadline && item.Valid()) item.Done(Invoke(item.Request));
+                }
+            }
             foreach (var t in pending.Values.Where(t => t.Deadline <= world.Now).ToArray()) Finish(t, OwnerAnswerKind.NoAnswer);
             foreach (var t in effects.Values.ToArray())
             {
@@ -534,7 +584,7 @@ namespace Volund.Net
             closed = true;
             channel.Dispose();
             Update();
-            handlers.Clear();
+            handlers.Clear(); operations.Clear();
         }
     }
 }

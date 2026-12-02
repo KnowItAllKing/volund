@@ -111,6 +111,7 @@ namespace Volund.Testing
 
         private readonly NetKit kit;
         private readonly CallbackGuard guard;
+        internal CallbackGuard Guard => guard;
         internal PeerProtocol Protocol { get; private set; }
         internal readonly int Version;
         internal KitMachine(NetKit kit, long peer, int version)
@@ -125,17 +126,21 @@ namespace Volund.Testing
             guard = new CallbackGuard(kit.Record);
             Protocol = new PeerProtocol(new Adapter(this), guard, version);
             Requests = new KitOwnerRequests(this);
+            Kills = OpenKills();
             Clock = new WorldClockKit(kit, this, guard);
             Holds = new KitBodyHolds(this);
         }
         internal void RestartProtocol()
         {
+            ForgetHealthMemory();
+            Kills.Delivery.Dispose();
             Requests.Router.Close();
             Protocol.Shutdown();
             kit.Retire(Protocol);
             Protocol = new PeerProtocol(new Adapter(this), guard, Version);
             Requests = new KitOwnerRequests(this);
             Holds = new KitBodyHolds(this);
+            Kills = OpenKills();
         }
         /// <summary>Matching direct connections joining on this machine's update.</summary>
         public event Action<PeerConnection> Joined
@@ -417,12 +422,17 @@ namespace Volund.Testing
             client.LastClockArrival = 0;
             client.HasPeerInfo = false;
             client.Connected = false;
+            client.ForgetHealthMemory();
             foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
             // ZDOMan.RemoveOrphanNonPersistentZDOS: client 1458-1470, dedicated 1441-1453.
             foreach (var record in objects.Values.Where(o => !o.Persistent && o.OwnerSeenBy(Server) != Server.Peer &&
                 !Clients.Any(c => c.Connected && c.Peer == o.OwnerSeenBy(Server))).ToArray()) DestroyRecord(record);
             updates.RemoveAll(u => u.From == client || u.To == client);
-            foreach (var record in objects.Values) record.Views.Remove(client);
+            foreach (var record in objects.Values)
+            {
+                record.Views.Remove(client);
+                record.ReceivedSummaryExpiry.Remove(client);
+            }
             joining.Remove(client);
             registered.Remove((Server, client));
             registered.Remove((client, Server));
@@ -503,6 +513,24 @@ namespace Volund.Testing
         /// <summary>Advance transport time, deliver due frames, then run one update per machine.</summary>
         public void Step(float seconds = .02f)
         {
+            StepTransport(seconds);
+            Server.Kills.Delivery.Update();
+            foreach (var client in Clients) client.Kills.Delivery.Update();
+            Server.Requests.Router.Update();
+            foreach (var client in Clients) client.Requests.Router.Update();
+            ObserveClocks();
+            Server.Clock.Update();
+            foreach (var c in Clients) c.Clock.Update();
+            Server.Holds.Service.Update();
+            foreach (var client in Clients) client.Holds.Service.Update();
+            TickBodies(seconds);
+            if (objectViolation != null) throw new InvalidOperationException(objectViolation);
+            if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
+        }
+
+        // Let a replacement connection finish its handshake before the next service update.
+        internal void StepTransport(float seconds = .02f)
+        {
             if (!(seconds > 0) || float.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
             Elapsed += seconds;
             AdvanceClocks(seconds);
@@ -526,16 +554,6 @@ namespace Volund.Testing
             foreach (var old in retired.ToArray()) { retired.Remove(old); old.Update(); }
             Server.Protocol.Update();
             foreach (var client in Clients) client.Protocol.Update();
-            Server.Requests.Router.Update();
-            foreach (var client in Clients) client.Requests.Router.Update();
-            ObserveClocks();
-            Server.Clock.Update();
-            foreach (var c in Clients) c.Clock.Update();
-            Server.Holds.Service.Update();
-            foreach (var client in Clients) client.Holds.Service.Update();
-            TickBodies(seconds);
-            if (objectViolation != null) throw new InvalidOperationException(objectViolation);
-            if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
         }
 
         /// <summary>Advance by default steps until the condition holds or the deadline passes.</summary>

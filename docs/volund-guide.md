@@ -426,6 +426,100 @@ Volund can check footing for walking on steep faces and capture a creature’s c
 
 Both `traversal-input` and `oriented-presentation` include dedicated off-game testing kits.
 
+## Owner damage credit and health floors
+
+Valheim normally assigns a creature to a nearby client for simulation. On the victim's owner, `Health.ReadContributions(victim, into)` appends the current entries to your list. Each damage entry measures the HP removed by the game's health write. Overkill contributes only the HP the victim had left. A hit absorbed in full contributes zero entries. Mods that write health directly bypass this observation.
+
+For native player hits, `PlayerId` comes from the attacker's own network record, looked up by the hit's object ID even if the character has unloaded. Zero means no player identity was available. `Contributor` is the object's session key from the hit, including when the attacker has since unloaded. The skill is the hit's skill enum name, empty for `None`. Rules receive these facts in `DamageCause.Skill` and `DamageCause.CreditPlayerId`. A native hit has an empty source key and marker.
+
+An owner can supply a different credited player to `Health.TryHit(target, hit, credit, out status)` or `Health.TryDamage(target, hit, lethalMarker, credit, out status)`. The existing direct-hit lethal marker and the credit marker have separate meanings. The following call records displacement with zero damage. Pass a contributing object key in the four-argument overload when you have one.
+
+```csharp
+var credit = new CreditTag(playerId, new Source(pluginGuid, "push"), "impact");
+Health.RecordContribution(victim, credit, objectKey, ContributionKind.Displacement);
+```
+
+Credit identifies who the caller names. The library does not infer that a push caused a later fall or assign a reward. Valheim generates ordinary landing damage for players. A mod can submit a fall hit for a creature. The game's native attacker on every hit stays intact. At death Valheim checks its name-keyed attacker flags, registers a flagged local player's kill directly, and routes registration to a flagged remote player.
+
+The ledger merges entries with the same player ID, object key, kind and source key. It keeps the first observation time, latest time, marker and skill, total HP removed and hit count. Times are world seconds and can reflect a clock correction. The source key is the GUID and local name joined by a slash, with percent signs and slashes inside either component escaped as `%25` and `%2F`. Its encoded limit is 64 UTF-8 bytes. The marker allows 64 bytes and the skill name 32. A tagged hit outside these limits returns `HealthSubmission.CreditTooLarge` before calling the game. An invalid source returns `Refused`.
+
+| Effect path | When a hit takes credit |
+|---|---|
+| Explicit status hash, including smoke, stats and wet | The manager returns a newly created effect, or the hit resets the active effect's time. A rejected creation or immune target gives the hit no credit. |
+| Split fire and spirit | The post-resistance channel is positive and its burning or spirit effect survives application. The game removes an effect when it rejects its first tick as too small. |
+| Split poison | The game leaves the incoming dose as the remaining poison. It accepts an equal or stronger dose and resets the timer. A smaller dose leaves the previous applier in place. |
+
+Environmental smoke, lava and wetness can refresh an existing effect without a hit. That refresh keeps its previous applier. The five tick sites use the active effect's name hash to look up its credited player. Fire and spirit use separate hashes. A fresh effect instance starts without the previous instance's applier. A tick with no credited hit, including one from an environmental effect, has kind `StatusTick` and player ID zero. An accepted hit from an anonymous source clears the previous player. The table retains the 16 most recently applied or refreshed credited effects. The oldest loses credit when the table needs room for another active effect.
+
+The owner's memory holds up to 16 contribution rows in a 1,024-byte encoding and 16 effect appliers. Each applier holds 20 bytes of field data for the player ID, effect hash and time. Together the two tables hold at most 1,344 bytes of encoded data, excluding runtime collection and string overhead. Four maximum-size contribution rows always fit. The least recently observed row goes first, even when the world clock moves backwards. A newly observed lethal hit therefore keeps its row. A freeze on the owner preserves the exact rows it witnessed and the inherited summary rows still in its ledger. A ragdoll or tombstone receives that frozen value once, up to 1,086 bytes, alongside the original lethal hit and marker.
+
+The living body's replicated summary carries five (player ID, kind) totals and four credited effect hashes. Among contribution rows, a distinct player takes priority over a second row for another player. Anonymous hits of the same kind share one total. Each row gives the last whole world second and damage rounded to the nearest HP, capped at 65,535. An inherited row has `SummaryOnly == true`, unknown count zero, an empty contributor key, source, skill and marker, and both timestamps equal to that last second. Subsequent owner-witnessed hits produce separate exact rows.
+
+A new contributor row or changed applier publishes immediately. Repeated observations of the same rows coalesce to one publication per elapsed second, checked on an update every 0.2 seconds. Each summary row and applier expires after 60 quiet world seconds. The owner removes the key when the last entry expires or the victim dies. Untouched creatures have no key. A server running Volund excludes the live summary from world saves. A server without Volund can keep an earlier summary when a later snapshot omits the key, save it with the object, and forward it after reload. Volund readers discard entries older than 60 world seconds.
+
+An orderly handoff after publication gives the successor the received summary. Any handoff before the next publication can lose a pending change, and an abrupt departure can also lose data in flight. The successor has the last whole value it received. A peer outside the object's sync range can still have an earlier value. On Volund peers, the next newer data snapshot that omits the summary removes that copy. A change to ownership alone preserves the bytes. A former owner can retain the last summary it wrote, or the summary it opened in its owner ledger, until a newer data snapshot arrives. Reads use the current world clock. If it moves back inside the 60-second window while those bytes remain, the entry is readable again. A peer that only received its copy removes the bytes at expiry. Effects outside its four applier slots have anonymous ticks. Valheim updates active effects on the owner, so a burn typically stops when ownership moves. The game proceeds without waiting for publication.
+
+The encoder produced **52 bytes** for three sword hitters and one burn on a creature, **10 bytes** for a player struck by 16 different creatures and **122 bytes** with all nine rows naming different players. Ten such creatures and three such players add 550 payload bytes per send round to each interested peer, 5.37% of Valheim's 10,240-byte budget. The key and byte-array length add eight bytes per object, plus a count byte if this is its first byte-array field, bringing that example to 654–667 bytes (6.39–6.51%). A moving object can be sent every 0.05 seconds. These are encoder sizes and framing estimates. Live traffic and frame time are measured at the in-game gate.
+
+`Health.TryReadKill(view, out report)` reads the owner's frozen report at death, or a loaded corpse's report after replication. A creature's own object disappears at death. A tombstone requires items in the player's inventory. A corpse's victim and contributor object keys identify objects only in the session of the kill.
+
+### Receiving kill reports
+
+| Machine | Available facts |
+|---|---|
+| Victim owner | Immediate contributions and the frozen report through `Health.ReadContributions` and `Health.TryReadKill`. |
+| Server | `Kills.Reported` on receipt. The `ObjectKey` overloads read the live summary or the frozen corpse record while that object exists, including outside loaded zones. |
+| Any peer with a living victim loaded | `Health.ReadContributions` appends the latest received summary rows. |
+| Contributing player | `Kills.Credited` on receipt of the server's notice. |
+| Any peer with the corpse loaded | `Health.TryReadKill(corpseView, out report)` reads the replicated record. Other peers receive no broadcast. |
+
+The server event identifies the ready reporting connection in `report.ReportingConnection`. The report is that owner's claim. The victim may already have disappeared when the server hears it. Among trusted players a mod can act on the report, for example to award experience. A server that must resist modified clients can check its own connection history, contributors' reported positions near the victim, its own reward rate per reporter and its own record of kill IDs. A different kill ID is a different claim. The server cannot prove the kill from a report alone.
+
+The server looks up each distinct, nonzero credited player ID among currently ready connections. It includes the local player on a host. Remote player IDs are client-reported. If nobody, or multiple connections, claim the same player ID, it sends no notice for that ID. A player already reconnected at lookup can receive the notice on their new connection. Queued sends stay bound to the selected connection generation. The notice goes to whichever ready connection currently reports that player ID. An overlapping crash and reconnect can therefore suppress both notices until the old connection disappears.
+
+A delivered report occupies at most 1,416 bytes. It carries the original kill ID, victim data, time, position, lethal hit and contributions. A legacy lethal marker occupying at most 256 UTF-8 bytes travels in full. A longer marker travels as an empty string with `LethalMarkerComplete == false`. Ill-formed UTF-16 receives the same treatment. The victim and corpse keep the original marker.
+
+The server suppresses each kill ID for 30 minutes of elapsed server time. A duplicate received after expiry can raise `Reported` again. The server accepts at most 20 incoming report submissions per connection per sliding second and 64 distinct reports per sliding second overall. Thus its history holds at most **115,200 kill IDs** (1,800 × 64). At capacity the ID index and expiry queue hold 4,608,000 bytes of IDs and timestamps, plus collection capacity and indexing overhead. Expired entries are removed even during idle updates, the collections shrink, and changing the world session clears them. Each client suppresses its last 2,048 credited IDs in the session.
+
+An owner can queue 64 reports before its next update, then send up to 20 per sliding second. Additional kills while all 64 slots are occupied lose their delivery. Each endpoint stages up to 256 incoming messages. The server allows up to 32 waiting reports per connection. When several connections have reports waiting, the next grant goes to the one with the fewest grants in the trailing second. Ties go to the oldest waiting report. Once the global budget is full, reports wait for capacity for up to five seconds. When all staging slots are occupied, a less represented reporter can take the newest slot from the largest report backlog if that reduces the gap. A report can still be lost at its connection limit, at an unshareable full queue, or on expiry. Forwarding needs at most 16 destinations per kill. A full transport queue can defer a notice for five seconds, with up to 1,024 pending notices on the server. Reports and notices have one transport submission per destination once accepted. Departure, packet loss or exhausted budgets can prevent delivery. The owner never stalls native damage or death to wait for the network.
+
+### Awarding experience on a trusted server
+
+Subscribe to `Kills.Reported` on the server after `damage-credit` and `peer-channel` are available. For example, this policy awards ten experience points to each named player whose retained rows show positive damage. A victim owner can also read its report synchronously during `Character.m_onDeath`, before Valheim destroys a creature.
+
+```csharp
+void OnReported(KillReport report)
+{
+    var players = new HashSet<long>();
+    foreach (var row in report.Contributions)
+        if (row.PlayerId != 0 && row.Damage > 0)
+            players.Add(row.PlayerId);
+
+    foreach (long player in players)
+        experience.GrantOnce(report.KillId, player, 10);
+}
+```
+
+`experience.GrantOnce` belongs to the mod. Store the kill ID and player ID alongside the experience increment in one transaction. This lets the mod pay disconnected contributors and prevents a late replay or server restart from paying twice. An inherited `SummaryOnly` row has rounded damage and no source, marker or hit count. A policy that requires an exact amount or a particular tag should use owner-witnessed rows only. To count a push, explicitly include `Displacement` in the policy.
+
+Attach the handler with `Kills.Reported += OnReported` and detach it on unload. On each client, `Kills.Credited` can show participation for the signed-in player. Use the mod's own confirmed balance for an award notification. Use `Credited` for display only. Any connected client can submit a claim that causes this notice, and its `ReportingConnection` is empty. Grant experience and other rewards from the server's `Reported` handler, where the mod can check the reporting connection. For a remotely owned victim, register `Health.AcceptCredit` on its prospective owners and inspect the final answer from `Health.RequestHit` as described below.
+
+### Asking the victim's owner to apply a hit
+
+`Health.RequestHit(target, hit, credit, answered)` uses the owner-request router with a five-second deadline. The caller receives the router's single final answer after submission returns. On admission, `answer.Connection` identifies the owner that checked the hit, as seen by the requester. A requester can have eight requests pending and start 20 per sliding second. Ten simultaneous remote hits from one requester can therefore receive two `RateLimited` answers. `Admitted` means the owner submitted the hit to the ordinary damage path. Vanilla admission, shields, resistances and registered health rules determine the HP change.
+
+On each prospective owner, register `Health.AcceptCredit(source, request => ...)` and keep the returned handle. The owner refuses when it has no gates. Every registered gate must return null to admit. A refusal string or exception stops the request. `request.Request.From` contains the router's requester identity. A client submitting locally uses its latest server-stamped identity. A host uses its own session identity. `request.Credit` is the claimed attribution. Each gate gets a separate native `HitData` copy in `request.Hit`. Gate edits cannot change subsequent gates or the submitted hit. The requester sets the attacker, credit, damage, status-effect hash, eitr gain and push. Check those fields against the mechanic's rules. An admitted attacker enters Valheim's own attacker flags.
+
+The request carries the game's serialized hit fields. A Unity collider is local to its scene and does not travel. The receiving owner submits through `Character.Damage`, which resolves any weak spot using its own collider input. Volund checks framing, finite numeric inputs, tag sizes and the existing user table before decoding an attacker key. Oversized credit returns `Refused` with reason `CreditTooLarge` before sending. Volund rechecks the loaded body and ownership after each gate and before submission. The router can retry an ownership change. An admitted hit can outlive a lost reply or an expired ticket.
+
+### Keeping an owned creature alive
+
+Register `Health.Floor(source, applies, minimum)` on every peer that can own the creature. Dispose the returned handle to remove it. Give it a positive finite HP minimum. An incoming hit can leave a creature already below the requested floor at its current HP. The floor never heals. After ordinary fall or final rules have run, the owner limits the remaining damage to preserve the highest matching minimum. Contributions measure the resulting HP loss. Direct health writes by mods, changes to maximum health and the game spending HP through `Character.UseHealth` bypass the floor and the ledger.
+
+Use a stable property of the creature for the predicate. Volund selects already loaded creatures before activating a floor and selects new creatures as they load, including replicas that may later gain ownership. Registration changes refresh successful selections and those still eligible for retry. Inside a callback, damage uses the remembered selection. A creature created and hit inside that callback uses the highest active floor until the callback returns. A predicate exception protects the creature, logs the error once and allows up to three attempts per creature and registration. Volund retries on the next ordinary contact or plugin update. After three consecutive failures, that floor protects the creature for the rest of its loaded life, even if another floor is added or removed. Disposing that registration ends its protection. During its own first evaluation, damage from the predicate itself also uses a protective answer. `Health.Floor` requires the `health` service. A game binding fault in a floor hook disables the health service for the session. Watch `Api.StatusChanged` for that change after registration.
+
+The [in-game gate](health-credit-gate.md) gives the assertions for native damage parity, floor selection, ownership changes and delivery.
+
 ## Sending messages between peers
 
 Open the same channel on the server and on every participating client. The source's plugin GUID and local name identify the channel. Their encoded key, including its length prefix, must fit in 512 UTF-8 bytes. Keep the returned handle until your plugin unloads, then dispose it. The server also needs the registration when it only relays messages.

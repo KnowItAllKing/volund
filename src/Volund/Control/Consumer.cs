@@ -74,6 +74,12 @@ namespace Volund.Control
     {
         private readonly Func<T1, T2, TResult> _fn;
 
+        internal static ConsumerFunc<object,float,bool> ForFloor(Predicate<object> applies)
+        {
+            if (applies == null) throw new ArgumentNullException(nameof(applies));
+            return new ConsumerFunc<object,float,bool>((subject, _) => applies(subject));
+        }
+
         internal ConsumerFunc(Func<T1, T2, TResult> fn) => _fn = fn ?? throw new ArgumentNullException(nameof(fn));
 
         /// <summary>

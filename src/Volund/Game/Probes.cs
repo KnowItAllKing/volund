@@ -30,6 +30,7 @@ namespace Volund.Game
         private ZNet _classifiedSession;
         private readonly SelfCheck _check;
         private float _next;
+        private bool _roleWarningLogged;
 
         internal Probes(SelfCheck check) => _check = check;
 
@@ -38,7 +39,12 @@ namespace Volund.Game
         {
             if (Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + 1f;
-            UpdateRole();
+            try { UpdateRole(); }
+            catch (Exception e)
+            {
+                if (!_roleWarningLogged) VolundPlugin.Warn("Volund: could not update the self-check role: " + e.Message);
+                _roleWarningLogged = true;
+            }
             if (_check.PendingTypes.Count != 0 && DiagnosticsDependencies.SceneInstance.Resolved != null && s_scene.Get(null) != null)
                 VolundPlugin.CompleteWorldTypes(inspectingLocation: false);
             if (!Api.IsUsable(ServiceNames.Diagnostics)) return;

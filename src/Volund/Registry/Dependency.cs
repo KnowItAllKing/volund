@@ -234,6 +234,7 @@ namespace Volund.Registry
             FieldType = TypeNames.Canonicalize(fieldType);
         }
 
+        internal bool FingerprintConstant { get; set; }
         internal string FieldType { get; }
         internal override string Expected => ScopeWord + " " + FieldType + " " + Name;
     }

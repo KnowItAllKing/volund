@@ -7,6 +7,10 @@ namespace Volund
     /// <summary>Names of the services Volund offers. Pass these to <see cref="Api.GetStatus"/> and friends.</summary>
     public static class ServiceNames
     {
+        /// <summary>Requests handled by a loaded body owner.</summary>
+        public const string OwnerRequests = "owner-requests";
+        /// <summary>Protects the live server admin list from incoming snapshots.</summary>
+        public const string AdminListGuard = "admin-list-guard";
         /// <summary>Connection-based byte channels and server admin checks.</summary>
         public const string PeerChannel = "peer-channel";
         /// <summary>Owner-side hit contributions and kill reports.</summary>

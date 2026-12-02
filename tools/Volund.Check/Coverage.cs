@@ -22,6 +22,12 @@ namespace Volund.Check
             "Patch", "PatchAll", "PatchAllUncategorized", "PatchCategory", "CreateClassProcessor", "CreateProcessor", "CreateReversePatcher",
         };
 
+        // Exact IL caller signatures; an exception here never waives the registry rule.
+        private static readonly HashSet<string> OwnershipCallers = new HashSet<string>();
+        private static bool TakesOwnership(string type, string member) =>
+            type == "ZDO" && (member == "SetOwner" || member == "SetOwnerInternal") ||
+            type == "ZNetView" && member == "ClaimOwnership";
+
         internal sealed class Violation
         {
             internal string Where;
@@ -33,6 +39,8 @@ namespace Volund.Check
         internal static List<Violation> Scan(string volundDll, Catalog catalog)
         {
             var found = new List<Violation>();
+            var ownershipBindings = catalog.Entries.OfType<MethodDependency>()
+                .Where(d => TakesOwnership(d.DeclaringType, d.Name)).Select(d => d.Handle).ToHashSet();
             using AssemblyDefinition a = AssemblyDefinition.ReadAssembly(volundDll, new ReaderParameters { InMemory = true });
             foreach (TypeDefinition t in a.MainModule.GetTypes())
             {
@@ -44,6 +52,12 @@ namespace Volund.Check
                     if (!m.HasBody) continue;
                     foreach (Instruction i in m.Body.Instructions)
                     {
+                        bool ownership = i.Operand is MethodReference target && IsGame(target.DeclaringType) &&
+                            TakesOwnership(target.DeclaringType.FullName, target.Name) ||
+                            (i.OpCode == OpCodes.Ldsfld || i.OpCode == OpCodes.Ldsflda) && i.Operand is FieldReference binding &&
+                            ownershipBindings.Contains(binding.DeclaringType.Name + "." + binding.Name);
+                        if (ownership && !OwnershipCallers.Contains(m.FullName))
+                            found.Add(new Violation { Where = where, What = i.Operand.ToString(), Rule = "ownership-taking member" });
                         if (i.Operand is MethodReference mr)
                         {
                             if (IsGame(mr.DeclaringType))

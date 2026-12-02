@@ -90,7 +90,7 @@ namespace Volund.Checking
                 view.Methods.Add(mv);
             }
             foreach (FieldInfo f in t.GetFields(All))
-                view.Fields.Add(new FieldView { Name = f.Name, IsStatic = f.IsStatic, Type = Format(f.FieldType), Native = f });
+                view.Fields.Add(new FieldView { Literal = f.IsLiteral, Name = f.Name, IsStatic = f.IsStatic, Type = Format(f.FieldType), Native = f });
             foreach (PropertyInfo p in t.GetProperties(All))
             {
                 MethodInfo get = p.GetGetMethod(true), set = p.GetSetMethod(true);

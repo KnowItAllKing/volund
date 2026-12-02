@@ -51,6 +51,7 @@ namespace Volund.Checking
 
     internal sealed class FieldView
     {
+        internal bool Literal;
         internal string Name;
         internal bool IsStatic;
         internal string Type;

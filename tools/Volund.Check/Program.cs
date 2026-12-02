@@ -25,13 +25,13 @@ namespace Volund.Check
 Usage:
   volund-check [check] --assemblies <Managed dir> [--role client|server] [--baseline <file>] [--json <file>] [--update-baseline] [--quiet]
       Check every registry entry against the game assemblies in <Managed dir>.
-      --baseline         body-fingerprint baseline (default: src/Volund/Registry/baseline.json under the repo)
+      --baseline         body-fingerprint baseline (default: the selected role’s baseline under src/Volund/Registry)
       --json             also write the JSON report to <file>
       --update-baseline  bless the current method bodies as the new baseline (refused while anything is broken)
       --quiet            print only the summary line
   volund-check compare-live --report <volund-selfcheck.json>
       Compare the live role and module version IDs with the reviewed build.
-  volund-check coverage --volund <Volund.dll> [--json <file>]
+  volund-check coverage --volund <Volund.dll> [--client-baseline <file>] [--server-baseline <file>] [--json <file>]
       Fail if the built Volund.dll touches game members or installs patches outside the registry.
   volund-check release-guard --volund <Volund.dll> [--testing <Volund.Testing.dll>] [--scan <staging-root> [--json <scanned.json>]]
       Check the plugin GUID and release DLLs. With --scan, also check every staged DLL recursively.
@@ -49,7 +49,7 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine("volund-check: tool error: " + e);
+                Console.Error.WriteLine("volund-check: " + e.Message);
                 return CheckReport.ExitUsage;
             }
         }
@@ -70,7 +70,12 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
                     return CheckReport.ExitOk;
                 }
                 if (a == "--update-baseline" || a == "--quiet") flags.Add(a);
-                else if (a.StartsWith("--") && i + 1 < list.Count) opts[a] = list[++i];
+                else if (a is "--role" or "--assemblies" or "--baseline" or "--json" or "--report" or "--volund"
+                    or "--client-baseline" or "--server-baseline" or "--testing" or "--scan")
+                {
+                    if (++i >= list.Count || list[i].StartsWith("--")) return Fail(error, $"missing value for {a}.");
+                    if (!opts.TryAdd(a, list[i])) return Fail(error, $"duplicate option {a}.");
+                }
                 else return Fail(error, $"unexpected argument '{a}'.");
             }
 
@@ -127,7 +132,7 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             }
 
             using var view = new CecilView(Path.GetFullPath(dir));
-            CheckReport report = OfflineChecker.Run(catalog, view, baseline, baselinePath);
+            CheckReport report = OfflineChecker.Run(catalog, view, baseline, baselinePath, role);
             report.ReportPath = jsonPath;
 
             if (role == "server")
@@ -135,8 +140,23 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
                 string registry = Path.GetDirectoryName(Path.GetFullPath(baselinePath));
                 var client = Baseline.Load(Path.Combine(registry, "baseline.json"));
                 if (client == null) return Fail(error, "client baseline missing for divergence review.", usage: false);
-                var differences = Divergences.Load(Path.Combine(registry, "baseline.divergence.json"));
-                differences.Check(client, report, output);
+                try
+                {
+                    var differences = Divergences.Load(Path.Combine(registry, "baseline.divergence.json"));
+                    differences.Check(client, report, output);
+                }
+                catch (Exception e) when (e is IOException or InvalidDataException or JsonException)
+                {
+                    return Fail(error, $"cannot read divergence reviews: {e.Message}", usage: false);
+                }
+                if (flags.Contains("--update-baseline"))
+                {
+                    var clientModule = client.Game.Assemblies.Find(a => a.Name == "assembly_valheim");
+                    if (clientModule?.Mvid != null && report.Game.Assemblies.Any(a => a.Name == clientModule.Name && a.Mvid == clientModule.Mvid))
+                        return Fail(error, "server update refused: assembly_valheim matches the client MVID.", usage: false);
+                    if (report.VanishedDifferences.Count != 0 && report.UnreviewedDifferences.Count == 0)
+                        return Fail(error, "server update refused: verify the server build and review vanished divergences first.", usage: false);
+                }
             }
 
             if (flags.Contains("--update-baseline"))
@@ -152,11 +172,11 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
                     error.WriteLine("volund-check: refusing to update the baseline while entries are missing or changed; fix the registry first.");
                     return CheckReport.ExitBroken;
                 }
-                OfflineChecker.MakeBaseline(report).Save(baselinePath);
+                OfflineChecker.MakeBaseline(report).Save(baselinePath, role);
                 // Re-run against the new baseline so the printed report shows the blessed state.
-                report = OfflineChecker.Run(catalog, view, Baseline.Load(baselinePath), baselinePath);
+                report = OfflineChecker.Run(catalog, view, Baseline.Load(baselinePath), baselinePath, role);
                 report.ReportPath = jsonPath;
-                output.WriteLine($"volund-check: baseline written to {baselinePath} ({report.Results.Count(r => r.Body?.Current != null)} method fingerprints, game {report.Game.Version ?? "unknown"}).");
+                output.WriteLine($"volund-check: baseline written to {baselinePath} ({report.Results.Count(r => r.Body?.Current != null)} fingerprints, game {report.Game.Version ?? "unknown"}).");
             }
 
             WriteOutputs(report, jsonPath, flags, output);
@@ -194,7 +214,7 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             {
                 string path = opts.GetValueOrDefault("--" + role + "-baseline", DefaultBaseline(role));
                 Baseline baseline = Baseline.Load(path);
-                foreach (MethodDependency method in catalog.Entries.OfType<MethodDependency>())
+                foreach (var method in catalog.Entries.Where(d => d is MethodDependency || d is FieldDependency { FingerprintConstant: true }))
                     if (baseline?.Methods.ContainsKey(method.Id) != true)
                         violations.Add(new Coverage.Violation { Where = path, What = method.Id, Rule = "missing " + role + " baseline record" });
             }

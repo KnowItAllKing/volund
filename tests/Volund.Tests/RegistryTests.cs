@@ -34,7 +34,7 @@ namespace Volund.Tests
             Assert.Equal(c.Entries.Count, c.Entries.Select(e => e.Id).Distinct().Count());
             Assert.All(c.Entries, e => Assert.NotEmpty(e.Needs));
             Assert.All(c.Entries, e => Assert.False(string.IsNullOrWhiteSpace(e.Why)));
-            Assert.Equal(new[] { "motion", "wind", "test-input", "diagnostics", "health", "items", "bodies", "loose-bodies", "equip-completion", "player-contacts", "player-speed", "player-pose", "surface-footprints", "oriented-presentation", "traversal-input", "growth", "peer-channel", "damage-credit" }, c.Services.Select(s => s.Id));
+            Assert.Equal(new[] { "motion", "wind", "test-input", "diagnostics", "health", "items", "bodies", "loose-bodies", "equip-completion", "player-contacts", "player-speed", "player-pose", "surface-footprints", "oriented-presentation", "traversal-input", "growth", "peer-channel", "admin-list-guard", "owner-requests", "damage-credit" }, c.Services.Select(s => s.Id));
         }
 
         [Theory]
@@ -92,10 +92,36 @@ namespace Volund.Tests
             }
         }
 
+        [Theory]
+        [InlineData("ZRpc", "Invoke", ServiceNames.PeerChannel, ServiceNames.AdminListGuard)]
+        [InlineData("ZNet", "RPC_AdminList", ServiceNames.AdminListGuard, ServiceNames.PeerChannel)]
+        public void ChannelAndAdminGuardFailIndependently(string type, string member, string affected, string healthy)
+        {
+            using var view = new CecilView(Managed);
+            var definition = view.FindTypeDefinition(Assemblies.Valheim, type);
+            if (definition == null) return;
+            foreach (var method in definition.Methods.Where(m => m.Name == member)) method.Name = "RemovedMember";
+            var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+            Assert.Equal(ServiceState.Disabled, report.Services.Single(s => s.Service == affected).State);
+            Assert.Equal(ServiceState.Available, report.Services.Single(s => s.Service == healthy).State);
+        }
+
+        [Fact]
+        public void SteamBackendConstantValueChangesItsFingerprint()
+        {
+            using var view = new CecilView(Managed);
+            var type = view.FindTypeDefinition(Assemblies.Valheim, "OnlineBackendType");
+            if (type == null) return;
+            var before = OfflineChecker.MakeBaseline(OfflineChecker.Run(Catalog.Main, view, null, null));
+            type.Fields.Single(f => f.Name == "Steamworks").Constant = 999;
+            var report = OfflineChecker.Run(Catalog.Main, view, before, null);
+            Assert.Equal(BodyStatus.Changed, report.Results.Single(r => r.Entry.Id == "net.steam-backend").Body.Status);
+        }
+
         [Fact]
         public void ServiceNamesMatchTheCatalog()
         {
-            Assert.Equal(new[] { ServiceNames.Motion, ServiceNames.Wind, ServiceNames.TestInput, ServiceNames.Diagnostics, ServiceNames.Health, ServiceNames.Items, ServiceNames.Bodies, ServiceNames.LooseBodies, ServiceNames.EquipCompletion, ServiceNames.PlayerContacts, ServiceNames.PlayerSpeed, ServiceNames.PlayerPose, ServiceNames.SurfaceFootprints, ServiceNames.OrientedPresentation, ServiceNames.TraversalInput, ServiceNames.Growth, ServiceNames.PeerChannel, ServiceNames.DamageCredit },
+            Assert.Equal(new[] { ServiceNames.Motion, ServiceNames.Wind, ServiceNames.TestInput, ServiceNames.Diagnostics, ServiceNames.Health, ServiceNames.Items, ServiceNames.Bodies, ServiceNames.LooseBodies, ServiceNames.EquipCompletion, ServiceNames.PlayerContacts, ServiceNames.PlayerSpeed, ServiceNames.PlayerPose, ServiceNames.SurfaceFootprints, ServiceNames.OrientedPresentation, ServiceNames.TraversalInput, ServiceNames.Growth, ServiceNames.PeerChannel, ServiceNames.AdminListGuard, ServiceNames.OwnerRequests, ServiceNames.DamageCredit },
                 ServiceCatalog.All.Select(s => s.Id));
         }
 

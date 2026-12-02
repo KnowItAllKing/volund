@@ -4,6 +4,7 @@ namespace Volund.Registry.Dependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.Bodies) };
 
+        private static readonly Need[] LookupNeeds = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit) };
         private static readonly Need[] Both = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) };
         private static readonly Need[] Network = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel) };
         private static readonly Need[] NaturalContacts = { Need.Optional(ServiceCatalog.Bodies), Need.Optional(ServiceCatalog.LooseBodies) };
@@ -84,13 +85,13 @@ namespace Volund.Registry.Dependencies
             "Discard path points from before the displacement.", Assemblies.Valheim, "BaseAI", "m_path", Scope.Instance, "System.Collections.Generic.List<UnityEngine.Vector3>", Required);
 
         internal static readonly MethodDependency Lookup = Declare.Method("body.lookup",
-            "Resolve server data without loading a zone.", Assemblies.Valheim, "ZDOMan", "GetZDO", Scope.Instance, "ZDO", new[] { "ZDOID" }, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.DamageCredit) });
+            "Resolve server data without loading a zone.", Assemblies.Valheim, "ZDOMan", "GetZDO", Scope.Instance, "ZDO", new[] { "ZDOID" }, LookupNeeds);
 
         internal static readonly MethodDependency Owner = Declare.Method("body.owner",
-            "Resolve current authority for an object.", Assemblies.Valheim, "ZDO", "GetOwner", Scope.Instance, "long", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.DamageCredit) });
+            "Resolve current authority for an object.", Assemblies.Valheim, "ZDO", "GetOwner", Scope.Instance, "long", new string[0], LookupNeeds);
 
         internal static readonly MethodDependency Find = Declare.Method("body.find",
-            "Find only the local incarnation.", Assemblies.Valheim, "ZNetScene", "FindInstance", Scope.Instance, "UnityEngine.GameObject", new[] { "ZDOID" }, Both);
+            "Find only the local incarnation.", Assemblies.Valheim, "ZNetScene", "FindInstance", Scope.Instance, "UnityEngine.GameObject", new[] { "ZDOID" }, LookupNeeds);
 
         internal static readonly MethodDependency Record = Declare.Method("body.record",
             "Read the complete owner record.", Assemblies.Valheim, "ZDO", "GetByteArray", Scope.Instance, "byte[]", new[] { "string", "byte[]" }, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.DamageCredit) });
@@ -111,10 +112,10 @@ namespace Volund.Registry.Dependencies
             "Resolve the player identity on a remote character.", Assemblies.Valheim, "ZDO", "GetLong", Scope.Instance, "long", new[] { "string", "long" }, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly PropertyDependency Scene = Declare.Property("body.scene",
-            "Resolve the current world instance.", Assemblies.Valheim, "ZNetScene", "instance", Scope.Static, "ZNetScene", true, false, Both);
+            "Resolve the current world instance.", Assemblies.Valheim, "ZNetScene", "instance", Scope.Static, "ZNetScene", true, false, LookupNeeds);
 
         internal static readonly PropertyDependency Data = Declare.Property("body.data",
-            "Resolve the current world instance.", Assemblies.Valheim, "ZDOMan", "instance", Scope.Static, "ZDOMan", true, false, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.DamageCredit) });
+            "Resolve the current world instance.", Assemblies.Valheim, "ZDOMan", "instance", Scope.Static, "ZDOMan", true, false, LookupNeeds);
 
         internal static readonly MethodDependency CancelGravity = Declare.Method("body.cancel-gravity",
             "Cancel one solver step of engine gravity when a velocity command includes gravity.",

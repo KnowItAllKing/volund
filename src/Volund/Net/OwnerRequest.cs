@@ -1,0 +1,101 @@
+using System;
+using Volund.Contracts;
+using Volund.Control;
+using Volund.Net;
+
+namespace Volund
+{
+    /// <summary>Outcome of an owner request, or a later effect notification.</summary>
+    public enum OwnerAnswerKind
+    {
+        /// <summary>The owner accepted the request.</summary>
+        Admitted,
+        /// <summary>The handler refused.</summary>
+        Refused,
+        /// <summary>No loaded owner could accept the request.</summary>
+        OwnerChanged,
+        /// <summary>The original deadline expired.</summary>
+        NoAnswer,
+        /// <summary>The service, destination or request was unavailable.</summary>
+        Unavailable,
+        /// <summary>A previously admitted effect stopped.</summary>
+        Ended,
+        /// <summary>The local sender exceeded its budget.</summary>
+        RateLimited
+    }
+
+    /// <summary>A final answer or a separate best-effort end notification.</summary>
+    public readonly struct OwnerAnswer
+    {
+        internal OwnerAnswer(Guid id, OwnerAnswerKind kind, long seen = 0, string reason = "", byte[] reply = null)
+        { RequestId = id; Kind = kind; OwnerSeen = seen; Reason = reason; Reply = reply ?? Array.Empty<byte>(); }
+        /// <summary>Request identifier.</summary>
+        public Guid RequestId { get; }
+        /// <summary>Outcome.</summary>
+        public OwnerAnswerKind Kind { get; }
+        /// <summary>Owner reported by the answering machine, zero if unknown.</summary>
+        public long OwnerSeen { get; }
+        /// <summary>Consumer refusal or end reason.</summary>
+        public string Reason { get; }
+        /// <summary>Consumer reply bytes.</summary>
+        public byte[] Reply { get; }
+    }
+
+    /// <summary>The decision returned by an owner-side handler.</summary>
+    public readonly struct OwnerVerdict
+    {
+        internal readonly bool Accepted;
+        internal readonly byte[] Reply;
+        internal readonly string Reason;
+        private OwnerVerdict(bool accept, byte[] reply, string reason) { Accepted = accept; Reply = reply; Reason = reason; }
+        /// <summary>Accept with up to 512 reply bytes.</summary>
+        public static OwnerVerdict Admit(byte[] reply = null) => new OwnerVerdict(true, reply, null);
+        /// <summary>Refuse with a reason of up to 512 UTF-8 bytes.</summary>
+        public static OwnerVerdict Refuse(string reason) => new OwnerVerdict(false, null, reason);
+    }
+
+    /// <summary>Local body and identity supplied to the registered handler.</summary>
+    public sealed class OwnerRequest
+    {
+        internal OwnerRequest(Guid id, PeerIdentity from, ObjectKey target, object body, byte[] payload)
+        { Id = id; From = from; Target = target; Body = body; Payload = payload; }
+        /// <summary>Original request identifier.</summary>
+        public Guid Id { get; }
+        /// <summary>Server-observed requester, or local peer with unavailable connection fields.</summary>
+        public PeerIdentity From { get; }
+        /// <summary>World-session identifier.</summary>
+        public ObjectKey Target { get; }
+        /// <summary>Local Character, ItemDrop or testing incarnation.</summary>
+        public object Body { get; }
+        /// <summary>Application bytes.</summary>
+        public byte[] Payload { get; }
+        internal Guid Token;
+        internal OwnerRouter Router;
+        internal PeerConnection ReturnTo;
+        internal long Session;
+    }
+
+    /// <summary>Requester-side handle. Cancel also releases its optional end listener.</summary>
+    public sealed class OwnerRequestTicket
+    {
+        internal OwnerRequestTicket(Guid id, OwnerRouter router, Action<OwnerAnswer> answered, Action<OwnerAnswer> ended)
+        {
+            Id = id; Router = router;
+            Answered = new ConsumerAction<OwnerAnswer>(answered);
+            Ended = ended == null ? null : new ConsumerAction<OwnerAnswer>(ended);
+        }
+        /// <summary>Request identifier.</summary>
+        public Guid Id { get; }
+        /// <summary>Waiting for a final answer.</summary>
+        public bool Pending { get; internal set; } = true;
+        /// <summary>Finish a pending request locally as unavailable. An already dispatched effect may still run.</summary>
+        public void Cancel() => Router?.Cancel(this);
+        internal readonly OwnerRouter Router;
+        internal ConsumerAction<OwnerAnswer> Answered, Ended;
+        internal Guid Token;
+        internal PeerConnection Owner;
+        internal double Deadline;
+        internal bool Local;
+        internal readonly System.Collections.Generic.Dictionary<(PeerConnection, Guid), OwnerAnswer> EarlyEnds = new System.Collections.Generic.Dictionary<(PeerConnection, Guid), OwnerAnswer>();
+    }
+}

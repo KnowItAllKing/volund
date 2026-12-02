@@ -39,7 +39,11 @@ namespace Volund.Check
                 bool listed = _reviewed.TryGetValue(id, out var pair);
                 if (recorded && a == b)
                 {
-                    if (listed) output.WriteLine($"Remove vanished divergence {id}.");
+                    if (listed)
+                    {
+                        server.VanishedDifferences.Add(id);
+                        output.WriteLine($"Remove vanished divergence {id}.");
+                    }
                 }
                 else if (!recorded || !listed || pair != (a, b))
                 {
@@ -48,7 +52,10 @@ namespace Volund.Check
                 }
             }
             foreach (string id in _reviewed.Keys.Except(seen))
+            {
+                server.ObsoleteDifferences.Add(id);
                 output.WriteLine($"Review obsolete divergence {id}: no resolved server method.");
+            }
         }
     }
 }

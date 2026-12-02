@@ -32,6 +32,17 @@ namespace Volund.Game
                 System.Linq.Expressions.Expression.New(constructor, arg), arg).Compile();
         }
 
+        internal static Func<TFirst, TSecond, TResult> Constructor<TFirst, TSecond, TResult>(MethodDependency entry)
+        {
+            var constructor = Resolved<ConstructorInfo>(entry);
+            if (constructor.DeclaringType != typeof(TResult))
+                throw new DependencyUnavailableException(entry, "the constructor belongs to a different type.");
+            var first = System.Linq.Expressions.Expression.Parameter(typeof(TFirst));
+            var second = System.Linq.Expressions.Expression.Parameter(typeof(TSecond));
+            return System.Linq.Expressions.Expression.Lambda<Func<TFirst, TSecond, TResult>>(
+                System.Linq.Expressions.Expression.New(constructor, first, second), first, second).Compile();
+        }
+
         internal static GameProperty<TValue> Property<TValue>(PropertyDependency entry) => new GameProperty<TValue>(entry);
 
         /// <summary>An instance property through typed delegates: no reflection or boxing per call (for per-tick use).</summary>

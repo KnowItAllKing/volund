@@ -11,6 +11,8 @@ namespace Volund.Registry.Dependencies
             "Read the active environment's configured day length.", Game, "EnvMan", "m_dayLengthSec", Scope.Instance, "long", Required);
         internal static readonly MethodDependency Morning = Declare.Method("envman.skip-to-morning",
             "Apply registered limits after the game sets its target.", Game, "EnvMan", "SkipToMorning", Scope.Instance, "void", Array.Empty<string>(), Required);
+        internal static readonly MethodDependency Skipping = Declare.Method("envman.skipping",
+            "Read whether the server is walking a skip.", Game, "EnvMan", "IsTimeSkipping", Scope.Instance, "bool", Array.Empty<string>(), Required);
         internal static readonly FieldDependency Target = Declare.Field("envman.skip-target",
             "Shorten the current skip.", Game, "EnvMan", "m_skipToTime", Scope.Instance, "double", Required);
         internal static readonly FieldDependency World = Declare.Field("znet.world",

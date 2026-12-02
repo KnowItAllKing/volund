@@ -41,6 +41,9 @@ namespace Volund
     /// <summary>Server-side limits on a sleep skip.</summary>
     public static class SleepSkip
     {
+        /// <summary>Server skip flag, or the client's local bed-sleep flag. Null when its source is absent.</summary>
+        public static bool? Active => Game.ClockDriver.ReadSkip();
+
         /// <summary>Supply the latest permitted target from the raw time at skip start. Return null to abstain.</summary>
         public static IDisposable Limit(Source owner, Func<double, double?> latestTarget)
         {
@@ -70,7 +73,23 @@ namespace Volund.Game
         private static readonly GameField<World, long> Uid = Bind.Field<World, long>(D.Uid);
         private static ZNet loadedServer;
         private static object session;
-        private static bool refreshing;
+        private static long skipNumber;
+        private static readonly GameMethod<Func<EnvMan, bool>> Skipping = Bind.Method<Func<EnvMan, bool>>(D.Skipping);
+        private static readonly GameStaticField<Player> LocalPlayer = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
+        private static readonly GameMethod<Func<Player, bool>> Sleeping = Bind.Method<Func<Player, bool>>(MotionDependencies.PlayerIsSleeping);
+
+        internal static bool? ReadSkip() => ServiceGate.Run<bool?>(ServiceNames.WorldClock, "reading sleep state", () =>
+        {
+            var net = Net.Get();
+            if (net == null || Stopped.Get(net)) return null;
+            if (Server.Call(net))
+            {
+                var env = Env.Get();
+                return env == null ? null : Skipping.Call(env);
+            }
+            var player = LocalPlayer.Get();
+            return Peer.Call(net) == null || player == null ? null : Sleeping.Call(player);
+        }, null);
 
         internal static ClockState Read { get { Refresh(); return State; } }
 
@@ -91,14 +110,13 @@ namespace Volund.Game
 
         internal static void Refresh()
         {
-            if (refreshing) return;
-            refreshing = true;
-            try
-            {
-                if (!ServiceGate.TryRun(ServiceNames.WorldClock, "reading world clock", Sample))
-                    State.Observe(null, null, null, null);
-            }
-            finally { refreshing = false; }
+            if (!ServiceGate.TryRun(ServiceNames.WorldClock, "reading world clock", Sample))
+                State.Observe(null, null, null, null);
+        }
+
+        internal static void Update()
+        {
+            Refresh();
             State.Deliver();
         }
 
@@ -134,9 +152,25 @@ namespace Volund.Game
             var net = Net.Get();
             if (net == null || !Server.Call(net) || Stopped.Get(net)) return;
             double target = Target.Get(__instance);
-            double result = Limits.Apply(Time.Call(net), target);
-            if (result < target && !Callbacks.Guard.ShutdownPending && net == Net.Get() && !Stopped.Get(net))
-                Target.Set(__instance, Math.Min(Target.Get(__instance), result));
+            long number = ++skipNumber;
+            double start = Time.Call(net);
+            if (!double.IsFinite(start) || !double.IsFinite(target))
+            {
+                VolundPlugin.Warn("Sleep limit could not be applied to a non-finite time or target.");
+                return;
+            }
+            Limits.Request(start, target, result =>
+            {
+                if (!ServiceGate.TryRun(ServiceNames.WorldClock, "applying sleep limits", () =>
+                {
+                    if (number != skipNumber || net != Net.Get() || Stopped.Get(net) || __instance != Env.Get())
+                    {
+                        VolundPlugin.Warn("Sleep limit could not be applied after the skip or world changed.");
+                        return;
+                    }
+                    if (result < target) Target.Set(__instance, Math.Min(Target.Get(__instance), result));
+                })) VolundPlugin.Warn("Sleep limit could not be applied while world-clock was unavailable.");
+            });
         });
 
         internal static void Stop()

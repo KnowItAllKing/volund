@@ -54,17 +54,39 @@ namespace Volund.Testing
         /// <summary>Register a sleep limit on this machine.</summary>
         public IDisposable Limit(Source owner, Func<double, double?> latestTarget) => limits.Add(owner, latestTarget);
 
-        /// <summary>Apply this machine's limits on the server. Clients keep the supplied target.</summary>
-        public double SkipTarget(double target) => machine == network.Server && RawNow.HasValue
-            ? limits.Apply(RawNow.Value, target) : target;
+        /// <summary>Target after limit evaluation. During a callback it updates when that callback returns.</summary>
+        public double? LastSkipTarget { get; private set; }
+        /// <summary>Server skip or received local bed-sleep state. Null before admission.</summary>
+        public bool? Active => machine == network.Server ? network.Skipping :
+            machine.Connected && machine.HasPeerInfo ? machine.BedSleeping : null;
+
+        /// <summary>Evaluate a proposed target. Read LastSkipTarget after the callback for a deferred evaluation.</summary>
+        public double SkipTarget(double target)
+        {
+            Evaluate(target, _ => { });
+            return LastSkipTarget.Value;
+        }
+
+        internal void Evaluate(double target, Action<double> commit)
+        {
+            LastSkipTarget = target;
+            if (machine == network.Server && RawNow.HasValue)
+                limits.Request(RawNow.Value, target, value =>
+                {
+                    LastSkipTarget = value;
+                    commit(value);
+                });
+        }
+
+        /// <summary>Deliver queued clock events as a library update would, without advancing time.</summary>
+        public void Update() => state.Deliver();
 
         internal void Observe()
         {
             bool admitted = machine.Version != 0 && machine.Connected &&
                 (machine == network.Server || machine.HasPeerInfo);
-            state.Observe(admitted ? machine.WorldTime : null, admitted ? network.Seed : null,
+            state.Observe(admitted ? (machine == network.Server ? network.WorldTime : machine.ClientSeconds + machine.ClockOffset) : null, admitted ? network.Seed : null,
                 admitted ? network.WorldUid : null, day);
-            state.Deliver();
         }
     }
 }

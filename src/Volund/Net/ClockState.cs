@@ -65,10 +65,11 @@ namespace Volund.Net
 
         internal void Observe(double? raw, int? seed, long? uid, long? day)
         {
+            if (raw.HasValue && !double.IsFinite(raw.Value)) raw = null;
             bool wasReady = Ready;
             var previous = Now;
             double? delta = raw - RawNow;
-            bool jump = delta <= -5 || delta > 5;
+            bool jump = previous - raw >= 5 || delta > 5;
             Now = raw.HasValue && previous.HasValue && !jump ? Math.Max(previous.Value, raw.Value) : raw;
             RawNow = raw;
             Seed = seed;

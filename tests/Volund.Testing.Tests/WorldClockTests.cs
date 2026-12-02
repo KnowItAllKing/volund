@@ -8,11 +8,12 @@ public class WorldClockTests
     [Fact]
     public void SlotsMatchFixedByteVectors()
     {
-        Assert.Equal(0x5467b0da1d106495UL, Schedule.Slot(0, "", 0));
-        Assert.Equal(0x2153b1e496fbe2cbUL, Schedule.Slot(42, "period", 17));
-        Assert.Equal(0xb9314d0ef6f97ea2UL, Schedule.Slot(-1, "é\0🌦", -42));
-        Assert.Equal(0x3cd47b8195777e35UL, Schedule.Slot(int.MinValue, "\ud800", long.MinValue));
-        Assert.Equal(0x8ae7425cab21d17cUL, Schedule.Slot(int.MaxValue, "e\u0301", long.MaxValue));
+        Assert.Equal(0x12398e96d3959659UL, Schedule.Slot(0, "", 0));
+        Assert.Equal(0x2bcd06199ea0241eUL, Schedule.Slot(42, "period", 17));
+        Assert.Equal(0x93687c7b2b63608cUL, Schedule.Slot(-1, "é\0🌦", -42));
+        Assert.Equal(0x5ac97273ce7fcb48UL, Schedule.Slot(int.MinValue, "\ud800", long.MinValue));
+        Assert.Equal(0x431140a902afea36UL, Schedule.Slot(int.MaxValue, "e\u0301", long.MaxValue));
+        Assert.Equal(0xe0fcb2a7d9569ab1UL, Schedule.Slot(1, " MiXeD ", -1));
         Assert.Throws<ArgumentNullException>(() => Schedule.Slot(0, null, 0));
     }
 
@@ -33,6 +34,7 @@ public class WorldClockTests
         Assert.Equal(-1, clock.Now);
         kit.JumpWorldTime(5.5);
         kit.JumpWorldTime(0);
+        clock.Update();
         Assert.Equal(new[] { (5d, -1d), (-1d, 4.5d) }, jumps);
         kit.JumpWorldTime(-1);
         kit.JumpWorldTime(2);
@@ -101,6 +103,7 @@ public class WorldClockTests
             inside = false;
         };
         kit.JumpWorldTime(10);
+        clock.Update();
         Assert.Equal(new[] { (0d, 10d), (10d, 1d), (1d, 21d) }, events);
         Assert.False(nested);
     }
@@ -125,11 +128,11 @@ public class WorldClockTests
         var kit = new NetKit(2, options: new NetKitOptions { WorldSeed = -2026 });
         foreach (var client in kit.Clients) client.Clock.SetEnvironment(100);
         Assert.True(kit.RunUntil(() => kit.Clients.All(c => c.Clock.Ready), 1));
-        kit.JumpWorldTime(100 - kit.WorldTime);
+        kit.JumpWorldTime(198 - kit.WorldTime);
         kit.Clients[0].ClockOffset = -1;
         kit.Clients[1].ClockOffset = 1;
-        // A small rewind holds Now. Approach the next boundary with the offsets already in place.
-        kit.JumpWorldTime(100);
+        kit.Step(2);
+        Assert.Equal(-2026, kit.Clients[0].Clock.Seed);
         var a = kit.Clients[0].Clock;
         var b = kit.Clients[1].Clock;
         Assert.Equal(1, Math.Floor(a.Now.Value / a.DayLength.Value));
@@ -165,7 +168,9 @@ public class WorldClockTests
         Assert.Equal(100, clock.SkipTarget(800));
         Assert.Equal(90, clock.SkipTarget(90));
         bool invoked = false;
-        kit.Clients[0].Clock.Limit(new Source("a", "local"), _ => { invoked = true; return 200; });
+        kit.Clients[0].Clock.SetEnvironment(1800);
+        Assert.True(kit.RunUntil(() => kit.Clients[0].Clock.Ready, 2));
+        Assert.NotNull(kit.Clients[0].Clock.Limit(new Source("a", "local"), _ => { invoked = true; return 200; }));
         Assert.Equal(800, kit.Clients[0].Clock.SkipTarget(800));
         Assert.False(invoked);
     }

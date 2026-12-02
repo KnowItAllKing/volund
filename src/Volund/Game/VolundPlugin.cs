@@ -131,7 +131,7 @@ namespace Volund.Game
             _check?.FlushPendingWrite();
             if (!ServiceGate.TryRun(ServiceNames.PeerChannel, "updating peer connections", PeerNetwork.Instance.Tick))
                 PeerNetwork.Instance.Protocol.ExpireQueries();
-            ClockDriver.Refresh();
+            ClockDriver.Update();
             ServiceStates.Deliver();
             ServiceGate.TryRun(ServiceNames.Items, "observing local inventory", Items.Observe);
             PlayerContacts.Observe();

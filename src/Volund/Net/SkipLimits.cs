@@ -37,14 +37,25 @@ namespace Volund.Net
             return limit;
         }
 
-        internal double Apply(double now, double target)
+        internal void Request(double now, double target, Action<double> commit)
         {
-            if (guard.InCallback || guard.ShutdownPending) return target;
+            guard.Defer(() => commit(Apply(now, target)));
+        }
+
+        private double Refused(double target)
+        {
+            warn("Sleep limit could not be applied during shutdown.");
+            return target;
+        }
+
+        private double Apply(double now, double target)
+        {
+            if (guard.ShutdownPending) return Refused(target);
             double earliest = target;
             foreach (var entry in limits.Snapshot)
             {
                 if (!entry.Value.Callback.Call(guard, now, out var bound, out string error))
-                    return target;
+                    return Refused(target);
                 if (error != null)
                 {
                     entry.Value.Dispose();

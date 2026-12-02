@@ -14,7 +14,6 @@
 - The live report records module version IDs without reading game files. Full-assembly type rename hints are available in the offline checker.
 - Probe results now reach `Api.StatusChanged` subscribers, including Volund’s player-hold handler, on the next Volund `Update`. In 0.6.0 subscribers heard during the probe. `Api.GetStatus` still reflects the result immediately.
 - Registry descriptions no longer name a consumer's tests. This wording change does not affect behavior.
-
 - Mods can read world time and schedule inputs, observe clock jumps and limit sleep skips on the server. `Schedule.Slot` gives the same 64-bit result for the same inputs. `NetKit` supports clock corrections and clients on opposite sides of a schedule boundary.
 
 ## 0.6.0 (Valheim 1.0.32)

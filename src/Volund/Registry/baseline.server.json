@@ -1091,6 +1091,13 @@
         "field EnvMan.m_timeSkipSpeed"
       ]
     },
+    "envman.skipping": {
+      "hash": "71f9d89864c8a732ca390d9804cd1db451a348c88f95997be9fd151376f2c53e",
+      "instructions": 3,
+      "references": [
+        "field EnvMan.m_skipTime"
+      ]
+    },
     "growth.animal-update": {
       "hash": "4d30e72f076f72cb9c0b2c5ae524725a0e3ce99f0db980c86f9fc23cf458459a",
       "instructions": 54,

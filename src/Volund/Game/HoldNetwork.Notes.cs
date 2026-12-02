@@ -35,7 +35,7 @@ namespace Volund.Game
             }
         }
 
-        public void Remove(ObjectKey target, Guid hold, bool publish = true, bool confirmAbsence = false)
+        public void Remove(ObjectKey target, Guid hold, bool publish, bool confirmAbsence = false)
         {
             if (!objects.TryKey(target, out var key)) return;
             var zdo = BodyWorld.Get(key);

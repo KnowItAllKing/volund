@@ -46,7 +46,7 @@ namespace Volund
         private readonly Dictionary<PeerConnection, RequestWindow> requests = new Dictionary<PeerConnection, RequestWindow>();
         private readonly Dictionary<Guid, Operation> operations = new Dictionary<Guid, Operation>();
         private readonly Dictionary<Guid, Receipt> receipts = new Dictionary<Guid, Receipt>();
-        private readonly Dictionary<ObjectKey, (HoldFrame Frame, double Until)> emptyRecords = new Dictionary<ObjectKey, (HoldFrame, double)>();
+        private readonly Dictionary<ObjectKey, (HoldFrame Frame, double Until, PeerConnection Owner)> emptyRecords = new();
         internal const double ReceiptSeconds = 60;
         private const int ReceiptLimit = 1024;
         internal int Count((bool Player, long Id) payer) =>
@@ -68,6 +68,7 @@ namespace Volund
             if (f.Op == HoldOp.Seen && emptyRecords.TryGetValue(f.Target, out var cleared) &&
                 f.Id == cleared.Frame.Id && f.Revision == cleared.Frame.Revision && from == Peers.Connection(World.Owner(f.Target)))
             {
+                service.Authority.Withdraw(this, cleared.Frame);
                 emptyRecords.Remove(f.Target);
                 service.Dispatch.Forget(f.Target, source);
                 return;
@@ -182,7 +183,7 @@ namespace Volund
             { AbortRequest(from, f, error ?? refusal ?? "Scope closed"); return; }
             var op = new Operation { Frame = original, Payer = from, Identity = payer, Secret = f.Receipt, Until = World.Now + prepare + service.Authority.Wait(f.Target, World.Now) };
             op.Owner = Current(op);
-            emptyRecords.Remove(f.Target);
+            if (emptyRecords.Remove(f.Target, out var oldClear)) service.Authority.Withdraw(this, oldClear.Frame);
             service.Dispatch.Forget(f.Target, source);
             operations.Add(f.Id, op);
             byTarget.Add(f.Target, op);
@@ -193,12 +194,25 @@ namespace Volund
         {
             foreach (var pair in emptyRecords.ToArray())
             {
-                if (World.Now >= pair.Value.Until)
+                if (World.Now >= pair.Value.Until || service.Targets.ContainsKey(pair.Key))
                 {
+                    service.Authority.Withdraw(this, pair.Value.Frame);
                     emptyRecords.Remove(pair.Key);
                     service.Dispatch.Forget(pair.Key, source);
                 }
-                else service.Dispatch.Track(pair.Key, Peers.Connection(World.Owner(pair.Key)), World.Now, resend, source, priority: 4);
+                else
+                {
+                    var owner = Peers.Connection(World.Owner(pair.Key));
+                    var clear = pair.Value;
+                    if (owner != clear.Owner)
+                    {
+                        service.Authority.Withdraw(this, clear.Frame);
+                        clear.Owner = owner;
+                        clear.Frame.Revision = ++service.Revision;
+                        emptyRecords[pair.Key] = clear;
+                    }
+                    service.Dispatch.Track(pair.Key, owner, World.Now, resend, source, priority: 4);
+                }
             }
             foreach (var stale in requests.Keys.Where(p => !Peers.IsCurrent(p)).ToArray()) requests.Remove(stale);
             foreach (var pair in receipts.ToArray())
@@ -228,7 +242,7 @@ namespace Volund
                     }
                     op.Owner = current;
                     service.Dispatch.Track(f.Target, current, World.Now, resend, source, op.HasSnapshot && op.Phase == Phase.Running,
-                        op.LastSent + confirm - 1.25, priority: op.LastSent == 0 || op.Phase == Phase.Running ? 1 : 2);
+                        op.LastSent + confirm - HoldDispatch.UrgencySeconds, priority: op.LastSent == 0 || op.Phase == Phase.Running ? 1 : 2);
                     continue;
                 }
                 if (current != op.Owner || current.Peer == 0 || !Peers.IsCurrent(op.Payer))
@@ -247,8 +261,19 @@ namespace Volund
         internal bool Snapshot(ObjectKey key, PeerConnection to)
         {
             if (emptyRecords.TryGetValue(key, out var empty))
-                return Sent(channel.ToPeer(to.Peer, empty.Frame.Encode()));
-            if (!byTarget.TryGetValue(key, out var op) || Current(op) != to || !service.Authority.Allows(this, op.Frame, to, World.Now)) return false;
+            {
+                var clear = empty.Frame;
+                if (service.Targets.ContainsKey(key) || Peers.Connection(World.Owner(key)) != to ||
+                    !service.Authority.Allows(this, clear, to, World.Now)) return false;
+                service.Stamp(clear, to);
+                clear.ConfirmFor = confirm;
+                if (!Sent(channel.ToPeer(to.Peer, clear.Encode()))) return false;
+                service.Authority.Confirm(this, clear, to, World.Now);
+                return true;
+            }
+            if (!byTarget.TryGetValue(key, out var op) || Current(op) != to ||
+                op.LastSent == 0 && service.AwaitingCapacity(key, op.Frame.Revision) ||
+                !service.Authority.Allows(this, op.Frame, to, World.Now)) return false;
             var f = op.Frame.Copy(HoldOp.Live);
             service.Stamp(f, to);
             f.ConfirmFor = confirm;
@@ -296,7 +321,7 @@ namespace Volund
             var f = op.Frame;
             if (!operations.Remove(f.Id)) return;
             service.Authority.Withdraw(this, f);
-            World.Remove(f.Target, f.Id);
+            World.Remove(f.Target, f.Id, publish: false);
             service.Targets.Remove(f.Target);
             service.Dispatch.Forget(f.Target, source);
             var finished = op.Phase == Phase.Running;
@@ -306,7 +331,7 @@ namespace Volund
             var empty = f.Copy(HoldOp.Empty);
             empty.Revision = ++service.Revision; empty.Payload = empty.Data = Array.Empty<byte>();
             var current = Current(op);
-            emptyRecords[f.Target] = (empty, World.Now + Math.Max(max, confirm));
+            emptyRecords[f.Target] = (empty, World.Now + Math.Max(max, confirm), current);
             service.Dispatch.Track(f.Target, current, World.Now, resend, source);
             Reply(op.Payer, ForPayer(op), finished ? HoldOp.Ended : HoldOp.Aborted, reason, f.Deadline);
         }

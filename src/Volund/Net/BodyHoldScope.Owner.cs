@@ -52,23 +52,24 @@ namespace Volund
             var body = World.Loaded(f.Target);
             versions.TryGetValue(f.Target, out var last);
             drivers.TryGetValue(f.Target, out var d);
+            if (revoked.TryGetValue(f.Target, out var floor) && f.Revision <= floor) return;
+            if (f.Revision < last.Revision || f.ProbeEpoch != service.ProbeEpoch || f.Probe < 0 ||
+                service.LastProbe < f.Probe || World.Now >= f.Probe + confirm) return;
+            double until = f.Probe + Math.Min(confirm, f.ConfirmFor);
             if (f.Op == HoldOp.Empty)
             {
-                if (f.Revision < last.Revision) return;
+                if (World.Now >= until) return;
                 refused.Remove(f.Target);
                 versions[f.Target] = (f.Revision, f.Id, World.Now + confirm);
                 Drop(f.Target);
                 // A revocation may already have erased this field without publishing.
                 // The current owner's first authoritative clear publishes its absence.
-                World.Remove(f.Target, f.Id, confirmAbsence: last.Revision != f.Revision);
+                bool firstClear = last.Revision != f.Revision || last.Closed != f.Id;
+                World.Remove(f.Target, f.Id, publish: firstClear, confirmAbsence: firstClear);
                 channel.ToServer(f.Copy(HoldOp.Seen).Encode());
                 return;
             }
-            if (body == null) return;
-            if (revoked.TryGetValue(f.Target, out var floor) && f.Revision <= floor) return;
-            if (f.Revision < last.Revision || last.Closed == f.Id || f.ProbeEpoch != service.ProbeEpoch || f.Probe < 0 ||
-                service.LastProbe < f.Probe || World.Now >= f.Probe + confirm) return;
-            double until = f.Probe + Math.Min(confirm, f.ConfirmFor);
+            if (body == null || last.Closed == f.Id) return;
             if (f.Op == HoldOp.Live && (!(World.WorldTime < f.Deadline) || World.Now >= until)) return;
             if (d != null && (!ReferenceEquals(body, d.Body) || !d.Lease.IsActive || World.Now >= d.Until))
             { Drop(f.Target); d = null; }
@@ -202,7 +203,7 @@ namespace Volund
                 if (d.Live != null && World.WorldTime >= d.Live.Deadline)
                 {
                     versions[pair.Key] = (d.Live.Revision, d.Live.Id, double.PositiveInfinity);
-                    if (CurrentDriver(d)) World.Remove(pair.Key, d.Live.Id);
+                    World.Remove(pair.Key, d.Live.Id, publish: false);
                     Drop(pair.Key);
                     continue;
                 }

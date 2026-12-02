@@ -13,7 +13,7 @@ namespace Volund
     {
         /// <summary>Seconds between repeated owner snapshots.</summary>
         public double ResendSeconds { get; set; } = .5;
-        /// <summary>Maximum real seconds a local command can use an unrenewed confirmation.</summary>
+        /// <summary>Maximum real seconds a local command can use an unrenewed confirmation. Minimum is ResendSeconds + max(1, ResendSeconds) + 0.5.</summary>
         public double ConfirmSeconds { get; set; } = 2;
         /// <summary>Maximum accepted duration in world seconds.</summary>
         public double MaxSeconds { get; set; } = 60;
@@ -121,6 +121,7 @@ namespace Volund
         internal HoldTicket(HoldFrame f, Func<bool> pay, Action<HoldOutcome> refund, Action<HoldOutcome> outcome)
         { Frame = f; Pay = new ConsumerFunc<bool>(pay); Refund = new ConsumerAction<HoldOutcome>(refund); Outcome = new ConsumerAction<HoldOutcome>(outcome); }
         internal readonly HoldFrame Frame;
+        internal PeerConnection RequestConnection;
         internal readonly ConsumerFunc<bool> Pay;
         internal readonly ConsumerAction<HoldOutcome> Refund, Outcome;
         internal bool Attempted, Paying, Paid, Committed, Releasing;

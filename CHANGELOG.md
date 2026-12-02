@@ -18,7 +18,7 @@
 - Mods can read world time and schedule inputs, observe clock jumps and limit sleep skips on the server. `Schedule.Slot` gives the same 64-bit result for the same inputs. `NetKit` supports clock corrections and clients on opposite sides of a schedule boundary.
 - Owner answers expose the responding connection. `Ended` reports an effect ending and `ListenerEnded` reports the router closing its listener. NetKit models area-limited record delivery and newer body data restoring a former owner.
 
-- `body-holds` reserves a creature or loose item on its owner before charging the requester. Live offers restore a rebuilt incarnation or a new owner using the original deadline. A revocation fence keeps connected owners from writing simultaneously. Observers receive a 72-byte note. Renewals share the owner's frame budget. At the defaults each owner admits 25 holds and can sustain 100 after handoffs. The guide covers start-phase refunds, receipt recovery and host restarts.
+- `body-holds` reserves a creature or loose item on its owner before charging the requester. Live offers restore a rebuilt incarnation or a new owner using the original deadline. A revocation fence keeps connected owners from writing simultaneously. Observers receive a 72-byte note. Renewals share the owner's frame budget. At the defaults each owner admits 25 holds and can sustain 100 after handoffs. Overflow must persist for 2.5 seconds before a paid hold ends. Registration checks that the confirmation period covers a lost renewal. The guide covers start-phase refunds, receipt recovery and host restarts.
 
 ## 0.6.0 (Valheim 1.0.32)
 

@@ -126,7 +126,17 @@ public class OwnershipGuardTests
                 class Hook {}
                 static class Hooks { public static Hook Postfix(Service s, MethodDependency target, MethodInfo patch, int priority) => null; }
                 class OwnershipFixture { internal static readonly MethodDependency Write = new MethodDependency(); }
+                static class Lookalike { public static Hook Postfix(Service s, MethodDependency t, MethodInfo m, int p) => null; }
+                static class Helper { public static void Run(Service s, MethodDependency t, MethodInfo m, int p) {} }
                 class Reader {
+                    public void OtherInstaller(Service s) {
+                        MethodInfo method = typeof(Reader).GetMethod("Install");
+                        Lookalike.Postfix(s, OwnershipFixture.Write, method, 400);
+                    }
+                    public void OtherCall(Service s) {
+                        MethodInfo method = typeof(Reader).GetMethod("Install");
+                        Helper.Run(s, OwnershipFixture.Write, method, 400);
+                    }
                     public void Install(Service s) {
                         MethodInfo method = typeof(Reader).GetMethod("Install");
                         Hooks.Postfix(s, OwnershipFixture.Write, method, 400);
@@ -137,7 +147,8 @@ public class OwnershipGuardTests
             }
             """, Array.Empty<string>()));
         var hits = Coverage.Scan(dll, Catalog.Build(FixtureServices.All, typeof(OwnershipFixture)), Fixture.CoverageGame, Fixture.CoverageGame);
-        Assert.Equal(new[] { "Volund.Game.Reader::Call", "Volund.Game.Reader::Delegate" }, hits.Select(h => h.Where).Order());
+        Assert.Equal(new[] { "Volund.Game.Reader::Call", "Volund.Game.Reader::Delegate",
+            "Volund.Game.Reader::OtherCall", "Volund.Game.Reader::OtherInstaller" }, hits.Select(h => h.Where).Order());
     }
 
     [Theory]

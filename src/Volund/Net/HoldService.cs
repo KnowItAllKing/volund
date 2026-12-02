@@ -15,7 +15,7 @@ namespace Volund.Net
         BodyLease Claim(object body, Source source, Func<BodyFrame, float, Vector3> step);
         byte[] Read(ObjectKey key, string name);
         void Write(object body, string name, byte[] bytes);
-        void Remove(ObjectKey target, Guid id, bool publish = true, bool confirmAbsence = false);
+        void Remove(ObjectKey target, Guid id, bool publish, bool confirmAbsence = false);
         void Paid(Guid id);
         void Observed(Guid id, double deadline);
     }
@@ -112,12 +112,29 @@ namespace Volund.Net
             renewals.ToServer(new HoldFrame { Op = HoldOp.Probe, Session = Peers.Server, WorldUid = World.WorldUid,
                 ProbeEpoch = ProbeEpoch, Probe = LastProbe }.Encode());
         }
+        // A new assignment can be displaced by newer position data from a moving
+        // former owner. Wait through a game ownership sweep before ending a paid hold.
+        internal const double OverflowGrace = 2.5;
+        private readonly Dictionary<ObjectKey, (long Revision, double Since)> overflow = new();
+        internal bool AwaitingCapacity(ObjectKey key, long revision) =>
+            overflow.TryGetValue(key, out var pending) && pending.Revision == revision;
+
         private void EndOverflow()
         {
             var owners = scopes.Values.SelectMany(s => s.Running).Where(o => o.Owner.Peer != 0).GroupBy(o => o.Owner);
+            var excess = new HashSet<ObjectKey>();
             foreach (var group in owners.Where(g => g.Count() > HoldDispatch.OwnerLimit))
             foreach (var op in group.OrderBy(o => o.Deadline).ThenBy(o => o.Revision).Skip(HoldDispatch.OwnerLimit))
-                Targets[op.Target].EndOverflow(op.Target);
+            {
+                if (!AwaitingCapacity(op.Target, op.Revision))
+                    overflow[op.Target] = (op.Revision, World.Now);
+                if (World.Now < overflow[op.Target].Since + OverflowGrace)
+                    excess.Add(op.Target);
+                else
+                    Targets[op.Target].EndOverflow(op.Target);
+            }
+            foreach (var key in overflow.Keys.Where(key => !excess.Contains(key)).ToArray())
+                overflow.Remove(key);
         }
         internal bool NoteIsLive(ObjectKey key, byte[] bytes) =>
             Peers.Connection(Peers.Server).Peer != 0 && HoldNote.Live(bytes, World.WorldUid, Peers.Server, World.WorldTime) &&
@@ -131,7 +148,7 @@ namespace Volund.Net
                 foreach (var scope in scopes.Values.ToArray()) scope.Reset();
                 probes.Clear(); ProbeEpoch = Guid.Empty; LastProbe = -1; nextProbe = 0;
                 Authority.Clear();
-                Targets.Clear();
+                Targets.Clear(); overflow.Clear();
                 Dispatch = new HoldDispatch();
             }
             SendProbe();

@@ -35,7 +35,7 @@ namespace Volund.Testing
                 if (instance.Record.OwnerSeenBy(machine) == machine.Peer && instance.Record.Loaded(machine) == instance)
                     machine.kit.SetData(instance.Record, machine, name, bytes);
             }
-            public void Remove(ObjectKey key, Guid id, bool publish = true, bool confirmAbsence = false)
+            public void Remove(ObjectKey key, Guid id, bool publish, bool confirmAbsence = false)
             {
                 var obj = machine.kit.Find(key);
                 if (obj == null) return;

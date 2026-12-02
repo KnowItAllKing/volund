@@ -32,7 +32,7 @@ namespace Volund
             this.service = service; this.source = source; this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
             resend = rules.ResendSeconds; confirm = rules.ConfirmSeconds; max = rules.MaxSeconds;
             prepare = rules.PrepareSeconds; perPayer = rules.MaxPerPayer; maxLive = rules.MaxLiveHolds;
-            if (!source.IsValid || !(resend >= .2 && resend <= 2) || !(confirm > 0 && double.IsFinite(confirm)) ||
+            if (!source.IsValid || !(resend >= .2 && resend <= 2) || !(confirm >= HoldDispatch.MinimumConfirmation(resend) && double.IsFinite(confirm)) ||
                 !(max > 0 && max <= 60) || !(prepare > 0 && double.IsFinite(prepare)) || perPayer < 1 || perPayer > 4 || maxLive < 1 || maxLive > 512)
                 throw new ArgumentException("Invalid body hold configuration.");
             admit = ConsumerFunc<HoldRequest, object, string>.Narrowed<HoldRequest>(rules.ServerAdmit);
@@ -50,7 +50,7 @@ namespace Volund
             if (refund == null || outcome == null) throw new ArgumentNullException();
             var frame = new HoldFrame { Op = HoldOp.Request, Id = World.NewId(), Receipt = World.NewId(), Target = target,
                 Seconds = seconds, Session = Peers.Server, Sequence = ++service.NextRequest };
-            var t = new HoldTicket(frame, tryPay, refund, outcome);
+            var t = new HoldTicket(frame, tryPay, refund, outcome) { RequestConnection = Peers.Connection(Peers.Server) };
             if (closing || disposed || !World.Available || !target.IsValid || payload == null || payload.Length > 1024 ||
                 !(seconds > 0 && seconds <= max) || Peers.Connection(Peers.Server).Peer == 0)
             {
@@ -132,7 +132,8 @@ namespace Volund
             switch (f.Op)
             {
                 case HoldOp.Confirm:
-                    if (!t.Pending || t.Releasing || !t.Attempted && World.Now >= t.ConfirmBy) return;
+                    if (!t.Pending || t.Releasing ||
+                        !t.Attempted && (World.Now >= t.ConfirmBy || !Peers.IsCurrent(t.RequestConnection))) return;
                     if (!t.Attempted)
                     {
                         t.Attempted = true;
@@ -190,6 +191,13 @@ namespace Volund
             if (disposed) return;
             foreach (var t in tickets.Values.ToArray())
             {
+                if (t.Pending && !t.Attempted && !Peers.IsCurrent(t.RequestConnection))
+                {
+                    var lost = t.Frame.Copy(HoldOp.Aborted);
+                    lost.Reason = "Requester connection ended before payment";
+                    Finish(t, lost, HoldOutcomeKind.Aborted);
+                    continue;
+                }
                 if (t.Pending && World.Now >= t.ConfirmBy)
                 {
                     var expired = t.Frame.Copy(HoldOp.Release);
@@ -231,7 +239,7 @@ namespace Volund
             foreach (var t in tickets.Values) t.Releasing = true;
             foreach (var d in drivers.Values)
             {
-                if (d.Live != null && World.Owner(d.Key) == Peers.Local) World.Remove(d.Key, d.Live.Id);
+                if (d.Live != null) World.Remove(d.Key, d.Live.Id, publish: false);
                 d.Lease.Dispose();
             }
             drivers.Clear();
@@ -260,9 +268,9 @@ namespace Volund
                 Reply(op.Payer, ForPayer(op), op.Phase == Phase.Running ? HoldOp.Ended : HoldOp.Aborted,
                     "Body hold service stopped", op.Frame.Deadline);
             }
-            foreach (var op in operations.Values) World.Remove(op.Frame.Target, op.Frame.Id);
+            foreach (var op in operations.Values) World.Remove(op.Frame.Target, op.Frame.Id, publish: false);
             foreach (var driver in drivers.Values)
-                if (driver.Live != null && World.Owner(driver.Key) == Peers.Local) World.Remove(driver.Key, driver.Live.Id);
+                if (driver.Live != null) World.Remove(driver.Key, driver.Live.Id, publish: false);
             Reset();
             channel.Dispose();
             service.Remove(source);

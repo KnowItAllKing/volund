@@ -14,16 +14,18 @@ public partial class BodyHoldTests
         internal readonly List<(int Index, HoldOutcome Result)> Outcomes = new();
         internal int Charges, Refunds;
 
-        internal Population(int count, bool distributed)
+        internal Population(int count, bool distributed, double resend = .5, double confirm = 2, bool moving = false)
         {
             int machines = (count + 3) / 4;
             Kit = new NetKit(machines + 1);
             Destination = Kit.Clients[machines];
             var alternate = new Source("example", "other");
-            Kit.Server.Holds.Register(Source, new Rules());
-            Kit.Server.Holds.Register(alternate, new Rules());
-            var scopes = Kit.Clients.Select(c => c.Holds.Register(Source, new Rules { Velocity = System.Numerics.Vector3.Zero })).ToArray();
-            var other = Kit.Clients.Select(c => c.Holds.Register(alternate, new Rules { Velocity = System.Numerics.Vector3.Zero })).ToArray();
+            Rules Configuration() => new Rules { ResendSeconds = resend, ConfirmSeconds = confirm,
+                Velocity = moving ? System.Numerics.Vector3.UnitX : System.Numerics.Vector3.Zero };
+            Kit.Server.Holds.Register(Source, Configuration());
+            Kit.Server.Holds.Register(alternate, Configuration());
+            var scopes = Kit.Clients.Select(c => c.Holds.Register(Source, Configuration())).ToArray();
+            var other = Kit.Clients.Select(c => c.Holds.Register(alternate, Configuration())).ToArray();
             foreach (var c in Kit.Clients.Where(c => c != Destination)) c.ReferencePosition = new System.Numerics.Vector3(1000, 0, 1000);
             Assert.True(Kit.RunUntil(() => Kit.Server.Ready.Count == machines + 1 && Kit.Clients.All(c => c.Ready.Count == 1), 2));
             for (int i = 0; i < count; i++)
@@ -122,13 +124,13 @@ public partial class BodyHoldTests
     [Fact]
     public void OrdinaryHandoffWaitsForAcknowledgementBeforeSendingTerms()
     {
-        var s = new Setup(stationary: true);
+        var s = new Setup();
         s.Start();
         Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         int start = s.Kit.Trace.Count;
         s.Kit.Load(s.Payer, s.Body);
-        s.Kit.Handoff(s.Body, s.Payer);
-        Assert.True(s.Kit.RunUntil(() => s.P.Steps > 0, .5f));
+        s.Kit.Handoff(s.Body, s.Payer, s.Owner);
+        Assert.True(s.Kit.RunUntil(() => s.P.Steps > 0, .85f));
         var events = s.Kit.Trace.Skip(start).ToList();
         int ack = events.FindIndex(e => e.Kind == "receive" && e.From == s.Owner.Peer && Message(e)?.Op == HoldOp.Revoked);
         int grant = events.FindIndex(e => e.Kind == "send" && e.To == s.Payer.Peer && Message(e)?.Op == HoldOp.Live);

@@ -104,7 +104,7 @@ public partial class BodyHoldTests
     [Fact]
     public void OwnerChangeDispatchesBeforeNextIntervalAndObserverReads()
     {
-        var s = new Setup(stationary: true);
+        var s = new Setup();
         var t = s.Start();
         s.Kit.Load(s.Payer, s.Body);
         Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
@@ -112,12 +112,13 @@ public partial class BodyHoldTests
         Assert.Equal(1, s.PayerScope.Read(s.Body.Key, read));
         Assert.Equal(t.Id, Assert.Single(read).HoldId);
         var old = s.Body.Loaded(s.Owner);
-        s.Kit.Handoff(s.Body, s.Payer);
-        Assert.True(s.Kit.RunUntil(() => s.Body.Loaded(s.Payer).Motion.Writes > 0, .3f));
+        s.Kit.Handoff(s.Body, s.Payer, s.Owner);
+        Assert.True(s.Kit.RunUntil(() => s.Body.Loaded(s.Payer).Motion.Writes > 0, .85f));
         int writes = old.Motion.Writes;
         s.Kit.RunUntil(() => false, .1f);
         Assert.Equal(writes, old.Motion.Writes);
         Assert.Equal(1, s.P.Restorations);
+        Assert.True(s.P.Last.Revision > s.O.Last.Revision);
         Assert.Equal(s.O.Last.Deadline, s.P.Last.Deadline);
         Assert.Equal(1, s.Debits);
     }
@@ -410,6 +411,13 @@ public partial class BodyHoldTests
     private static void TransferLeavingFormerViewStale(Setup s)
     {
         Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
+        // Let the old driver move before and after the claim. Its newer position
+        // records are in transit throughout the fence, independently of hold RPCs.
+        s.Kit.OwnerSyncDelay = 20;
+        var position = s.Body.PositionSeenBy(s.Owner);
+        s.O.Velocity = s.P.Velocity = Vector3.UnitX;
+        s.Kit.Step();
+        Assert.NotEqual(position, s.Body.PositionSeenBy(s.Owner));
         s.Kit.Load(s.Payer, s.Body);
         s.Kit.OwnerSyncDelay = 0;
         s.Kit.Handoff(s.Body, s.Payer);
@@ -557,7 +565,7 @@ public partial class BodyHoldTests
     public void RegistrationChecksResendInterval(double interval, bool allowed)
     {
         var k = new NetKit(0);
-        var rules = new Rules { ResendSeconds = interval };
+        var rules = new Rules { ResendSeconds = interval, ConfirmSeconds = 5 };
         if (allowed) k.Server.Holds.Register(Source, rules).Dispose();
         else Assert.Throws<ArgumentException>(() => k.Server.Holds.Register(Source, rules));
     }
@@ -621,6 +629,7 @@ public partial class BodyHoldTests
         s.Kit.RunUntil(() => false, 1.2f);
         Assert.Equal(before, body.Motion.Writes);
         Assert.True(s.Kit.WorldTime < s.O.Last.Deadline);
-        Assert.Empty(s.Body.Data);
+        Assert.Null(s.Body.DataSeenBy(s.Owner, HoldNote.Name));
+        Assert.True(s.Kit.RunUntil(() => s.Body.Data.Count == 0, 10));
     }
 }

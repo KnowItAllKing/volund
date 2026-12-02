@@ -117,14 +117,17 @@ namespace Volund.Testing
             guard = new CallbackGuard(kit.Record);
             Protocol = new PeerProtocol(new Adapter(this), guard, version);
             Requests = new KitOwnerRequests(this);
+            Kills = OpenKills();
         }
         internal void RestartProtocol()
         {
+            Kills.Delivery.Dispose();
             Requests.Router.Close();
             Protocol.Shutdown();
             kit.Retire(Protocol);
             Protocol = new PeerProtocol(new Adapter(this), guard, Version);
             Requests = new KitOwnerRequests(this);
+            Kills = OpenKills();
         }
         /// <summary>Matching direct connections joining on this machine's update.</summary>
         public event Action<PeerConnection> Joined
@@ -393,6 +396,8 @@ namespace Volund.Testing
             foreach (var old in retired.ToArray()) { retired.Remove(old); old.Update(); }
             Server.Protocol.Update();
             foreach (var client in Clients) client.Protocol.Update();
+            Server.Kills.Delivery.Update();
+            foreach (var client in Clients) client.Kills.Delivery.Update();
             Server.Requests.Router.Update();
             foreach (var client in Clients) client.Requests.Router.Update();
             TickBodies(seconds);

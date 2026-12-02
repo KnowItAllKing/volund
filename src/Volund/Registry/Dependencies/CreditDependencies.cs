@@ -3,6 +3,12 @@ namespace Volund.Registry.Dependencies
     internal static class CreditDependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.DamageCredit) };
+        internal static readonly MethodDependency EncodeHit = Declare.Method("credit.encode-hit", "Send the same fields as the damage RPC.", Assemblies.Valheim,
+            "HitData", "Serialize", Scope.Instance, "void", new[] { "ref ZPackage" }, Required);
+        internal static readonly MethodDependency DecodeHit = Declare.Method("credit.decode-hit", "Decode the validated native hit on its owner.", Assemblies.Valheim,
+            "HitData", "Deserialize", Scope.Instance, "void", new[] { "ref ZPackage" }, Required);
+        internal static readonly MethodDependency MakeHit = Declare.Method("credit.create-hit", "Create an isolated hit for each credit gate and native submission.", Assemblies.Valheim,
+            "HitData", ".ctor", Scope.Instance, "void", new[] { "float" }, Required);
         internal static readonly FieldDependency Skill = Declare.Field("health.hit-skill", "Read the hit skill.", Assemblies.Valheim,
             "HitData", "m_skill", Scope.Instance, "Skills+SkillType", Required);
         internal static readonly MethodDependency Prefab = Declare.Method("credit.prefab", "Freeze the victim prefab.", Assemblies.Valheim,

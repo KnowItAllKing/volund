@@ -19,6 +19,9 @@
 - The victim owner records hit contributions, accepted status appliers and zero-damage displacement. Mods can supply player credit on an owned hit and read the frozen kill report on a victim, ragdoll or tombstone.
 - `Health.Floor` limits damage to selected owned creatures. `HealthKit` exposes the same credit ledger and floor selection for off-game tests.
 
+- Victim owners send bounded kill reports to the server. The server raises `Kills.Reported` with the reporting connection once per kill ID in 30 minutes. Each connected contributor receives `Kills.Credited` and remembers the last 2,048 IDs. An oversized legacy lethal marker stays on the victim and corpse.
+- `Health.RequestHit` submits to the loaded owner through credit gates registered with `Health.AcceptCredit`. Owners refuse requests by default. The server can read contributions and kill reports by object key in unloaded zones.
+
 ## 0.6.0 (Valheim 1.0.32)
 
 First public release, verified offline against Valheim 1.0.32.

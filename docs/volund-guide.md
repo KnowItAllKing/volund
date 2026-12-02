@@ -457,6 +457,33 @@ The owner sees changes immediately. It publishes both tables in one value as soo
 
 `Health.TryReadKill(view, out report)` reads the frozen report on the owner at death or on a loaded victim, ragdoll or tombstone after replication. The report includes the lethal hit, the victim's session key, prefab hash and player ID, world time, position and a read-only copy of the contributions. This owner-side service is reported by `Api.GetStatus(ServiceNames.DamageCredit)`.
 
+### Receiving kill reports
+
+| Machine | Available facts |
+|---|---|
+| Victim owner | Immediate contributions and the frozen report through `Health.ReadContributions` and `Health.TryReadKill`. |
+| Server | `Kills.Reported` on receipt. The `ObjectKey` overloads read the victim's or corpse's record while it exists, including outside loaded zones. |
+| Contributing player | `Kills.Credited` on receipt of the server's notice. |
+| Any peer with the corpse loaded | `Health.TryReadKill(corpseView, out report)` reads the replicated record. Other peers receive no broadcast. |
+
+The server event identifies the ready reporting connection in `report.ReportingConnection`. The report is that owner's claim. The victim may already have disappeared when the server hears it. Among trusted players a mod can act on the report, for example to award experience. A server that must resist modified clients can check its own connection history, contributors' reported positions near the victim, its own reward rate per reporter and its own record of kill IDs. A different kill ID is a different claim. The server cannot prove the kill from a report alone.
+
+The server looks up each distinct, nonzero credited player ID among currently ready connections. It includes the local player on a host. Remote player IDs are client-reported. If nobody, or multiple connections, claim the same player ID, it sends no notice for that ID. A player already reconnected at lookup can receive the notice on their new connection. Queued sends stay bound to the selected connection generation. A notice is useful to the named player's mod under the same trust assumptions as the report.
+
+A delivered report occupies at most 1,416 bytes. It carries the original kill ID, victim data, time, position, lethal hit and contributions. A legacy lethal marker occupying at most 256 UTF-8 bytes travels in full. A longer marker travels as an empty string with `LethalMarkerComplete == false`. Ill-formed UTF-16 receives the same treatment. The victim and corpse keep the original marker.
+
+The server suppresses each kill ID for 30 minutes of elapsed server time. A duplicate received after expiry can raise `Reported` again. The server accepts at most 20 incoming report submissions per connection per sliding second and 64 distinct reports per sliding second overall. Thus its history holds at most **115,200 kill IDs** (1,800 × 64). At capacity the ID index and expiry queue hold 4,608,000 bytes of IDs and timestamps, plus collection capacity and indexing overhead. Expired entries are removed even during idle updates, the collections shrink, and changing the world session clears them. Each client suppresses its last 2,048 credited IDs in the session.
+
+The owner queues up to 64 reports, paced at 20 sends per second. Each endpoint stages up to 256 incoming messages for update. Forwarding needs at most 16 destinations per kill. A full transport queue can defer a notice for five seconds, with up to 1,024 pending notices on the server. Reports and notices have one transport submission per destination once accepted. Departure, packet loss or exhausted budgets can prevent delivery. The owner never stalls native damage or death to wait for the network.
+
+### Asking the victim's owner to apply a hit
+
+`Health.RequestHit(target, hit, credit, answered)` uses the owner-request router with a five-second deadline. The caller receives the router's single final answer. `Admitted` means the owner submitted the hit to the ordinary damage path. Vanilla admission, shields, resistances and registered health rules determine the HP change.
+
+On each prospective owner, register `Health.AcceptCredit(source, request => ...)` and keep the returned handle. The owner refuses when it has no gates. Every registered gate must return null to admit. A refusal string or exception stops the request. `request.Request.From` contains the router's requester identity. A local request identifies the local peer and leaves the connection fields empty. `request.Credit` is the claimed attribution. Each gate gets a separate native `HitData` copy in `request.Hit`. Gate edits cannot change subsequent gates or the submitted hit. A gate should authorize the target, attacker, requested player credit and hit fields appropriate to its mechanic.
+
+The request carries the game's serialized hit fields. A Unity collider is local to its scene and does not travel. The receiving owner submits through `Character.Damage`, which resolves any weak spot using its own collider input. Volund checks framing, finite numeric inputs, tag sizes and the existing user table before decoding an attacker key. Oversized credit returns `Refused` with reason `CreditTooLarge` before sending. Volund rechecks the loaded body and ownership after each gate and before submission. The router can retry an ownership change. An admitted hit can outlive a lost reply or an expired ticket.
+
 ### Keeping an owned creature alive
 
 Register `Health.Floor(source, applies, minimum)` on every peer that can own the creature. Dispose the returned handle to remove it. Give it a positive finite HP minimum. An incoming hit can leave a creature already below the requested floor at its current HP. The floor never heals. After ordinary fall or final rules have run, the owner limits the remaining damage to preserve the highest matching minimum. Contributions measure the resulting HP loss. Direct health writes by mods bypass the floor.

@@ -62,7 +62,7 @@ namespace Volund
             var skill = SkillField.Get(hit);
             return skill == Skills.SkillType.None ? string.Empty : skill.ToString();
         }
-        private static long Identity(Character c)
+        internal static long LocalIdentity(Character c)
         {
             if (!(c is Player) || !c) return 0;
             var view = View.Get(c);
@@ -257,7 +257,8 @@ namespace Volund
                 if (after <= 0 && ReadLethal(state.Data, out var lethal) && lethal.HitId == delivery.Id)
                 {
                     var p = c.transform.position;
-                    state.Ledger.Freeze(lethal.HitId, PeerNetwork.KeyOf(c), Prefab.Call(state.Data), Identity(c), at, new Position(p.x, p.y, p.z));
+                    state.Ledger.Freeze(lethal.HitId, PeerNetwork.KeyOf(c), Prefab.Call(state.Data), LocalIdentity(c), at, new Position(p.x, p.y, p.z));
+                    Kills.Delivery?.Submit(state.Ledger.Report(lethal));
                 }
                 Publish(c);
             });

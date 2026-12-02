@@ -16,7 +16,23 @@ namespace Volund.Testing
         private CreditLedger _ledger = new CreditLedger();
         private byte[] _published;
         private double _realtime;
+        internal sealed class Record
+        {
+            internal float Hp { get; set; } = 100;
+            internal byte[] Published { get; set; }
+            internal LethalHit Lethal { get; set; }
+        }
+        private Record record;
+        internal void Attach(Record saved)
+        {
+            record = saved;
+            Health = saved.Hp;
+            _lethal = saved.Lethal;
+            _published = saved.Published;
+            TransferToNewOwner();
+        }
         private LethalHit _lethal;
+        internal Net.KillDelivery Delivery { get; set; }
         private readonly Dictionary<object,(string Name, bool Local)> players = new Dictionary<object,(string,bool)>();
         private readonly HashSet<string> attackerFlags = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>Name-keyed native attacker flags in the model.</summary>
@@ -60,7 +76,7 @@ namespace Volund.Testing
         /// <summary>Record zero-damage movement with an optional contributing object.</summary>
         public bool RecordContribution(CreditTag tag, ObjectKey contributor = default)
         {
-            if (!CreditEnabled || !Ready(this) || !tag.Fits) return false;
+            if (!CreditEnabled || _guard.InCallback || _guard.ShutdownPending || !Ready(this) || !tag.Fits) return false;
             _ledger.Add(tag.PlayerId, contributor, ContributionKind.Displacement, tag.Key, tag.Marker, "", WorldTime, 0);
             Flush();
             return true;
@@ -76,6 +92,7 @@ namespace Volund.Testing
         {
             if (!Owned || !_ledger.Due(_realtime)) return;
             _published = _ledger.Encode();
+            if (record != null) record.Published = _published;
             _ledger.Published(_realtime);
             Writes++;
         }
@@ -102,10 +119,12 @@ namespace Volund.Testing
         public HealthKit(float health = 100) : this(null, health) { }
 
         /// <summary>Share the item session's callback guard when testing a debit backed by item records.</summary>
-        public HealthKit(ItemsKit items, float health = 100)
+        public HealthKit(ItemsKit items, float health = 100) : this(health, items?.Session.Guard) { }
+
+        internal HealthKit(float health, CallbackGuard guard)
         {
             Maximum = Health = health;
-            _guard = items?.Session.Guard ?? new CallbackGuard(Warnings.Add);
+            _guard = guard ?? new CallbackGuard(Warnings.Add);
             _rules = new DamageRules(_guard, Warnings.Add);
             _floors = new HealthFloors(_guard, Warnings.Add);
         }
@@ -154,6 +173,7 @@ namespace Volund.Testing
                 delivery.Applied = true;
                 float before = Health;
                 Health = Math.Max(minimum, before - amount);
+                if (record != null) record.Hp = Health;
                 if (before > 0 && Health == 0)
                 {
                     foreach (var registered in players.Values)
@@ -172,6 +192,8 @@ namespace Volund.Testing
                     {
                         LethalHit.TryRead($"{delivery.Id:N}|{kind}|{contributor.User}:{contributor.Id}|0|", out _lethal);
                         _ledger.Freeze(delivery.Id, Victim, Prefab, VictimPlayerId, WorldTime, Position);
+                        if (record != null) record.Lethal = _lethal;
+                        Delivery?.Submit(Kill);
                     }
                     Flush();
                 }
@@ -201,6 +223,7 @@ namespace Volund.Testing
             float admitted = HealAdmission.Admit(before, Maximum, HealAdmission.Amount(scaling, amount, remaining),
                 payment, cause, _guard, subject => Ready(subject) && Health == before, this, Warnings.Add);
             Health += admitted;
+            if (record != null) record.Hp = Health;
             return Math.Max(0, Health - before);
         }
     }

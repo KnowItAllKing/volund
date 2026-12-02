@@ -90,13 +90,17 @@ namespace Volund
         public Vector3 Position { get; }
         /// <summary>The released health service's lethal hit.</summary>
         public LethalHit Lethal { get; }
+        /// <summary>False when delivery omitted a lethal marker outside its UTF-8 budget.</summary>
+        public bool LethalMarkerComplete { get; }
+        /// <summary>Reporting connection on the server event, otherwise default.</summary>
+        public PeerConnection ReportingConnection { get; }
         /// <summary>Frozen contributions in ledger order.</summary>
         public IReadOnlyList<Contribution> Contributions { get; }
         internal KillReport(ObjectKey victim, int prefab, long player, double at, Vector3 position,
-            LethalHit lethal, Contribution[] contributions)
+            LethalHit lethal, Contribution[] contributions, bool markerComplete = true, PeerConnection reporter = default)
         {
             Victim = victim; VictimPrefab = prefab; VictimPlayerId = player; At = at;
-            Position = position; Lethal = lethal; Contributions = Array.AsReadOnly(contributions);
+            Position = position; Lethal = lethal; LethalMarkerComplete = markerComplete; ReportingConnection = reporter; Contributions = Array.AsReadOnly(contributions);
         }
     }
 }
@@ -190,8 +194,15 @@ namespace Volund.Control
             effects.Clear();
             Dirty = true;
         }
-        internal KillReport Report(LethalHit lethal) => lethal.HitId != Guid.Empty && DeathId == lethal.HitId
-            ? new KillReport(Victim, Prefab, VictimPlayer, At, Position, lethal, entries.ToArray()) : null;
+        internal static byte[] EncodeFrozen(KillReport report)
+        {
+            var ledger = new CreditLedger();
+            ledger.entries.AddRange(report.Contributions);
+            ledger.Freeze(report.KillId, report.Victim, report.VictimPrefab, report.VictimPlayerId, report.At, report.Position);
+            return ledger.Encode();
+        }
+        internal KillReport Report(LethalHit lethal, bool complete = true, PeerConnection reporter = default) => lethal.HitId != Guid.Empty && DeathId == lethal.HitId
+            ? new KillReport(Victim, Prefab, VictimPlayer, At, Position, lethal, entries.ToArray(), complete, reporter) : null;
         internal int Read(List<Contribution> into) { into.AddRange(entries); return entries.Count; }
         internal bool Due(double realtime) => Dirty && realtime >= nextWrite;
         internal void Published(double realtime) { nextWrite = realtime + 0.2; Dirty = false; }

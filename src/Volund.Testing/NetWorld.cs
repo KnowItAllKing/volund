@@ -12,9 +12,12 @@ namespace Volund.Testing
         internal KitInstance(KitMachine machine, KitObject record, long generation)
         {
             Record = record; Generation = generation;
+            Health = machine.CreateHealth(record);
             Motion = machine.CreateBody();
             Motion.Owned = record.Owner == machine.Peer;
         }
+        /// <summary>Owner health and attribution for this simulated incarnation.</summary>
+        public HealthKit Health { get; }
         /// <summary>Body claim service for this incarnation. The world advances it once per step.</summary>
         public BodyKit Motion { get; }
         /// <summary>Replicated data for this body.</summary>
@@ -28,6 +31,7 @@ namespace Volund.Testing
     {
         internal readonly Dictionary<KitMachine, KitInstance> Instances = new Dictionary<KitMachine, KitInstance>();
         internal readonly Dictionary<KitMachine, long> Generations = new Dictionary<KitMachine, long>();
+        internal readonly HealthKit.Record Health = new HealthKit.Record();
         internal long ServerOwner;
         internal double SyncAt = double.PositiveInfinity;
         internal KitObject(ObjectKey key, string prefab, Vector3 at, bool persistent, KitMachine owner)
@@ -52,7 +56,31 @@ namespace Volund.Testing
 
     public sealed partial class KitMachine
     {
+        internal HealthKit CreateHealth(KitObject record)
+        {
+            var health = new HealthKit(100, guard) { Delivery = Kills.Delivery, Victim = record.Key,
+                Position = record.Position, WorldTime = kit.WorldTime, Owned = record.Owner == Peer };
+            health.Attach(record.Health);
+            return health;
+        }
         internal BodyKit CreateBody() => new BodyKit(guard);
+        /// <summary>Append the server's latest contribution data, including records in unloaded zones.</summary>
+        public int ReadContributions(ObjectKey key, List<Contribution> into)
+        {
+            var record = this == kit.Server ? kit.Find(key) : null;
+            if (record == null || into == null) return 0;
+            var local = record.Owner == Peer ? record.Loaded(this) : null;
+            return local != null ? local.Health.ReadContributions(into) : Control.CreditLedger.Decode(record.Health.Published).Read(into);
+        }
+        /// <summary>Read a frozen report by its record key on the server.</summary>
+        public bool TryReadKill(ObjectKey key, out KillReport report)
+        {
+            var record = this == kit.Server ? kit.Find(key) : null;
+            var local = record?.Owner == Peer ? record.Loaded(this) : null;
+            report = local != null ? local.Health.Kill :
+                record == null ? null : Control.CreditLedger.Decode(record.Health.Published).Report(record.Health.Lethal);
+            return report != null;
+        }
         /// <summary>Reference position used by the optional server sweep.</summary>
         public Vector3 ReferencePosition { get; set; }
         /// <summary>Record a consumer driving this incarnation during this step.</summary>
@@ -136,6 +164,7 @@ namespace Volund.Testing
         }
         private static void Retire(KitInstance body)
         {
+            body.Health.Exists = false;
             body.Motion.Present = false;
             body.Motion.Tick(0);
         }
@@ -146,6 +175,8 @@ namespace Volund.Testing
                 var motion = pair.Value.Motion;
                 bool lost = motion.Owned && record.Owner != pair.Key.Peer;
                 motion.Owned = record.Owner == pair.Key.Peer;
+                if (!pair.Value.Health.Owned && motion.Owned) pair.Value.Health.Attach(record.Health);
+                pair.Value.Health.Owned = motion.Owned;
                 if (lost) motion.Tick(0);
             }
         }
@@ -157,6 +188,9 @@ namespace Volund.Testing
                 foreach (var pair in record.Instances.ToArray())
                 {
                     var body = pair.Value;
+                    body.Health.WorldTime = WorldTime;
+                    body.Health.Position = record.Position;
+                    body.Health.Advance(seconds);
                     int before = body.Motion.Writes;
                     body.Motion.Tick(seconds);
                     if (body.Motion.Writes != before) Drive(pair.Key, body);

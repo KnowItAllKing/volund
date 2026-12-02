@@ -2,7 +2,6 @@ namespace Volund.Registry.Dependencies
 {
     internal static class NetDependencies
     {
-        private static readonly Need[] Required = { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests) };
         private static readonly Need[] Guard = { Need.Required(ServiceCatalog.AdminListGuard) };
         internal static readonly MethodDependency QueueSize = Declare.Method("net.socket-queue", "Leave room for world sync.",
             Assemblies.Valheim, "ISocket", "GetSendQueueSize", Scope.Instance, "int", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel) });

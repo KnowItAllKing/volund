@@ -994,7 +994,8 @@ namespace Volund.Scenarios.Groups
                             .Put("terminal", trace.Terminal).Put("wakes", trace.Wakes)
                             .Put("firstSent", trace.FirstSent).Put("firstSendDelay", trace.FirstSendDelay)
                             .Put("terminalAge", Time.realtimeSinceStartupAsDouble - trace.EndAt)
-                            .Put("step", trace.Speed * Time.fixedDeltaTime);
+                            .Put("step", trace.Speed * Time.fixedDeltaTime)
+                            .Put("frameCap", Time.maximumDeltaTime);
                     }
                     return null;
                 case "console":
@@ -1163,9 +1164,11 @@ namespace Volund.Scenarios.Groups
                     "client received the first post-terminal server time payload");
                 if (ctx.Failed) yield break;
                 var arrival = corrections.First(c => c.Sent == sent);
-                double window = 2 + arrival.Rtt;
+                // ZNet.cs:1555-1563: the send timer sums frame times, so a send can come one server frame after two
+                // seconds. Time.maximumDeltaTime bounds one frame's dt.
+                double window = 2 + (reply.Double("frameCap") ?? 0) + arrival.Rtt;
                 ctx.Assert(arrival.Raw >= expected && arrival.Raw <= expected + window,
-                    "client raw time at the post-skip correction was in [L, L + 2 s + RTT]");
+                    "client raw time at the post-skip correction was in [L, L + 2 s + one server frame + RTT]");
                 // The state query could only have reached the server at or after requestAt. Its reported
                 // terminal age bounds the arrival interval without assuming the processes share a clock.
                 double? ageUpperBound = reply.Double("terminalAge") + arrival.At - requestAt;

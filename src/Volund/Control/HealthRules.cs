@@ -37,10 +37,17 @@ namespace Volund
         /// <summary>An attackerless hit outside a status tick.</summary>
         public bool IsEnvironmental => !HasAttacker && !IsStatusTick;
 
+        /// <summary>Skill carried by the hit, or empty.</summary>
+        public readonly string Skill;
+        /// <summary>Player ID attributed by the owner, or zero.</summary>
+        public readonly long CreditPlayerId;
+
         /// <summary>Create a cause for an off-game rule or test.</summary>
         public DamageCause(object victim, object attacker, string kind, short toolTier, bool hasAttacker, Guid hitId = default, string marker = null, bool statusTick = false)
         {
             Victim = victim;
+            Skill = string.Empty;
+            CreditPlayerId = 0;
             Attacker = attacker;
             Kind = kind;
             ToolTier = toolTier;
@@ -48,6 +55,15 @@ namespace Volund
             HitId = hitId;
             Marker = marker;
             IsStatusTick = statusTick;
+        }
+
+        /// <summary>Create a cause with the owner's attribution.</summary>
+        public DamageCause(object victim, object attacker, string kind, short toolTier, bool hasAttacker, Guid hitId,
+            string marker, bool statusTick, string skill, long creditPlayerId)
+            : this(victim, attacker, kind, toolTier, hasAttacker, hitId, marker, statusTick)
+        {
+            Skill = skill ?? string.Empty;
+            CreditPlayerId = creditPlayerId;
         }
     }
 
@@ -90,6 +106,9 @@ namespace Volund.Control
         internal readonly Guid Id = Guid.NewGuid();
         internal string Marker;
         internal bool StatusTick;
+        internal CreditTag? Credit;
+        internal long TickPlayer;
+        internal float Floor;
         private int _stages;
         internal bool Applied;
         private bool _beganApply;

@@ -13,7 +13,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency RpcDamage = Declare.Method("health.rpcdamage",
             "Run the early rule on the receiving owner.", Assemblies.Valheim, "Character", "RPC_Damage", Scope.Instance, "void",
-            new[] { "long", "HitData" }, Required);
+            new[] { "long", "HitData" }, new[] { Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly MethodDependency Damage = Declare.Method("health.damage",
             "Submit owner-local impact damage through the combat pipeline.", Assemblies.Valheim, "Character", "Damage", Scope.Instance, "void",

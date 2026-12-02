@@ -426,6 +426,43 @@ Volund can check footing for walking on steep faces and capture a creature’s c
 
 Both `traversal-input` and `oriented-presentation` include dedicated off-game testing kits.
 
+## Owner damage credit and health floors
+
+On the victim's owner, `Health.ReadContributions(victim, into)` appends the current entries to your list. Each damage entry measures the HP removed by the game's health write. Overkill contributes only the HP the victim had left. A hit absorbed in full contributes zero entries. Mods that write health directly bypass this observation.
+
+For native player hits, `PlayerId` comes from the attacker's own network record, looked up by the hit's object ID even if the character has unloaded. Zero means no player identity was available. `Contributor` is the object's session key from the hit, including when the attacker has since unloaded. The skill is the hit's skill enum name, empty for `None`. Rules receive these facts in `DamageCause.Skill` and `DamageCause.CreditPlayerId`. A native hit has an empty source key and marker.
+
+An owner can supply a different credited player to `Health.TryHit(target, hit, credit, out status)` or `Health.TryDamage(target, hit, lethalMarker, credit, out status)`. The existing direct-hit lethal marker and the credit marker have separate meanings. The following call records displacement with zero damage. Pass a contributing object key in the four-argument overload when you have one.
+
+```csharp
+var credit = new CreditTag(playerId, new Source(pluginGuid, "push"), "impact");
+Health.RecordContribution(victim, credit, objectKey, ContributionKind.Displacement);
+```
+
+Credit identifies who the caller names. The library does not infer that a push caused a later fall or assign a reward. Valheim generates ordinary landing damage for players. A mod can submit a fall hit for a creature. The game's native attacker on every hit stays intact. At death Valheim checks its name-keyed attacker flags, registers a flagged local player's kill directly, and routes registration to a flagged remote player.
+
+The ledger merges entries with the same player ID, object key, kind and source key. It keeps the first observation time, latest time, marker and skill, total HP removed and hit count. Times are world seconds and can reflect a clock correction. The source key is the GUID and local name joined by a slash, with percent signs and slashes inside either component escaped as `%25` and `%2F`. Its encoded limit is 64 UTF-8 bytes. The marker allows 64 bytes and the skill name 32. A tagged hit outside these limits returns `HealthSubmission.CreditTooLarge` before calling the game. An invalid source returns `Refused`.
+
+| Effect path | When a hit takes credit |
+|---|---|
+| Explicit status hash, including smoke, stats and wet | The manager returns a newly created effect, or the hit resets the active effect's time. A rejected creation or immune target gives the hit no credit. |
+| Split fire and spirit | The post-resistance channel is positive and its burning or spirit effect survives application. The game removes an effect when it rejects its first tick as too small. |
+| Split poison | The game leaves the incoming dose as the remaining poison. It accepts an equal or stronger dose and resets the timer. A smaller dose leaves the previous applier in place. |
+
+The five tick sites use the active effect's name hash to look up its credited player. Fire and spirit use separate hashes. A fresh effect instance starts without the previous instance's applier. A tick with no credited hit, including one from an environmental effect, has kind `StatusTick` and player ID zero. An accepted hit from an anonymous source clears the previous player. The table retains the 16 most recently applied or refreshed credited effects. The oldest loses credit when the table needs room for another active effect.
+
+Each victim's contribution table holds up to 16 entries in 1,024 bytes. Four entries with maximum-length strings always fit. When either bound is reached the ledger evicts the entry with the oldest last time, breaking ties by observation order. The applier table uses at most 321 bytes. The complete live credit value, including its header and both tables, is bounded at 1,346 bytes. At death the frozen value uses at most 1,086 bytes and refers to the existing lethal record by hit ID. The previous direct-hit marker retains its original size semantics in that separate record.
+
+The owner sees changes immediately. It publishes both tables in one value as soon as a change occurs and the write limit allows, including on an applier change. During a burst it waits at least 200 milliseconds between writes per victim and publishes pending changes during update even after the hits stop. An orderly transfer preserves the complete snapshot received by the next owner. If the previous owner departs with an update pending or in flight, the successor credits hits and ticks using the latest snapshot it received. Valheim's damage proceeds immediately.
+
+`Health.TryReadKill(view, out report)` reads the frozen report on the owner at death or on a loaded victim, ragdoll or tombstone after replication. The report includes the lethal hit, the victim's session key, prefab hash and player ID, world time, position and a read-only copy of the contributions. This owner-side service is reported by `Api.GetStatus(ServiceNames.DamageCredit)`.
+
+### Keeping an owned creature alive
+
+Register `Health.Floor(source, applies, minimum)` on every peer that can own the creature. Dispose the returned handle to remove it. Give it a positive finite HP minimum. An incoming hit can leave a creature already below the requested floor at its current HP. The floor never heals. After ordinary fall or final rules have run, the owner limits the remaining damage to preserve the highest matching minimum. Contributions measure the resulting HP loss. Direct health writes by mods bypass the floor.
+
+Use a stable property of the creature for the predicate. The owner remembers its answer for each loaded creature and reevaluates on ordinary contact after registrations change. Native damage triggered inside a consumer callback uses the remembered selection and ignores disposed floors. A creature first encountered inside such a callback has no answer yet. For that hit the owner conservatively uses the highest registered floor. The next ordinary contact evaluates its predicates. The selection expires with its creature.
+
 ## Sending messages between peers
 
 Open the same channel on the server and on every participating client. The source's plugin GUID and local name identify the channel. Their encoded key, including its length prefix, must fit in 512 UTF-8 bytes. Keep the returned handle until your plugin unloads, then dispose it. The server also needs the registration when it only relays messages.

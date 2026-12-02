@@ -205,7 +205,7 @@ namespace Volund.Game
             return connection != null && admin.Call(world, host.Call(socket.Get(connection)));
         }, false);
 
-        private static ObjectKey Key(ZDOID key) => new ObjectKey(KeyUser.Get(key), KeyId.Get(key));
+        internal static ObjectKey Key(ZDOID key) => new ObjectKey(KeyUser.Get(key), KeyId.Get(key));
         internal static ObjectKey KeyOf(Character c) => c == null ? default : KeyOf(CharacterView.Get(c));
         internal static ObjectKey KeyOf(ItemDrop drop) => drop == null ? default : KeyOf(DropView.Get(drop));
         internal static ObjectKey KeyOf(ZNetView view)

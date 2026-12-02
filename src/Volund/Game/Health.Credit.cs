@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using Volund.Contracts;
+using Volund.Control;
+using Volund.Game;
+using Volund.Registry;
+using Volund.Registry.Dependencies;
+using D = Volund.Registry.Dependencies.CreditDependencies;
+using Position = System.Numerics.Vector3;
+
+namespace Volund
+{
+    public static partial class Health
+    {
+        private const string CreditKey = "volund.health.credit.v1";
+        private const string CreditService = ServiceNames.DamageCredit;
+        private static readonly HealthFloors Floors = new HealthFloors(Callbacks.Guard, VolundPlugin.Warn);
+        private static readonly Stopwatch Realtime = Stopwatch.StartNew();
+        private static readonly GameField<HitData,Skills.SkillType> SkillField = Bind.Field<HitData,Skills.SkillType>(D.Skill);
+        private static readonly GameMethod<Func<ZDO,int>> Prefab = Bind.Method<Func<ZDO,int>>(D.Prefab);
+        private static readonly GameAccessor<ZDO,ushort> Revision = Bind.Accessor<ZDO,ushort>(D.Revision);
+        private static readonly GameStaticGetter<ZDOMan> Records = Bind.StaticGetter<ZDOMan>(BodyDependencies.Data);
+        private static readonly GameMethod<Func<ZDOMan,ZDOID,ZDO>> FindRecord = Bind.Method<Func<ZDOMan,ZDOID,ZDO>>(BodyDependencies.Lookup);
+        private static readonly GameMethod<Func<ZDO,string,long,long>> PlayerId = Bind.Method<Func<ZDO,string,long,long>>(BodyDependencies.PlayerId);
+        private static readonly GameMethod<Func<ZDO,string,byte[],byte[]>> ReadBytes = Bind.Method<Func<ZDO,string,byte[],byte[]>>(BodyDependencies.Record);
+        private static readonly GameMethod<Action<ZDO,string,byte[]>> WriteBytes = Bind.Method<Action<ZDO,string,byte[]>>(BodyDependencies.Publish);
+        private static readonly GameStaticGetter<ZNet> Net = Bind.StaticGetter<ZNet>(PresentationDependencies.Net);
+        private static readonly GameMethod<Func<ZNet,double>> Clock = Bind.Method<Func<ZNet,double>>(PresentationDependencies.Time);
+        private static readonly GameMethod<Func<StatusEffect,int>> NameHash = Bind.Method<Func<StatusEffect,int>>(D.Hash);
+        private static readonly GameField<StatusEffect,Character> Subject = Bind.Field<StatusEffect,Character>(D.Subject);
+        private static readonly GameField<Character,SEMan> Effects = Bind.Field<Character,SEMan>(D.Manager);
+        private static readonly GameMethod<Func<SEMan,int,StatusEffect>> Lookup = Bind.Method<Func<SEMan,int,StatusEffect>>(D.Lookup);
+        private static readonly GameField<SE_Poison,float> Remaining = Bind.Field<SE_Poison,float>(D.Remaining);
+        private static readonly GameStaticField<int>[] SplitHashes = {
+            Bind.StaticField<int>(D.FireHash), Bind.StaticField<int>(D.SpiritHash), Bind.StaticField<int>(D.PoisonHash)
+        };
+
+        private static readonly GameField<ZDO,ZDOID> RecordId = Bind.Field<ZDO,ZDOID>(LooseDependencies.Identity);
+        private static readonly GameMethod<Func<ZDO,long>> OwnerId = Bind.Method<Func<ZDO,long>>(BodyDependencies.Owner);
+        private static readonly GameMethod<Func<long>> LocalPeer = Bind.Method<Func<long>>(BodyDependencies.LocalPeer);
+
+        private sealed class VictimState
+        {
+            internal ZDO Data;
+            internal ObjectKey Key;
+            internal ZNet World;
+            internal ushort Revision;
+            internal CreditLedger Ledger;
+        }
+        private static ConditionalWeakTable<ZDO,VictimState> states = new ConditionalWeakTable<ZDO,VictimState>();
+        private static ZNet creditWorld;
+        private static readonly HashSet<VictimState> Pending = new HashSet<VictimState>();
+        [ThreadStatic] private static (Character Victim, CreditTag? Credit) routedCredit;
+        private static double Now => Clock.Call(Net.Get());
+        private static string HitSkill(HitData hit)
+        {
+            var skill = SkillField.Get(hit);
+            return skill == Skills.SkillType.None ? string.Empty : skill.ToString();
+        }
+        private static long Identity(Character c)
+        {
+            if (!(c is Player) || !c) return 0;
+            var view = View.Get(c);
+            var data = view ? Zdo.Call(view) : null;
+            return data == null ? 0 : PlayerId.Call(data, "playerID", 0);
+        }
+        private static long CreditPlayer(HitData hit, DamageDelivery delivery)
+        {
+            if (delivery.Credit.HasValue) return delivery.Credit.Value.PlayerId;
+            if (delivery.StatusTick) return delivery.TickPlayer;
+            if (!HaveAttacker.Call(hit)) return 0;
+            var records = Records.Get();
+            var data = records == null ? null : FindRecord.Call(records, AttackerId.Get(hit));
+            return data == null ? 0 : PlayerId.Call(data, "playerID", 0);
+        }
+
+        /// <summary>Limit damage on selected owned subjects. Overlapping floors keep the highest minimum.</summary>
+        public static IDisposable Floor(Source owner, Predicate<object> applies, float minimum) => Floors.Add(owner, applies, minimum);
+
+        private static void ObserveFloors(Character c)
+        {
+            if (Floors.Any) ServiceGate.TryRun(ServiceNames.Health, "selecting owner health floors", () =>
+            {
+                if (Ready(c)) Floors.Minimum(c, Ready);
+            });
+        }
+
+        private static float LimitDamage(Character c, DamageDelivery delivery, float amount)
+        {
+            if (!Floors.Any || !(amount > 0)) return amount;
+            float minimum = Floors.Minimum(c, Ready);
+            if (!Ready(c)) return 0;
+            delivery.Floor = Math.Min(Hp.Call(c), minimum);
+            if (minimum == 0) return amount;
+            return Math.Min(amount, Math.Max(0, Hp.Call(c) - delivery.Floor));
+        }
+
+        // A floor smaller than one ULP of a large HP value can round away in HP minus damage.
+        private static float ClampWrite(float proposed, Character c, HitData hit)
+        {
+            if (!Floors.Any) return proposed;
+            float minimum = Delivery(c, hit).Floor;
+            return minimum > 0 ? Math.Max(proposed, minimum) : proposed;
+        }
+
+        /// <summary>Submit direct damage with the caller's credit and the existing independent lethal marker.</summary>
+        public static bool TryDamage(Character target, HitData hit, string marker, CreditTag credit, out HealthSubmission status) =>
+            SubmitCredit(target, hit, marker, credit, false, out status);
+
+        /// <summary>Submit an owner-local routed hit carrying explicit credit.</summary>
+        public static bool TryHit(Character target, HitData hit, CreditTag credit, out HealthSubmission status) =>
+            SubmitCredit(target, hit, null, credit, true, out status);
+
+        private static bool SubmitCredit(Character target, HitData hit, string marker, CreditTag credit, bool routed, out HealthSubmission status)
+        {
+            status = HealthSubmission.Refused;
+            if (hit == null || !credit.Source.IsValid) return false;
+            if (!Api.IsUsable(CreditService)) { status = HealthSubmission.Unavailable; return false; }
+            if (!ServiceGate.Run(CreditService, "checking credit size", () => credit.Fits && CreditLedger.Fits(HitSkill(hit), 32), false))
+            {
+                status = Api.IsUsable(CreditService) ? HealthSubmission.CreditTooLarge : HealthSubmission.Unavailable;
+                return false;
+            }
+            return Submit(target, hit, marker, routed, out status, credit);
+        }
+
+        /// <summary>Record zero-damage displacement on an owned living victim.</summary>
+        public static bool RecordContribution(Character victim, CreditTag credit, ContributionKind kind = ContributionKind.Displacement) =>
+            RecordContribution(victim, credit, default, kind);
+
+        /// <summary>Record a displacement and its contributing object when the caller knows its session key.</summary>
+        public static bool RecordContribution(Character victim, CreditTag credit, ObjectKey contributor, ContributionKind kind) =>
+            ServiceGate.Run(CreditService, "recording displacement", () =>
+            {
+                if (Callbacks.Guard.InCallback || Callbacks.Guard.ShutdownPending || !Ready(victim) ||
+                    !credit.Fits || kind != ContributionKind.Displacement) return false;
+                State(victim).Ledger.Add(credit.PlayerId, contributor, kind, credit.Key, credit.Marker, "", Now, 0);
+                Publish(victim);
+                return true;
+            }, false);
+
+        /// <summary>Append local owner entries or the latest received replicated entries. Returns the number appended.</summary>
+        public static int ReadContributions(Character victim, List<Contribution> into) => ServiceGate.Run(CreditService, "reading contributions",
+            () => victim && into != null ? Ledger(View.Get(victim), victim)?.Read(into) ?? 0 : 0, 0);
+
+        private static CreditLedger Ledger(ZNetView view, Character c)
+        {
+            if (!view || !Valid.Call(view)) return null;
+            return c && Owned(view) ? State(c).Ledger : CreditLedger.Decode(ReadBytes.Call(Zdo.Call(view), CreditKey, null));
+        }
+
+        /// <summary>Read an owner's synchronous report, or the report replicated to a victim or corpse.</summary>
+        public static bool TryReadKill(ZNetView victimOrCorpse, out KillReport report)
+        {
+            report = ServiceGate.Run(CreditService, "reading a kill report", () =>
+            {
+                if (!victimOrCorpse || !Valid.Call(victimOrCorpse) ||
+                    !ReadLethal(Zdo.Call(victimOrCorpse), out var lethal)) return null;
+                return Ledger(victimOrCorpse, victimOrCorpse.GetComponent<Character>())?.Report(lethal);
+            }, null);
+            return report != null;
+        }
+
+        private static bool ReadLethal(ZDO data, out LethalHit lethal) =>
+            LethalHit.TryRead(Read.Call(data, DeathKey, ""), out lethal);
+
+        private static VictimState State(Character c)
+        {
+            var world = Net.Get();
+            if (!ReferenceEquals(world, creditWorld))
+            {
+                ResetCredit();
+                creditWorld = world;
+            }
+            var data = Zdo.Call(View.Get(c));
+            var state = states.GetOrCreateValue(data);
+            ushort revision = Revision.Get(data);
+            var key = PeerNetwork.Key(RecordId.Get(data));
+            if (state.Ledger == null || !ReferenceEquals(world, state.World) || state.Revision != revision || !key.Equals(state.Key))
+            {
+                Pending.Remove(state);
+                state.Key = key;
+                state.World = world;
+                state.Data = data;
+                state.Revision = revision;
+                var previous = ReadBytes.Call(data, CreditKey, null);
+                state.Ledger = CreditLedger.Decode(previous);
+                if (previous != null) state.Ledger.Published(Realtime.Elapsed.TotalSeconds);
+            }
+            return state;
+        }
+
+        private static void Publish(Character c) => Publish(State(c));
+
+        private static void Publish(VictimState state)
+        {
+            if (state.Ledger.Dirty)
+            {
+                double now = Realtime.Elapsed.TotalSeconds;
+                if (!state.Ledger.Due(now)) { Pending.Add(state); return; }
+                WriteBytes.Call(state.Data, CreditKey, state.Ledger.Encode());
+                state.Ledger.Published(now);
+            }
+            Pending.Remove(state);
+        }
+
+        internal static void FlushCredit()
+        {
+            if (ReferenceEquals(creditWorld, null)) return;
+            var world = Net.Get();
+            if (!ReferenceEquals(creditWorld, world)) { ResetCredit(); return; }
+            if (Pending.Count == 0) return;
+            foreach (var state in Pending.ToArray())
+            {
+                if (world && ReferenceEquals(state.World, world) && Revision.Get(state.Data) == state.Revision &&
+                    PeerNetwork.Key(RecordId.Get(state.Data)).Equals(state.Key) && OwnerId.Call(state.Data) == LocalPeer.Call())
+                    Publish(state);
+                else Pending.Remove(state);
+            }
+        }
+        private static void ResetCredit()
+        {
+            creditWorld = null;
+            Pending.Clear();
+            states = new ConditionalWeakTable<ZDO,VictimState>();
+        }
+        private static void RecoverCredit(Character c) => ServiceGate.TryRun(CreditService, "clearing the previous life", () =>
+        {
+            var state = State(c);
+            state.Ledger.Recover();
+            Publish(c);
+        });
+
+        private static float BeforeDecrease(Character c) => ServiceGate.Run(CreditService, "measuring owner health",
+            () => Owned(c) ? Hp.Call(c) : 0, 0);
+        private static void RecordDecrease(float before, Character c, HitData hit)
+        {
+            if (!(before > 0)) return;
+            ServiceGate.TryRun(CreditService, "recording an observed HP decrease", () =>
+            {
+                if (!Owned(c)) return;
+                float after = Hp.Call(c);
+                if (!(after < before)) return;
+                var delivery = Delivery(c, hit);
+                var tag = delivery.Credit;
+                var kind = delivery.StatusTick ? ContributionKind.StatusTick : Kind.Get(hit) == HitData.HitType.Fall ? ContributionKind.Fall :
+                    HaveAttacker.Call(hit) || tag.HasValue ? ContributionKind.Hit : ContributionKind.Environment;
+                var state = State(c);
+                double at = Now;
+                state.Ledger.Add(CreditPlayer(hit, delivery), PeerNetwork.Key(AttackerId.Get(hit)), kind,
+                    tag?.Key ?? "", tag?.Marker ?? "", HitSkill(hit), at, before - after);
+                if (after <= 0 && ReadLethal(state.Data, out var lethal) && lethal.HitId == delivery.Id)
+                {
+                    var p = c.transform.position;
+                    state.Ledger.Freeze(lethal.HitId, PeerNetwork.KeyOf(c), Prefab.Call(state.Data), Identity(c), at, new Position(p.x, p.y, p.z));
+                }
+                Publish(c);
+            });
+        }
+        private static void CopyCredit(Character c, ZNetView corpse) => ServiceGate.TryRun(CreditService, "copying the kill report", () =>
+        {
+            var ledger = State(c).Ledger;
+            if (ledger.DeathId != Guid.Empty) WriteBytes.Call(Zdo.Call(corpse), CreditKey, ledger.Encode());
+        });
+        private static void MarkTick(Character c, HitData hit, StatusEffect effect)
+        {
+            var delivery = Delivery(c, hit);
+            delivery.StatusTick = true;
+            delivery.TickPlayer = ServiceGate.Run(CreditService, "reading the tick applier",
+                () => Owned(c) && effect ? State(c).Ledger.Applier(NameHash.Call(effect)) : 0L, 0L);
+        }
+
+        internal static void InstallCredit()
+        {
+            if (!Installed) throw new InvalidOperationException("Damage credit requires owner health.");
+            Hooks.Transpiler(ServiceCatalog.DamageCredit, HealthDependencies.RpcDamage, Patch(nameof(StatusApplications)));
+            Hooks.Postfix(ServiceCatalog.DamageCredit, D.NewEffect, Patch(nameof(NewEffect)));
+        }
+
+        private static bool HasTick(StatusEffect effect) =>
+            effect is SE_Stats || effect is SE_Poison || effect is SE_Burning || effect is SE_Smoke;
+
+        private static void NewEffect(StatusEffect __result)
+        {
+            if (!HasTick(__result)) return;
+            ServiceGate.TryRun(CreditService, "forgetting a previous effect instance", () =>
+            {
+                var c = Subject.Get(__result);
+                if (Owned(c)) SetApplier(c, NameHash.Call(__result), 0);
+            });
+        }
+
+        private static void SetApplier(Character c, int hash, long player)
+        {
+            var ledger = State(c).Ledger;
+            if (player != 0 && ledger.AppliersFull)
+            {
+                var manager = Effects.Get(c);
+                ledger.ForgetInactive(active => Lookup.Call(manager, active));
+            }
+            ledger.AppliedEffect(hash, player, Now);
+            Publish(c);
+        }
+
+        private static void ExplicitEffect(StatusEffect effect, Character c, HitData hit)
+        {
+            if (HasTick(effect)) ServiceGate.TryRun(CreditService, "attributing an explicit effect", () =>
+            {
+                if (Owned(c)) SetApplier(c, NameHash.Call(effect), CreditPlayer(hit, Delivery(c, hit)));
+            });
+        }
+
+        private static void AfterSplit(float amount, Character c, HitData hit, int channel)
+        {
+            if (!(amount > 0)) return;
+            ServiceGate.TryRun(CreditService, "observing accepted status damage", () =>
+            {
+                if (!Owned(c)) return;
+                int hash = SplitHashes[channel].Get();
+                var effect = Lookup.Call(Effects.Get(c), hash);
+                if (!effect) return;
+                // AddDamage leaves exactly the incoming dose when it resets poison time (including equality).
+                // A rejected dose leaves a strictly larger remainder. Rejected fire or spirit removes the effect.
+                if (channel == 2 && (!(effect is SE_Poison poison) || Remaining.Get(poison) != amount)) return;
+                SetApplier(c, hash, CreditPlayer(hit, Delivery(c, hit)));
+            });
+        }
+
+        private static IEnumerable<CodeInstruction> StatusApplications(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        {
+            var original = instructions.ToList();
+            return ServiceGate.Run(CreditService, "matching accepted status applications", () =>
+            {
+                var code = original.Select(i => new CodeInstruction(i)).ToList();
+                int add = Anchor(code, D.Add);
+                code.InsertRange(add + 1, new[] { new CodeInstruction(OpCodes.Dup), new CodeInstruction(OpCodes.Ldarg_0),
+                    new CodeInstruction(OpCodes.Ldarg_2), new CodeInstruction(OpCodes.Call, Patch(nameof(ExplicitEffect))) });
+                int reset = Anchor(code, D.Reset);
+                code.Insert(reset, new CodeInstruction(OpCodes.Dup).MoveLabelsFrom(code[reset]));
+                code.InsertRange(reset + 2, new[] { new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldarg_2),
+                    new CodeInstruction(OpCodes.Call, Patch(nameof(ExplicitEffect))) });
+                var variant = generator.DeclareLocal(typeof(short));
+                var amount = generator.DeclareLocal(typeof(float));
+                var methods = new[] { D.Fire, D.Spirit, D.Poison };
+                for (int channel = 0; channel < methods.Length; channel++)
+                {
+                    int call = Anchor(code, methods[channel]);
+                    code.InsertRange(call + 1, new[] { new CodeInstruction(OpCodes.Ldloc, amount), new CodeInstruction(OpCodes.Ldarg_0),
+                        new CodeInstruction(OpCodes.Ldarg_2), new CodeInstruction(OpCodes.Ldc_I4, channel),
+                        new CodeInstruction(OpCodes.Call, Patch(nameof(AfterSplit))) });
+                    code.InsertRange(call, new[] { new CodeInstruction(OpCodes.Stloc, variant).MoveLabelsFrom(code[call]),
+                        new CodeInstruction(OpCodes.Dup), new CodeInstruction(OpCodes.Stloc, amount),
+                        new CodeInstruction(OpCodes.Ldloc, variant) });
+                }
+                return code;
+            }, original);
+        }
+    }
+}

@@ -13,6 +13,7 @@ namespace Volund.Registry
         internal static readonly Service PeerChannel = new Service(ServiceNames.PeerChannel, "Direct connection channels and admin checks.");
         internal static readonly Service Growth = new Service(ServiceNames.Growth, "Persistent credit on native maturity clocks.");
 
+        internal static readonly Service DamageCredit = new Service(ServiceNames.DamageCredit, "Owner-side hit contributions and kill reports.");
         internal static readonly Service Health = new Service(ServiceNames.Health, "Damage, healing and lethal-hit attribution on the character owner.");
 
         internal static readonly Service SurfaceFootprints = new Service(ServiceNames.SurfaceFootprints, "Support and clearance for upright and oriented player volumes.");
@@ -46,7 +47,7 @@ namespace Volund.Registry
 
         internal static readonly Service EquipCompletion = new Service(ServiceNames.EquipCompletion, "Native timed equip completion.");
 
-        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel };
+        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, DamageCredit };
     }
 
     /// <summary>
@@ -74,6 +75,7 @@ namespace Volund.Registry
             typeof(SurfaceDependencies),
             typeof(PresentationDependencies),
             typeof(TraversalDependencies),
+            typeof(CreditDependencies),
         };
 
         private static Catalog s_main;

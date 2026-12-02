@@ -77,6 +77,8 @@ namespace Volund.Game
             ServiceGate.TryRun(ServiceNames.PlayerContacts, "checking character contact layers", PlayerContacts.CheckLayers);
             ServiceGate.TryRun(ServiceNames.Health, "installing owner health hooks", Health.Install);
             if (!Api.IsUsable(ServiceNames.Health)) Hooks.Remove(ServiceCatalog.Health);
+            ServiceGate.TryRun(ServiceNames.DamageCredit, "installing damage credit", Health.InstallCredit);
+            if (!Api.IsUsable(ServiceNames.DamageCredit)) Hooks.Remove(ServiceCatalog.DamageCredit);
             ServiceGate.TryRun(ServiceNames.EquipCompletion, "installing timed equip completion", Items.InstallEquipCompletion);
             ServiceGate.TryRun(ServiceNames.Items, "installing inventory hooks", Items.Install);
             LooseBodies.Start();
@@ -131,6 +133,7 @@ namespace Volund.Game
                 PeerNetwork.Instance.Protocol.ExpireQueries();
             ServiceStates.Deliver();
             ServiceGate.TryRun(ServiceNames.Items, "observing local inventory", Items.Observe);
+            ServiceGate.TryRun(ServiceNames.DamageCredit, "publishing credit records", Health.FlushCredit);
             PlayerContacts.Observe();
             PlayerHoldsDriver.Observe();
             MotionDriver.Watchdog();

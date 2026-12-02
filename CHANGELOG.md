@@ -14,6 +14,9 @@
 - Probe results now reach `Api.StatusChanged` subscribers, including Volund’s player-hold handler, on the next Volund `Update`. In 0.6.0 subscribers heard during the probe. `Api.GetStatus` still reflects the result immediately.
 - Registry descriptions no longer name a consumer's tests. This wording change does not affect behavior.
 
+- The victim owner records hit contributions, accepted status appliers and zero-damage displacement. Mods can supply player credit on an owned hit and read the frozen kill report on a victim, ragdoll or tombstone.
+- `Health.Floor` limits damage to selected owned creatures. `HealthKit` exposes the same credit ledger and floor selection for off-game tests.
+
 ## 0.6.0 (Valheim 1.0.32)
 
 First public release, verified offline against Valheim 1.0.32.

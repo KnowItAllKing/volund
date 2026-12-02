@@ -46,9 +46,9 @@ namespace Volund.Registry.Dependencies
             "Determine which ticket check the game used.", Assemblies.Valheim, "ZNet", "m_onlineBackend", Scope.Static, "OnlineBackendType", Required);
 
         internal static readonly PropertyDependency KeyUser = Declare.Property("net.key-user",
-            "Expand the process-local user table index.", Assemblies.Valheim, "ZDOID", "UserID", Scope.Instance, "long", true, false, Required);
+            "Expand the process-local user table index.", Assemblies.Valheim, "ZDOID", "UserID", Scope.Instance, "long", true, false, new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly PropertyDependency KeyId = Declare.Property("net.key-id",
-            "Read the object counter.", Assemblies.Valheim, "ZDOID", "ID", Scope.Instance, "uint", true, false, Required);
+            "Read the object counter.", Assemblies.Valheim, "ZDOID", "ID", Scope.Instance, "uint", true, false, new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.DamageCredit) });
     }
 }

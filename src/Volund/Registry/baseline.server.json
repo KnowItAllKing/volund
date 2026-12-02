@@ -1073,6 +1073,106 @@
     "contacts.layer-matrix": {
       "status": "no-body"
     },
+    "credit.add-effect": {
+      "hash": "ef59bcca3605d761da380b65a842e4fb819617b1cb78cc3cd17df20a4354c95f",
+      "instructions": 55,
+      "references": [
+        "call SEMan.Internal_AddStatusEffect(int, bool, int, float, short)",
+        "call ZNetView.InvokeRPC(string, object[])",
+        "call ZNetView.IsOwner()",
+        "call ZNetView.IsValid()",
+        "field SEMan.m_nview"
+      ]
+    },
+    "credit.find-effect": {
+      "hash": "58bcc35f371c44a60a3c2a5c8a2b65df0cff0033f80a4c417c716ee0c2d9bf94",
+      "instructions": 38,
+      "references": [
+        "call StatusEffect.NameHash()",
+        "call System.Collections.Generic.HashSet<int>.Contains(!0)",
+        "call System.Collections.Generic.List+Enumerator<StatusEffect>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<StatusEffect>.get_Current()",
+        "call System.Collections.Generic.List<StatusEffect>.GetEnumerator()",
+        "call System.IDisposable.Dispose()",
+        "field SEMan.m_statusEffects",
+        "field SEMan.m_statusEffectsHashSet"
+      ]
+    },
+    "credit.new-effect": {
+      "hash": "e3a091d0a74fb6765192df71864e4b03a0613bed81c7b0777129f414d7660324",
+      "instructions": 65,
+      "references": [
+        "call Character.IsPlayer()",
+        "call Gogan.LogEvent(string, string, string, long)",
+        "call SEMan.GetStatusEffect(int)",
+        "call StatusEffect.CanAdd(Character)",
+        "call StatusEffect.Clone()",
+        "call StatusEffect.NameHash()",
+        "call StatusEffect.ResetTime()",
+        "call StatusEffect.SetLevel(int, float)",
+        "call StatusEffect.Setup(Character)",
+        "call System.Collections.Generic.HashSet<int>.Add(!0)",
+        "call System.Collections.Generic.List<StatusEffect>.Add(!0)",
+        "call UnityEngine.Object.get_name()",
+        "call UnityEngine.Object.op_Implicit(UnityEngine.Object)",
+        "field SEMan.m_character",
+        "field SEMan.m_statusEffects",
+        "field SEMan.m_statusEffectsHashSet",
+        "field StatusEffect.m_hitVariant"
+      ]
+    },
+    "credit.prefab": {
+      "hash": "4cd33ff754129baf06177265cc263e81b113396be4c7204636b196f1f72bc2cc",
+      "instructions": 3,
+      "references": [
+        "field ZDO.m_prefab"
+      ]
+    },
+    "credit.reset-time": {
+      "hash": "e7b48175367002a5162eb517603bd02722d50278f9afa485f8caba796c339cd4",
+      "instructions": 4,
+      "references": [
+        "field StatusEffect.m_time"
+      ]
+    },
+    "credit.split-fire": {
+      "hash": "32f93c15f9657bff2a777d3bef32edb6b0862dd92a9dbe35a02c56531450ae15",
+      "instructions": 35,
+      "references": [
+        "call SEMan.AddStatusEffect(int, bool, int, float, short)",
+        "call SEMan.GetStatusEffect(int)",
+        "call SEMan.RemoveStatusEffect(StatusEffect, bool)",
+        "call SE_Burning.AddFireDamage(float)",
+        "call UnityEngine.Object.op_Equality(UnityEngine.Object, UnityEngine.Object)",
+        "field Character.m_seman",
+        "field SEMan.s_statusEffectBurning"
+      ]
+    },
+    "credit.split-poison": {
+      "hash": "80f002b3621a2cefdb2b271e4aeeeeba4b2bf0e2007c7247d0970110b06b9d59",
+      "instructions": 28,
+      "references": [
+        "call SEMan.AddStatusEffect(int, bool, int, float, short)",
+        "call SEMan.GetStatusEffect(int)",
+        "call SE_Poison.AddDamage(float)",
+        "call UnityEngine.Object.op_Equality(UnityEngine.Object, UnityEngine.Object)",
+        "field Character.m_seman",
+        "field SEMan.s_statusEffectPoison"
+      ]
+    },
+    "credit.split-spirit": {
+      "hash": "878b65f8b22e27d617897cd396691845fd2a7ac38ee5395dd9ba2e864d5a28bb",
+      "instructions": 35,
+      "references": [
+        "call SEMan.AddStatusEffect(int, bool, int, float, short)",
+        "call SEMan.GetStatusEffect(int)",
+        "call SEMan.RemoveStatusEffect(StatusEffect, bool)",
+        "call SE_Burning.AddSpiritDamage(float)",
+        "call UnityEngine.Object.op_Equality(UnityEngine.Object, UnityEngine.Object)",
+        "field Character.m_seman",
+        "field SEMan.s_statusEffectSpirit"
+      ]
+    },
     "growth.animal-update": {
       "hash": "4d30e72f076f72cb9c0b2c5ae524725a0e3ce99f0db980c86f9fc23cf458459a",
       "instructions": 54,
@@ -3077,6 +3177,15 @@
         "call UnityEngine.Bindings.ThrowHelper.ThrowNullReferenceException(object)",
         "call UnityEngine.Object+MarshalledUnityObject.MarshalNotNull<UnityEngine.Rigidbody>(!!0)",
         "call UnityEngine.Rigidbody.GetPointVelocity_Injected(nint, ref UnityEngine.Vector3, ref UnityEngine.Vector3)"
+      ]
+    },
+    "status.name-hash": {
+      "hash": "99e1f6bdc5a97d72b1d8198b7f24e03a65c488bcb904ccee3c171a05bc6189d7",
+      "instructions": 11,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call UnityEngine.Object.get_name()",
+        "field StatusEffect.m_nameHash"
       ]
     },
     "surface.attack": {

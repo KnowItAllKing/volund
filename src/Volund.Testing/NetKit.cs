@@ -227,7 +227,7 @@ namespace Volund.Testing
 
         /// <summary>Check the server's list using the game's ID for this connection. While <see cref="AdminListGuarded"/>
         /// is false every remote answer is false, as in game; the server's own answer stays true.</summary>
-        public bool IsAdmin(long peer) => this == kit.Server && (Protocol.HasLink(peer) ? RemoteAdmin(peer) : peer == Peer);
+        public bool IsAdmin(long peer) => this == kit.Server && (peer == Peer || RemoteAdmin(peer));
         /// <summary>The admin answer for this connection while it is current: the server's own handle answers for the
         /// server, a remote handle for that connection only.</summary>
         public bool IsAdmin(PeerConnection connection) => this == kit.Server &&

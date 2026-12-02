@@ -50,9 +50,7 @@ namespace Volund
             return network.Protocol.IsCurrent(connection) && network.HasRoute(connection.Peer) && TryIdentify(connection.Peer, out who);
         }
         /// <summary>Use the game's admin check. On backends that take the list ID from the client, this answer has the same assurance as the game's own admin system.
-        /// While the <c>admin-list-guard</c> service is not usable, every remote peer's answer is false; the host's own stays true.
-        /// A number that names a live remote connection is that connection's answer, never the host's; a number two live
-        /// connections share answers false.</summary>
+        /// While the <c>admin-list-guard</c> service is not usable, every remote peer's answer is false; the host's own stays true.</summary>
         public static bool IsAdmin(long peer) => Game.PeerNetwork.Instance.IsAdmin(peer);
         /// <summary>The admin answer for this connection while it is current on this machine: the host's own handle answers
         /// for the host, a remote handle for that connection only.</summary>
@@ -147,12 +145,7 @@ namespace Volund.Game
         private Action<ZRpc, string, Action<ZRpc, ZPackage>> register;
         private Func<byte[], ZPackage> package;
 
-        private PeerNetwork()
-        {
-            Protocol = new PeerProtocol(this, Callbacks.Guard);
-            readyId = p => id.Get(p);
-            isReady = p => ready.Call(p);
-        }
+        private PeerNetwork() => Protocol = new PeerProtocol(this, Callbacks.Guard);
         public double Now => clock.Elapsed.TotalSeconds;
         public bool Available => ReferenceEquals(this, Instance) && Api.IsUsable(ServiceNames.PeerChannel);
         public void Warn(string error) => VolundPlugin.Warn("peer-channel: " + error);
@@ -206,14 +199,11 @@ namespace Volund.Game
                     connected.Remove(peer);
                     Protocol.Disconnect(peer);
                 }
-                if (ambiguity.Count != 0) ambiguity.Keep(o => list.Contains((ZNetPeer)o) && ready.Call((ZNetPeer)o));
                 foreach (var peer in list)
                 {
                     if (!ready.Call(peer)) continue;
                     long number = id.Get(peer);
                     if ((!isServer && number != Protocol.Server) || connected.ContainsKey(number)) continue;
-                    // The game refuses a joining peer that claims the server's own ID; the channel never makes one ready.
-                    if (isServer && number == Protocol.Local) { Protocol.Connect(number); continue; }
                     var connection = rpc.Get(peer);
                     connected.Add(number, connection);
                     register(connection, Rpc, (actual, pkg) => ServiceGate.TryRun(ServiceNames.PeerChannel, "receiving frame", () =>
@@ -269,24 +259,10 @@ namespace Volund.Game
 
         private bool InServerWorld => Protocol.IsServer && world != null && ReferenceEquals(net.Get(), world);
 
-        // The one ready connection holding this number; none while two hold it, which is named in the log once per pair.
-        private ZNetPeer FindReady(long number)
-        {
-            if (!InServerWorld) return null;
-            var unique = PeerIds.Unique(peers.Call(world), number, readyId, isReady, out var first, out var second);
-            if (second != null && ambiguity.First(first, second))
-                VolundPlugin.Warn(PeerIds.AmbiguityLine(number, Describe(first), Describe(second)));
-            return unique;
-        }
-        private readonly AmbiguityLog ambiguity = new AmbiguityLog();
-        private Func<ZNetPeer, long> readyId;
-        private Func<ZNetPeer, bool> isReady;
-        private string Describe(ZNetPeer p)
-        {
-            var transport = socket.Get(p);
-            string list = transport is ZPlayFabSocket crossplay ? playFabHost.Call(crossplay) : host.Call(transport);
-            return PeerIds.Identity(transport is ZSteamSocket steam ? steamHost.Call(steam) : "", list);
-        }
+        // The game admits no joining peer whose ID equals the server's or a live connection's (ZNet.RPC_PeerInfo, IsConnected).
+        private ZNetPeer FindReady(long number) => InServerWorld
+            ? peers.Call(world).Find(candidate => id.Get(candidate) == number && ready.Call(candidate))
+            : null;
 
         internal bool HasRoute(long number) => ServiceGate.Run(ServiceNames.PeerChannel, "checking connection generation", () =>
             world != null && connected.TryGetValue(number, out var actual) && ReferenceEquals(BodyPeers.Route(world, number), actual), false);
@@ -308,19 +284,12 @@ namespace Volund.Game
         // The host answers for itself only on its own server world.
         public bool HostAdmin() => ServiceGate.Run(ServiceNames.PeerChannel, "checking host admin", () => InServerWorld, false);
 
-        // A number naming any live remote connection is answered for that connection; only a number naming none can be the host.
+        // A number naming a remote connection is answered for that connection; only this machine's own number is the host.
         internal bool IsAdmin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>
-            Protocol.HasLink(peer) || HasReady(peer) ? Admin(peer) : peer == Protocol.Local && HostAdmin(), false);
+            peer == Protocol.Local ? HostAdmin() : Admin(peer), false);
 
         internal bool IsAdmin(PeerConnection connection) =>
             Protocol.IsLocalHandle(connection) ? HostAdmin() : Protocol.IsCurrent(connection) && HasRoute(connection.Peer) && Admin(connection.Peer);
-
-        private bool HasReady(long number)
-        {
-            if (!InServerWorld) return false;
-            PeerIds.Unique(peers.Call(world), number, readyId, isReady, out var first, out _);
-            return first != null;
-        }
 
         internal PeerIdentity LocalIdentity()
         {

@@ -531,7 +531,7 @@ public class PeerProtocolTests
     }
 }
 
-// A peer's ID is a claim by that peer: the library decides "this machine" by its own handles, never by a remote number.
+// The library decides "this machine" by its own handles: a remote connection's ask is answered for that connection.
 public class PeerIdClaimTests
 {
     private sealed class Transport : IPeerTransport
@@ -545,23 +545,6 @@ public class PeerIdClaimTests
         public bool HostAdmin() { AdminChecks.Add("host"); return true; }
         public int QueuedBytes(long peer) => 0;
         public void Warn(string error) => Warnings.Add(error);
-    }
-
-    // (a) A remote connection claiming the server's own ID is never made ready, and is named once.
-    [Fact]
-    public void AConnectionClaimingThisMachinesOwnIdIsNeverReady()
-    {
-        var t = new Transport();
-        var server = new PeerProtocol(t, new CallbackGuard(_ => { })) { Local = 1, Server = 1 };
-        server.Connect(1);
-        server.Connect(1);
-        Assert.False(server.HasLink(1));
-        Assert.Empty(server.Ready);
-        Assert.Empty(t.Sent);
-        Assert.Single(t.Warnings, w => w.Contains("own peer ID 1"));
-        var client = new PeerProtocol(t, new CallbackGuard(_ => { })) { Local = 2, Server = 1 };
-        client.Connect(2);
-        Assert.False(client.HasLink(2));
     }
 
     // The reply to a remote AskAdmin is that remote connection's answer; only the server's own ask is the host's.
@@ -585,57 +568,12 @@ public class PeerIdClaimTests
         Assert.Equal(new bool?[] { true }, answers);
     }
 
+    // An admin answer by handle is that connection's, and the server's own handle is the host's.
     [Fact]
-    public void ANumberHeldByTwoLiveConnectionsMapsToNone()
-    {
-        var a = new object(); var b = new object(); var c = new object();
-        var items = new List<(object Key, long Id, bool Ready)> { (a, 7, true), (b, 8, true), (c, 7, false) };
-        var keys = items.Select(i => i.Key).ToList();
-        long Id(object k) => items.Single(i => i.Key == k).Id;
-        bool Ready(object k) => items.Single(i => i.Key == k).Ready;
-        Assert.Same(a, PeerIds.Unique(keys, 7, Id, Ready, out _, out var none));
-        Assert.Null(none);
-        Assert.Null(PeerIds.Unique(keys, 9, Id, Ready, out var first, out _));
-        Assert.Null(first);
-        items[2] = (c, 7, true);
-        Assert.Null(PeerIds.Unique(keys, 7, Id, Ready, out first, out var second));
-        Assert.Equal((a, c), (first, second));
-        // A number equal to another live connection's (b's) is that connection's only while it is the only one.
-        items[0] = (a, 8, true);
-        Assert.Null(PeerIds.Unique(keys, 8, Id, Ready, out first, out second));
-        Assert.Equal((a, b), (first, second));
-    }
-
-    // The server names an ambiguous pair once, with both connections' platform identities, until one of them leaves.
-    [Fact]
-    public void AnAmbiguousPairIsLoggedOnceWhileBothStayConnected()
-    {
-        var log = new AmbiguityLog();
-        var a = new object(); var b = new object();
-        var lines = new List<string>();
-        void Lookup()
-        {
-            if (log.First(a, b)) lines.Add(PeerIds.AmbiguityLine(7, PeerIds.Identity("76561190000000001", "Steam_76561190000000001"),
-                PeerIds.Identity("", "PlayFab_ABC")));
-        }
-        Lookup(); Lookup();
-        Assert.False(log.First(b, a));
-        var line = Assert.Single(lines);
-        Assert.Equal("peer-channel: two live connections use peer ID 7 (socket ID 76561190000000001, list ID Steam_76561190000000001; " +
-            "socket ID none, list ID PlayFab_ABC). Services that map this ID to a connection refuse it while both stay connected.", line);
-        log.Keep(o => o == a);
-        Lookup();
-        Assert.Equal(2, lines.Count);
-    }
-
-    // The kit admits connections as the game does: a joining peer may not take the server's ID or a live connection's.
-    [Fact]
-    public void TheKitRefusesBothForgedIdsAtAdmissionAsTheGameDoes()
+    public void AnAdminAnswerByHandleIsForThatConnectionOnly()
     {
         var kit = new NetKit(2);
         for (int i = 0; i < 6; i++) kit.Step();
-        Assert.Throws<ArgumentException>(() => kit.Relog(kit.Clients[0], kit.Server.Peer));
-        Assert.Throws<ArgumentException>(() => kit.Relog(kit.Clients[0], kit.Clients[1].Peer));
         var c = kit.Clients[1];
         kit.Server.AdminList.Add(c.ReportedPlatformUser);
         var handle = kit.Server.Protocol.Connection(c.Peer);

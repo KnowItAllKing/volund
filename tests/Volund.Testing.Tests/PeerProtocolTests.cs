@@ -32,6 +32,36 @@ public class PeerProtocolTests
         public void Warn(string error) => Warnings.Add(error);
     }
 
+    // A local handle belongs to one session: a reconnect or world switch ends it, and it is never current without a server.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALocalHandleIsCurrentOnlyInItsOwnSessionAndWithAServer(bool host)
+    {
+        var t = new FakeTransport();
+        long local = host ? 1 : 2;
+        var p = new PeerProtocol(t, new CallbackGuard(_ => { })) { Local = local, Server = 1 };
+        var first = p.Connection(local);
+        Assert.Equal(local, first.Peer);
+        Assert.True(p.IsCurrent(first));
+        if (host) p.Reset();
+        else
+        {
+            p.Connect(1);
+            p.Disconnect(1);
+        }
+        p.Local = local; p.Server = 1;
+        var second = p.Connection(local);
+        Assert.False(p.IsCurrent(first));
+        Assert.True(p.IsCurrent(second));
+        Assert.NotEqual(first, second);
+        Assert.Equal(first.Peer, second.Peer);
+        p.Server = 0;
+        Assert.False(p.IsCurrent(second));
+        p.Server = 1;
+        Assert.True(p.IsCurrent(second));
+    }
+
     private static byte[] Hello()
     {
         var f = new byte[9];

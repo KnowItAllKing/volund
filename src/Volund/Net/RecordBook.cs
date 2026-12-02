@@ -40,6 +40,8 @@ namespace Volund
         public RecordSubject Subject { get; }
         /// <summary>Number of committed changes.</summary>
         public long Revision { get; }
+        /// <summary>True for a stored record. A missing record has revision zero.</summary>
+        public bool Exists => Revision > 0;
         /// <summary>Independent copy of the bytes.</summary>
         public byte[] Bytes { get; }
         /// <summary>World that produced these bytes.</summary>
@@ -394,6 +396,18 @@ namespace Volund.Net
         {
             if (!scopes.TryGetValue(scope, out var ledger)) scopes.Add(scope, ledger = new Ledger());
             return ledger;
+        }
+
+        internal bool Remove(string scope, long player, out Row row)
+        {
+            if (!For(scope).Rows.Remove(player, out row)) return false;
+            if (row.Vehicle != null)
+            {
+                owned.Remove(row.Vehicle);
+                stamps.Remove(row.Vehicle);
+                quarantine.Add(row.Vehicle);
+            }
+            return true;
         }
 
         public void Dispose() => vehicles.SaveStarted -= Save;

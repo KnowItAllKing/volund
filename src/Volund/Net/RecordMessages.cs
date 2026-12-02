@@ -9,7 +9,7 @@ namespace Volund
 {
     public sealed partial class RecordScope
     {
-        private enum Op : byte { Own, World, Claim, Commit, Release, Take, Missing, Data, Answer }
+        private enum Op : byte { Own, World, Claim, Commit, Release, Take, Missing, Data, Answer, Removed }
         private const int Chunk = 6000;
         private long seenSession, seenWorld;
         private readonly List<ConsumerAction<RecordView>> listeners = new List<ConsumerAction<RecordView>>();
@@ -25,7 +25,7 @@ namespace Volund
         private readonly Dictionary<long, long> lastPush = new Dictionary<long, long>();
         private sealed class Query
         {
-            internal long Player, Token, Revision;
+            internal long Player, Token, Revision, Push;
             internal Op Op;
             internal string Key;
             internal double Deadline;
@@ -118,7 +118,7 @@ namespace Volund
             using var reader = new BinaryReader(new MemoryStream(message.Payload, false));
             var op = (Op)reader.ReadByte();
             var id = reader.ReadInt64();
-            if (id < 0 || reader.ReadInt64() != endpoint.World || reader.ReadInt64() != endpoint.Peers.Server) return;
+            if (id == 0 || reader.ReadInt64() != endpoint.World || reader.ReadInt64() != endpoint.Peers.Server) return;
             try
             {
                 if (op <= Op.Take && Ready && id > 0) Serve(message.Sender, op, id, reader);
@@ -179,37 +179,92 @@ namespace Volund
             var key = (peer, id);
             if (outbox.ContainsKey(key) && id != 0) return;
             if (id != 0 && outbox.Keys.Count(k => k.Peer == peer) >= 128) return;
-            outbox[key] = new Delivery { Connection = connection, Local = local, Player = player, Bytes = row.Bytes,
-                Revision = row.Revision, Deadline = id == 0 ? double.PositiveInfinity : endpoint.Now + 5 };
+            outbox[key] = new Delivery { Connection = connection, Local = local, Player = player, Bytes = row.Bytes, Row = row,
+                Revision = row.Revision, Deadline = id == 0 ? double.PositiveInfinity : endpoint.Now + 5,
+                Id = id == 0 ? -endpoint.Peers.NextRecordQuery() : id };
+        }
+
+        private void QueueRemoval(long player, string binding)
+        {
+            long id = -endpoint.Peers.NextRecordQuery();
+            foreach (long peer in endpoint.Peers.Ready.Append(endpoint.Peers.Local))
+            {
+                var connection = endpoint.Peers.Connection(peer);
+                if (!endpoint.Peers.IsCurrent(connection) || !endpoint.Identify(peer, out var who) ||
+                    who.ReportedPlayerId != player || Platform(who) != binding) continue;
+                if (!removals.TryGetValue(peer, out var queue)) removals.Add(peer, queue = new Queue<Removal>());
+                queue.Enqueue(new Removal(connection, id, player, binding));
+            }
+        }
+
+        private readonly struct Removal
+        {
+            internal readonly PeerConnection Connection;
+            internal readonly long Id, Player;
+            internal readonly string Binding;
+            internal Removal(PeerConnection connection, long id, long player, string binding)
+            { Connection = connection; Id = id; Player = player; Binding = binding; }
         }
 
         private sealed class Delivery
         {
             internal PeerConnection Connection;
             internal bool Local;
-            internal long Player, Revision;
+            internal long Player, Revision, Id;
+            internal RecordBook.Row Row;
             internal byte[] Bytes;
             internal int Offset;
             internal double Deadline;
         }
 
         private readonly Dictionary<(long Peer, long Id), Delivery> outbox = new Dictionary<(long, long), Delivery>();
+        private readonly Dictionary<long, Queue<Removal>> removals = new Dictionary<long, Queue<Removal>>();
+
         private void Flush()
         {
-            if (outbox.Count == 0) return;
+            if (removals.Count != 0) FlushRemovals();
+            if (outbox.Count != 0) FlushRecords();
+        }
+
+        private void FlushRemovals()
+        {
+            // The transport orders sends on a connection. Keep removals ahead of a replacement even under backpressure.
+            foreach (var pair in removals.ToArray())
+            {
+                var queue = pair.Value;
+                while (queue.Count != 0)
+                {
+                    var removal = queue.Peek();
+                    if (endpoint.Peers.IsCurrent(removal.Connection) && endpoint.Identify(pair.Key, out var who) &&
+                        who.ReportedPlayerId == removal.Player && Platform(who) == removal.Binding)
+                    {
+                        using var writer = Header(Op.Removed, removal.Id, Book.World, Book.Session);
+                        writer.Write(removal.Player);
+                        if (channel.ToPeer(removal.Connection, Frame(writer)) == SendResult.RateLimited) break;
+                    }
+                    queue.Dequeue();
+                }
+                if (queue.Count == 0) removals.Remove(pair.Key);
+            }
+        }
+
+        private void FlushRecords()
+        {
             foreach (var pair in outbox.ToArray())
             {
                 var d = pair.Value;
                 var (peer, id) = pair.Key;
                 if ((!d.Local && !endpoint.Peers.IsCurrent(d.Connection)) || endpoint.Now >= d.Deadline ||
-                    !endpoint.Identify(peer, out var who) || !Ledger.Rows.TryGetValue(d.Player, out var row) || !Allowed(who, d.Player, row))
+                    !endpoint.Identify(peer, out var who) || !Ledger.Rows.TryGetValue(d.Player, out var row) ||
+                    row != d.Row || !Allowed(who, d.Player, row))
                 {
                     outbox.Remove(pair.Key);
                     continue;
                 }
+                if (id == 0 && removals.ContainsKey(peer)) continue;
                 do
                 {
-                    using var writer = Header(Op.Data, id, Book.World, Book.Session);
+                    using var writer = Header(Op.Data, d.Id, Book.World, Book.Session);
                     writer.Write(d.Player);
                     writer.Write(d.Revision);
                     writer.Write(d.Bytes.Length);
@@ -227,8 +282,19 @@ namespace Volund
 
         private void Reply(Op op, long id, BinaryReader reader)
         {
+            if (id < 0)
+            {
+                if (op == Op.Data) ReceivePart(id, null, reader);
+                else if (op == Op.Removed)
+                {
+                    long player = reader.ReadInt64();
+                    if (reader.BaseStream.Position == reader.BaseStream.Length && NewPush(player, id))
+                        PublishPush(id, new RecordView(player, 0, Array.Empty<byte>(), endpoint.World, endpoint.Peers.Server));
+                }
+                return;
+            }
             queries.TryGetValue(id, out var query);
-            if (id != 0 && query == null) return;
+            if (query == null) return;
             if (op == Op.Answer && query?.Latch != null)
             {
                 var state = (LatchState)reader.ReadByte();
@@ -243,8 +309,20 @@ namespace Volund
                 queries.Remove(id);
                 Notify(query.Read, null);
             }
-            else if (op == Op.Data && (id == 0 || query?.Read != null))
+            else if (op == Op.Data && query.Read != null)
                 ReceivePart(id, query, reader);
+        }
+
+        private bool NewPush(long player, long id) => player != 0 && id != long.MinValue &&
+            (!lastPush.TryGetValue(player, out var last) || id < last) &&
+            (!pushes.TryGetValue(player, out var partial) || id <= partial.Push);
+
+        private void PublishPush(long id, RecordView view)
+        {
+            long player = view.Subject.PlayerId;
+            lastPush[player] = id;
+            pushes.Remove(player);
+            foreach (var listener in listeners.ToArray()) Notify(listener, CopyView(view));
         }
 
         private void ReceivePart(long id, Query query, BinaryReader reader)
@@ -254,12 +332,11 @@ namespace Volund
             int count = (int)(reader.BaseStream.Length - reader.BaseStream.Position);
             if (revision <= 0 || length < 0 || length > 16384 || offset < 0 || offset % Chunk != 0 ||
                 (offset >= length && !(offset == 0 && length == 0)) || Math.Min(Chunk, length - offset) != count) return;
-            if (id == 0)
+            if (id < 0)
             {
+                if (!NewPush(player, id)) return;
                 pushes.TryGetValue(player, out query);
-                if (player == 0 || (lastPush.TryGetValue(player, out var last) && revision <= last) ||
-                    (query != null && query.Revision > revision)) return;
-                if (query == null || query.Revision < revision) pushes[player] = query = new Query();
+                if (query == null || id < query.Push) pushes[player] = query = new Query { Push = id };
             }
             else if ((query.Op == Op.World) != (player == 0)) return;
             if (query.Bytes == null)
@@ -274,12 +351,7 @@ namespace Volund
             int parts = Math.Max(1, (length + Chunk - 1) / Chunk);
             if (query.Parts != (1 << parts) - 1) return;
             var view = new RecordView(player, revision, query.Bytes, endpoint.World, endpoint.Peers.Server);
-            if (id == 0)
-            {
-                lastPush[player] = revision;
-                pushes.Remove(player);
-                foreach (var listener in listeners.ToArray()) Notify(listener, CopyView(view));
-            }
+            if (id < 0) PublishPush(id, view);
             else
             {
                 queries.Remove(id);
@@ -294,6 +366,7 @@ namespace Volund
             seenSession = seenWorld = 0;
             replies.Clear();
             outbox.Clear();
+            removals.Clear();
             claims.Clear();
             serverWaiting.Clear();
             dirty.Clear();

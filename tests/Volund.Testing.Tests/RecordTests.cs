@@ -113,7 +113,150 @@ public class RecordTests
         Assert.False(s.TryRead(Subject(client), out _));
         Assert.Equal(4096, s.Subjects.Count());
         Assert.Equal(RecordWrite.Applied, Put(s, World, 9));
+        Assert.True(s.Remove(RecordSubject.Character(100001)));
+        Assert.Equal(RecordWrite.Applied, Put(s, Subject(client), 8));
+        Assert.Equal(4096, s.Subjects.Count());
         Assert.Equal(RecordWrite.Applied, Put(kit.Server.Records(new Source("other", "progress")), Subject(client), 8));
+    }
+
+    [Fact]
+    public void SubjectGrantsRequireAnAccountForFirstWriteAndRejectAConnectedMismatch()
+    {
+        var kit = new NetKit(2, options: new NetKitOptions { ClientVersions = new[] { PeerProtocol.Version, 0 } });
+        Steps(kit);
+        var bound = kit.Clients[0];
+        var other = kit.Clients[1];
+        var subject = Subject(bound);
+        var scope = kit.Server.Records(Source);
+        kit.Disconnect(bound);
+        Assert.Equal(RecordWrite.Refused, scope.TryApply(subject, Grant, _ => throw new Exception("unexpected callback")));
+        kit.Connect(bound);
+        Steps(kit);
+        Assert.Equal(RecordWrite.Applied, Put(scope, subject, 1));
+        var connection = kit.Server.Protocol.Connection(bound.Peer);
+        kit.Disconnect(bound);
+        Assert.Equal(RecordWrite.Refused, scope.TryApply(connection, Grant, _ => throw new Exception("unexpected callback")));
+        Assert.Equal(RecordWrite.Applied, scope.TryApply(subject, Grant, v => new[] { (byte)(v.Bytes[0] + 1) }));
+        Assert.Equal(RecordWrite.AlreadyApplied, scope.TryApply(subject, Grant, _ => throw new Exception("unexpected callback")));
+        other.ReportedPlayerId = subject.PlayerId;
+        Assert.Equal(RecordWrite.Refused, Put(scope, subject, 99));
+        kit.Connect(bound);
+        Steps(kit);
+        Assert.Equal(RecordWrite.Refused, Put(scope, subject, 99));
+        kit.Disconnect(other);
+        var view = Ask(kit, bound.Records(Source))!.Value;
+        Assert.True(view.Exists);
+        Assert.Equal(2, view.Revision);
+        Assert.Equal(new byte[] { 2 }, view.Bytes);
+    }
+
+    [Fact]
+    public void RemovalPushPrecedesSameUpdateRecreationAndOnlyGoesToTheBoundAccount()
+    {
+        var kit = Network(2);
+        var client = kit.Clients[0];
+        var other = kit.Clients[1];
+        var subject = Subject(client);
+        var server = kit.Server.Records(Source);
+        var mirror = client.Records(Source);
+        var updates = new List<RecordView>();
+        mirror.OwnChanged += updates.Add;
+        var otherUpdates = new List<RecordView>();
+        other.Records(Source).OwnChanged += otherUpdates.Add;
+        var link = kit.Link(kit.Server, client);
+        link.Duplicate = 1;
+        Put(server, subject, 4);
+        Put(server, subject, 5);
+        Steps(kit);
+        Assert.Equal(2, Assert.Single(updates).Revision);
+
+        other.ReportedPlayerId = subject.PlayerId;
+        link.QueuedBytes = 10240;
+        Assert.False(mirror.Remove(subject));
+        Assert.True(server.Remove(subject));
+        Assert.False(server.Remove(subject));
+        Assert.False(server.TryRead(subject, out _));
+        Assert.DoesNotContain(subject, server.Subjects);
+        other.ReportedPlayerId++;
+        Assert.Equal(RecordWrite.Applied, server.TryApply(subject, Grant, view =>
+        {
+            Assert.False(view.Exists);
+            Assert.Equal(0, view.Revision);
+            Assert.Empty(view.Bytes);
+            return new byte[] { 6 };
+        }));
+        Steps(kit);
+        Assert.Single(updates);
+        link.QueuedBytes = 0;
+        Steps(kit);
+        Assert.Equal(new long[] { 2, 0, 1 }, updates.Select(v => v.Revision));
+        var removed = updates[1];
+        Assert.False(removed.Exists);
+        Assert.Empty(removed.Bytes);
+        Assert.Equal((subject, kit.WorldUid, kit.Server.Peer), (removed.Subject, removed.WorldUid, removed.Session));
+        Assert.True(updates[2].Exists);
+        Assert.Equal(new byte[] { 6 }, updates[2].Bytes);
+        Assert.Empty(otherUpdates);
+    }
+
+    [Fact]
+    public void RemovalClearsVehicleBindingAndHistoryAtSaveAndKeepsLatches()
+    {
+        var kit = Network();
+        var client = kit.Clients[0];
+        var subject = Subject(client);
+        var scope = kit.Server.Records(Source);
+        Assert.Equal(RecordWrite.Applied, scope.TryApply(subject, Grant, _ => new byte[] { 4 }));
+        Assert.Equal(LatchState.Latched, scope.TryLatch("door", subject.PlayerId).State);
+        int before = kit.SaveWorld();
+        Assert.Equal(2, kit.RecordVehicleCount);
+        Assert.True(scope.Remove(subject));
+        Assert.Equal(2, kit.RecordVehicleCount);
+        kit.CrashServer();
+        Steps(kit);
+        scope = kit.Server.Records(Source);
+        Assert.Equal(new byte[] { 4 }, Read(scope, subject).Bytes);
+        Assert.Equal(RecordWrite.AlreadyApplied, scope.TryApply(subject, Grant, _ => throw new Exception("unexpected callback")));
+        kit.OverwriteRecordVehicle(0);
+        Assert.True(scope.Remove(subject));
+        kit.SaveWorld();
+        Assert.Equal(1, kit.RecordVehicleCount);
+        kit.CrashServer();
+        Steps(kit);
+        scope = kit.Server.Records(Source);
+        Assert.False(scope.TryRead(subject, out _));
+        Assert.Equal(subject.PlayerId, scope.TryLatch("door", 1).Holder);
+        kit.Disconnect(client);
+        Assert.Equal(RecordWrite.Refused, scope.TryApply(subject, Grant, _ => new byte[] { 5 }));
+        client.PlatformUser = "another-account";
+        kit.Connect(client);
+        Steps(kit);
+        Assert.Equal(RecordWrite.Applied, scope.TryApply(subject, Grant, _ => new byte[] { 5 }));
+        Assert.Equal(1, Read(scope, subject).Revision);
+        kit.RestoreBackup(before);
+        Steps(kit);
+        scope = kit.Server.Records(Source);
+        Assert.Equal(new byte[] { 4 }, Read(scope, subject).Bytes);
+        Assert.Equal(RecordWrite.Refused, Put(scope, subject, 99));
+    }
+
+    [Fact]
+    public void PublicWorldRemovalReadsAsMissingAndRaisesNoOwnChanged()
+    {
+        var kit = Network();
+        var options = new RecordOptions { WorldRecordPublic = true };
+        var scope = kit.Server.Records(Source, options);
+        var mirror = kit.Clients[0].Records(Source, options);
+        var pushes = new List<RecordView>();
+        mirror.OwnChanged += pushes.Add;
+        Assert.Equal(RecordWrite.Applied, scope.TryApply(World, Grant, _ => Array.Empty<byte>()));
+        Assert.True(Ask(kit, mirror, true)!.Value.Exists);
+        Assert.True(scope.Remove(World));
+        Assert.Null(Ask(kit, mirror, true));
+        Assert.False(scope.TryRead(World, out _));
+        Assert.Empty(pushes);
+        Assert.Equal(RecordWrite.Applied, scope.TryApply(World, Grant, _ => new byte[] { 3 }));
+        Assert.Equal(1, Ask(kit, mirror, true)!.Value.Revision);
     }
 
     [Theory]

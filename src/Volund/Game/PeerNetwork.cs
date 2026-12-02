@@ -244,13 +244,28 @@ namespace Volund.Game
             identity = default;
             var p = FindReady(peer);
             if (p == null) return false;
+            identity = Identify(p);
+            return true;
+        }
+
+        // Subject grants use native connections, including peers that have yet to announce Volund.
+        internal PeerIdentity[] ConnectedCharacters() =>
+            ServiceGate.Run(ServiceNames.PeerChannel, "reading connected character identities", () =>
+            {
+                var current = net.Get();
+                return current != null && server.Call(current)
+                    ? peers.Call(current).Where(p => ready.Call(p)).Select(Identify).ToArray()
+                    : null;
+            }, null);
+
+        private PeerIdentity Identify(ZNetPeer p)
+        {
             var transport = socket.Get(p);
             string gameUser = transport is ZPlayFabSocket crossplay ? playFabHost.Call(crossplay) : host.Call(transport);
             var steam = transport as ZSteamSocket;
             var kind = steam != null && backend.Get() == steamBackend.Get() ? PeerBackend.Steam :
                 transport is ZPlayFabSocket ? PeerBackend.PlayFab : PeerBackend.Other;
-            identity = new PeerIdentity(peer, steam == null ? "" : steamHost.Call(steam), gameUser, kind, player.Get(p), Key(character.Get(p)));
-            return true;
+            return new PeerIdentity(id.Get(p), steam == null ? "" : steamHost.Call(steam), gameUser, kind, player.Get(p), Key(character.Get(p)));
         }
 
         private bool InServerWorld => Protocol.IsServer && world != null && ReferenceEquals(net.Get(), world);

@@ -165,6 +165,18 @@ The last section maps each part of the game adapter that only a game can exercis
     - In a PlayFab session, a second account sends A's reported account ID and player ID.
     - It reads A's record and its grants are accepted. Record the backend and the result as the documented weakness.
 
+## Offline grants and record removal
+
+26. **`server.records.offline-grant`**
+    - Connect A, write bytes `{ 7 }` at revision 1 and verify A can read them. Disconnect A and wait until the server has dropped the connection.
+    - A subject grant with a new ID returns `Applied`, writes `{ 8 }` at revision 2 and leaves the account binding unchanged. The old connection handle and a first grant for a different, unbound offline character both return `Refused`.
+    - Reconnect the same account and character. `RequestOwn` returns `Exists == true`, bytes `{ 8 }` and revision 2.
+
+27. **`server.records.remove`**
+    - On dedicated and on a listen host, save a bound character record at revision 2 and a committed latch. While the character is connected, call `Remove(subject)` twice. Expect true, then false. The bound client's `OwnChanged` receives exactly one removal with the same subject and world/session, `Exists == false`, revision 0 and empty bytes. Its next `RequestOwn` returns null.
+    - On the server, `TryRead` returns false immediately. Save and restart the world. The character's backing object is absent from the storage sector and `TryRead` still returns false. The latch's holder is unchanged. Restore the save made before removal and verify revision 2 returns.
+    - In a separate run, remove the revision 2 record and reapply one of its old grant IDs before the next update. The client gets the removal once and then gets the new revision 1 with `Exists == true` and the new bytes.
+
 ## What each scenario catches
 
 | What a broken or missing part removes or adds | Scenario |

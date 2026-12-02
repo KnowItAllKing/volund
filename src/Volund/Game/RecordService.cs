@@ -108,6 +108,14 @@ namespace Volund.Game
         public IEnumerable<RecordScope> Scopes => scopes;
         public RecordBook Book => installed && Api.IsUsable(ServiceNames.ServerRecords) && loaded != null && ReferenceEquals(loaded, Net.Get()) ? book : null;
         public void Warn(string message) => VolundPlugin.Warn(message);
+        public IEnumerable<PeerIdentity> ConnectedCharacters
+        {
+            get
+            {
+                var remote = PeerNetwork.Instance.ConnectedCharacters();
+                return remote != null && Identify(Peers.Local, out var local) ? remote.Append(local) : remote;
+            }
+        }
         public bool Identify(long peer, out PeerIdentity who)
         {
             who = default;

@@ -17,6 +17,7 @@ namespace Volund.Net
         CallbackGuard Guard { get; }
         long World { get; }
         double Now { get; }
+        IEnumerable<PeerIdentity> ConnectedCharacters { get; }
         bool Identify(long peer, out PeerIdentity identity);
         void Warn(string message);
     }
@@ -100,29 +101,28 @@ namespace Volund
             return false;
         }
 
-        /// <summary>Apply a grant. Character writes require one unambiguous connected account reporting that character.</summary>
-        public RecordWrite TryApply(RecordSubject subject, Guid grantId, Func<RecordView, byte[]> change)
-        {
-            if (!TryPlatform(subject, out var platform)) return RecordWrite.Refused;
-            return Apply(subject, platform, null, grantId, change);
-        }
+        /// <summary>Apply a grant. A first character write needs a connected account. A bound record also accepts grants while offline.</summary>
+        public RecordWrite TryApply(RecordSubject subject, Guid grantId, Func<RecordView, byte[]> change) =>
+            Apply(subject, null, null, grantId, change);
 
-        private bool TryPlatform(RecordSubject subject, out string platform)
+        private bool TryPlatform(RecordSubject subject, string bound, out string platform)
         {
-            platform = "";
+            platform = bound;
             if (subject.IsWorld) return true;
-            foreach (long peer in endpoint.Peers.Ready.Append(endpoint.Peers.Local))
+            var connected = endpoint.ConnectedCharacters;
+            if (connected == null) return false;
+            foreach (var who in connected)
             {
-                if (!endpoint.Identify(peer, out var who) || who.ReportedPlayerId != subject.PlayerId) continue;
+                if (who.ReportedPlayerId != subject.PlayerId) continue;
                 if (!Bound(platform, Platform(who))) return false;
                 platform = Platform(who);
             }
             return platform != "";
         }
 
-        private bool StillBound(RecordSubject subject, string platform, PeerConnection? connection)
+        private bool StillBound(RecordSubject subject, string bound, string platform, PeerConnection? connection)
         {
-            if (!connection.HasValue) return TryPlatform(subject, out var current) && current == platform;
+            if (!connection.HasValue) return TryPlatform(subject, bound, out var current) && current == platform;
             var observed = connection.Value;
             return endpoint.Peers.IsCurrent(observed) && endpoint.Identify(observed.Peer, out var who) &&
                 who.ReportedPlayerId == subject.PlayerId && Platform(who) == platform;
@@ -145,7 +145,11 @@ namespace Volund
                 if (ledger.Rows.Count >= 4096) return RecordWrite.Refused;
                 row = new RecordBook.Row();
             }
-            if (!subject.IsWorld && !Bound(row.Platform, platform)) return RecordWrite.Refused;
+            if (connection.HasValue)
+            {
+                if (!Bound(row.Platform, platform)) return RecordWrite.Refused;
+            }
+            else if (!TryPlatform(subject, row.Platform, out platform)) return RecordWrite.Refused;
             if (row.Grants.Contains(grantId)) return RecordWrite.AlreadyApplied;
             if (row.Revision == long.MaxValue) return RecordWrite.Refused;
             changing = true;
@@ -153,7 +157,8 @@ namespace Volund
             {
                 var callback = ConsumerFunc<RecordView, object, byte[]>.Narrowed(change);
                 if (!callback.Call(endpoint.Guard, View(subject, row), null, null, 0, out var bytes, out var error) ||
-                    error != null || bytes == null || bytes.Length > maxBytes || Ledger != ledger || !StillBound(subject, platform, connection))
+                    error != null || bytes == null || bytes.Length > maxBytes || Ledger != ledger ||
+                    !StillBound(subject, row.Platform, platform, connection))
                 {
                     if (error != null) endpoint.Warn(error);
                     return RecordWrite.Refused;
@@ -176,6 +181,16 @@ namespace Volund
             if (changing || playerId == 0 || string.IsNullOrEmpty(platformUser) || Ledger == null || !Ledger.Rows.TryGetValue(playerId, out var row)) return false;
             row.Platform = platformUser;
             dirty.Add(playerId);
+            return true;
+        }
+
+        /// <summary>On the server, remove a record, its account binding and grant history. The next world save persists the removal.</summary>
+        public bool Remove(RecordSubject subject)
+        {
+            long player = subject.PlayerId;
+            if (changing || Book == null || !Book.Remove(scope, player, out var row)) return false;
+            dirty.Remove(player);
+            if (!subject.IsWorld) QueueRemoval(player, row.Platform);
             return true;
         }
 

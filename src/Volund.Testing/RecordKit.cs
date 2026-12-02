@@ -33,6 +33,15 @@ namespace Volund.Testing
             public CallbackGuard Guard => machine.guard;
             public long World => machine.kit.WorldUid;
             public double Now => machine.kit.Elapsed;
+            public IEnumerable<PeerIdentity> ConnectedCharacters
+            {
+                get
+                {
+                    if (!machine.kit.DedicatedServer && Identify(machine.Peer, out var local)) yield return local;
+                    foreach (var client in machine.kit.Clients)
+                        if (client.Connected && Identify(client.Peer, out var remote)) yield return remote;
+                }
+            }
             public bool Identify(long peer, out PeerIdentity identity)
             {
                 if (peer == machine.Peer && machine == machine.kit.Server)

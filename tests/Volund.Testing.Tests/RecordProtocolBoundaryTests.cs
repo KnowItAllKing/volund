@@ -8,7 +8,7 @@ namespace Volund.Tests;
 public class RecordProtocolBoundaryTests
 {
     private static readonly Source Source = new("sample", "rows");
-    private enum Operation : byte { Own, World, Claim, Commit, Release, Take, Missing, Data, Answer }
+    private enum Operation : byte { Own, World, Claim, Commit, Release, Take, Missing, Data, Answer, Removed }
 
     private sealed class Session
     {
@@ -522,7 +522,7 @@ public class RecordProtocolBoundaryTests
     }
 
     [Fact]
-    public void AClientDeliversEachPushedRevisionOnceAndNeverAnOlderOne()
+    public void AClientDeduplicatesPushesAndRejectsStaleDataAcrossRemoval()
     {
         var kit = new NetKit(1);
         var c = kit.Clients[0];
@@ -530,20 +530,25 @@ public class RecordProtocolBoundaryTests
         for (int i = 0; i < 6; i++) kit.Step();
         var seen = new List<long>();
         scope.OwnChanged += v => seen.Add(v.Revision);
-        void Push(long revision, byte value)
+        void Push(long sequence, long revision, byte value)
         {
-            var data = Session.Message(kit, Operation.Data, 0, w =>
+            var data = Session.Message(kit, Operation.Data, -sequence, w =>
             {
                 w.Write(c.ReportedPlayerId); w.Write(revision); w.Write(1); w.Write(0); w.Write(value);
             });
             scope.Receive(new ChannelMessage(c.Protocol.Connection(kit.Server.Peer), true, data));
         }
-        Push(2, 20);
-        Push(2, 20);
-        Push(1, 10);
+        Push(2, 2, 20);
+        Push(2, 2, 20);
+        Push(1, 1, 10);
         Assert.Equal(new long[] { 2 }, seen);
-        Push(3, 30);
-        Push(3, 30);
-        Assert.Equal(new long[] { 2, 3 }, seen);
+        var removed = Session.Message(kit, Operation.Removed, -3, w => w.Write(c.ReportedPlayerId));
+        void Remove() => scope.Receive(new ChannelMessage(c.Protocol.Connection(kit.Server.Peer), true, removed));
+        Remove();
+        Push(2, 2, 20);
+        Push(4, 1, 30);
+        Push(4, 1, 30);
+        Remove();
+        Assert.Equal(new long[] { 2, 0, 1 }, seen);
     }
 }

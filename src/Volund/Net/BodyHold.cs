@@ -21,6 +21,10 @@ namespace Volund
     /// <item><b>Requester outcome.</b> See <see cref="BodyHoldScope.Request"/>.</item>
     /// <item><b>No grant after an ending.</b> Once the server ends an operation (release, deadline, refusal, overflow,
     /// service stop), it sends no further grant or renewal for it. One already sent is bounded by the owner cap.</item>
+    /// <item><b>No drive grant before payment.</b> The server grants an owner command authority only after the payment
+    /// succeeded.</item>
+    /// <item><b>Nothing after a stop.</b> Once the server's hold service has faulted or the scope was disposed, the server
+    /// sends no further grant or renewal for that scope's operations, so every owner stops within the owner cap.</item>
     /// </list></summary>
     public abstract class BodyHoldRules
     {

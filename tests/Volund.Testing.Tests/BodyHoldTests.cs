@@ -50,9 +50,12 @@ public partial class BodyHoldTests
         public readonly KitObject Body;
         public readonly List<HoldOutcomeKind> Outcomes = new();
         public int Debits, Refunds;
-        public Setup(double ownerConfirm = 2, bool stationary = false, bool pause = false, bool stopSpin = false)
+        public Setup(double ownerConfirm = 2, bool stationary = false, bool pause = false, bool stopSpin = false,
+            double prepare = 1, double serverConfirm = 2)
         {
             O.ConfirmSeconds = ownerConfirm;
+            S.ConfirmSeconds = serverConfirm;
+            foreach (var r in new[] { S, O, P }) r.PrepareSeconds = prepare;
             foreach (var r in new[] { S, O, P }) { r.PauseLocomotion = pause; r.SuppressSpinWhileDriven = stopSpin; }
             if (stationary) O.Velocity = P.Velocity = Vector3.Zero;
             ServerScope = Kit.Server.Holds.Register(Source, S);

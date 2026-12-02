@@ -34,7 +34,7 @@ namespace Volund.Tests
             Assert.Equal(c.Entries.Count, c.Entries.Select(e => e.Id).Distinct().Count());
             Assert.All(c.Entries, e => Assert.NotEmpty(e.Needs));
             Assert.All(c.Entries, e => Assert.False(string.IsNullOrWhiteSpace(e.Why)));
-            Assert.Equal(new[] { "motion", "wind", "test-input", "diagnostics", "health", "items", "bodies", "loose-bodies", "equip-completion", "player-contacts", "player-speed", "player-pose", "surface-footprints", "oriented-presentation", "traversal-input", "growth", "peer-channel", "admin-list-guard", "server-records" }, c.Services.Select(s => s.Id));
+            Assert.Equal(new[] { "motion", "wind", "test-input", "diagnostics", "health", "items", "bodies", "loose-bodies", "equip-completion", "player-contacts", "player-speed", "player-pose", "surface-footprints", "oriented-presentation", "traversal-input", "growth", "peer-channel", "admin-list-guard", "server-records", "owner-requests" }, c.Services.Select(s => s.Id));
         }
 
         [Theory]
@@ -140,7 +140,7 @@ namespace Volund.Tests
         [Fact]
         public void ServiceNamesMatchTheCatalog()
         {
-            Assert.Equal(new[] { ServiceNames.Motion, ServiceNames.Wind, ServiceNames.TestInput, ServiceNames.Diagnostics, ServiceNames.Health, ServiceNames.Items, ServiceNames.Bodies, ServiceNames.LooseBodies, ServiceNames.EquipCompletion, ServiceNames.PlayerContacts, ServiceNames.PlayerSpeed, ServiceNames.PlayerPose, ServiceNames.SurfaceFootprints, ServiceNames.OrientedPresentation, ServiceNames.TraversalInput, ServiceNames.Growth, ServiceNames.PeerChannel, ServiceNames.AdminListGuard, ServiceNames.ServerRecords },
+            Assert.Equal(new[] { ServiceNames.Motion, ServiceNames.Wind, ServiceNames.TestInput, ServiceNames.Diagnostics, ServiceNames.Health, ServiceNames.Items, ServiceNames.Bodies, ServiceNames.LooseBodies, ServiceNames.EquipCompletion, ServiceNames.PlayerContacts, ServiceNames.PlayerSpeed, ServiceNames.PlayerPose, ServiceNames.SurfaceFootprints, ServiceNames.OrientedPresentation, ServiceNames.TraversalInput, ServiceNames.Growth, ServiceNames.PeerChannel, ServiceNames.AdminListGuard, ServiceNames.ServerRecords, ServiceNames.OwnerRequests },
                 ServiceCatalog.All.Select(s => s.Id));
         }
 

@@ -9,6 +9,8 @@ namespace Volund
     {
         /// <summary>World-backed server records, latches and protected keys.</summary>
         public const string ServerRecords = "server-records";
+        /// <summary>Requests handled by a loaded body owner.</summary>
+        public const string OwnerRequests = "owner-requests";
         /// <summary>Protects the live server admin list from incoming snapshots.</summary>
         public const string AdminListGuard = "admin-list-guard";
         /// <summary>Connection-based byte channels and server admin checks.</summary>

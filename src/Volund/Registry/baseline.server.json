@@ -2848,6 +2848,15 @@
         "field ZSteamSocket.m_peerID"
       ]
     },
+    "owner.key-create": {
+      "hash": "392032d009774b6fde0353692da67311f33ef084c30ff10b2bec849dd7a0c5f5",
+      "instructions": 8,
+      "references": [
+        "call ZDOID.AddUser(long)",
+        "call ZDOID.set_ID(uint)",
+        "call ZDOID.set_UserKey(ushort)"
+      ]
+    },
     "player.attach-start": {
       "hash": "f347ed97e198e3a50bc414698fce366a7d693fc29f463cc14a7fdb373eb25881",
       "instructions": 88,

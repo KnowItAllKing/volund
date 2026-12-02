@@ -108,6 +108,7 @@ namespace Volund.Testing
         internal KitMachine(NetKit kit, long peer, int version)
         {
             this.kit = kit;
+            fixtureId = peer;
             Peer = peer;
             ReportedPlayerId = 1000 + peer;
             PlatformUser = ReportedPlatformUser = "account-" + peer.ToString(CultureInfo.InvariantCulture);
@@ -115,12 +116,15 @@ namespace Volund.Testing
             Version = version;
             guard = new CallbackGuard(kit.Record);
             Protocol = new PeerProtocol(new Adapter(this), guard, version);
+            Requests = new KitOwnerRequests(this);
         }
         internal void RestartProtocol()
         {
+            Requests.Router.Close();
             Protocol.Shutdown();
             kit.Retire(Protocol);
             Protocol = new PeerProtocol(new Adapter(this), guard, Version);
+            Requests = new KitOwnerRequests(this);
         }
         /// <summary>Matching direct connections joining on this machine's update.</summary>
         public event Action<PeerConnection> Joined
@@ -238,6 +242,7 @@ namespace Volund.Testing
             Server.CloseRecordScopes();
             Server.RestartProtocol();
             Server.Peer = ++nextPeer;
+            RestartObjects();
             LoadRecords();
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             ServerStarted?.Invoke(Server);
@@ -261,9 +266,12 @@ namespace Volund.Testing
         {
             if (clients < 0) throw new ArgumentOutOfRangeException(nameof(clients));
             options ??= new NetKitOptions();
+            DedicatedServer = clients > 0;
             clientFirst = options.ClientRegistersFirst;
             random = unchecked((uint)seed);
             Server = new KitMachine(this, nextPeer, options.ServerVersion) { Connected = true };
+            // Dedicated Game.FixedUpdate, line 674, pins the reference position outside the world.
+            if (DedicatedServer) Server.ReferencePosition = new System.Numerics.Vector3(1000000, 0, 1000000);
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             LoadRecords();
             var machines = new List<KitMachine>();
@@ -279,7 +287,11 @@ namespace Volund.Testing
             }
         }
 
-        private void Discard(KitLink link) => pending.RemoveAll(packet => packet.Link == link);
+        private void Discard(KitLink link)
+        {
+            pending.RemoveAll(packet => packet.Link == link);
+            foreach (var update in updates.Where(u => Link(u.From, u.To) == link)) update.InTransit = false;
+        }
 
         internal void CheckGuard(CallbackGuard guard) { if (!guard.InCallback) guardViolation = true; }
         internal void Record(string detail) => trace.Add(new KitTrace(Elapsed, "warning", 0, 0, detail));
@@ -294,6 +306,9 @@ namespace Volund.Testing
             var link = Link(Server, client);
             if (!client.Connected) return;
             client.Connected = false;
+            foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
+            updates.RemoveAll(u => u.From == client || u.To == client);
+            foreach (var record in objects.Values) record.Views.Remove(client);
             joining.Remove(client);
             registered.Remove((Server, client));
             registered.Remove((client, Server));
@@ -310,6 +325,7 @@ namespace Volund.Testing
             if (client.Connected) return;
             if (client.Peer == Server.Peer || Clients.Any(c => c.Connected && c.Peer == client.Peer))
                 throw new ArgumentException("Peer ID already connected.");
+            foreach (var record in objects.Values) QueueOwner(record, Server, client);
             client.Login++;
             client.Connected = true;
             client.Protocol.Local = client.Peer;
@@ -374,6 +390,7 @@ namespace Volund.Testing
             if (!(seconds > 0) || float.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
             WorldTime += seconds;
             Elapsed += seconds;
+            StepObjects(seconds);
             var due = pending.Where(p => !p.Link.Held && p.At <= Elapsed).OrderBy(p => p.At).ThenBy(p => p.Order).ToArray();
             foreach (var p in due)
             {
@@ -393,6 +410,10 @@ namespace Volund.Testing
             foreach (var client in Clients) client.Protocol.Update();
             Server.TickRecords();
             foreach (var client in Clients) client.TickRecords();
+            Server.Requests.Router.Update();
+            foreach (var client in Clients) client.Requests.Router.Update();
+            TickBodies(seconds);
+            if (objectViolation != null) throw new InvalidOperationException(objectViolation);
             if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
         }
 

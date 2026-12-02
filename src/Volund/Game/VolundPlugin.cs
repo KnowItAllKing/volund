@@ -77,6 +77,7 @@ namespace Volund.Game
             ServiceGate.TryRun(ServiceNames.ServerRecords, "installing record replication filters", RecordService.Install);
             if (!Api.IsUsable(ServiceNames.ServerRecords))
                 Warn("server-records unavailable. Existing vehicles in the loaded world may replicate. No new records will be created.");
+            ServiceGate.TryRun(ServiceNames.OwnerRequests, "installing owner requests", OwnerNetwork.Install);
             bool headless = Application.isBatchMode;
             ServiceGate.TryRun(ServiceNames.PlayerContacts, "checking character contact layers", PlayerContacts.CheckLayers);
             ServiceGate.TryRun(ServiceNames.Health, "installing owner health hooks", Health.Install);
@@ -135,6 +136,7 @@ namespace Volund.Game
                 PeerNetwork.Instance.Protocol.ExpireQueries();
             if (!ServiceGate.TryRun(ServiceNames.ServerRecords, "updating records", RecordService.Tick))
                 RecordService.CancelRegistrations();
+            OwnerNetwork.Update();
             ServiceStates.Deliver();
             ServiceGate.TryRun(ServiceNames.Items, "observing local inventory", Items.Observe);
             PlayerContacts.Observe();
@@ -198,6 +200,7 @@ namespace Volund.Game
             Items.Shutdown();
             Health.Shutdown();
             RecordService.Stop();
+            OwnerNetwork.Stop();
             PeerNetwork.Stop(quitting);
             Hooks.UnpatchAll();
         };

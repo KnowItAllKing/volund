@@ -11,6 +11,7 @@ namespace Volund.Registry
     internal static class ServiceCatalog
     {
         internal static readonly Service ServerRecords = new Service(ServiceNames.ServerRecords, "World-backed character progress and latches.");
+        internal static readonly Service OwnerRequests = new Service(ServiceNames.OwnerRequests, "Requests to a loaded body owner.");
         internal static readonly Service AdminListGuard = new Service(ServiceNames.AdminListGuard, "Protect the server admin list.");
         internal static readonly Service PeerChannel = new Service(ServiceNames.PeerChannel, "Direct connection channels and admin checks.");
         internal static readonly Service Growth = new Service(ServiceNames.Growth, "Persistent credit on native maturity clocks.");
@@ -48,7 +49,7 @@ namespace Volund.Registry
 
         internal static readonly Service EquipCompletion = new Service(ServiceNames.EquipCompletion, "Native timed equip completion.");
 
-        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, AdminListGuard, ServerRecords };
+        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, AdminListGuard, ServerRecords, OwnerRequests };
     }
 
     /// <summary>
@@ -64,6 +65,7 @@ namespace Volund.Registry
             typeof(GrowthDependencies),
             typeof(NetDependencies),
             typeof(RecordDependencies),
+            typeof(OwnerDependencies),
             typeof(MotionDependencies),
             typeof(HealthDependencies),
             typeof(BodyDependencies),

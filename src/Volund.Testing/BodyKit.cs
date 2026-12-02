@@ -38,6 +38,7 @@ namespace Volund.Testing
             subjects.Add(Subject);
         }
 
+        internal BodyKit(CallbackGuard guard) : this(guard, new System.Collections.Generic.List<BodySubject>()) { }
         /// <summary>Create another body sharing the same callback guard and shutdown.</summary>
         public BodyKit AnotherBody() => new BodyKit(_guard, _subjects);
         /// <summary>Create a loose body with the supplied scene queries.</summary>

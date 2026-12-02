@@ -20,6 +20,8 @@ namespace Volund.Net
         internal OwnerAnswerKind Kind;
         internal long Seen, OwnerGeneration, AnsweringPeer;
         internal string Reason = "";
+        // Not on the wire: the requester's connection on the machine that owns the body, known only to a server or host.
+        internal PeerConnection Requester;
         internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
         internal static bool Fits(string value, int maximum)

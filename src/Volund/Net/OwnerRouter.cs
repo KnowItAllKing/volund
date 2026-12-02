@@ -169,12 +169,15 @@ namespace Volund.Net
                 }
                 ticket.Token = m.Token = world.NewId();
                 m.From = peers.IsServer ? world.Identity(peers.Local) : localIdentity;
+                m.Requester = peers.IsServer ? peers.Connection(peers.Local) : default;
                 InvokeWhenReady(m, ticket.Deadline, () => ticket.Pending, a => Finish(ticket, a.Kind, a.From(peers.Connection(peers.Local))));
             }
             else if (peers.IsServer) Start(m, default);
             else if (!Post(peers.Connection(peers.Server), m, ticket.Deadline)) Finish(ticket, OwnerAnswerKind.Unavailable);
         }
-        private bool Post(PeerConnection to, OwnerWire m, double until)
+        // Retained frame sizes to one destination, for tests of the socket room accounting.
+        internal int[] Retained(PeerConnection to) => outbox.Where(p => p.Key.Item1 == to).Select(p => p.Value.Size).ToArray();
+        internal bool Post(PeerConnection to, OwnerWire m, double until)
         {
             var bytes = m.Encode();
             var result = channel.ToPeer(to, bytes);
@@ -287,7 +290,8 @@ namespace Volund.Net
             if (handled.Contains(m.Id) || handled.Count >= WindowCapacity)
                 return new OwnerAnswer(m.Id, OwnerAnswerKind.Refused, owner, "Duplicate or full request window");
             handled.Remember(m.Id, world.Now);
-            var request = new OwnerRequest(m.Id, m.From, m.Target, body, m.Payload)
+            var request = new OwnerRequest(m.Id, m.From, m.Target, body, m.Payload,
+                peers.IsServer && peers.IsCurrent(m.Requester) ? m.Requester : default)
                 { Session = session, Token = m.Token, ReturnTo = peers.Connection(m.From.Peer) };
             OwnerVerdict verdict;
             string error = null;
@@ -392,6 +396,7 @@ namespace Volund.Net
             if (owner == 0 || owner == peers.Local)
             {
                 r.Request.Token = r.Token;
+                r.Request.Requester = r.Caller.Peer == 0 ? peers.Connection(peers.Local) : r.Caller;
                 if (owner == 0) Final(r, new OwnerAnswer(r.Request.Id, OwnerAnswerKind.OwnerChanged));
                 else InvokeWhenReady(r.Request, r.Deadline, () => routes.ContainsKey(r.Token) &&
                     (r.Caller.Peer == 0 || peers.IsCurrent(r.Caller)), a => Final(r, a.From(peers.Connection(peers.Local))));
@@ -503,8 +508,6 @@ namespace Volund.Net
                     {
                         ticket.Token = m.Token;
                         long peer = m.AnsweringPeer;
-                        // Older finals used only Seen and OwnerGeneration for a handler's verdict.
-                        if (peer == 0 && (m.Kind == OwnerAnswerKind.Admitted || m.Kind == OwnerAnswerKind.Refused)) peer = m.Seen;
                         var connection = peers.Connection(peer);
                         if (peer != peers.Local && peer != peers.Server && !peers.MatchesMembership(peer, m.OwnerGeneration))
                             connection = default;

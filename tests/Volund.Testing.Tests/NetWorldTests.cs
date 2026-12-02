@@ -169,4 +169,42 @@ public class NetWorldTests
         k.Step(101);
         foreach (var machine in k.Clients.Append(k.Server)) Assert.Equal(c.Peer, record.OwnerSeenBy(machine));
     }
+    [Fact]
+    public void RestartClearsOwnerUpdatesAndClockSessionBeforeReusingARecordKey()
+    {
+        var k = new NetKit(2);
+        var a = k.Clients[0]; var b = k.Clients[1];
+        var record = k.Spawn("body", Vector3.Zero, a);
+        k.RestartServer();
+        var recurringKey = record.Key;
+        k.Handoff(record, a, k.Server);
+        k.Load(a, record);
+        for (int i = 0; i < 12; i++) k.Step();
+        k.Link(b, k.Server).Hold();
+        k.Handoff(record, b);
+        Assert.Equal(a.Peer, record.OwnerSeenBy(a));
+        Assert.Equal(a.Peer, record.OwnerSeenBy(k.Server));
+        Assert.Equal(b.Peer, record.OwnerSeenBy(b));
+
+        k.JumpWorldTime(100);
+        k.JumpWorldTime(-2);
+        Assert.True(k.Server.Clock.Now > k.Server.Clock.RawNow);
+        long previousServer = k.Server.Peer;
+        var answers = new List<OwnerAnswer>();
+        k.Server.Requests.Send(new Source("fixture", "restart"), recurringKey, Array.Empty<byte>(), 5, answers.Add);
+        k.ServerStarted += server =>
+        {
+            Assert.NotEqual(previousServer, server.Peer);
+            Assert.Null(server.Clock.Now);
+            Assert.Same(record, k.Find(recurringKey));
+            Assert.Null(record.Loaded(a));
+            Assert.Equal(0, record.OwnerSeenBy(server));
+        };
+        k.RestartServer();
+        Assert.Equal(OwnerAnswerKind.Unavailable, Assert.Single(answers).Kind);
+        Assert.Equal(k.WorldTime, k.Server.Clock.Now);
+        k.Link(b, k.Server).Release();
+        k.Step(3); k.Step();
+        Assert.All(k.Clients.Append(k.Server), m => Assert.Equal(0, record.OwnerSeenBy(m)));
+    }
 }

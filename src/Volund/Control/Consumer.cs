@@ -49,6 +49,25 @@ namespace Volund.Control
         }
     }
 
+    /// <summary>A consumer rule with one argument.</summary>
+    [CallbackWrapper]
+    internal sealed class ConsumerFunc<T, TResult>
+    {
+        private readonly Func<T, TResult> fn;
+        internal ConsumerFunc(Func<T, TResult> fn) => this.fn = fn ?? throw new ArgumentNullException(nameof(fn));
+
+        internal bool Call(CallbackGuard guard, T arg, out TResult result, out string error)
+        {
+            result = default;
+            error = null;
+            guard.Enter();
+            try { result = fn(arg); }
+            catch (Exception e) { error = CallbackGuard.Describe(e); }
+            finally { guard.Exit(); }
+            return guard.Decide<object>(null, null);
+        }
+    }
+
     /// <summary>A consumer callback with two arguments (a gate: subject and claimant).</summary>
     [CallbackWrapper]
     internal sealed class ConsumerFunc<T1, T2, TResult>

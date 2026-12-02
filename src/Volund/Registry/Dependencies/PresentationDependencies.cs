@@ -20,9 +20,9 @@ namespace Volund.Registry.Dependencies
             "Begin the obstruction sweep at the displayed head.", Assemblies.Valheim, "GameCamera", "CollideRay2", Scope.Instance, "void", new[] { "UnityEngine.Vector3", "UnityEngine.Vector3", "ref UnityEngine.Vector3" }, Required);
 
         internal static readonly MethodDependency Time = Declare.Method("surface.clock",
-            "Expire replicated visual frames on the shared game clock.", Assemblies.Valheim, "ZNet", "GetTimeSeconds", Scope.Instance, "double", System.Array.Empty<string>(), Required);
+            "Expire replicated visual frames on the shared game clock.", Assemblies.Valheim, "ZNet", "GetTimeSeconds", Scope.Instance, "double", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.WorldClock) });
 
-        internal static readonly PropertyDependency Net = Declare.Property("surface.net", "Find the shared clock.", Assemblies.Valheim, "ZNet", "instance", Scope.Static, "ZNet", true, false, new[] { Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests) });
+        internal static readonly PropertyDependency Net = Declare.Property("surface.net", "Find the shared clock.", Assemblies.Valheim, "ZNet", "instance", Scope.Static, "ZNet", true, false, new[] { Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.WorldClock) });
 
         internal static readonly MethodDependency GetEnd = Declare.Method("surface.get-end",
             "Read the presentation expiry.", Assemblies.Valheim, "ZDO", "GetLong", Scope.Instance, "long", new[] { "string", "long" }, Required);

@@ -48,7 +48,9 @@ namespace Volund.Registry
 
         internal static readonly Service EquipCompletion = new Service(ServiceNames.EquipCompletion, "Native timed equip completion.");
 
-        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, AdminListGuard, OwnerRequests };
+        internal static readonly Service WorldClock = new Service(ServiceNames.WorldClock, "World time, schedule inputs and server sleep limits.");
+
+        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, AdminListGuard, OwnerRequests, WorldClock };
     }
 
     /// <summary>
@@ -77,6 +79,7 @@ namespace Volund.Registry
             typeof(SurfaceDependencies),
             typeof(PresentationDependencies),
             typeof(TraversalDependencies),
+            typeof(ClockDependencies),
         };
 
         private static Catalog s_main;

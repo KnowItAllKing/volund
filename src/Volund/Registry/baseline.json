@@ -1073,6 +1073,31 @@
     "contacts.layer-matrix": {
       "status": "no-body"
     },
+    "envman.skip-to-morning": {
+      "hash": "d237422ce30f45cbdf218166821360f2cf6b542c4aff8a339b519dea4c013bd9",
+      "instructions": 79,
+      "references": [
+        "call EnvMan.GetDay(double)",
+        "call EnvMan.GetMorningStartSec(int)",
+        "call ZLog.Log(object)",
+        "call ZNet.GetTimeSeconds()",
+        "call ZNet.get_instance()",
+        "call double.ToString()",
+        "call int.ToString()",
+        "call string.Concat(string[])",
+        "field EnvMan.m_dayLengthSec",
+        "field EnvMan.m_skipTime",
+        "field EnvMan.m_skipToTime",
+        "field EnvMan.m_timeSkipSpeed"
+      ]
+    },
+    "envman.skipping": {
+      "hash": "71f9d89864c8a732ca390d9804cd1db451a348c88f95997be9fd151376f2c53e",
+      "instructions": 3,
+      "references": [
+        "field EnvMan.m_skipTime"
+      ]
+    },
     "growth.animal-update": {
       "hash": "4d30e72f076f72cb9c0b2c5ae524725a0e3ce99f0db980c86f9fc23cf458459a",
       "instructions": 54,
@@ -3551,6 +3576,38 @@
         "call ZDO.IncreaseDataRevision()",
         "call ZDOExtraData.Set(ZDOID, int, int)",
         "field ZDO.m_uid"
+      ]
+    },
+    "znet.load-clock": {
+      "hash": "ee406f7e9b897c02f41382936e0d41a185b70865111dd93b32579655de9d02a6",
+      "instructions": 23,
+      "references": [
+        "call AltBiomeWorldData.VerifyBiomeData(World)",
+        "call System.Action..ctor(object, nint)",
+        "call World.IsChunkedSave()",
+        "call ZLog.LogError(object)",
+        "call ZNet.LoadOldWorld()",
+        "call ZNet.LoadWorld()",
+        "call ZNet.OnGenerationFinished()",
+        "call ZoneSystem.GenerateLocationsIfNeeded()",
+        "call ZoneSystem.add_GenerateLocationsCompleted(System.Action)",
+        "call ZoneSystem.get_instance()",
+        "field ZNet.m_loadError",
+        "field ZNet.m_world"
+      ]
+    },
+    "znet.receive-time": {
+      "hash": "bde38385af9ebaef667e5a0e8f6e6245a513975a2420b9ee2a62c63729fa97bc",
+      "instructions": 4,
+      "references": [
+        "field ZNet.m_netTime"
+      ]
+    },
+    "znet.set-time": {
+      "hash": "2cf809ace706654769ff8e1aad77c854b27d58462a36fda46d81fe5fc3d92558",
+      "instructions": 4,
+      "references": [
+        "field ZNet.m_netTime"
       ]
     },
     "znetscene.get-prefab": {

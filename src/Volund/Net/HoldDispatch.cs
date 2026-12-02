@@ -15,7 +15,10 @@ namespace Volund.Net
             Math.Max(resend + Math.Max(1, resend) + .5, 2 * resend + 1);
         internal const int PerSecond = 50;
         internal static int AdmissionLimit(double interval) => (int)(PerSecond * Math.Min(.5, interval));
-        internal const int OwnerLimit = PerSecond / 2 * HoldRenewals.BatchSize;
+        // Started holds one owner keeps authorised, also after handoffs bring it more. Equal to the admission limit at the
+        // default resend interval, so an owner never carries more 81-byte notes than it could admit: at most 2,025 bytes
+        // of the 10,240-byte per-peer sync window. Batched renewals could keep PerSecond / 2 * BatchSize (100) running.
+        internal const int OwnerLimit = 25;
         internal sealed class Target
         {
             internal ObjectKey Key;

@@ -69,8 +69,8 @@ public partial class BodyHoldTests
     }
 
     [Theory]
-    [InlineData(100)]
-    [InlineData(101)]
+    [InlineData(HoldDispatch.OwnerLimit)]
+    [InlineData(HoldDispatch.OwnerLimit + 1)]
     [InlineData(200)]
     public void MassHandoffKeepsEarliestDeadlinesAndEndsEachOverflowOnce(int count)
     {
@@ -82,7 +82,7 @@ public partial class BodyHoldTests
             group.Kit.Handoff(body, group.Destination);
             group.Kit.Load(group.Destination, body);
         }
-        var kept = group.Bodies.Take(100).Select(b => b.Loaded(group.Destination).Motion).ToArray();
+        var kept = group.Bodies.Take(HoldDispatch.OwnerLimit).Select(b => b.Loaded(group.Destination).Motion).ToArray();
         double end = group.Kit.Elapsed + 8;
         while (group.Kit.Elapsed < end && kept.Any(m => m.Writes == 0))
         {
@@ -93,7 +93,7 @@ public partial class BodyHoldTests
         }
         Assert.All(kept, m => Assert.True(m.Writes > 0));
         int steady = group.Kit.Trace.Count;
-        group.AssertContinuous(group.Bodies.Take(100));
+        group.AssertContinuous(group.Bodies.Take(HoldDispatch.OwnerLimit));
         var traffic = group.Kit.Trace.Skip(steady).Where(e => e.Kind == "send" && e.To == group.Destination.Peer)
             .Select(e => (e.Time, Bytes: Convert.FromBase64String(e.Data))).Where(e => e.Bytes[0] == 2 &&
                 System.Text.Encoding.UTF8.GetString(e.Bytes, 11, 21) == "6/volundholds.renew.1").ToList();
@@ -105,9 +105,9 @@ public partial class BodyHoldTests
         }
         Assert.Equal(0, group.Kit.Server.RateDrops);
         var ended = group.Outcomes.Where(o => o.Result.Kind == HoldOutcomeKind.Ended).OrderBy(o => o.Index).ToArray();
-        Assert.Equal(Enumerable.Range(100, count - 100), ended.Select(o => o.Index));
+        Assert.Equal(Enumerable.Range(HoldDispatch.OwnerLimit, count - HoldDispatch.OwnerLimit), ended.Select(o => o.Index));
         Assert.All(ended, o => Assert.Equal("Owner renewal capacity reached", o.Result.Reason));
-        Assert.All(group.Bodies.Skip(100), b => Assert.Equal(0, b.Loaded(group.Destination).Motion.Writes));
+        Assert.All(group.Bodies.Skip(HoldDispatch.OwnerLimit), b => Assert.Equal(0, b.Loaded(group.Destination).Motion.Writes));
         Assert.Equal(count, group.Charges);
         Assert.Equal(0, group.Refunds);
     }

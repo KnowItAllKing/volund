@@ -8,13 +8,13 @@ public partial class BodyHoldTests
 {
     [Theory]
     [InlineData(1, .2, 1.7)]
-    [InlineData(100, .2, 1.7)]
+    [InlineData(HoldDispatch.OwnerLimit, .2, 1.7)]
     [InlineData(1, .5, 2)]
-    [InlineData(100, .5, 2)]
+    [InlineData(HoldDispatch.OwnerLimit, .5, 2)]
     [InlineData(1, 1.5, 4)]
-    [InlineData(100, 1.5, 4)]
+    [InlineData(HoldDispatch.OwnerLimit, 1.5, 4)]
     [InlineData(1, 2, 5)]
-    [InlineData(100, 2, 5)]
+    [InlineData(HoldDispatch.OwnerLimit, 2, 5)]
     public void MinimumLeaseKeepsEveryStartedBodyMovingAcrossALostRenewal(int count, double resend, double threshold)
     {
         Assert.Throws<ArgumentException>(() => new Population(count, true, resend, Math.BitDecrement(threshold)));
@@ -282,7 +282,7 @@ public partial class BodyHoldTests
     [InlineData(true)]
     public void OverflowRequiresTwoAndAHalfUninterruptedSecondsOnTheSameOwner(bool changeOwner)
     {
-        var g = new Population(101, true);
+        var g = new Population(HoldDispatch.OwnerLimit + 1, true);
         var kit = g.Kit;
         Assert.True(kit.RunUntil(() => g.Bodies.All(b => b.DataSeenBy(g.Destination, HoldNote.Name) != null), 1));
         foreach (var b in g.Bodies)
@@ -292,7 +292,7 @@ public partial class BodyHoldTests
         }
         kit.Server.Holds.Service.Update();
         kit.RunUntil(() => false, 2.3f);
-        Assert.Equal(101, g.Outcomes.Count);
+        Assert.Equal(HoldDispatch.OwnerLimit + 1, g.Outcomes.Count);
         if (changeOwner)
         {
             var next = kit.Clients[0];
@@ -308,10 +308,10 @@ public partial class BodyHoldTests
         }
         kit.Server.Holds.Service.Update();
         kit.RunUntil(() => false, 2.46f);
-        Assert.Equal(101, g.Outcomes.Count);
-        Assert.True(kit.RunUntil(() => g.Outcomes.Count == 102, .15f));
+        Assert.Equal(HoldDispatch.OwnerLimit + 1, g.Outcomes.Count);
+        Assert.True(kit.RunUntil(() => g.Outcomes.Count == HoldDispatch.OwnerLimit + 2, .15f));
         var end = Assert.Single(g.Outcomes, o => o.Result.Kind == HoldOutcomeKind.Ended);
-        Assert.Equal(100, end.Index);
+        Assert.Equal(HoldDispatch.OwnerLimit, end.Index);
         Assert.Equal("Owner renewal capacity reached", end.Result.Reason);
         Assert.Equal(0, g.Refunds);
     }
@@ -349,7 +349,7 @@ public partial class BodyHoldTests
     [Fact]
     public void AFullOwnerKeepsItsCurrentDriversUntilEarlierArrivalsHaveRoom()
     {
-        var g = new Population(120, true);
+        var g = new Population(HoldDispatch.OwnerLimit + 20, true);
         var kit = g.Kit;
         Assert.True(kit.RunUntil(() => g.Bodies.All(b => b.DataSeenBy(g.Destination, HoldNote.Name) != null), 1));
         void Move(IEnumerable<KitObject> bodies)
@@ -373,8 +373,8 @@ public partial class BodyHoldTests
             Assert.All(g.Bodies.Take(20), b => Assert.Equal(0, b.Loaded(g.Destination).Motion.Writes));
         }
         Assert.True(kit.RunUntil(() => g.Bodies.Take(20).All(b => b.Loaded(g.Destination).Motion.Writes > 0), 2));
-        g.AssertContinuous(g.Bodies.Take(100));
-        Assert.Equal(Enumerable.Range(100, 20),
+        g.AssertContinuous(g.Bodies.Take(HoldDispatch.OwnerLimit));
+        Assert.Equal(Enumerable.Range(HoldDispatch.OwnerLimit, 20),
             g.Outcomes.Where(o => o.Result.Kind == HoldOutcomeKind.Ended).Select(o => o.Index).Order());
         Assert.Equal(0, g.Refunds);
     }

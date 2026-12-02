@@ -149,8 +149,12 @@ If something misbehaves in game even though the offline check passed, check `Bep
 ## 7. Other commands
 
 ```sh
-# Verify Volund touches game internals only through registry bindings and hooks (exit 1 lists violations)
+# Verify Volund touches game internals only through registry bindings and hooks, and that every service
+# requires each entry its code reaches (exit 1 lists violations)
 scripts/volund-check.sh coverage
+
+# Print each service's registry reach derived from the built library, with a call path per entry
+scripts/volund-check.sh reach --volund src/Volund/bin/Debug/Volund.dll
 
 # Dump every registry entry as JSON (id, kind, services, target, expected, declaration)
 scripts/volund-check.sh list
@@ -166,8 +170,11 @@ Volund's BepInEx plugin ID is `knowitallking.volund`, defined in `src/Volund/Plu
 To add a new game dependency:
 
 1. Declare it as a `static readonly` field inside the relevant service's class under `src/Volund/Registry/Dependencies/` using `Declare.Type`, `Declare.Method`, `Declare.Field`, `Declare.Property`, `Declare.AnimatorParameter`, `Declare.Prefab`, `Declare.Environment`, or `Declare.Assumption`.
-2. Give it a stable lowercase ID, a one-line reason, and the services that rely on it (`Need.Required` or `Need.Optional`).
-3. Access the member exclusively through that declaration handle—using `Bind.Field<TOwner, TValue>(...)`, `Bind.Method<TDelegate>(...)`, `Bind.Property<T>(...)`, `Bind.StaticField<T>(...)`, or `Hooks.Prefix`/`Hooks.Postfix(service, entry, patch)`. The coverage check rejects direct game-member references in the built library.
-4. Run `scripts/volund-check.sh --update-baseline` and `scripts/volund-check.sh --role server --update-baseline` to record the reviewed method in both baselines. A method without managed IL gets an explicit `no-body` record. If a body appears or disappears, the checker exits 3.
+2. Give it a stable lowercase ID, a one-line reason, and the services that rely on it (`Need.Required` or `Need.Optional`). List every service whose code reaches the member, including through shared helpers, except a service that requires another one which already lists it (`ServiceCatalog.Links`: requests, records and holds require the peer channel; kill credit requires health). Coverage derives each service's reach from the built library and names any service you missed, with the call path. A method Volund only watches for a rule it mirrors, and never calls, is declared with `.WatchOnly()`.
+3. If a service starts to build on another service, add one line to `ServiceCatalog.Links` (required or optional, with what it loses) rather than copying the other service's entries.
+4. Access the member exclusively through that declaration handle—using `Bind.Field<TOwner, TValue>(...)`, `Bind.Method<TDelegate>(...)`, `Bind.Property<T>(...)`, `Bind.StaticField<T>(...)`, or `Hooks.Prefix`/`Hooks.Postfix(service, entry, patch)`. The coverage check rejects direct game-member references in the built library.
+5. Run `scripts/volund-check.sh --update-baseline` and `scripts/volund-check.sh --role server --update-baseline` to record the reviewed method in both baselines. A method without managed IL gets an explicit `no-body` record. If a body appears or disappears, the checker exits 3.
 
 The ownership check examines storage setters, writable ownership properties and game methods within two direct call levels of an ownership change on either build. It checks registry declarations and their consumers, with an empty caller exception list. Installing a prefix on a target does not invoke that target. Coverage requires both game assembly folders to derive the helper list. It flags named reflection and expression lookups in a method that obtains a game type with `typeof`. It checks string-based Harmony `AccessTools` and `Traverse` lookups when the same method obtains a game type or names an ownership setter or helper. Review runtime-derived types, lookups assembled across methods, virtual dispatch, longer helper chains and native code separately. The scan cannot follow those paths reliably.
+
+The reach pass starts from each service's guarded code: delegates handed to `ServiceGate` with the service's name, and methods that check that service alone. It follows calls, delegates, compiler-generated state machines, in-library virtual and interface implementations, and methods named in a string beside a type token or in their own type (patches installed by name, methods a transpiler inserts). It stops at another service's guarded code. It cannot see reflection on names assembled at run time, delegates handed in from outside the library, or which branch of a method runs; a guard that is a state flag rather than a usability check looks like no guard. `Reach.Shared` in the checker lists the three places reviewed for this, each with its reason, and a test fails when one of them is no longer needed.

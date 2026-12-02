@@ -1,8 +1,10 @@
-# Writing a Movement Mod with Volund
+# Writing a Mod with Volund
 
 Use Volund whenever your Valheim mod needs to change how the local player moves or contribute wind while another mod is driving movement. Volund owns the Harmony hooks, checks player ownership, and arbitrates competing requests. You write the movement logic and decide when players can use it.
 
-Your mod remains responsible for its own controls, resource costs, networking, damage policy, and compatibility with any mods that patch Valheim's movement methods directly.
+Since 0.7.0 Volund also carries the mechanics that span machines: messages between peers and admin checks, requests to the machine that owns a body, world time and sleep limits, character and world records kept by the server, kill credit, and timed holds on bodies another machine simulates. The [network sections](#sending-messages-between-peers) below cover them.
+
+Your mod remains responsible for its own controls, resource costs, gameplay rules, message contents, damage policy, and compatibility with any mods that patch Valheim's movement methods directly.
 
 ## Depending on Volund
 
@@ -17,9 +19,30 @@ Build-time game references stay local to your machine. The example project below
 ### Referencing and installing
 
 - **In-repo projects:** Reference the Volund project with copy-local disabled (`Private="false"`).
-- **External mod repositories:** Reference the matching `Volund.dll` and `Volund.Contracts.dll` with copy-local disabled, and add the `[BepInDependency]` attribute shown in [Step 3](#3-bind-a-key-and-manage-the-lease).
+- **External mod repositories:** Reference the matching `Volund.dll` and `Volund.Contracts.dll` with copy-local disabled, and add the `[BepInDependency]` attribute shown in [Step 3](#3-bind-a-key-and-manage-the-lease), with the minimum version your mod needs (see [the next section](#declaring-the-minimum-volund-version)).
 - **Testing locally in a profile:** Build the solution, then copy `Volund.dll` and `Volund.Contracts.dll` (from the provider output) alongside `GliderExample.dll` and `Glider.Rule.dll` (from the example output) into your profile's `BepInEx/plugins` folder. The Glider example also requires Jötunn for server-synced settings. Install compatible versions on the server and all participating clients, then bind a free key in the plugin's `Input` config section.
 - **Distributing your mod:** Declare the Volund package as a dependency and ship only your own plugin and rule assemblies. Volund's plugin ID is `knowitallking.volund` (`Volund.Api.PluginGuid`), which the `[BepInDependency]` attribute embeds as a constant. The packaging script validates the compiled provider and writes the plugin archive to `dist/`.
+
+### Declaring the minimum Volund version
+
+BepInEx loads your mod beside any installed Volund unless you name a minimum version. Volund's contract assembly keeps one assembly version within a contract major, so the runtime does not refuse an older Volund either. A mod that uses a member added in 0.7.0 and declares only the plugin ID loads on a 0.6.0 install and then fails at the first call with `MissingMethodException` or `TypeLoadException`. Declare the version you built against:
+
+```csharp
+[BepInDependency(Volund.Api.PluginGuid, "0.7.0")]
+[BepInPlugin("example.my-mod", "My Mod", "1.0.0")]
+public class MyMod : BaseUnityPlugin { }
+```
+
+BepInEx then refuses to load the mod beside an older Volund and says why in its log. In a Thunderstore manifest, depend on the same version or later.
+
+### Upgrading from 0.6.0
+
+Nothing needs recompiling: every 0.6.0 signature, constant and enum value is unchanged, so a mod built against 0.6.0 runs on 0.7.0 as it is. Install 0.7.0 on the server and on every client. What changed for a 0.6.0 consumer:
+- `Api.StatusChanged` delivers probe results and faults on the next Volund `Update`, not inside the step that found them. `Api.GetStatus` changes at once, as before.
+- Each fault is written to the BepInEx log once, naming the failed entry when there is one. The `Volund services:` line after installation lists every service.
+- A few 0.6.0 services now list game members their code already used: `test-input` the view's validity and ownership, `traversal-input` the blocking, ground and jump members, `bodies` the last ground body, and `diagnostics`, optionally, the server peer for its role probe. After a game update that breaks one of these, the service reports itself disabled or degraded at start-up instead of faulting at first use.
+- `health` is unchanged: `Health.Floor` is new, and the two members only floors need are optional for health, so without them health is degraded and floors are refused while interception, healing and hits work.
+- A dedicated server or host ignores admin lists sent by peers (`admin-list-guard`). Clients still accept the server's own list.
 
 ### Making Volund an optional dependency
 
@@ -152,6 +175,8 @@ using Volund;
 namespace GliderExample;
 
 [BepInPlugin(Guid, "Glider example", "0.1.0")]
+// Glider uses only members that 0.6.0 already had, so it names no minimum version. A mod using anything added
+// later writes [BepInDependency(Api.PluginGuid, "0.7.0")] instead.
 [BepInDependency(Api.PluginGuid)]
 [BepInDependency(Jotunn.Main.ModGuid)]
 public sealed class GliderPlugin : BaseUnityPlugin
@@ -516,7 +541,7 @@ The request carries the game's serialized hit fields. A Unity collider is local 
 
 Register `Health.Floor(source, applies, minimum)` on every peer that can own the creature. Dispose the returned handle to remove it. Give it a positive finite HP minimum. An incoming hit can leave a creature already below the requested floor at its current HP. The floor never heals. After ordinary fall or final rules have run, the owner limits the remaining damage to preserve the highest matching minimum. Contributions measure the resulting HP loss. Direct health writes by mods, changes to maximum health and the game spending HP through `Character.UseHealth` bypass the floor and the ledger.
 
-Use a stable property of the creature for the predicate. Volund selects already loaded creatures before activating a floor and selects new creatures as they load, including replicas that may later gain ownership. Registration changes refresh successful selections and those still eligible for retry. Inside a callback, damage uses the remembered selection. A creature created and hit inside that callback uses the highest active floor until the callback returns. A predicate exception protects the creature, logs the error once and allows up to three attempts per creature and registration. Volund retries on the next ordinary contact or plugin update. After three consecutive failures, that floor protects the creature for the rest of its loaded life, even if another floor is added or removed. Disposing that registration ends its protection. During its own first evaluation, damage from the predicate itself also uses a protective answer. `Health.Floor` requires the `health` service. A game binding fault in a floor hook disables the health service for the session. Watch `Api.StatusChanged` for that change after registration.
+Use a stable property of the creature for the predicate. Volund selects already loaded creatures before activating a floor and selects new creatures as they load, including replicas that may later gain ownership. Registration changes refresh successful selections and those still eligible for retry. Inside a callback, damage uses the remembered selection. A creature created and hit inside that callback uses the highest active floor until the callback returns. A predicate exception protects the creature, logs the error once and allows up to three attempts per creature and registration. Volund retries on the next ordinary contact or plugin update. After three consecutive failures, that floor protects the creature for the rest of its loaded life, even if another floor is added or removed. Disposing that registration ends its protection. During its own first evaluation, damage from the predicate itself also uses a protective answer. `Health.Floor` requires the `health` service, and floors have their own boundary inside it. If the two game members floors use (`health.loaded-characters`, `health.loaded-character`) did not check out, health reports itself degraded and `Floor` throws `InvalidOperationException` naming them; interception, healing and hits work as before. A fault while selecting floors switches floors off for the session, removes every floor, degrades health with the failure `health.floor` and logs one line; the rest of health carries on. Watch `Api.StatusChanged` for that change after registration.
 
 The [in-game gate](health-credit-gate.md) gives the assertions for native damage parity, floor selection, ownership changes and delivery.
 
@@ -546,7 +571,11 @@ Choose a payload limit between 0 and 8192 bytes. Both endpoints enforce their ow
 
 The server limits relays to each destination to 100 frames and 16,384 frame bytes per trailing second across all senders. Each ready client, including the destination for self-relays, has an equal share of both limits. Unused shares stay available to their senders. Spending before a join still counts toward the destination's total until the second expires.
 
-A Steam link shares roughly 150 KiB/s with the game. The server yields to world sync when the socket queue plus the next direct or relayed application frame would exceed 8,128 bytes. The game needs at least 2,048 bytes free in its 10,240-byte world-sync window. This threshold also leaves 64 bytes for the RPC envelope. Split downstream messages that exceed this threshold or their relay byte share. A direct server send that exceeds the queue limit returns `RateLimited`. The report counts relays dropped for destination limits in `peerRelayDrops`. A client sending to the server shares its own socket queue with the game without this check.
+A Steam link shares roughly 150 KiB/s with the game. The server yields to world sync when the socket queue plus the next direct or relayed application frame would exceed 8,128 bytes, which also leaves 64 bytes for the RPC envelope. The game sends world sync to a peer only while that peer's queue is below 10,240 bytes, so while library frames hold the queue near the threshold, world sync to that client gets at most 2,112 bytes per 50 ms round, about a fifth of its usual window. Conversely, when world sync fills the queue (a client entering a dense area, a large fight), every library frame to that client waits: hold renewals first feel it (a paid hold ends if its owner hears nothing for `ConfirmSeconds`), then kill notices (5 s), owner requests (their own deadline) and record pushes. Split downstream messages that exceed this threshold or their relay byte share. A direct server send that exceeds the queue limit returns `RateLimited`. The report counts relays dropped for destination limits in `peerRelayDrops`. A client sending to the server shares its own socket queue with the game without this check.
+
+#### The library's share of world sync
+
+Two services also add bytes to objects the game replicates, and the game resends a moving object's whole data in each round it sends that object (up to 20 a second). Per interested client and round: a held body carries an 81-byte note; a struck creature carries a credit summary of about 60 bytes typically and at most 131; a player about 19. The library's share is roughly 81 × held bodies + 60 to 131 × struck creatures + 19 × players, against the game's 10,240 bytes per round. Ten fighting creatures, three players and three holds come to about 900 bytes (9%). Twenty-five held creatures, each also carrying a worst-case summary, come to about 5,360 bytes (52%), and when handoffs gather the 100 started holds one owner may keep, the notes alone are 8,100 bytes. Above the window the game spreads that client's world sync over more rounds. Keep the number of bodies you hold near one player modest.
 
 The real transport orders frames per connection. Volund delivers each admitted copy and does no deduplication. It discards queued messages when their connection closes. Each channel logs its first handler failure per second. The report counts further warnings in `peerWarningsSuppressed`.
 
@@ -700,7 +729,7 @@ Call `TryLatch(key, holderPlayerId)` on the server when the server decides who q
 
 Clients can latch only what the server's registration allows. List exact keys in `RecordOptions.ClientLatchKeys` or key prefixes in `RecordOptions.ClientLatchPrefixes`, each 1 to 64 UTF-8 bytes and case-sensitive. Both lists are empty by default, so clients can latch nothing. The scope copies both lists at registration. A client's latch is that client's own decision. Volund records the connection's reported player ID as the holder and checks only its binding. A prefix lets clients spend the scope's whole latch budget, so put client prefixes in a scope of their own if the server also needs latches.
 
-A client calls `RequestLatch(key, 0, answered)` to latch at once. A finite positive duration asks for a temporary claim instead. The server caps it at 60 seconds and returns the deadline it granted, in server monotonic seconds. Finish preparation and call `CommitLatch` before that deadline, or `ReleaseLatch` to let someone else go. Expiry, disconnect and a server restart end a claim. One connection holds at most 16 claims across all scopes. A claim on a key gives other callers `Busy`, the server's `TryLatch` included. The server's wait is bounded. Its first `Busy` on a key starts a wait that ends at that claim's deadline. A `TryLatch` at or after the deadline wins even over a newer claim, as long as it comes within 60 seconds of the deadline. If the server makes no `TryLatch` on the key in that time, it has stopped waiting, so the wait is forgotten and a later claim gets the usual `Busy`. An unanswered commit can still have succeeded. Latching and an external effect such as spawning an object are separate operations.
+A client calls `RequestLatch(key, 0, answered)` to latch at once. A finite positive duration asks for a temporary claim instead. The server caps it at 60 seconds. A `Claimed` or `Busy` answer carries `RemainingSeconds`: the time the claim had left when the server answered, at most 60. It is a duration on no particular clock, and world time jumps (a sleep skip, a server time change) do not move it. Count it from the moment the answer arrived: the claim ends no later than that, and earlier by the delivery delay. Finish preparation and call `CommitLatch` well before it runs out, or `ReleaseLatch` to let someone else go. Do not add it to world time or compare it with another machine's clock. Expiry, disconnect and a server restart end a claim. One connection holds at most 16 claims across all scopes. A claim on a key gives other callers `Busy`, the server's `TryLatch` included. The server's wait is bounded. Its first `Busy` on a key starts a wait that ends at that claim's deadline. A `TryLatch` at or after the deadline wins even over a newer claim, as long as it comes within 60 seconds of the deadline. If the server makes no `TryLatch` on the key in that time, it has stopped waiting, so the wait is forgotten and a later claim gets the usual `Busy`. An unanswered commit can still have succeeded. Latching and an external effect such as spawning an object are separate operations.
 
 Use `WorldKeys.Protect(source, "example.")` on the server to drop incoming set and remove requests for keys with that prefix. Matching ignores case, including for keys that carry a value after a space. Server changes still work, and on a host so do the host player's own changes. Protected keys are still sent to every client. On a dedicated server, the client that owns a boss usually sets its defeat key, so protecting a vanilla boss prefix blocks normal progress. Dispose the registration to release its prefix.
 
@@ -728,66 +757,7 @@ If one of Volund's filters throws after installation, the server drops the affec
 
 A restart ends this state. From then on Volund indexes, sweeps and repairs again. It does not undo what a client did while the service was faulted. If you cannot rule that out, restore a backup taken before the fault. Volund has no recovery mechanism of its own for this state.
 
-## Diagnosing service issues after a game update
-
-### For mod authors and users
-
-1. Search `BepInEx/LogOutput.log` for `"Volund self-check"` and check the state of each service you rely on:
-   - `Available` — ready to use.
-   - `Degraded` — usable, but some optional features (such as a pose) are unavailable.
-   - `Disabled` — a required dependency failed or the service faulted.
-   - `Pending` — self-check has not completed yet.
-   - `Unknown` — this Volund build does not recognize that service name.
-2. Inspect `Api.GetStatus` and its `Failures` collection before disabling features in your mod. Subscribe to `Api.StatusChanged` as well, since a deferred probe or runtime fault can change availability later—just schedule gameplay work after the handler returns.
-3. Locate the runtime JSON report via `Api.ReportPath` (normally `BepInEx/volund-selfcheck.json`). When reporting a breakage to the maintainer, include that file, the warning line (entry ID plus expected/found members), and both the Valheim and Volund version numbers.
-
-Keep a few expected statuses in mind:
-- Deferred animator checks wait until a local player spawns.
-- A location type whose assembly is absent at startup stays deferred until a world probe or location inspection. A missing type then degrades the services that use it, and subscribers hear about the change on the next Volund `Update`.
-- `awaiting-scenario` entries track behavioral assumptions rather than broken bindings. Each scenario ID names a manual in-game check; read the assumption in the report to see what to verify. This repository has no scenario runner.
-- If a claim is refused while the service reports `Available`, check the attempt's `Reason` and `Detail` instead.
-
-### For Volund maintainers
-
-Run `scripts/volund-check.sh` against your updated reference assemblies (or pass the updated `Managed` directory directly) and review `out/volund-check/report.json`. Match each assembly by name and compare its module version ID (`mvid`) with the runtime report after world load. The [update runbook](volund-update-runbook.md#6-the-in-game-self-check) explains the limits of that comparison.
-
-- **Exit `1` (broken dependency):** Follow `declaredAt`, `candidates`, and `handle` to update the declaration and all call sites.
-- **Exit `2` (tool/usage error):** Fix the command invocation or input file.
-- **Exit `3` (changed method body):** Signatures still match, but game code changed. Review `referencesAdded` and `referencesRemoved`, then re-run the listed `rechecks[]` in game before updating the baseline.
-- **Exit `0` (offline checks clean):** Run the full build, tests, and `scripts/volund-check.sh coverage`.
-
-See the [update runbook](volund-update-runbook.md) for the complete assumption-to-scenario table and instructions on using `--update-baseline`.
-
-## Common mistakes to avoid
-
-- **Always debit inside `tryPay`.** Checking a balance ahead of time and debiting unconditionally can burn a charge on a claim that gets vetoed by a gate or outranked by another mod.
-- **Store leases only on `Started`, and clear them in your end callback.** Legacy `TryStart` callers must still check `IsActive` after receiving `true`. Retrying inside the end callback will fail even if the previous controller just exited.
-- **Read gate vetoes from `lease.EndDetail`.** `LastRefusal` only reflects an admission attempt and may be `null`.
-- **Check `WaterContactKnown` on portable leases before trusting `InWater`.** Missing water data still allows motion. Remember that `InSwimDepth` measures the deeper liquid threshold, and `Swimming` includes the swim-exit grace period.
-- **Share one compiled controller assembly across your plugin and tests.** Referencing the same rule project from both guarantees your unit tests exercise the exact code you ship.
-
-See the [Glider integration notes](volund-guide-friction.md) for additional lessons learned while building the example.
-
-## Public API reference
-
-| Type | Usage |
-|---|---|
-| `Api`, `ServiceNames` | `PluginGuid` and `Version` identify Volund; `Services` lists all known service names. Pass any service name from `ServiceNames` to `GetState`, `GetStatus`, `IsUsable`, or `Require`. Subscribe to `StatusChanged` on the game thread and unsubscribe on unload. `ReportPath` points to the latest self-check JSON file. |
-| `ServiceStatus`, `ServiceState` | Status snapshot containing `Service`, `State`, `IsUsable`, `Summary`, and `Failures`. Both `Available` and `Degraded` are usable. Re-read status after a `StatusChanged` event. |
-| `DependencyFailure`, `ServiceUnavailableException` | Failures expose `EntryId`, `Required`, `Outcome`, `Expected`, `Found`, `Detail`, and `DeclaredAt`. `Require` throws `ServiceUnavailableException` (with `Service` and `Status`) when unusable. Individual operations document their own fallback behavior (for example, `Wind.Register` may return an inactive handle). |
-| `Source` | `PluginGuid` and `Name` form the claimant key; `Priority` defaults to `0`. `SameKey` ignores priority, `Equals` includes it, `CompareRank` returns a negative number when the first argument wins, and `IsValid` rejects the default struct value. |
-| `PlayerMotion`, `MotionGate` | `Start` accepts the player, `Source`, compiled step, end callback, and optional `tryPay` callback (`TryStart` remains available for Unity-frame controllers). `Controls` and `Holder` inspect active ownership. `AddGate` takes an owner, player, predicate, and optional source filter (empty matches all claims); dispose the gate to remove it. A gate that throws refuses once and is automatically removed. `LastRefusal` may be `null` even after a refusal. |
-| `Contracts.StartResult` | `State` distinguishes `Started`, `EndedImmediately`, and `Refused`. On refusal, inspect `Reason` (`PaymentRefused`, `Outranked`, `Duplicate`, `ClaimGate`, `Blocked`, `NotOwner`, `ServiceUnusable`, `Shutdown`, `InCallback`, `Busy`, or `InvalidClaim`) and `Detail` (gate text or blocked state, when present). |
-| `Contracts.Frame`, `Contracts.Command` | Your step receives `Frame` by `in` reference; `WindSources` and `Contacts` are spans valid only for the duration of the call. Return `Walk`, `Drive`, or `Finish`. All vectors use `System.Numerics.Vector3` in world space. |
-| `MotionLease`, `MotionEnd` | Exposes `Source`, `IsActive`, `EndReason`, and `EndDetail`. Disposing releases control and preserves momentum. `TryMeasure` returns an outside-callback measurement while active and readable. `Released` covers `Finish` and disposal; `Preempted`, `Blocked`, `OwnershipLost`, `WorldLeft`, and `Faulted` explain involuntary endings, with gate text in `EndDetail`. |
-| `MotionStep`, `MotionFrame`, `MotionBranch` | Delegate taking a `readonly` Unity frame with position, center, velocity, gravity, steering input, speed, facing, stance, ground age, support velocity, swim state, branch, time, and fixed `Dt`. `Walking` includes airborne ticks; `Swimming` includes swim-exit grace. Copy any values you need after the call. Treat `Player` as an identity only—read measurements from the frame. |
-| `MotionContact`, `WindContribution` | Iterate `ContactCount`/`ContactAt` for normals, surface velocity, mass ratio, and ground classification after a fresh `Drive`. Check `HasPreviousCommand`, `PreviousCommandFresh`, and `PreviousStepPending` before reading contact history (a pending solve has no result yet). `WindCount`/`WindAt` lists per-source accelerations, and `Wind` gives their sum. |
-| `MotionCommand`, `BodyMode`, `FallMode`, `MotionPose` | Build commands with `Walk`, `Drive`, `Hold`, or `Finish` (check with `IsWalk`, `IsDrive`, and `IsFinish`). `Drive` sets velocity, engine or controller gravity, friction (`GameFriction` keeps vanilla), fall tracking (`TrackControllerImpact` puts impact damage on the consumer and credits downward velocity on midair handback; `Vanilla` uses height tracking), and pose (`Airborne`, `Swimming`, `Sliding`, `Coasting`, or `LowSlide`—where `Coasting` and `LowSlide` also carry body velocity in Valheim's walking velocity). |
-| `Wind`, `WindSample`, `WindResponse` | Register a callback taking `(player, worldPosition)` with a `WindResponse` for vanilla walking (`GroundSeconds` maps push to target drift, `EaseSeconds` controls ground smoothing, `AirSeconds` caps airborne speed along the push, and `CrouchFactor` scales crouching). `SampleAt` returns summed acceleration outside callbacks (and zero inside a callback). |
-| `WindSource`, `WindScale` | Dispose a `WindSource` to stop it, and check `IsActive` after registration. `CurrentDrift`, `GroundTicks`, and `AirTicks` expose walking diagnostics. Registering a duplicate source key throws. `ScaleFor` registers a per-player multiplier for a specific wind source; dispose the returned `WindScale` to remove only that factor. |
-| `TestInput` | For in-game test scenarios: `SetMoveDirection` sets a ranked world-space direction with magnitude `0` to `1` (pass `null` to clear), and `GetMoveDirection` reads a source's current request. Normal gameplay code should read `Input` from the frame instead. |
-
-### Holding a body owned by another machine
+## Holding a body owned by another machine
 
 Register a `BodyHoldRules` subclass with `BodyHolds.Register(source, rules)` on the server and every client that uses the power. Keep the returned `BodyHoldScope`. Get the target's session-local key with `Peers.KeyOf`. A hold can drive an eligible locally simulated creature or loose item. A dedicated server can coordinate a hold and can act as its requester.
 
@@ -857,3 +827,71 @@ Ownership changes can bring more paid holds to one machine than it could admit d
 A reconnect to the same server can recover an undelivered decision using the ticket's private receipt key. The server keeps an ended hold's unsettled receipt for 60 real seconds and charges it against that payer's slots. A scope holds at most 1,024 such receipts, evicting the oldest expiry first. Another payer can still start a hold while those receipts await collection. A pending ticket that asks after its receipt has gone aborts and refunds its debit.
 
 `NetKit` exposes `machine.Holds.Register` for these same rules. A loaded `KitInstance` supplies the simulated body. Inspect `instance.Motion.Writes` across a rebuild or handoff to distinguish an applied command from an unchanged position.
+
+## Diagnosing service issues after a game update
+
+### For mod authors and users
+
+1. Search `BepInEx/LogOutput.log` for `"Volund self-check"` and check the state of each service you rely on:
+   - `Available` — ready to use.
+   - `Degraded` — usable, but some optional features (such as a pose) are unavailable.
+   - `Disabled` — a required dependency failed, the service faulted, or a service it builds on is not usable.
+   - `Pending` — self-check has not completed yet.
+   - `Unknown` — this Volund build does not recognize that service name.
+   The line `Volund services: …` after installation lists every service's state once its hooks are in place, and each later fault adds one warning naming the service, what it was doing and the failed entry when there is one. A service that builds on another (owner requests, records and holds on the peer channel; kill credit on health) follows it: when the other one faults, one line names each service that went down with it.
+2. Inspect `Api.GetStatus` and its `Failures` collection before disabling features in your mod. A failure with `Outcome` `dependency` names, in `EntryId`, the service this one builds on, and its `Detail` quotes that service's summary. A failure with `Outcome` `faulted` names the entry whose use failed, or `fault` when no entry was involved; `health.floor` there means floors were switched off and the rest of health carries on. Subscribe to `Api.StatusChanged` as well, since a deferred probe or runtime fault can change availability later—just schedule gameplay work after the handler returns.
+3. Locate the runtime JSON report via `Api.ReportPath` (normally `BepInEx/volund-selfcheck.json`). When reporting a breakage to the maintainer, include that file, the warning line (entry ID plus expected/found members), and both the Valheim and Volund version numbers.
+
+Keep a few expected statuses in mind:
+- Deferred animator checks wait until a local player spawns.
+- A location type whose assembly is absent at startup stays deferred until a world probe or location inspection. A missing type then degrades the services that use it, and subscribers hear about the change on the next Volund `Update`.
+- `awaiting-scenario` entries track behavioral assumptions rather than broken bindings. Each scenario ID names a manual in-game check; read the assumption in the report to see what to verify. This repository has no scenario runner.
+- If a claim is refused while the service reports `Available`, check the attempt's `Reason` and `Detail` instead.
+
+### For Volund maintainers
+
+Run `scripts/volund-check.sh` against your updated reference assemblies (or pass the updated `Managed` directory directly) and review `out/volund-check/report.json`. Match each assembly by name and compare its module version ID (`mvid`) with the runtime report after world load. The [update runbook](volund-update-runbook.md#6-the-in-game-self-check) explains the limits of that comparison.
+
+- **Exit `1` (broken dependency):** Follow `declaredAt`, `candidates`, and `handle` to update the declaration and all call sites.
+- **Exit `2` (tool/usage error):** Fix the command invocation or input file.
+- **Exit `3` (changed method body):** Signatures still match, but game code changed. Review `referencesAdded` and `referencesRemoved`, then re-run the listed `rechecks[]` in game before updating the baseline.
+- **Exit `0` (offline checks clean):** Run the full build, tests, and `scripts/volund-check.sh coverage`.
+
+See the [update runbook](volund-update-runbook.md) for the complete assumption-to-scenario table and instructions on using `--update-baseline`.
+
+## Common mistakes to avoid
+
+- **Always debit inside `tryPay`.** Checking a balance ahead of time and debiting unconditionally can burn a charge on a claim that gets vetoed by a gate or outranked by another mod.
+- **Store leases only on `Started`, and clear them in your end callback.** Legacy `TryStart` callers must still check `IsActive` after receiving `true`. Retrying inside the end callback will fail even if the previous controller just exited.
+- **Read gate vetoes from `lease.EndDetail`.** `LastRefusal` only reflects an admission attempt and may be `null`.
+- **Check `WaterContactKnown` on portable leases before trusting `InWater`.** Missing water data still allows motion. Remember that `InSwimDepth` measures the deeper liquid threshold, and `Swimming` includes the swim-exit grace period.
+- **Share one compiled controller assembly across your plugin and tests.** Referencing the same rule project from both guarantees your unit tests exercise the exact code you ship.
+
+See the [Glider integration notes](volund-guide-friction.md) for additional lessons learned while building the example.
+
+## Public API reference
+
+| Type | Usage |
+|---|---|
+| `Api`, `ServiceNames` | `PluginGuid` and `Version` identify Volund; `Services` lists all known service names. Pass any service name from `ServiceNames` to `GetState`, `GetStatus`, `IsUsable`, or `Require`. Subscribe to `StatusChanged` on the game thread and unsubscribe on unload. `ReportPath` points to the latest self-check JSON file. |
+| `ServiceStatus`, `ServiceState` | Status snapshot containing `Service`, `State`, `IsUsable`, `Summary`, and `Failures`. Both `Available` and `Degraded` are usable. Re-read status after a `StatusChanged` event. |
+| `DependencyFailure`, `ServiceUnavailableException` | Failures expose `EntryId`, `Required`, `Outcome`, `Expected`, `Found`, `Detail`, and `DeclaredAt`. `Require` throws `ServiceUnavailableException` (with `Service` and `Status`) when unusable. Individual operations document their own fallback behavior (for example, `Wind.Register` may return an inactive handle). |
+| `Source` | `PluginGuid` and `Name` form the claimant key; `Priority` defaults to `0`. `SameKey` ignores priority, `Equals` includes it, `CompareRank` returns a negative number when the first argument wins, and `IsValid` rejects the default struct value. |
+| `PlayerMotion`, `MotionGate` | `Start` accepts the player, `Source`, compiled step, end callback, and optional `tryPay` callback (`TryStart` remains available for Unity-frame controllers). `Controls` and `Holder` inspect active ownership. `AddGate` takes an owner, player, predicate, and optional source filter (empty matches all claims); dispose the gate to remove it. A gate that throws refuses once and is automatically removed. `LastRefusal` may be `null` even after a refusal. |
+| `Contracts.StartResult` | `State` distinguishes `Started`, `EndedImmediately`, and `Refused`. On refusal, inspect `Reason` (`PaymentRefused`, `Outranked`, `Duplicate`, `ClaimGate`, `Blocked`, `NotOwner`, `ServiceUnusable`, `Shutdown`, `InCallback`, `Busy`, or `InvalidClaim`) and `Detail` (gate text or blocked state, when present). |
+| `Contracts.Frame`, `Contracts.Command` | Your step receives `Frame` by `in` reference; `WindSources` and `Contacts` are spans valid only for the duration of the call. Return `Walk`, `Drive`, or `Finish`. All vectors use `System.Numerics.Vector3` in world space. |
+| `MotionLease`, `MotionEnd` | Exposes `Source`, `IsActive`, `EndReason`, and `EndDetail`. Disposing releases control and preserves momentum. `TryMeasure` returns an outside-callback measurement while active and readable. `Released` covers `Finish` and disposal; `Preempted`, `Blocked`, `OwnershipLost`, `WorldLeft`, and `Faulted` explain involuntary endings, with gate text in `EndDetail`. |
+| `MotionStep`, `MotionFrame`, `MotionBranch` | Delegate taking a `readonly` Unity frame with position, center, velocity, gravity, steering input, speed, facing, stance, ground age, support velocity, swim state, branch, time, and fixed `Dt`. `Walking` includes airborne ticks; `Swimming` includes swim-exit grace. Copy any values you need after the call. Treat `Player` as an identity only—read measurements from the frame. |
+| `MotionContact`, `WindContribution` | Iterate `ContactCount`/`ContactAt` for normals, surface velocity, mass ratio, and ground classification after a fresh `Drive`. Check `HasPreviousCommand`, `PreviousCommandFresh`, and `PreviousStepPending` before reading contact history (a pending solve has no result yet). `WindCount`/`WindAt` lists per-source accelerations, and `Wind` gives their sum. |
+| `MotionCommand`, `BodyMode`, `FallMode`, `MotionPose` | Build commands with `Walk`, `Drive`, `Hold`, or `Finish` (check with `IsWalk`, `IsDrive`, and `IsFinish`). `Drive` sets velocity, engine or controller gravity, friction (`GameFriction` keeps vanilla), fall tracking (`TrackControllerImpact` puts impact damage on the consumer and credits downward velocity on midair handback; `Vanilla` uses height tracking), and pose (`Airborne`, `Swimming`, `Sliding`, `Coasting`, or `LowSlide`—where `Coasting` and `LowSlide` also carry body velocity in Valheim's walking velocity). |
+| `Wind`, `WindSample`, `WindResponse` | Register a callback taking `(player, worldPosition)` with a `WindResponse` for vanilla walking (`GroundSeconds` maps push to target drift, `EaseSeconds` controls ground smoothing, `AirSeconds` caps airborne speed along the push, and `CrouchFactor` scales crouching). `SampleAt` returns summed acceleration outside callbacks (and zero inside a callback). |
+| `WindSource`, `WindScale` | Dispose a `WindSource` to stop it, and check `IsActive` after registration. `CurrentDrift`, `GroundTicks`, and `AirTicks` expose walking diagnostics. Registering a duplicate source key throws. `ScaleFor` registers a per-player multiplier for a specific wind source; dispose the returned `WindScale` to remove only that factor. |
+| `TestInput` | For in-game test scenarios: `SetMoveDirection` sets a ranked world-space direction with magnitude `0` to `1` (pass `null` to clear), and `GetMoveDirection` reads a source's current request. Normal gameplay code should read `Input` from the frame instead. |
+| `Channels`, `Channel`, `ChannelMessage`, `SendResult` | `Channels.Open(source, maxBytes, received)` opens a byte channel on this machine; open the same source on the server and every client. `ToServer`, `ToPeer` and `ToAll` return a `SendResult`; a received `ChannelMessage` carries `Payload`, `Sender`, `Connection` and `FromServer`. Dispose the channel on unload. |
+| `Peers`, `PeerConnection`, `PeerIdentity`, `PeerBackend` | `Peers.Ready` lists matching connections, `Joined` and `Left` report them, `TryIdentify` gives the server's view of a connection (platform ID bound to the socket, and the client's reported player and character), `IsAdmin` and `AskAdmin` answer admin checks, and `KeyOf` gives a body's session key. `PeerConnection` and `PeerIdentity` compare by value. |
+| `Contracts.ObjectKey` | Session-local key of a network object (`User`, `Id`, `IsValid`). Compares by value with a well-spread hash, so use it freely as a dictionary or set key. |
+| `OwnerRequests`, `OwnerRequest`, `OwnerVerdict`, `OwnerAnswer`, `OwnerAnswerKind`, `OwnerRequestTicket` | `Handle(key, handler)` registers the code a body's owner runs; `Send(key, target, payload, timeoutSeconds, answered, ended)` asks whichever machine owns the target and answers exactly once. `NotifyEnded` reports an admitted effect's end. |
+| `WorldClock`, `SleepSkip`, `Contracts.Schedule` | `WorldClock.Now` and `RawNow` are world seconds (null until ready), with `Seed`, `WorldUid`, `DayLength`, `ReadyChanged` and `Jumped`. `SleepSkip.Limit` caps a sleep skip on the server. `Schedule.Slot(seed, key, index)` gives every machine the same 64-bit value. |
+| `Health` (credit and floors), `CreditTag`, `CreditRequest`, `Contribution`, `ContributionKind`, `KillReport`, `Kills` | `TryHit` and `TryDamage` with a `CreditTag` credit a player on an owned hit; `RecordContribution`, `ReadContributions` and `TryReadKill` read and add to the owner's ledger; `RequestHit` asks the victim's owner, which admits through `AcceptCredit`. `Floor` keeps selected owned creatures above a minimum. `Kills.Reported` (server) and `Kills.Credited` (contributors) deliver kill reports. `CreditTag` compares by value. |
+| `ServerRecords`, `RecordScope`, `RecordOptions`, `RecordSubject`, `RecordView`, `RecordWrite`, `LatchAnswer`, `LatchState`, `WorldKeys` | `ServerRecords.Register(scope, options)` on every machine; the server reads with `TryRead` and changes with `TryApply`, clients ask with `RequestOwn` and `RequestWorld`. Latches: `TryLatch` on the server, `RequestLatch`, `CommitLatch` and `ReleaseLatch` from a client; a claim's `LatchAnswer.RemainingSeconds` is a duration measured when the server answered. `WorldKeys.Protect` reserves world-key prefixes for the server. `RecordSubject` compares by value. |
+| `BodyHolds`, `BodyHoldRules`, `BodyHoldScope`, `HoldRequest`, `HoldPrepare`, `HoldSnapshot`, `HoldObservation`, `HoldTicket`, `HoldOutcome`, `HoldOutcomeKind` | `BodyHolds.Register(scope, rules)` on the server and every client; `Request` pays once and holds a body its owner simulates, `Release` ends it early, `Read` lists the observable notes on a body. Subclass `BodyHoldRules` for admission, preparation, restoration and the per-step velocity. All hold times are world seconds. `HoldObservation` compares by value. See [Holding a body owned by another machine](#holding-a-body-owned-by-another-machine). |

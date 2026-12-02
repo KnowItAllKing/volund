@@ -21,7 +21,10 @@ namespace Volund.Net
     {
         internal const int Version = 2, MaxPayload = 8192;
         private const int Header = 11, MaxKey = 512;
-        // Leave 2,048 bytes for world sync and 64 for the direct RPC envelope.
+        // The game sends world sync to a peer only while its socket queue is below 10,240 bytes. A library frame waits
+        // when the queue plus the frame would pass 8,128 bytes (64 reserved for the direct RPC envelope), so library
+        // traffic never leaves world sync less than 2,112 bytes per send round, and while it holds the queue there world
+        // sync gets no more than that. The library yields: it returns RateLimited rather than queue further.
         internal const int SocketOverhead = 64;
         private const int QueueLimit = 8192 - SocketOverhead;
         internal const int MaxFrame = Header + MaxKey + MaxPayload + 8;

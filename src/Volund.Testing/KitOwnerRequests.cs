@@ -12,7 +12,7 @@ namespace Volund.Testing
         {
             private readonly KitMachine machine;
             internal OwnerWorld(KitMachine machine) => this.machine = machine;
-            public double Now => machine.kit.Elapsed;
+            public double Now => machine.kit.Elapsed + machine.fixtureId * 1024;
             public bool Available => machine.Connected && machine.Version != 0;
             public Guid NewId()
             {
@@ -24,13 +24,13 @@ namespace Volund.Testing
             public long Owner(ObjectKey key)
             {
                 var record = machine.kit.Find(key);
-                return (machine == machine.kit.Server ? record?.ServerOwner : record?.Owner) ?? 0;
+                return record?.OwnerSeenBy(machine) ?? 0;
             }
             public object Loaded(ObjectKey key)
             {
                 var record = machine.kit.Find(key);
                 if (machine == machine.kit.Server && machine.kit.DedicatedServer) return null;
-                return record?.Owner == machine.Peer ? record.Loaded(machine) : null;
+                return record?.Loaded(machine);
             }
             public PeerIdentity Identity(long peer) => peer == machine.Peer ? new PeerIdentity(peer, "", "", PeerBackend.Other, 0, default) :
                 machine.TryIdentify(peer, out var who) ? who : default;

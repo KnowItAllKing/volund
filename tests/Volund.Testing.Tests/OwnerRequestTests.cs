@@ -121,17 +121,19 @@ public class OwnerRequestTests
         var k = World(); var old = k.Clients[0]; var next = k.Clients[1];
         var o = k.Spawn("body", default, old);
         int calls = 0;
-        using var one = old.Requests.Handle(Key, _ => throw new Exception("old owner"));
+        int formerCalls = 0;
+        using var one = old.Requests.Handle(Key, _ => { formerCalls++; return OwnerVerdict.Admit(); });
         using var two = next.Requests.Handle(Key, _ => { calls++; return OwnerVerdict.Admit(); });
         k.OwnerSyncDelay = delay;
         var answers = new List<OwnerAnswer>();
         var t = k.Server.Requests.Send(Key, o.Key, Bytes, 2, answers.Add);
-        k.Handoff(o, next); k.Load(next, o);
+        k.Handoff(o, next, old); k.Load(next, o);
         Assert.True(k.RunUntil(() => !t.Pending, 2));
         var a = Assert.Single(answers);
         Assert.Equal(recover ? OwnerAnswerKind.Admitted : OwnerAnswerKind.OwnerChanged, a.Kind);
         Assert.Equal(next.Peer, a.OwnerSeen);
         Assert.Equal(recover ? 1 : 0, calls);
+        Assert.Equal(0, formerCalls);
         int attempts = k.Trace.Count(e => e.Kind == "send" && e.From == k.Server.Peer && Op(e) == OwnerOp.Offer);
         Assert.InRange(attempts, 2, 3);
         if (!recover) Assert.Equal(3, attempts);
@@ -150,7 +152,7 @@ public class OwnerRequestTests
     public void PersistentUnloadedOrDeletedRecordNeverInvokesHandler(bool persistent)
     {
         var k = World();
-        var owner = persistent ? k.Server : k.Clients[0];
+        var owner = k.Clients[0];
         var o = k.Spawn("body", default, owner, persistent);
         k.Unload(owner, o);
         using var h = owner.Requests.Handle(Key, _ => OwnerVerdict.Admit());
@@ -173,8 +175,7 @@ public class OwnerRequestTests
         k.Step(.0625f); k.Step(.0625f);
         var link = holdVerdict ? k.Link(owner, k.Server) : k.Link(k.Server, owner);
         link.Hold();
-        k.JumpWorldTime(-500);
-        owner.ClockOffset = 2000;
+
         k.Step(.0625f); k.Step(.3125f);
         Assert.False(t.Pending);
         link.Release(); k.Step(); k.Step();

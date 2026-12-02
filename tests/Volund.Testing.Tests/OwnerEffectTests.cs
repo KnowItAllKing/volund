@@ -32,6 +32,8 @@ public class OwnerEffectTests
         if (unload) { k.Unload(owner, o); k.Load(owner, o); }
         else { k.Handoff(o, k.Clients[1]); k.Load(k.Clients[1], o); }
         Assert.True(k.RunUntil(() => ends.Count > 0, 2));
+        if (!unload) Assert.True(body.Motion.Writes >= writes);
+        writes = body.Motion.Writes;
         Assert.Equal(t.Id, Assert.Single(ends).RequestId);
         Assert.Equal("OwnershipLost", ends[0].Reason);
         Assert.Equal(OwnerAnswerKind.Ended, ends[0].Kind);

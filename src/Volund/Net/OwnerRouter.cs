@@ -52,6 +52,7 @@ namespace Volund.Net
             internal PeerConnection Caller, Owner;
             internal Guid Token;
             internal double Started, Deadline;
+            internal double RetryAt;
             internal int Attempts;
         }
         private readonly IOwnerWorld world;
@@ -259,7 +260,7 @@ namespace Volund.Net
                 r.Deadline = Math.Min(r.Deadline, r.Started + m.Remaining);
                 Forward(r);
             }
-            else if (sender == r.Owner)
+            else if (sender == r.Owner && r.RetryAt == 0)
             {
                 if (m.Op == OwnerOp.Check)
                 {
@@ -270,7 +271,9 @@ namespace Volund.Net
                 }
                 else if (m.Op == OwnerOp.Verdict && AllowedVerdict(m.Kind))
                 {
-                    if (m.Kind == OwnerAnswerKind.OwnerChanged && r.Attempts < 3) Forward(r);
+                    if (m.Kind == OwnerAnswerKind.OwnerChanged && r.Attempts < 3)
+                        r.RetryAt = world.Now + Math.Min(.5, (r.Deadline - world.Now) / 3);
+
                     else Final(r, new OwnerAnswer(m.Id, m.Kind, m.Kind == OwnerAnswerKind.OwnerChanged ? m.Seen : sender.Peer, m.Reason, m.Payload));
                 }
             }
@@ -349,6 +352,12 @@ namespace Volund.Net
             foreach (var r in routes.Values.Where(r => r.Deadline <= world.Now || r.Caller.Peer != 0 && !peers.IsCurrent(r.Caller)).ToArray()) routes.Remove(r.Token);
             foreach (var route in routes.Values.Where(r => r.Owner.Peer != 0 && !peers.IsCurrent(r.Owner)).ToArray())
                 Final(route, new OwnerAnswer(route.Request.Id, OwnerAnswerKind.Unavailable));
+            foreach (var route in routes.Values.Where(r => r.RetryAt != 0).ToArray())
+                if (world.Now >= route.RetryAt || world.Owner(route.Request.Target) != route.Owner.Peer)
+                {
+                    route.RetryAt = 0;
+                    Forward(route);
+                }
             foreach (var token in offers.Where(k => k.Value.At + 10 <= world.Now).Select(k => k.Key).ToArray()) offers.Remove(token);
             finished.Expire(world.Now);
             executed.Expire(world.Now);

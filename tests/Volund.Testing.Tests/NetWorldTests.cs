@@ -65,7 +65,20 @@ public class NetWorldTests
         k.Load(k.Server, temp); k.Unload(k.Server, temp);
         Assert.Same(temp, k.Find(temp.Key));
         k.Unload(c, temp); Assert.Null(k.Find(temp.Key));
+        var oldServer = k.Server.Peer;
+        int starts = 0;
+        k.ServerStarted += server =>
+        {
+            starts++;
+            Assert.NotEqual(oldServer, server.Peer);
+            Assert.Equal(server.Peer, p.Key.User);
+            Assert.Null(k.Find(key));
+            Assert.Same(p, k.Find(p.Key));
+            Assert.Null(p.Loaded(server));
+            Assert.Equal(0, p.Owner);
+        };
         k.RestartServer();
+        Assert.Equal(1, starts);
         Assert.Null(k.Find(key)); Assert.NotEqual(key, p.Key);
         Assert.Same(p, k.Find(p.Key)); Assert.Null(p.Loaded(c));
         Assert.Equal(0, p.Owner); Assert.Equal(7, p.Data["v"][0]);

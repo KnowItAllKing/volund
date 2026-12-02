@@ -64,7 +64,7 @@ namespace Volund.Net
         private readonly Dictionary<Guid, Route> routes = new Dictionary<Guid, Route>();
         private readonly Dictionary<Guid, (double At, Guid Challenge)> offers = new Dictionary<Guid, (double, Guid)>();
         private readonly Window<Guid> handled = new Window<Guid>();
-        private readonly Window<(long, long, Guid)> finished = new Window<(long, long, Guid)>();
+        private readonly Window<(PeerConnection, Guid)> finished = new Window<(PeerConnection, Guid)>();
         private readonly Window<Guid> executed = new Window<Guid>();
         private readonly Queue<double> sends = new Queue<double>();
         private long session;
@@ -120,8 +120,6 @@ namespace Volund.Net
         }
         private bool Current(long peer) => peers.IsCurrent(peers.Connection(peer));
         private static bool Sent(SendResult result) => result == SendResult.Sent || result == SendResult.Queued;
-        private static bool Same(PeerConnection a, PeerConnection b) =>
-            ReferenceEquals(a.Scope, b.Scope) && a.Peer == b.Peer && a.Generation == b.Generation;
         private void Notify(ConsumerAction<OwnerAnswer> callback, OwnerAnswer answer)
         {
             if (callback == null) return;
@@ -149,7 +147,7 @@ namespace Volund.Net
             }
             else ticket.Ended = null;
             Notify(callback, answer);
-            if (ticket.EarlyEnds.TryGetValue((answer.OwnerSeen, ticket.Token), out var early)) End(ticket, early);
+            if (ticket.EarlyEnds.TryGetValue((ticket.Owner, ticket.Token), out var early)) End(ticket, early);
             ticket.EarlyEnds.Clear();
             return ticket;
         }
@@ -192,14 +190,13 @@ namespace Volund.Net
             if (request?.Router != this || request.Session != peers.Session || !OwnerWire.Fits(reason, 512)) return;
             request.Router = null;
             var m = new OwnerWire { Op = OwnerOp.End, Id = request.Id, Token = request.Token, Reason = reason ?? "" };
-            if (request.From.Peer == peers.Local) ReceiveEnd(m, peers.Local);
+            if (request.From.Peer == peers.Local) ReceiveEnd(m, peers.Connection(peers.Local));
             else channel.ToPeer(request.ReturnTo, m.Encode());
         }
-        private void ReceiveEnd(OwnerWire m, long sender)
+        private void ReceiveEnd(OwnerWire m, PeerConnection sender)
         {
-            var answer = new OwnerAnswer(m.Id, OwnerAnswerKind.Ended, sender, m.Reason);
-            if (effects.TryGetValue(m.Id, out var t) && m.Token == t.Token && (t.Local ? sender == peers.Local :
-                sender == t.Owner.Peer && peers.IsCurrent(t.Owner))) End(t, answer);
+            var answer = new OwnerAnswer(m.Id, OwnerAnswerKind.Ended, sender.Peer, m.Reason);
+            if (effects.TryGetValue(m.Id, out var t) && m.Token == t.Token && sender == t.Owner && peers.IsCurrent(sender)) End(t, answer);
             else if (pending.TryGetValue(m.Id, out var waiting) && waiting.Ended != null && waiting.EarlyEnds.Count < 8)
                 waiting.EarlyEnds[(sender, m.Token)] = answer;
         }
@@ -208,18 +205,18 @@ namespace Volund.Net
             if (closed || !world.Available || session != peers.Session) return;
             var m = OwnerWire.Decode(message.Payload);
             if (m == null) return;
-            var sender = peers.Connection(message.Sender);
+            var sender = message.Connection;
             if (!peers.IsCurrent(sender)) return;
-            if (m.Op == OwnerOp.End) { ReceiveEnd(m, message.Sender); return; }
+            if (m.Op == OwnerOp.End) { ReceiveEnd(m, sender); return; }
             if (peers.IsServer) OnServer(m, sender);
             else if (message.FromServer) OnClient(m);
         }
         private void Start(OwnerWire m, PeerConnection caller)
         {
             if (!Valid(m.Key) || !m.Target.IsValid || m.Remaining <= 0 ||
-                finished.Contains((caller.Peer, caller.Generation, m.Id)) || finished.Count + routes.Count >= WindowCapacity ||
-                routes.Values.Any(r => Same(r.Caller, caller) && r.Request.Id == m.Id) ||
-                routes.Values.Count(r => Same(r.Caller, caller)) >= 8) return;
+                finished.Contains((caller, m.Id)) || finished.Count + routes.Count >= WindowCapacity ||
+                routes.Values.Any(r => r.Caller == caller && r.Request.Id == m.Id) ||
+                routes.Values.Count(r => r.Caller == caller) >= 8) return;
             long peer = caller.Peer == 0 ? peers.Local : caller.Peer;
             m.From = world.Identity(peer);
             var r = new Route { Request = m, Caller = caller, Token = world.NewId(), Started = world.Now, Deadline = caller.Peer == 0 ? pending[m.Id].Deadline : world.Now + m.Remaining };
@@ -255,14 +252,14 @@ namespace Volund.Net
         {
             if (m.Op == OwnerOp.Start) { Start(m, sender); return; }
             if (!routes.TryGetValue(m.Token, out var r) || m.Id != r.Request.Id || world.Now >= r.Deadline) return;
-            if (m.Op == OwnerOp.Permit && Same(sender, r.Caller) && r.Attempts == 0)
+            if (m.Op == OwnerOp.Permit && sender == r.Caller && r.Attempts == 0)
             {
                 // The caller sampled its remaining time AFTER we sent Probe. This local bound
                 // therefore cannot extend its deadline, even when clocks have different origins.
                 r.Deadline = Math.Min(r.Deadline, r.Started + m.Remaining);
                 Forward(r);
             }
-            else if (Same(sender, r.Owner))
+            else if (sender == r.Owner)
             {
                 if (m.Op == OwnerOp.Check)
                 {
@@ -283,7 +280,7 @@ namespace Volund.Net
         private void Final(Route r, OwnerAnswer answer)
         {
             routes.Remove(r.Token);
-            finished.Remember((r.Caller.Peer, r.Caller.Generation, answer.RequestId), world.Now);
+            finished.Remember((r.Caller, answer.RequestId), world.Now);
             if (r.Caller.Peer == 0)
             {
                 if (pending.TryGetValue(answer.RequestId, out var t))

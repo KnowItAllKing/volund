@@ -234,8 +234,9 @@ namespace Volund.Testing
         {
             var online = Clients.Where(c => c.Connected).ToArray();
             foreach (var c in online) Disconnect(c);
-            RestartObjects();
             Server.RestartProtocol();
+            Server.Peer = ++nextPeer;
+            RestartObjects();
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             ServerStarted?.Invoke(Server);
             foreach (var c in online) Connect(c);

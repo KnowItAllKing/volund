@@ -96,6 +96,6 @@ namespace Volund
         internal PeerConnection Owner;
         internal double Deadline;
         internal bool Local;
-        internal readonly System.Collections.Generic.Dictionary<(long, Guid), OwnerAnswer> EarlyEnds = new System.Collections.Generic.Dictionary<(long, Guid), OwnerAnswer>();
+        internal readonly System.Collections.Generic.Dictionary<(PeerConnection, Guid), OwnerAnswer> EarlyEnds = new System.Collections.Generic.Dictionary<(PeerConnection, Guid), OwnerAnswer>();
     }
 }

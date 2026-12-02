@@ -300,13 +300,15 @@ public class PeerProtocolTests
     {
         var kit = Ready(0);
         var c = kit.Server.Open(Source, 1, _ => { });
+        Assert.Equal(SendResult.Sent, c.ToAll(One, out var results));
+        Assert.Empty(results);
         Assert.Equal(SendResult.TooLarge, c.ToAll(new byte[2]));
         for (int i = 0; i < 200; i++) Assert.Equal(SendResult.Queued, c.ToServer(One));
         Assert.Equal(SendResult.RateLimited, c.ToServer(One));
     }
 
     [Fact]
-    public void RelayEnforcesTheServersMaximumAndTheCombinedDestinationBudget()
+    public void RelaysRespectTheServerMaximumAndEachSendersByteShare()
     {
         var kit = Ready(3);
         var a = kit.Clients[0]; var b = kit.Clients[1]; var target = kit.Clients[2];
@@ -322,10 +324,11 @@ public class PeerProtocolTests
         using var first = a.Open(new Source("mod.example", "bulk"), 8192, _ => { });
         kit.Server.Open(new Source("mod.example", "bulk"), 8192, _ => { });
         target.Open(new Source("mod.example", "bulk"), 8192, seen.Add);
-        first.ToPeer(target.Peer, new byte[8192]);
-        sourceB.ToPeer(target.Peer, new byte[8192]);
+        first.ToPeer(target.Peer, new byte[4000]);
+        first.ToPeer(target.Peer, new byte[4000]);
+        sourceB.ToPeer(target.Peer, new byte[4000]);
         kit.Step(); kit.Step();
-        Assert.Single(seen);
+        Assert.Equal(new[] { a.Peer, b.Peer }, seen.Select(m => m.Sender));
         Assert.Equal(1, kit.Server.RelayDrops);
     }
 

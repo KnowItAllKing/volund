@@ -1,0 +1,2292 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Reflection;
+using Bench.Harness;
+using HarmonyLib;
+using UnityEngine;
+using Volund.Contracts;
+using Volund.Scenarios.Framework;
+using ValheimGame = global::Game;
+
+[assembly: ScenarioGroup(typeof(Volund.Scenarios.Groups.CreditScenarios))]
+
+namespace Volund.Scenarios.Groups
+{
+    /// <summary>
+    /// Kill credit, kill delivery, requested hits and the health floor: the scenario rows of docs/health-credit-gate.md.
+    /// Every game fact a check rests on names its decompiled file and line (client build unless "server" is said).
+    /// </summary>
+    public sealed class CreditScenarios : ScenarioGroup
+    {
+        // ---------------------------------------------------------------- names and fixtures
+
+        private const string Me = ScenarioPlugin.Guid;
+        /// <summary>A second plugin GUID: a gate registered under it must never see this plugin's requests.</summary>
+        private const string PeerGuid = ScenarioPlugin.Guid + ".peer";
+        // The three byte fields the gate document names on a victim or corpse.
+        private const string DeathKey = "volund.health.death.v1";
+        private const string SummaryKey = "volund.health.summary.v1";
+        private const string CreditKey = "volund.health.credit.v1";
+        // Synthetic credited players: tagged credit names whom the caller says (volund-guide.md, damage credit).
+        private const long PlayerB = 7100000000001L, PlayerC = 7100000000002L, PlayerD = 7100000000003L;
+        private const string Peer = "Volund.PeerChannel"; // the library's frame RPC name, counted to show a local path sends none
+        private const string Boar = Creatures.Boar;
+
+        private static ServerQuery s_server;
+        private static ReportLog s_reports;
+
+        public override string Name => "credit";
+
+        public override void Register(Registrar r)
+        {
+            r.Scenario("volund.credit.direct", Direct, 120f);
+            r.Scenario("volund.credit.status.poison", Poison, 180f);
+            r.Scenario("volund.credit.status.fire", Fire, 180f);
+            r.Scenario("volund.credit.status.environment", Environment, 240f);
+            r.Scenario("volund.credit.displacement", Displacement, 90f);
+            r.Scenario("volund.credit.corpse", Corpse, 90f);
+            r.Explicit("volund.credit.victim-facts", "a victim owned by the dedicated server's build: it loads no Character (server Game.cs:667-675)",
+                VictimFacts, 180f);
+            r.Scenario("volund.credit.player-victim", PlayerVictim, 240f);
+            r.Scenario("volund.credit.write-limit", WriteLimit, 180f);
+            r.Explicit("volund.credit.sync-cost", "credit switched off in the same build, and per-send framing, cadence and frame time",
+                SyncCost, 300f);
+            r.RestartsServer("volund.credit.sync-cost");
+            r.Scenario("volund.health.floor.paths", FloorPaths, 420f);
+            r.Explicit("volund.health.floor.callbacks", "health made unavailable and disabled in a running game", FloorCallbacks, 240f);
+            r.Explicit("volund.credit.mass-kill", "per-send ragdoll counts and bytes on the wire", MassKill, 240f);
+            r.ServerCheck("volund.server.health.floor", ServerFloor, 480f);
+            r.Explicit("volund.server.credit.report", "a second client (spectator) and control over the server's lookup, forwarding and restart timing",
+                ServerReport, 240f);
+            r.ServerCheck("volund.server.credit.request-own", RequestOwn, 240f);
+            r.Explicit("volund.server.credit.request-from-server",
+                "a server-side RequestHit target: the dedicated server loads no Character (server Game.cs:667-675, ZNetScene.cs:360-367)",
+                RequestFromServer, 120f);
+            r.Explicit("volund.credit.vanilla-server", "mixed flavours", VanillaServer, 300f);
+            r.RestartsServer("volund.credit.vanilla-server");
+            s_server = r.Query("volund-credit", Answer);
+        }
+
+        private static Source Src(string name, int priority = 0) => new Source(Me, "credit-" + name, priority);
+        private static string KeyOf(Source s) => s.PluginGuid + "/" + s.Name; // volund-guide.md: GUID and name joined by a slash
+
+        // ---------------------------------------------------------------- shared helpers
+
+        private static bool Ready(TestContext ctx)
+        {
+            ctx.Assert(Health.Installed, "owner health installed (Health.Installed)");
+            ctx.Assert(Api.IsUsable(ServiceNames.DamageCredit), "damage-credit usable");
+            return !ctx.Failed;
+        }
+
+        /// <summary>A still test creature beside home with no loot: CharacterDrop.m_drops is what both the drop and the ragdoll's loot read (CharacterDrop.cs:31, 62-69; Ragdoll.cs:132-140).</summary>
+        private static IEnumerator Spawn(TestContext ctx, string prefab, float degrees, Action<Character> got, float distance = 6f)
+        {
+            Character c = null;
+            yield return Creatures.Spawn(ctx, prefab, Creatures.Beside(ctx, distance, degrees), x => c = x);
+            if (c) c.GetComponent<CharacterDrop>()?.m_drops.Clear();
+            got(c);
+        }
+
+        /// <summary>Owner-side health set-up: Character.SetMaxHealth and SetHealth write the owner's record (Character.cs:3020, 3070).</summary>
+        private static void SetHp(Character c, float max, float hp)
+        {
+            c.SetMaxHealth(max);
+            c.SetHealth(hp);
+        }
+
+        private static List<Contribution> Rows(Character c)
+        {
+            var rows = new List<Contribution>();
+            if (c) Health.ReadContributions(c, rows);
+            return rows;
+        }
+
+        private static string R(double v) => v.ToString("R", CultureInfo.InvariantCulture);
+        private static string R(float v) => v.ToString("R", CultureInfo.InvariantCulture);
+
+        private static string Text(Contribution r) =>
+            $"[{r.PlayerId} {r.Kind} '{r.SourceKey}' '{r.Marker}' '{r.Skill}' n={r.Count} dmg={R(r.Damage)} {R(r.FirstAt)}..{R(r.LastAt)} key={r.Contributor} summary={r.SummaryOnly}]";
+
+        private static string Text(IEnumerable<Contribution> rows) => rows.Any() ? string.Join(" ", rows.Select(Text)) : "(no rows)";
+
+        /// <summary>Exactly one row matching; a failure otherwise.</summary>
+        private static Contribution? One(TestContext ctx, IEnumerable<Contribution> rows, Func<Contribution, bool> match, string what)
+        {
+            var list = rows.ToList();
+            var found = list.Where(match).ToList();
+            if (found.Count == 1) return found[0];
+            ctx.Fail($"{what}: {found.Count} matching rows in {Text(list)}");
+            return null;
+        }
+
+        private static float Sum(IEnumerable<Contribution> rows) => rows.Aggregate(0f, (s, r) => s + r.Damage);
+
+        /// <summary>A hit with no attacker, filled like the game's own attackerless hits (SE_Poison.cs:34-37, CharacterTimedDestruction.cs).</summary>
+        private static HitData Plain(Character victim, HitData.DamageTypes damage, HitData.HitType type = HitData.HitType.Undefined)
+        {
+            var hit = new HitData { m_damage = damage, m_hitType = type };
+            hit.m_point = victim.GetCenterPoint();
+            hit.m_dir = -victim.transform.forward;
+            return hit;
+        }
+
+        private static HitData.DamageTypes Blunt(float v) => new HitData.DamageTypes { m_blunt = v };
+
+        /// <summary>A player's weapon hit, filled as Attack fills one (Attack.cs:1118-1139): tier, skill, damage, attacker.</summary>
+        private static HitData Weapon(Player attacker, Character victim, ItemDrop.ItemData weapon)
+        {
+            var hit = Hits.Melee(attacker, victim, weapon.GetDamage());
+            hit.m_toolTier = (short)weapon.m_shared.m_toolTier;
+            hit.m_skill = weapon.m_shared.m_skillType;
+            hit.m_itemLevel = (short)weapon.m_quality;
+            return hit;
+        }
+
+        private static ZDO Zdo(Character c) => c ? c.GetComponent<ZNetView>()?.GetZDO() : null;
+
+        private static byte[] Summary(Character c) => Zdo(c)?.GetByteArray(SummaryKey);
+
+        private static float Stat(PlayerStatType type) =>
+            ValheimGame.instance.GetPlayerProfile().m_playerStats[0].m_stats.TryGetValue(type, out float v) ? v : 0f;
+
+        /// <summary>m_lastHit is protected (Character.cs:468); read for observation only.</summary>
+        private static readonly FieldInfo LastHit = typeof(Character).GetField("m_lastHit", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static HitData Last(Character c) => (HitData)LastHit.GetValue(c);
+
+        /// <summary>SE_Poison's remaining dose (SE_Poison.cs:51-63): read to give an exactly equal dose.</summary>
+        private static readonly FieldInfo PoisonLeft = typeof(SE_Poison).GetField("m_damageLeft", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        /// <summary>The attacker flag RPC_Damage writes on the victim: s_attackers plus the player's name (Character.cs:2289-2298).</summary>
+        private static bool Flagged(Character victim, Player p) => Zdo(victim).GetBool(ZDOVars.s_attackers + p.GetPlayerName());
+
+        private static int Attackers(Character victim) => Zdo(victim).GetInt(ZDOVars.s_attackers);
+
+        private static int Modifiers(Character victim) => Zdo(victim).GetInt(ZDOVars.s_modifiers, 5);
+
+        /// <summary>The damage the game applies, with world time and HP after (m_onDamaged fires after the write, Character.cs:2495-2497).</summary>
+        private sealed class Applied : IDisposable
+        {
+            internal readonly List<(float Damage, Character Attacker, float After, double At)> Hits = new List<(float, Character, float, double)>();
+            private readonly Character victim;
+            internal Applied(Character victim)
+            {
+                this.victim = victim;
+                victim.m_onDamaged += On;
+            }
+            private void On(float damage, Character attacker) =>
+                Hits.Add((damage, attacker, victim ? victim.GetHealth() : float.NaN, Observe.WorldTime ?? double.NaN));
+            public void Dispose()
+            {
+                if (victim) victim.m_onDamaged -= On;
+            }
+        }
+
+        /// <summary>
+        /// The owner's reading at death: Character.m_onDeath fires inside OnDeath before ZNetScene.Destroy (Character.cs:3002-3010),
+        /// which runs from CheckDeath on the owner's update after the lethal write (Character.cs:2878-2891).
+        /// </summary>
+        private sealed class DeathWatch : IDisposable
+        {
+            private readonly Character victim;
+            internal bool Died;
+            internal KillReport Report;
+            internal bool HasLethal;
+            internal LethalHit Lethal;
+            internal readonly List<Contribution> Rows = new List<Contribution>();
+            internal ZDOID Id;
+            internal Vector3 At;
+            internal DeathWatch(Character victim)
+            {
+                this.victim = victim;
+                Id = victim.GetZDOID();
+                victim.m_onDeath += On;
+            }
+            private void On()
+            {
+                Died = true;
+                At = victim.transform.position;
+                Health.TryReadKill(victim.GetComponent<ZNetView>(), out Report);
+                HasLethal = Health.TryReadDeath(victim, out Lethal);
+                Health.ReadContributions(victim, Rows);
+            }
+            public void Dispose()
+            {
+                if (victim) victim.m_onDeath -= On;
+            }
+        }
+
+        /// <summary>Ragdolls present now, to tell a death's new ragdoll apart.</summary>
+        private static HashSet<Ragdoll> Ragdolls() => new HashSet<Ragdoll>(UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None));
+
+        private static Ragdoll NewRagdoll(HashSet<Ragdoll> before, Vector3 near) => UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None)
+            .Where(r => r && !before.Contains(r) && (r.transform.position - near).magnitude < 8f)
+            .OrderBy(r => (r.transform.position - near).sqrMagnitude).FirstOrDefault();
+
+        /// <summary>Removes the ragdolls that appeared after <paramref name="before"/> (owned ones only), on every path.</summary>
+        private static void ClearRagdolls(Scope scope, HashSet<Ragdoll> before) => scope.Undo("new ragdolls", () =>
+        {
+            foreach (var r in UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None))
+            {
+                if (!r || before.Contains(r)) continue;
+                var view = r.GetComponent<ZNetView>();
+                if (view && view.IsValid() && view.IsOwner()) ZNetScene.instance.Destroy(r.gameObject);
+            }
+        });
+
+        /// <summary>A report written canonically, every field but the server-side reporting connection.</summary>
+        private static string Canon(KillReport k, bool marker = true) => k == null ? "(none)" : string.Join("|", new[]
+        {
+            k.KillId.ToString("N"), k.Victim.ToString(), k.VictimPrefab.ToString(CultureInfo.InvariantCulture),
+            k.VictimPlayerId.ToString(CultureInfo.InvariantCulture), k.VictimLevel.ToString(CultureInfo.InvariantCulture),
+            R(k.VictimMaxHealth), k.VictimTamed ? "tamed" : "untamed", R(k.At), R(k.Position.X), R(k.Position.Y), R(k.Position.Z),
+            k.Lethal.HitId.ToString("N"), k.Lethal.Kind, k.Lethal.AttackerId, k.Lethal.ToolTier.ToString(CultureInfo.InvariantCulture),
+            marker ? k.Lethal.Marker : "-", marker ? (k.LethalMarkerComplete ? "complete" : "incomplete") : "-",
+            string.Join(";", k.Contributions.Select(Text)),
+        });
+
+        private static void SameReport(TestContext ctx, KillReport expected, KillReport actual, string what)
+        {
+            if (expected == null || actual == null)
+            {
+                ctx.Fail($"{what}: a report is missing (expected {expected != null}, actual {actual != null})");
+                return;
+            }
+            ctx.AssertEqual(Canon(actual), Canon(expected), what + ", field for field");
+        }
+
+        /// <summary>A Harmony instance for one scenario's observation patches, removed when the scope closes.</summary>
+        private static Harmony Probes(Scope scope, string what)
+        {
+            var harmony = new Harmony(Me + ".credit." + what);
+            scope.Undo("observation patches " + what, () => harmony.UnpatchSelf());
+            return harmony;
+        }
+
+        private static HarmonyMethod Method(string name) =>
+            new HarmonyMethod(typeof(CreditScenarios).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic));
+
+        /// <summary>Looks up a game method or fails loudly.</summary>
+        private static MethodInfo GameMethod(Type type, string name, params Type[] args) =>
+            (args.Length == 0 ? AccessTools.DeclaredMethod(type, name) : AccessTools.DeclaredMethod(type, name, args))
+            ?? throw new MissingMethodException(type.Name, name);
+
+        /// <summary>
+        /// A fixture status effect for explicit-hash hits and negative-health ticks: an SE_Stats ticking through
+        /// Character.Damage (SE_Stats.cs:208-232), registered in ObjectDB so RPC_Damage can add it by hash
+        /// (Character.cs:2366-2374, SEMan.cs:163-182, ObjectDB.cs:70) and removed on every path.
+        /// </summary>
+        private static SE_Stats FixtureEffect(Scope scope, string name, float healthPerTick)
+        {
+            var se = ScriptableObject.CreateInstance<SE_Stats>();
+            se.name = name;
+            se.m_name = name;
+            se.m_ttl = 30f;
+            se.m_tickInterval = healthPerTick != 0f ? 1f : 0f;
+            se.m_healthPerTick = healthPerTick;
+            se.m_healthPerTickMinHealthPercentage = 0f;
+            se.m_hitType = HitData.HitType.Undefined;
+            ObjectDB.instance.m_StatusEffects.Add(se);
+            scope.Undo("fixture status effect " + name, () =>
+            {
+                if (ObjectDB.instance) ObjectDB.instance.m_StatusEffects.Remove(se);
+                UnityEngine.Object.Destroy(se);
+            });
+            return se;
+        }
+
+        /// <summary>Waits until <paramref name="applied"/> records one more hit than it had.</summary>
+        private static IEnumerator NextTick(TestContext ctx, Applied applied, float seconds, string what)
+        {
+            int had = applied.Hits.Count;
+            yield return Waits.Until(ctx, () => applied.Hits.Count > had, seconds, what);
+        }
+
+        private static IEnumerator Ask(TestContext ctx, string[] args, Action<ServerReply> got) => s_server.Ask(ctx, args, got, 15f);
+
+        /// <summary>Asks the server every half second until <paramref name="done"/> holds or the time is up; gives the last reply.</summary>
+        private static IEnumerator Poll(TestContext ctx, string[] args, Func<ServerReply, bool> done, float seconds, Action<ServerReply> got)
+        {
+            float end = Time.realtimeSinceStartup + seconds;
+            ServerReply last = null;
+            while (true)
+            {
+                ServerReply reply = null;
+                yield return s_server.Send(args, r => reply = r);
+                if (reply.Error == null)
+                {
+                    last = reply;
+                    if (done(reply)) break;
+                }
+                if (Time.realtimeSinceStartup >= end)
+                {
+                    if (reply.Error != null) ctx.Fail($"server query {s_server.Name}: {reply.Error}");
+                    break;
+                }
+                yield return ctx.WaitRealtime(0.5f);
+            }
+            got(last);
+        }
+
+        private static string[] Args(params object[] values) =>
+            values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture)).ToArray();
+
+        // ---------------------------------------------------------------- credit.direct
+
+        /// <summary>
+        /// One weapon hit gives one exact Hit row; overkill credits the remaining HP; a blocked hit adds nothing; tagged direct
+        /// and routed hits change only the credit; a 65-byte marker is refused before HP or stats change.
+        /// </summary>
+        private static IEnumerator Direct(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ClearRagdolls(scope, Ragdolls());
+                Character a = null, over = null, plainDirect = null, tagDirect = null, plainRouted = null, tagRouted = null, biter = null;
+                yield return Spawn(ctx, Boar, 30f, x => a = x);
+                yield return Spawn(ctx, Boar, 60f, x => over = x);
+                yield return Spawn(ctx, Boar, 90f, x => plainDirect = x);
+                yield return Spawn(ctx, Boar, 120f, x => tagDirect = x);
+                yield return Spawn(ctx, Boar, 150f, x => plainRouted = x);
+                yield return Spawn(ctx, Boar, 180f, x => tagRouted = x);
+                yield return Spawn(ctx, Boar, 210f, x => biter = x);
+                if (ctx.Failed) yield break;
+                var sword = ctx.GiveItem("SwordBronze");
+                if (sword == null) { ctx.Fail("no SwordBronze to hit with"); yield break; }
+
+                // One weapon hit.
+                SetHp(a, 1000f, 1000f);
+                var applied = scope.Add("damage log", new Applied(a));
+                ctx.Assert(Rows(a).Count == 0, "an untouched victim has no rows");
+                float before = a.GetHealth();
+                Hits.Land(a, Weapon(player, a, sword)); // the owner applies a local hit synchronously (ZRoutedRpc.cs:130-133)
+                float after = a.GetHealth();
+                ctx.AssertEqual(applied.Hits.Count, 1, "the weapon hit is applied once");
+                ctx.Assert(after < before, $"the weapon hit removed HP ({R(before)} -> {R(after)})");
+                var rows = Rows(a);
+                ctx.AssertEqual(rows.Count, 1, "one row after one weapon hit: " + Text(rows));
+                var row = One(ctx, rows, x => x.Kind == ContributionKind.Hit, "the weapon hit's row");
+                if (row is Contribution hit && applied.Hits.Count == 1)
+                {
+                    ctx.AssertEqual(hit.PlayerId, player.GetPlayerID(), "player ID is the attacker's record");
+                    ctx.AssertEqual(hit.Contributor, Peers.KeyOf(player), "contributor is the attacker's object key");
+                    ctx.AssertEqual(hit.SourceKey, "", "a native hit has no source key");
+                    ctx.AssertEqual(hit.Marker, "", "a native hit has no marker");
+                    ctx.AssertEqual(hit.Skill, sword.m_shared.m_skillType.ToString(), "the skill is the weapon's");
+                    ctx.AssertEqual(hit.Count, 1, "count one");
+                    ctx.AssertEqual(hit.FirstAt, applied.Hits[0].At, "first time is the world time the hit was applied at");
+                    ctx.AssertEqual(hit.LastAt, applied.Hits[0].At, "last time is the world time the hit was applied at");
+                    ctx.AssertEqual(hit.Damage, before - after, "damage is HP before minus HP after");
+                    ctx.Assert(!hit.SummaryOnly, "an owner-witnessed row");
+                }
+
+                // Overkill credits only the remaining HP: read on the owner right after the lethal write.
+                SetHp(over, 1000f, 7f);
+                var overHit = Weapon(player, over, sword);
+                ctx.Assert(overHit.GetTotalDamage() > 7f, "the overkill hit is larger than the HP left");
+                Hits.Land(over, overHit);
+                ctx.AssertEqual(over.GetHealth(), 0f, "the overkill hit leaves no HP");
+                var overRow = One(ctx, Rows(over), x => x.Kind == ContributionKind.Hit, "the overkill row");
+                if (overRow is Contribution o) ctx.AssertEqual(o.Damage, 7f, "overkill credits only the remaining 7 HP");
+
+                // A blocked hit adds nothing. Humanoid.BlockAttack blocks a hit from the front while blocking with a shield
+                // (Humanoid.cs:1751-1800); a hit left at 0.1 or less is not applied (Character.cs:2450-2457).
+                var shield = ctx.GiveItem("ShieldWood");
+                if (shield == null) { ctx.Fail("no ShieldWood to block with"); yield break; }
+                player.EquipItem(shield);
+                yield return ctx.WaitFrames(2);
+                var control = Hits.Melee(biter, player, Blunt(1f));
+                control.m_dir = -player.transform.forward;
+                control.m_blockable = true;
+                var playerRows = Rows(player).Count;
+                float pBefore = player.GetHealth();
+                Hits.Land(player, control);
+                ctx.Assert(player.GetHealth() < pBefore, "control: the same unblocked hit removes HP");
+                ctx.AssertEqual(Rows(player).Count, playerRows + 1, "control: the unblocked hit adds a row");
+                var rowsBefore = Text(Rows(player));
+                Block(player, true);
+                ctx.Assert(player.IsBlocking(), "the player is blocking (Humanoid.IsBlocking, Humanoid.cs:1878-1889)");
+                var blocked = Hits.Melee(biter, player, Blunt(1f));
+                blocked.m_dir = -player.transform.forward;
+                blocked.m_blockable = true;
+                float bBefore = player.GetHealth();
+                Hits.Land(player, blocked);
+                Block(player, false);
+                ctx.AssertEqual(player.GetHealth(), bBefore, "the blocked hit removes no HP");
+                ctx.AssertEqual(Text(Rows(player)), rowsBefore, "the blocked hit adds nothing to the ledger");
+
+                // Tagged direct and routed hits on behalf of another player: only the credit changes.
+                var tag = new CreditTag(PlayerB, Src("direct"), "tagged");
+                foreach (var c in new[] { plainDirect, tagDirect, plainRouted, tagRouted }) SetHp(c, 1000f, 1000f);
+                yield return ctx.WaitFrames(1);
+                CompareTagged(ctx, player, plainDirect, tagDirect, sword, tag, routed: false);
+                CompareTagged(ctx, player, plainRouted, tagRouted, sword, tag, routed: true);
+
+                // A 65-byte marker is refused before HP or stats change.
+                var big = new CreditTag(PlayerB, Src("direct"), new string('m', 65));
+                foreach (bool routed in new[] { true, false })
+                {
+                    string how = routed ? "routed" : "direct";
+                    float hp = tagRouted.GetHealth();
+                    string ledger = Text(Rows(tagRouted));
+                    float hits = Stat(PlayerStatType.EnemyHits);
+                    int flags = Attackers(tagRouted);
+                    var oversized = Weapon(player, tagRouted, sword);
+                    bool ok = routed ? Health.TryHit(tagRouted, oversized, big, out var status) : Health.TryDamage(tagRouted, oversized, null, big, out status);
+                    ctx.Assert(!ok, $"{how}: a 65-byte marker is not submitted");
+                    ctx.AssertEqual(status, HealthSubmission.CreditTooLarge, $"{how}: a 65-byte marker answers CreditTooLarge");
+                    ctx.AssertEqual(tagRouted.GetHealth(), hp, $"{how}: HP unchanged");
+                    ctx.AssertEqual(Text(Rows(tagRouted)), ledger, $"{how}: ledger unchanged");
+                    ctx.AssertEqual(Stat(PlayerStatType.EnemyHits), hits, $"{how}: the player's hit statistic unchanged (Character.cs:2259-2263)");
+                    ctx.AssertEqual(Attackers(tagRouted), flags, $"{how}: attacker count unchanged");
+                }
+                yield return ctx.WaitFrames(1);
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        /// <summary>
+        /// Raises or drops the player's block as its controls do: Player.SetControls writes m_blocking from blockHold, or toggles it
+        /// on block in toggle mode (Player.cs:6705-6723).
+        /// </summary>
+        private static void Block(Player player, bool on)
+        {
+            player.SetControls(Vector3.zero, false, false, false, false, false, on, false, false, false, false);
+            if (player.IsBlocking() != on)
+                player.SetControls(Vector3.zero, false, false, false, false, true, on, false, false, false, false);
+        }
+
+        /// <summary>The same weapon hit untagged on one victim and tagged on its twin: the same HP, flags and last hit; only the row's credit differs.</summary>
+        private static void CompareTagged(TestContext ctx, Player player, Character plain, Character tagged, ItemDrop.ItemData sword, CreditTag tag, bool routed)
+        {
+            string how = routed ? "routed" : "direct";
+            float p0 = plain.GetHealth(), t0 = tagged.GetHealth();
+            bool ok1 = routed ? Health.TryHit(plain, Weapon(player, plain, sword), out var s1) : Health.TryDamage(plain, Weapon(player, plain, sword), null, out s1);
+            bool ok2 = routed ? Health.TryHit(tagged, Weapon(player, tagged, sword), tag, out var s2) : Health.TryDamage(tagged, Weapon(player, tagged, sword), null, tag, out s2);
+            ctx.Assert(ok1 && s1 == HealthSubmission.Submitted, $"{how}: untagged hit submitted ({s1})");
+            ctx.Assert(ok2 && s2 == HealthSubmission.Submitted, $"{how}: tagged hit submitted ({s2})");
+            ctx.AssertEqual(t0 - tagged.GetHealth(), p0 - plain.GetHealth(), $"{how}: the tagged hit removes the same HP");
+            ctx.AssertEqual(Flagged(tagged, player), Flagged(plain, player), $"{how}: the same attacker flag");
+            ctx.AssertEqual(Attackers(tagged), Attackers(plain), $"{how}: the same attacker count");
+            ctx.AssertEqual(Modifiers(tagged), Modifiers(plain), $"{how}: the same kill modifiers");
+            ctx.AssertEqual(Last(tagged)?.GetAttacker(), (Character)player, $"{how}: the tagged hit keeps its native attacker");
+            ctx.AssertEqual(Last(tagged)?.m_hitType, Last(plain)?.m_hitType, $"{how}: the same last hit type");
+            var pr = One(ctx, Rows(plain), x => true, $"{how}: the untagged row");
+            var tr = One(ctx, Rows(tagged), x => true, $"{how}: the tagged row");
+            if (pr is Contribution a && tr is Contribution b)
+            {
+                ctx.AssertEqual(a.PlayerId, player.GetPlayerID(), $"{how}: untagged credits the attacker");
+                ctx.AssertEqual(b.PlayerId, PlayerB, $"{how}: tagged credits the named player");
+                ctx.AssertEqual(b.SourceKey, KeyOf(tag.Source), $"{how}: tagged row's source key");
+                ctx.AssertEqual(b.Marker, "tagged", $"{how}: tagged row's marker");
+                ctx.AssertEqual(a.SourceKey + a.Marker, "", $"{how}: untagged row has no source or marker");
+                ctx.AssertEqual(b.Kind, a.Kind, $"{how}: the same kind");
+                ctx.AssertEqual(b.Damage, a.Damage, $"{how}: the same damage");
+                ctx.AssertEqual(b.Contributor, a.Contributor, $"{how}: the same contributor key");
+                ctx.AssertEqual(b.Skill, a.Skill, $"{how}: the same skill");
+                ctx.AssertEqual(b.Count, a.Count, $"{how}: the same count");
+            }
+        }
+
+        // ---------------------------------------------------------------- credit.status.*
+
+        private static int Ticks(Character c, long player) =>
+            Rows(c).Where(x => x.Kind == ContributionKind.StatusTick && x.PlayerId == player).Sum(x => x.Count);
+
+        private static bool Has(Character c, int hash) => c && c.GetSEMan().HaveStatusEffect(hash);
+
+        /// <summary>A prefab whose own resistances satisfy <paramref name="fits"/>: the first of <paramref name="preferred"/>, else the first non-boss creature by name.</summary>
+        private static string FindPrefab(Func<Character, bool> fits, params string[] preferred)
+        {
+            var scene = ZNetScene.instance;
+            foreach (string name in preferred)
+            {
+                var c = scene.GetPrefab(name)?.GetComponent<Character>();
+                if (c && !(c is Player) && fits(c)) return name;
+            }
+            return scene.m_prefabs.Where(p => p && p.GetComponent<Character>() is Character c && !(c is Player) && !c.IsBoss() && fits(c))
+                .Select(p => p.name).OrderBy(n => n, StringComparer.Ordinal).FirstOrDefault();
+        }
+
+        private static bool Normal(HitData.DamageModifier m) => m == HitData.DamageModifier.Normal;
+
+        /// <summary>
+        /// A's poison credits A; B's weaker dose keeps A; B's equal and stronger accepted doses move credit to B; a lethal tick
+        /// is Poisoned with B's StatusTick row; an immune target takes no applier.
+        /// </summary>
+        private static IEnumerator Poison(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            long a = player.GetPlayerID();
+            int poison = SEMan.s_statusEffectPoison;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ClearRagdolls(scope, Ragdolls());
+                Character v = null, immune = null;
+                yield return Spawn(ctx, Boar, 60f, x => v = x);
+                if (ctx.Failed) yield break;
+                // RPC_Damage applies resistances and, on a world level above zero, armor to the split poison (Character.cs:2385-2402).
+                if (!Normal(v.m_damageModifiers.m_poison) || ValheimGame.m_worldLevel > 0)
+                {
+                    ctx.Fail($"the fixture needs a Normal poison modifier and world level 0 (found {v.m_damageModifiers.m_poison}, level {ValheimGame.m_worldLevel})");
+                    yield break;
+                }
+                SetHp(v, 100000f, 100000f);
+                var applied = scope.Add("damage log", new Applied(v));
+                var tagB = new CreditTag(PlayerB, Src("poison"));
+
+                // A's initial dose: the game creates the effect and its first tick follows (Character.cs:2546-2557, SE_Poison.cs:25-39).
+                Hits.Land(v, Hits.Melee(player, v, new HitData.DamageTypes { m_poison = 200f }));
+                ctx.Assert(Has(v, poison), "A's dose installs poison");
+                yield return Waits.Until(ctx, () => Ticks(v, a) >= 1, 5f, "A's first poison tick is credited to A");
+                SE_Poison Effect() => v.GetSEMan().GetStatusEffect(poison) as SE_Poison;
+                float Left() => (float)PoisonLeft.GetValue(Effect());
+
+                // B's weaker dose is ignored by the game (damage < m_damageLeft, SE_Poison.cs:53) and keeps A.
+                float left = Left();
+                Submit(ctx, v, Plain(v, new HitData.DamageTypes { m_poison = left / 4f }), tagB, "B's weaker dose");
+                ctx.AssertEqual(Left(), left, "the game kept the stronger remaining dose");
+                int aTicks = Ticks(v, a);
+                yield return NextTick(ctx, applied, 5f, "the next poison tick");
+                ctx.AssertEqual(Ticks(v, a), aTicks + 1, "after B's weaker dose the next tick credits A");
+                ctx.AssertEqual(Ticks(v, PlayerB), 0, "B has no tick after a weaker dose");
+
+                // B's equal dose: accepted (damage >= m_damageLeft) and its timer reset.
+                left = Left();
+                Submit(ctx, v, Plain(v, new HitData.DamageTypes { m_poison = left }), tagB, "B's equal dose");
+                ctx.AssertEqual(Left(), left, "the equal dose is the remaining dose");
+                yield return Waits.Until(ctx, () => Ticks(v, PlayerB) >= 1, 5f, "after B's equal dose a tick credits B");
+                aTicks = Ticks(v, a);
+                yield return NextTick(ctx, applied, 5f, "a later poison tick");
+                ctx.AssertEqual(Ticks(v, a), aTicks, "A has no tick after B's equal dose");
+
+                // A takes it back with a stronger dose, then B's stronger dose moves it to B again.
+                Hits.Land(v, Hits.Melee(player, v, new HitData.DamageTypes { m_poison = Left() * 2f }));
+                aTicks = Ticks(v, a);
+                yield return Waits.Until(ctx, () => Ticks(v, a) > aTicks, 5f, "A's stronger dose is credited to A");
+                int bTicks = Ticks(v, PlayerB);
+                Submit(ctx, v, Plain(v, new HitData.DamageTypes { m_poison = Left() * 2f }), tagB, "B's stronger dose");
+                yield return Waits.Until(ctx, () => Ticks(v, PlayerB) > bTicks, 5f, "after B's stronger dose a tick credits B");
+                aTicks = Ticks(v, a);
+                yield return NextTick(ctx, applied, 5f, "a later poison tick");
+                ctx.AssertEqual(Ticks(v, a), aTicks, "A has no tick after B's stronger dose");
+
+                // The lethal tick.
+                var death = scope.Add("death watch", new DeathWatch(v));
+                v.SetHealth(0.5f);
+                yield return Waits.Until(ctx, () => death.Died, 10f, "the poison tick kills the victim");
+                if (death.Died)
+                {
+                    ctx.Assert(death.HasLethal, "the lethal hit is recorded");
+                    ctx.AssertEqual(death.Lethal.Kind, HitData.HitType.Poisoned.ToString(), "lethal kind Poisoned (SE_Poison.cs:37)");
+                    ctx.Assert(death.Report != null, "the owner's report at death");
+                    if (death.Report != null)
+                    {
+                        ctx.AssertEqual(death.Report.KillId, death.Lethal.HitId, "the report's kill ID is the lethal hit's ID");
+                        One(ctx, death.Report.Contributions, x => x.Kind == ContributionKind.StatusTick && x.PlayerId == PlayerB,
+                            "B's StatusTick contribution in the lethal report");
+                    }
+                }
+
+                // An immune target: RPC_Damage's resistance zeroes the poison, so the game never adds the effect.
+                string immunePrefab = FindPrefab(c => c.m_damageModifiers.m_poison == HitData.DamageModifier.Immune, "Skeleton", "Ghost", "Draugr");
+                if (immunePrefab == null) { ctx.Fail("no creature immune to poison"); yield break; }
+                yield return Spawn(ctx, immunePrefab, 150f, x => immune = x);
+                if (!immune) yield break;
+                SetHp(immune, 100000f, 100000f);
+                var immuneLog = scope.Add("immune damage log", new Applied(immune));
+                Hits.Land(immune, Hits.Melee(player, immune, new HitData.DamageTypes { m_poison = 200f }));
+                ctx.Assert(!Has(immune, poison), $"{immunePrefab}: A's dose installs no poison");
+                yield return Waits.Never(ctx, () => Rows(immune).Count != 0, 3f, $"{immunePrefab}: no row after A's dose");
+                // The same effect installed without a hit (SEMan.AddStatusEffect, SEMan.cs:137-153) ticks anonymously: no applier.
+                var bare = immune.GetSEMan().AddStatusEffect(poison) as SE_Poison;
+                if (bare == null) { ctx.Fail("could not install poison directly"); yield break; }
+                bare.AddDamage(200f);
+                yield return Waits.Until(ctx, () => Ticks(immune, 0) >= 1, 5f, $"{immunePrefab}: the bare effect ticks anonymously");
+                ctx.AssertEqual(Ticks(immune, a), 0, $"{immunePrefab}: no tick credited to A");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static void Submit(TestContext ctx, Character v, HitData hit, CreditTag tag, string what)
+        {
+            bool ok = Health.TryHit(v, hit, tag, out var status);
+            ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what} submitted ({status})");
+        }
+
+        /// <summary>
+        /// Fire follows its hitter; a first dose below 0.2 a tick with no fuel leaves nothing; an accepted addition moves the
+        /// applier; the same for spirit, under its own effect hash.
+        /// </summary>
+        private static IEnumerator Fire(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            long a = player.GetPlayerID();
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ctx.Assert(SEMan.s_statusEffectSpirit != SEMan.s_statusEffectBurning, "spirit has its own effect hash (SEMan.cs:38, 48)");
+                string prefab = FindPrefab(c => Normal(c.m_damageModifiers.m_fire) && Normal(c.m_damageModifiers.m_spirit), Boar, "Deer", "Neck", "Greyling");
+                if (prefab == null || ValheimGame.m_worldLevel > 0) { ctx.Fail("no creature with Normal fire and spirit modifiers at world level 0"); yield break; }
+                foreach (var (hash, channel) in new[] { (SEMan.s_statusEffectBurning, "fire"), (SEMan.s_statusEffectSpirit, "spirit") })
+                {
+                    Character v = null, cold = null;
+                    yield return Spawn(ctx, prefab, channel == "fire" ? 60f : 120f, x => v = x);
+                    yield return Spawn(ctx, prefab, channel == "fire" ? 180f : 240f, x => cold = x);
+                    if (ctx.Failed) yield break;
+                    SetHp(v, 100000f, 100000f);
+                    SetHp(cold, 100000f, 100000f);
+                    var applied = scope.Add(channel + " damage log", new Applied(v));
+                    var tagB = new CreditTag(PlayerB, Src(channel));
+                    HitData.DamageTypes Dose(float d) => channel == "fire" ? new HitData.DamageTypes { m_fire = d } : new HitData.DamageTypes { m_spirit = d };
+
+                    // A's dose: the effect survives its first application and ticks (Character.cs:2512-2541, SE_Burning.cs:28-58).
+                    Hits.Land(v, Hits.Melee(player, v, Dose(100f)));
+                    ctx.Assert(Has(v, hash), $"{channel}: A's dose installs the effect");
+                    yield return Waits.Until(ctx, () => Ticks(v, a) >= 1, 5f, $"{channel}: A's tick is credited to A");
+
+                    // B's first dose below 0.2 a tick with no fuel: the game removes the effect again (SE_Burning.cs:60-66, 73-79).
+                    Submit(ctx, cold, Plain(cold, Dose(0.01f)), tagB, $"{channel}: B's tiny first dose");
+                    ctx.Assert(!Has(cold, hash), $"{channel}: the tiny first dose leaves no effect");
+                    yield return Waits.Never(ctx, () => Rows(cold).Count != 0, 2.5f, $"{channel}: no credited tick after the tiny dose");
+
+                    // B's accepted addition to A's active effect moves the applier.
+                    Submit(ctx, v, Plain(v, Dose(100f)), tagB, $"{channel}: B's addition");
+                    yield return Waits.Until(ctx, () => Ticks(v, PlayerB) >= 1, 5f, $"{channel}: after B's addition a tick credits B");
+                    int aTicks = Ticks(v, a);
+                    yield return NextTick(ctx, applied, 5f, $"{channel}: a later tick");
+                    ctx.AssertEqual(Ticks(v, a), aTicks, $"{channel}: A has no tick after B's addition");
+                }
+
+                // Both effects at once, each with its own applier: burning credited to A, spirit to B.
+                Character both = null;
+                yield return Spawn(ctx, prefab, 300f, x => both = x);
+                if (!both) yield break;
+                SetHp(both, 100000f, 100000f);
+                Hits.Land(both, Hits.Melee(player, both, new HitData.DamageTypes { m_fire = 100f }));
+                Submit(ctx, both, Plain(both, new HitData.DamageTypes { m_spirit = 100f }), new CreditTag(PlayerB, Src("spirit")), "B's spirit dose");
+                ctx.Assert(Has(both, SEMan.s_statusEffectBurning) && Has(both, SEMan.s_statusEffectSpirit), "burning and spirit are separate effects");
+                yield return Waits.Until(ctx, () => Ticks(both, a) >= 1 && Ticks(both, PlayerB) >= 1, 5f,
+                    "burning ticks credit A while spirit ticks credit B");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        /// <summary>
+        /// Environmental smoke and wet ticks are anonymous; lava's fresh burn after A's expired starts anonymous; lava's refresh of
+        /// A's burn keeps A; explicit stats and wet resets by B move tick credit to B.
+        /// </summary>
+        private static IEnumerator Environment(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            long a = player.GetPlayerID();
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, x => v = x);
+                if (!v) yield break;
+                SetHp(v, 100000f, 100000f);
+                var seman = v.GetSEMan();
+                var applied = scope.Add("damage log", new Applied(v));
+                var tagB = new CreditTag(PlayerB, Src("environment"));
+
+                // Smoke as Character.UpdateSmoke adds it (Character.cs:944-947); SE_Smoke ticks through ApplyDamage (SE_Smoke.cs:22-35).
+                var smokeAsset = ObjectDB.instance.GetStatusEffect(SEMan.s_statusEffectSmoked) as SE_Smoke;
+                if (smokeAsset == null || !(smokeAsset.m_damage.GetTotalDamage() > 0.1f)) { ctx.Fail("the game's Smoked effect deals no damage"); yield break; }
+                seman.AddStatusEffect(SEMan.s_statusEffectSmoked, resetTime: true);
+                yield return Waits.Until(ctx, () => Ticks(v, 0) >= 1, 6f, "an environmental smoke tick is an anonymous StatusTick row");
+                seman.RemoveStatusEffect(SEMan.s_statusEffectSmoked, quiet: true);
+
+                // Wet as Character.UpdateWater adds it (Character.cs:3517-3523); SE_Wet ticks through Character.Damage unless the
+                // character tolerates water (SE_Wet.cs:17-31). The fixture is made intolerant.
+                var wetAsset = ObjectDB.instance.GetStatusEffect(SEMan.s_statusEffectWet) as SE_Wet;
+                if (wetAsset == null || !(wetAsset.m_waterDamage > 0.1f)) { ctx.Fail("the game's Wet effect deals no water damage"); yield break; }
+                v.m_tolerateWater = false;
+                int anon = Ticks(v, 0);
+                seman.AddStatusEffect(SEMan.s_statusEffectWet, resetTime: true);
+                yield return Waits.Until(ctx, () => Ticks(v, 0) > anon, 6f, "an environmental wet tick is an anonymous StatusTick row");
+
+                // B's explicit wet reset (RPC_Damage resets an active effect by hash, Character.cs:2366-2380) moves wet ticks to B.
+                Submit(ctx, v, new HitData { m_statusEffectHash = SEMan.s_statusEffectWet, m_point = v.GetCenterPoint() }, tagB, "B's wet reset");
+                yield return Waits.Until(ctx, () => Ticks(v, PlayerB) >= 1, 6f, "after B's wet reset a wet tick credits B");
+                anon = Ticks(v, 0);
+                yield return NextTick(ctx, applied, 6f, "a later wet tick");
+                ctx.AssertEqual(Ticks(v, 0), anon, "no anonymous wet tick after B's reset");
+                seman.RemoveStatusEffect(SEMan.s_statusEffectWet, quiet: true);
+
+                // Explicit stats: A applies a negative-health SE_Stats by hash, then B's reset moves its ticks to B.
+                var drain = FixtureEffect(scope, "VolundCreditDrain", -2f);
+                Hits.Land(v, new HitData { m_statusEffectHash = drain.NameHash(), m_point = v.GetCenterPoint() }.Also(h => h.SetAttacker(player)));
+                ctx.Assert(Has(v, drain.NameHash()), "A's explicit stats effect is installed");
+                yield return Waits.Until(ctx, () => Ticks(v, a) >= 1, 6f, "A's explicit stats tick credits A");
+                int bTicks = Ticks(v, PlayerB);
+                Submit(ctx, v, new HitData { m_statusEffectHash = drain.NameHash(), m_point = v.GetCenterPoint() }, tagB, "B's stats reset");
+                yield return Waits.Until(ctx, () => Ticks(v, PlayerB) > bTicks, 6f, "after B's stats reset a tick credits B");
+                int aTicks = Ticks(v, a);
+                yield return NextTick(ctx, applied, 6f, "a later stats tick");
+                ctx.AssertEqual(Ticks(v, a), aTicks, "A has no stats tick after B's reset");
+                seman.RemoveStatusEffect(drain.NameHash(), quiet: true);
+
+                // Lava's fresh burn after A's burn expired: Character.UpdateHeatDamage adds burning by hash (Character.cs:1120-1123),
+                // which creates a new instance once the old one is gone. Fuel added straight to the effect (SE_Burning.AddFireDamage,
+                // SE_Burning.cs:60-71) carries no hit, so its ticks show the instance's applier.
+                Hits.Land(v, Hits.Melee(player, v, new HitData.DamageTypes { m_fire = 30f }));
+                yield return Waits.Until(ctx, () => Ticks(v, a) > aTicks, 5f, "A's burn ticks for A");
+                yield return Waits.Until(ctx, () => !Has(v, SEMan.s_statusEffectBurning), 60f, "A's burn expires");
+                seman.AddStatusEffect(SEMan.s_statusEffectBurning, resetTime: true);
+                var fresh = seman.GetStatusEffect(SEMan.s_statusEffectBurning) as SE_Burning;
+                if (fresh == null) { ctx.Fail("lava's burn was not installed"); yield break; }
+                fresh.AddFireDamage(30f);
+                aTicks = Ticks(v, a);
+                anon = Ticks(v, 0);
+                yield return Waits.Until(ctx, () => Ticks(v, 0) > anon, 5f, "lava's fresh burn ticks anonymously");
+                ctx.AssertEqual(Ticks(v, a), aTicks, "lava's fresh burn does not credit A");
+                seman.RemoveStatusEffect(SEMan.s_statusEffectBurning, quiet: true);
+
+                // Lava refreshing A's existing burn keeps A.
+                Hits.Land(v, Hits.Melee(player, v, new HitData.DamageTypes { m_fire = 100f }));
+                yield return Waits.Until(ctx, () => Ticks(v, a) > aTicks, 5f, "A's new burn ticks for A");
+                seman.AddStatusEffect(SEMan.s_statusEffectBurning, resetTime: true);
+                aTicks = Ticks(v, a);
+                anon = Ticks(v, 0);
+                yield return NextTick(ctx, applied, 5f, "a tick after lava's refresh");
+                ctx.AssertEqual(Ticks(v, a), aTicks + 1, "lava's refresh keeps A");
+                ctx.AssertEqual(Ticks(v, 0), anon, "lava's refresh adds no anonymous tick");
+                seman.RemoveStatusEffect(SEMan.s_statusEffectBurning, quiet: true);
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- credit.displacement
+
+        /// <summary>
+        /// A tagged push and a later mod-submitted fatal fall give two rows; the lethal hit keeps its native attacker;
+        /// displacement recorded inside a callback or with another kind changes nothing.
+        /// </summary>
+        private static IEnumerator Displacement(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ClearRagdolls(scope, Ragdolls());
+                Character v = null, pusher = null, w = null, x = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                yield return Spawn(ctx, Boar, 120f, c => pusher = c);
+                yield return Spawn(ctx, Boar, 180f, c => w = c);
+                yield return Spawn(ctx, Boar, 240f, c => x = c);
+                if (ctx.Failed) yield break;
+                SetHp(v, 1000f, 300f);
+                SetHp(w, 1000f, 1000f);
+                SetHp(x, 1000f, 1000f);
+
+                var push = new CreditTag(PlayerB, Src("push"), "impact");
+                double pushedAt = Observe.WorldTime ?? double.NaN;
+                ctx.Assert(Health.RecordContribution(v, push, Peers.KeyOf(pusher), ContributionKind.Displacement), "the push is recorded");
+                var d = One(ctx, Rows(v), r => r.Kind == ContributionKind.Displacement, "the displacement row");
+                if (d is Contribution disp)
+                {
+                    ctx.AssertEqual(disp.Damage, 0f, "displacement has zero damage");
+                    ctx.AssertEqual(disp.Count, 1, "displacement count one");
+                    ctx.AssertEqual(disp.SourceKey, KeyOf(push.Source), "displacement has the submitted source");
+                    ctx.AssertEqual(disp.Marker, "impact", "displacement has the submitted marker");
+                    ctx.AssertEqual(disp.PlayerId, PlayerB, "displacement credits the tagged player");
+                    ctx.AssertEqual(disp.Contributor, Peers.KeyOf(pusher), "displacement keeps the given contributor key");
+                    ctx.AssertEqual(disp.FirstAt, pushedAt, "displacement time is the world time it was recorded");
+                }
+                yield return Waits.WorldSeconds(ctx, 1.0, 10f);
+
+                // A mod-submitted fall with a native attacker, tagged for B. HitType.Fall is the game's own landing kind (Character.cs:2814-2822).
+                var death = scope.Add("death watch", new DeathWatch(v));
+                var fall = Plain(v, new HitData.DamageTypes { m_damage = 5000f }, HitData.HitType.Fall);
+                fall.SetAttacker(pusher);
+                float before = v.GetHealth();
+                bool ok = Health.TryHit(v, fall, new CreditTag(PlayerB, Src("fall")), out var status);
+                ctx.Assert(ok && status == HealthSubmission.Submitted, $"the fatal fall is submitted ({status})");
+                yield return Waits.Until(ctx, () => death.Died, 5f, "the fall kills the victim");
+                if (death.Died)
+                {
+                    ctx.AssertEqual(death.Rows.Count, 2, "a push and a fall give two rows: " + Text(death.Rows));
+                    var f = One(ctx, death.Rows, r => r.Kind == ContributionKind.Fall, "the fall row");
+                    if (f is Contribution fr)
+                    {
+                        ctx.AssertEqual(fr.PlayerId, PlayerB, "the fall has the tagged player");
+                        ctx.AssertEqual(fr.Damage, before, "the fall credits the HP it actually removed");
+                        ctx.Assert(fr.LastAt > pushedAt, $"the fall is later than the push ({R(fr.LastAt)} > {R(pushedAt)})");
+                        ctx.AssertEqual(fr.SourceKey, KeyOf(Src("fall")), "the fall's source key");
+                    }
+                    ctx.Assert(death.HasLethal, "the lethal hit is recorded");
+                    ctx.AssertEqual(death.Lethal.Kind, HitData.HitType.Fall.ToString(), "the lethal kind is Fall");
+                    ctx.AssertEqual(death.Lethal.AttackerId, pusher.GetZDOID().ToString(), "the lethal hit keeps its native attacker");
+                }
+
+                // Inside a consumer callback (a Final rule on another victim) and with another kind: refused, ledger unchanged.
+                string ledger = Text(Rows(x));
+                bool? inside = null;
+                scope.Add("final rule", Health.Intercept(Src("inside"), DamageStage.Final, (cause, amount) =>
+                {
+                    if (ReferenceEquals(cause.Victim, w) && inside == null) inside = Health.RecordContribution(x, push);
+                    return DamageChange.Keep;
+                }));
+                Health.TryHit(w, Plain(w, Blunt(5f)), out _);
+                ctx.AssertEqual(inside, (bool?)false, "displacement recorded inside a callback is refused");
+                ctx.AssertEqual(Text(Rows(x)), ledger, "the ledger is unchanged after the refused callback record");
+                ctx.Assert(!Health.RecordContribution(x, push, default, ContributionKind.Hit), "displacement recorded with another kind is refused");
+                ctx.AssertEqual(Text(Rows(x)), ledger, "the ledger is unchanged after the refused kind");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- credit.corpse
+
+        /// <summary>
+        /// Gives the victim's record to another owner and lets the game's sweep hand it back: ZDOMan.ReleaseNearbyZDOS gives a
+        /// record whose owner is not in its own active area to the nearest peer whose area holds it (server ZDOMan.cs:936-962;
+        /// an unknown owner has no area, ZDOMan.cs:928-931). The owner revision rises on each change (ZDO.cs:1396-1403).
+        /// </summary>
+        private static IEnumerator HandBack(TestContext ctx, Character c, string what)
+        {
+            var view = c.GetComponent<ZNetView>();
+            long away = HarnessMode.ClientOfServer && ZNet.instance.GetServerPeer() != null ? ZNet.instance.GetServerPeer().m_uid : 1L;
+            view.GetZDO().SetOwner(away);
+            ctx.Assert(!view.IsOwner(), what + ": the record has another owner");
+            yield return Waits.Until(ctx, () => c && view.IsValid() && view.IsOwner(), 10f, what + ": the game's sweep gives the record back");
+        }
+
+        /// <summary>
+        /// The owner's synchronous report at death and a reader's report from the loaded ragdoll match field for field, exact
+        /// and inherited rows included; the creature's record disappears with it.
+        /// </summary>
+        private static IEnumerator Corpse(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var ragdolls = Ragdolls();
+                ClearRagdolls(scope, ragdolls);
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                if (!v) yield break;
+                SetHp(v, 1000f, 1000f);
+                var key = Peers.KeyOf(v);
+                var id = v.GetZDOID();
+                int prefab = Zdo(v).GetPrefab();
+
+                Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(PlayerB, Src("corpse"), "first"), "B's hit");
+                ctx.Assert(Summary(v) != null, "B's new row is published");
+                yield return HandBack(ctx, v, "handoff");
+                var inherited = Rows(v);
+                ctx.Assert(inherited.Any(r => r.SummaryOnly && r.PlayerId == PlayerB), "after the handoff the ledger inherits B's summary row: " + Text(inherited));
+                Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(PlayerC, Src("corpse"), "second"), "C's hit");
+
+                var death = scope.Add("death watch", new DeathWatch(v));
+                bool ok = Health.TryDamage(v, Plain(v, Blunt(5000f)), "corpse-marker", new CreditTag(PlayerD, Src("corpse"), "last"), out var status);
+                ctx.Assert(ok && status == HealthSubmission.Submitted, $"the lethal direct hit is submitted ({status})");
+                yield return Waits.Until(ctx, () => death.Died, 5f, "the victim dies");
+                if (!death.Died || death.Report == null) { ctx.Fail("no owner report at death"); yield break; }
+                var report = death.Report;
+                ctx.AssertEqual(report.KillId, death.Lethal.HitId, "kill ID is the lethal hit's ID");
+                ctx.AssertEqual(report.Victim, key, "victim key");
+                ctx.AssertEqual(report.VictimPrefab, prefab, "victim prefab");
+                ctx.AssertEqual(report.VictimPlayerId, 0L, "a creature has no player ID");
+                ctx.AssertEqual(report.Lethal.Marker, "corpse-marker", "the lethal marker");
+                ctx.Assert(report.LethalMarkerComplete, "the marker is complete");
+                ctx.Assert(report.Contributions.Any(r => r.SummaryOnly), "the report keeps the inherited row: " + Text(report.Contributions));
+                ctx.AssertEqual(report.Contributions.Count(r => !r.SummaryOnly), 2, "the report keeps both exact rows");
+
+                Ragdoll corpse = null;
+                yield return Waits.Until(ctx, () => (corpse = NewRagdoll(ragdolls, death.At)) != null, 5f, "the victim's ragdoll is loaded");
+                if (corpse == null) yield break;
+                KillReport read = null;
+                yield return Waits.Until(ctx, () => Health.TryReadKill(corpse.GetComponent<ZNetView>(), out read), 5f, "the ragdoll carries a report");
+                SameReport(ctx, report, read, "the ragdoll's report matches the owner's");
+                yield return Waits.Until(ctx, () => ZDOMan.instance.GetZDO(id) == null, 5f, "the creature's record disappears with it");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- credit.victim-facts
+
+        private sealed class Facts
+        {
+            internal int Level;
+            internal float Max;
+            internal bool Tamed;
+            internal bool Seen;
+        }
+
+        private static readonly Dictionary<Character, Facts> s_facts = new Dictionary<Character, Facts>();
+
+        /// <summary>Observation prefix on Character.SetHealth (Character.cs:3020): the owner's positive-to-zero write.</summary>
+        private static void SeeZeroWrite(Character __instance, float health)
+        {
+            if (!s_facts.TryGetValue(__instance, out var facts) || facts.Seen) return;
+            if (__instance.GetHealth() > 0f && health <= 0f)
+            {
+                facts.Seen = true;
+                facts.Level = __instance.GetLevel();
+                facts.Max = __instance.GetMaxHealth();
+                facts.Tamed = __instance.IsTamed();
+            }
+        }
+
+        /// <summary>
+        /// Level, maximum health and tamed state read at the lethal write match the owner's report, the ragdoll's, the server's
+        /// Reported and the contributor's Credited; the living summary's bytes do not depend on them.
+        /// </summary>
+        private static IEnumerator VictimFacts(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var ragdolls = Ragdolls();
+                ClearRagdolls(scope, ragdolls);
+                var harmony = Probes(scope, "victim-facts");
+                harmony.Patch(GameMethod(typeof(Character), nameof(Character.SetHealth), typeof(float)), prefix: Method(nameof(SeeZeroWrite)));
+                scope.Undo("victim facts", () => s_facts.Clear());
+                var credited = new List<KillReport>();
+                Action<KillReport> onCredited = credited.Add;
+                scope.Subscribe("credited listener", () => Kills.Credited += onCredited, () => Kills.Credited -= onCredited);
+                string listener = null;
+                yield return ListenReports(ctx, id => listener = id);
+                if (listener == null) yield break;
+
+                Character untamed = null, tamed = null;
+                yield return Spawn(ctx, Boar, 60f, c => untamed = c);
+                yield return Spawn(ctx, Boar, 120f, c => tamed = c);
+                if (ctx.Failed) yield break;
+                float baseMax = untamed.GetMaxHealth();
+                untamed.SetLevel(2); // Character.SetLevel writes the owner's level (Character.cs:777-790)
+                SetHp(untamed, baseMax + 77f, baseMax + 77f);
+                tamed.SetTamed(true); // routed to the local owner (Character.cs:4335-4350)
+                yield return ctx.WaitFrames(2);
+                ctx.AssertEqual(untamed.GetLevel(), 2, "the untamed victim is level 2");
+                ctx.Assert(untamed.GetMaxHealth() != baseMax, "the untamed victim's maximum differs from its prefab's");
+                ctx.Assert(tamed.IsTamed(), "the tamed victim is tamed");
+
+                foreach (var (victim, wantTamed) in new[] { (untamed, false), (tamed, true) })
+                {
+                    string what = wantTamed ? "tamed" : "untamed";
+                    s_facts[victim] = new Facts();
+                    var death = scope.Add(what + " death watch", new DeathWatch(victim));
+                    // Credit names the local player, so its connection is the contributor that receives Credited.
+                    Submit(ctx, victim, Plain(victim, Blunt(100000f)), new CreditTag(player.GetPlayerID(), Src("facts")), what + " lethal hit");
+                    yield return Waits.Until(ctx, () => death.Died, 5f, what + ": dies");
+                    var facts = s_facts[victim];
+                    if (!death.Died || death.Report == null || !facts.Seen) { ctx.Fail(what + ": no report or no lethal write seen"); continue; }
+                    ctx.AssertEqual(facts.Tamed, wantTamed, what + ": IsTamed at the lethal write");
+                    var r = death.Report;
+                    ctx.AssertEqual(r.VictimLevel, facts.Level, what + ": owner report level");
+                    ctx.AssertEqual(r.VictimMaxHealth, facts.Max, what + ": owner report maximum health");
+                    ctx.AssertEqual(r.VictimTamed, facts.Tamed, what + ": owner report tamed");
+                    Ragdoll corpse = null;
+                    yield return Waits.Until(ctx, () => (corpse = NewRagdoll(ragdolls, death.At)) != null, 5f, what + ": ragdoll loaded");
+                    if (corpse != null)
+                    {
+                        ragdolls.Add(corpse);
+                        KillReport read = null;
+                        yield return Waits.Until(ctx, () => Health.TryReadKill(corpse.GetComponent<ZNetView>(), out read), 5f, what + ": ragdoll report");
+                        SameReport(ctx, r, read, what + ": ragdoll report");
+                    }
+                    string canon = null;
+                    yield return Waits.Until(ctx, () => credited.Any(k => k.KillId == r.KillId), 10f, what + ": Credited arrives");
+                    SameReport(ctx, r, credited.FirstOrDefault(k => k.KillId == r.KillId), what + ": Credited report");
+                    yield return ServerReport(ctx, r.KillId, c => canon = c);
+                    ctx.AssertEqual(canon, Canon(r), what + ": the server's Reported matches the owner's report");
+                }
+
+                // The living summary's bytes do not depend on level, maximum health or tamed state.
+                Character high = null, low = null;
+                yield return Spawn(ctx, Boar, 180f, c => high = c);
+                yield return Spawn(ctx, Boar, 240f, c => low = c);
+                if (ctx.Failed) yield break;
+                high.SetLevel(3);
+                SetHp(high, 500f, 500f);
+                high.SetTamed(true);
+                SetHp(low, 1000f, 1000f);
+                yield return ctx.WaitFrames(2);
+                foreach (var c in new[] { high, low })
+                {
+                    Submit(ctx, c, Plain(c, Blunt(10f)), new CreditTag(PlayerB, Src("facts")), "B's hit");
+                    Submit(ctx, c, Plain(c, new HitData.DamageTypes { m_fire = 50f }), new CreditTag(PlayerC, Src("facts")), "C's burn");
+                }
+                ctx.AssertEqual(Convert.ToBase64String(Summary(high) ?? new byte[0]), Convert.ToBase64String(Summary(low) ?? new byte[0]),
+                    "the same contribution and effect state give the same summary bytes");
+                ctx.Assert(Summary(low) != null, "the summary is published");
+
+                yield return ServerFixtures.Release(ctx, listener);
+                ctx.Fail("not run: the dedicated server's build as victim owner. The dedicated server loads no Character: its Game.FixedUpdate pins " +
+                    "the reference position to (1000000, 0, 1000000) and ZNetScene creates instances only near it (server Game.cs:667-675, ZNetScene.cs:360-367)");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        /// <summary>
+        /// Holds a Kills.Reported listener on the server (or the host) and gives its fixture ID. The scenario releases it at the
+        /// end of its normal path; on any other path the framework's recovery releases it (ServerFixtures).
+        /// </summary>
+        private static IEnumerator ListenReports(TestContext ctx, Action<string> got)
+        {
+            ServerReply reply = null;
+            yield return Ask(ctx, new[] { "listen" }, r => reply = r);
+            got(reply?.Text("id"));
+        }
+
+        /// <summary>The server's canonical text of the report with this kill ID, waiting for it.</summary>
+        private static IEnumerator ServerReport(TestContext ctx, Guid kill, Action<string> got)
+        {
+            string found = null;
+            float end = Time.realtimeSinceStartup + 10f;
+            while (found == null && Time.realtimeSinceStartup < end)
+            {
+                ServerReply reply = null;
+                yield return Ask(ctx, new[] { "report", kill.ToString("N") }, r => reply = r);
+                if (reply == null) yield break;
+                if (reply.Text("found") == "true") found = reply.Text("canon");
+                else yield return ctx.WaitRealtime(0.25f);
+            }
+            if (found == null) ctx.Fail($"the server raised no Reported for kill {kill:N}");
+            got(found);
+        }
+
+        // ---------------------------------------------------------------- credit.player-victim
+
+        /// <summary>
+        /// A creature kills the local player carrying items: during the respawn delay the owner reads the player's ID and frozen
+        /// report, the tombstone carries the same report, the new life has no rows or kill; dying with an empty inventory can
+        /// leave no tombstone. The test character's skills and death pins are put back.
+        /// </summary>
+        private static IEnumerator PlayerVictim(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var tombsBefore = new HashSet<TombStone>(UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None));
+                var deathPoints = new List<Vector3>();
+                // Player.OnDeath lowers skills, pins the death on the map and leaves a tombstone (Player.cs:3389-3405, 3327-3336).
+                var skills = player.GetSkills().GetSkillList().Select(s => (s.m_info.m_skill, s.m_level, s.m_accumulator)).ToList();
+                scope.Undo("skills, death pins and tombstones", () =>
+                {
+                    foreach (var t in UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None))
+                    {
+                        var view = t ? t.GetComponent<ZNetView>() : null;
+                        if (t && !tombsBefore.Contains(t) && view && view.IsValid() && view.IsOwner()) ZNetScene.instance.Destroy(t.gameObject);
+                    }
+                    if (Minimap.instance) foreach (var p in deathPoints) Minimap.instance.RemovePin(p, 1f);
+                    var now = Player.m_localPlayer;
+                    if (now == null) return;
+                    foreach (var s in now.GetSkills().GetSkillList())
+                    {
+                        var old = skills.FirstOrDefault(x => x.m_skill == s.m_info.m_skill);
+                        if (old.m_skill == s.m_info.m_skill) { s.m_level = old.m_level; s.m_accumulator = old.m_accumulator; }
+                    }
+                });
+                Character killer = null;
+                yield return Spawn(ctx, Boar, 60f, c => killer = c, 4f);
+                if (!killer) yield break;
+
+                ctx.GiveItem("Wood", 3);
+                long id = player.GetPlayerID();
+                var death = scope.Add("player death watch", new DeathWatch(player));
+                Hits.Land(player, Hits.Melee(killer, player, Blunt(100000f)));
+                yield return Waits.Until(ctx, () => death.Died, 10f, "the creature kills the player");
+                if (!death.Died || death.Report == null) { ctx.Fail("no owner report at the player's death"); yield break; }
+                deathPoints.Add(death.At);
+                ctx.AssertEqual(death.Report.VictimPlayerId, id, "the report names the player's ID");
+                ctx.Assert(death.Report.Contributions.Any(r => r.Kind == ContributionKind.Hit && r.Contributor == Peers.KeyOf(killer)),
+                    "the report keeps the creature's hit: " + Text(death.Report.Contributions));
+
+                // During the respawn delay (Game.RequestRespawn(10), Player.cs:3398) the dead player's own view still answers.
+                KillReport during = null;
+                ctx.Assert(player && Health.TryReadKill(player.GetComponent<ZNetView>(), out during), "the owner reads the frozen report during the respawn delay");
+                SameReport(ctx, death.Report, during, "the report read during the respawn delay");
+                TombStone tomb = null;
+                yield return Waits.Until(ctx, () => (tomb = NewTomb(tombsBefore)) != null, 5f, "a tombstone holds the items (Player.CreateTombStone)");
+                if (tomb != null)
+                {
+                    KillReport onTomb = null;
+                    yield return Waits.Until(ctx, () => Health.TryReadKill(tomb.GetComponent<ZNetView>(), out onTomb), 5f, "the tombstone carries a report");
+                    SameReport(ctx, death.Report, onTomb, "the tombstone's report");
+                    tombsBefore.Add(tomb);
+                    if (tomb.GetComponent<ZNetView>().IsOwner()) ZNetScene.instance.Destroy(tomb.gameObject);
+                }
+
+                Player next = null;
+                yield return Waits.Until(ctx, () => (next = Player.m_localPlayer) != null && next != player && !next.IsDead(), 60f, "the player respawns");
+                if (next == null || next == player) yield break;
+                ctx.AssertEqual(Rows(next).Count, 0, "the new life has no rows");
+                ctx.Assert(!Health.TryReadKill(next.GetComponent<ZNetView>(), out _), "the new life has no previous kill");
+
+                // Dying again with an empty inventory leaves no tombstone (Player.CreateTombStone returns on an empty inventory).
+                ctx.ClearInventory();
+                var second = scope.Add("second death watch", new DeathWatch(next));
+                Hits.Land(next, Hits.Melee(killer, next, Blunt(100000f)));
+                yield return Waits.Until(ctx, () => second.Died, 10f, "the creature kills the player again");
+                if (second.Died) deathPoints.Add(second.At);
+                yield return Waits.Never(ctx, () => NewTomb(tombsBefore) != null, 3f, "an empty inventory leaves no tombstone");
+                yield return Waits.Until(ctx, () => Player.m_localPlayer != null && Player.m_localPlayer != next && !Player.m_localPlayer.IsDead(), 60f, "the player respawns again");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static TombStone NewTomb(HashSet<TombStone> before) =>
+            UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None).FirstOrDefault(t => t && !before.Contains(t));
+
+        // ---------------------------------------------------------------- credit.write-limit
+
+        private static ZDO s_watched;
+        private static readonly List<(double At, byte[] Bytes)> s_writes = new List<(double, byte[])>();
+
+        /// <summary>Observation prefix on ZDO.Set(string, byte[]) (ZDO.cs:457-460): the summary writes on one record.</summary>
+        private static void SeeWrite(ZDO __instance, string name, byte[] bytes)
+        {
+            if (ReferenceEquals(__instance, s_watched) && name == SummaryKey)
+                s_writes.Add((Time.realtimeSinceStartupAsDouble, bytes == null ? null : (byte[])bytes.Clone()));
+        }
+
+        private static IDisposable WatchWrites(Scope scope, ZDO zdo)
+        {
+            var harmony = Probes(scope, "summary-writes");
+            harmony.Patch(GameMethod(typeof(ZDO), nameof(ZDO.Set), typeof(string), typeof(byte[])), prefix: Method(nameof(SeeWrite)));
+            s_writes.Clear();
+            s_watched = zdo;
+            scope.Undo("summary write watch", () => { s_watched = null; s_writes.Clear(); });
+            return null;
+        }
+
+        /// <summary>
+        /// Moves world time forward: in single player through the game's ZNet.SetNetTime, on a client through the server's own
+        /// settime query; the server sends NetTime every two seconds (ZNet.cs:1553-1563, 1606-1609).
+        /// </summary>
+        private static IEnumerator Advance(TestContext ctx, double seconds)
+        {
+            double target = (Observe.WorldTime ?? 0) + seconds;
+            if (HarnessMode.ClientOfServer)
+            {
+                ServerLink.Reply reply = null;
+                yield return ServerLink.Query("settime", new[] { target.ToString("R", CultureInfo.InvariantCulture) }, r => reply = r);
+                if (reply == null || !reply.Ok) { ctx.Fail("settime: " + (reply?.Error ?? "no reply")); yield break; }
+            }
+            else ZNet.instance.SetNetTime(target); // the host is the server: ZNet.SetNetTime (ZNet.cs:2798-2801)
+            yield return Waits.Until(ctx, () => Observe.WorldTime >= target, 10f, $"world time reaches {R(target)}");
+        }
+
+        /// <summary>
+        /// No key on an untouched victim; a new row or a changed applier publishes at once; 50 hits on one row in a second write
+        /// at most once a second with the last value within 1.2 s; identical values write nothing; expiry removes the key.
+        /// </summary>
+        private static IEnumerator WriteLimit(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                if (!v) yield break;
+                SetHp(v, 100000f, 100000f);
+                WatchWrites(scope, Zdo(v));
+                ctx.Assert(Summary(v) == null, "an untouched victim has no summary key");
+
+                var tagB = new CreditTag(PlayerB, Src("limit"));
+                Submit(ctx, v, Plain(v, Blunt(1f)), tagB, "B's first hit");
+                ctx.AssertEqual(s_writes.Count, 1, "a new (player, kind) row publishes immediately");
+                Submit(ctx, v, Plain(v, new HitData.DamageTypes { m_fire = 50f }), new CreditTag(PlayerC, Src("limit")), "C's burn");
+                ctx.AssertEqual(s_writes.Count, 2, "a changed applier publishes immediately");
+                v.GetSEMan().RemoveStatusEffect(SEMan.s_statusEffectBurning, quiet: true); // no burn ticks during the window
+                yield return ctx.WaitRealtime(1.5f);
+                s_writes.Clear();
+
+                // 50 hits on the established row within one second: five a frame over ten frames.
+                double first = Time.realtimeSinceStartupAsDouble, last = first;
+                for (int i = 0; i < 50; i++)
+                {
+                    Submit(ctx, v, Plain(v, Blunt(1f)), tagB, "a repeat hit");
+                    last = Time.realtimeSinceStartupAsDouble;
+                    if (i % 5 == 4) yield return null;
+                }
+                ctx.Assert(last - first < 1.0, $"the 50 hits took {last - first:0.###} s, under one second");
+                yield return ctx.WaitRealtime(2.5f);
+                var times = s_writes.Select(w => w.At).ToList();
+                ctx.Assert(times.Count >= 1, "the repeats were published");
+                for (int i = 1; i < times.Count; i++)
+                    ctx.Assert(times[i] - times[i - 1] >= 0.99, $"repeat writes {i - 1} and {i} are {times[i] - times[i - 1]:0.###} s apart, at most one a second");
+                ctx.Assert(times.Count > 0 && times[times.Count - 1] >= last, "the last dirty value was written after the last hit");
+                if (times.Count >= 2)
+                    ctx.Assert(times[times.Count - 1] - times[times.Count - 2] <= 1.2, "the last dirty value arrives within 1.2 s of the preceding publication");
+                else if (times.Count == 1)
+                    ctx.Assert(times[0] - first <= 1.2, "the only write came within 1.2 s");
+                var lastBytes = Summary(v);
+                int count = s_writes.Count;
+
+                // Identical encoded values: nothing new to say, nothing written.
+                yield return Waits.Never(ctx, () => s_writes.Count != count, 2.5f, "no write while the value is unchanged");
+                ctx.AssertEqual(Convert.ToBase64String(Summary(v) ?? new byte[0]), Convert.ToBase64String(lastBytes ?? new byte[0]), "the key keeps the last written value");
+
+                yield return Advance(ctx, 61.0);
+                yield return Waits.Until(ctx, () => Summary(v) == null, 10f, "expiry removes the last key with no further hit");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- credit.sync-cost
+
+        /// <summary>
+        /// Summary payload sizes of 52, 10 and 122 bytes for the gate's three cases, owner and receivers dropping the key after 60
+        /// quiet world seconds, and no live summary after a Volund server's save and reload. Credit on and off, framing, cadence
+        /// and frame time are marked missing.
+        /// </summary>
+        private static IEnumerator SyncCost(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                string prefab = FindPrefab(c => Normal(c.m_damageModifiers.m_fire) && Normal(c.m_damageModifiers.m_spirit) && Normal(c.m_damageModifiers.m_poison), Boar, "Deer", "Neck");
+                if (prefab == null) { ctx.Fail("no creature with Normal fire, spirit and poison"); yield break; }
+                Character swords = null, nine = null;
+                yield return Spawn(ctx, prefab, 30f, c => swords = c);
+                yield return Spawn(ctx, prefab, 60f, c => nine = c);
+                if (ctx.Failed) yield break;
+                SetHp(swords, 100000f, 100000f);
+                SetHp(nine, 100000f, 100000f);
+
+                // Three player sword rows, one burn tick and its applier: 6 + 3x8 + 4x4 + 6 = 52 bytes.
+                foreach (long p in new[] { PlayerB, PlayerC, PlayerD })
+                {
+                    var hit = Plain(swords, new HitData.DamageTypes { m_slash = 5f });
+                    hit.m_skill = Skills.SkillType.Swords;
+                    Submit(ctx, swords, hit, new CreditTag(p, Src("cost")), "a sword hit");
+                }
+                Submit(ctx, swords, Plain(swords, new HitData.DamageTypes { m_fire = 100f }), new CreditTag(PlayerB, Src("cost")), "B's burn");
+                yield return Waits.Until(ctx, () => Ticks(swords, PlayerB) >= 1, 5f, "the burn ticks");
+                ctx.AssertEqual(Summary(swords)?.Length ?? 0, 52, "three sword rows, a burn tick and its applier: 52 bytes");
+
+                // Nine disjoint players at the declared caps, read in the frame of the last hit, before any tick: 122 bytes.
+                for (int i = 0; i < 5; i++)
+                    Submit(ctx, nine, Plain(nine, Blunt(1f)), new CreditTag(PlayerB + 10 + i, Src("cost")), "a capped row");
+                Submit(ctx, nine, Plain(nine, new HitData.DamageTypes { m_fire = 100f }), new CreditTag(PlayerB + 20, Src("cost")), "fire applier");
+                Submit(ctx, nine, Plain(nine, new HitData.DamageTypes { m_spirit = 100f }), new CreditTag(PlayerB + 21, Src("cost")), "spirit applier");
+                Submit(ctx, nine, Plain(nine, new HitData.DamageTypes { m_poison = 100f }), new CreditTag(PlayerB + 22, Src("cost")), "poison applier");
+                Submit(ctx, nine, new HitData { m_statusEffectHash = SEMan.s_statusEffectSmoked, m_point = nine.GetCenterPoint() },
+                    new CreditTag(PlayerB + 23, Src("cost")), "smoke applier");
+                ctx.AssertEqual(Summary(nine)?.Length ?? 0, 122, "nine disjoint IDs at the caps: 122 bytes");
+
+                // A player struck by 16 creatures: one anonymous Hit total, 6 + 4 = 10 bytes.
+                if (Summary(player) != null)
+                {
+                    yield return Advance(ctx, 61.0);
+                    yield return Waits.Until(ctx, () => Summary(player) == null, 10f, "the player's earlier summary expires first");
+                }
+                var biters = new List<Character>();
+                for (int i = 0; i < 16; i++)
+                {
+                    Character b = null;
+                    yield return Spawn(ctx, Boar, i * 22.5f, c => b = c, 10f);
+                    if (!b) yield break;
+                    biters.Add(b);
+                }
+                foreach (var b in biters) Hits.Land(player, Hits.Melee(b, player, Blunt(0.5f)));
+                ctx.AssertEqual(Summary(player)?.Length ?? 0, 10, "a player struck by 16 creatures: 10 bytes");
+
+                // 60 quiet world seconds and the next sweep: the owner drops the key, and so does a receiving server.
+                var keys = new[] { Peers.KeyOf(swords), Peers.KeyOf(nine) };
+                // No effect may tick after the jump: a tick would add a fresh row (SEMan.RemoveAllStatusEffects, SEMan.cs:243).
+                swords.GetSEMan().RemoveAllStatusEffects(quiet: true);
+                nine.GetSEMan().RemoveAllStatusEffects(quiet: true);
+                yield return Advance(ctx, 61.0);
+                yield return Waits.Until(ctx, () => Summary(swords) == null && Summary(nine) == null, 10f, "the owner drops the key after 60 quiet world seconds");
+                if (HarnessMode.ClientOfServer)
+                {
+                    foreach (var key in keys)
+                    {
+                        ServerReply reply = null;
+                        yield return Ask(ctx, Args("read", key.User, key.Id), r => reply = r);
+                        ctx.AssertEqual(reply?.Text("summary"), "0", $"the server dropped the key on {key}");
+                    }
+
+                    // Save and reload on a Volund server: a creature with a live summary has none after the reload.
+                    Submit(ctx, nine, Plain(nine, Blunt(1f)), new CreditTag(PlayerB, Src("cost")), "a live summary before the save");
+                    ctx.Assert(Summary(nine) != null, "a live summary before the save");
+                    Vector3 at = nine.transform.position;
+                    yield return ctx.WaitRealtime(3f); // two NetTime/ZDO rounds reach the server
+                    Run.ExpectDisconnect();
+                    ServerLink.Reply restart = null;
+                    yield return ServerLink.Query("restart", new string[0], r => restart = r);
+                    if (restart == null || !restart.Ok) { ctx.Fail("restart: " + (restart?.Error ?? "no reply")); yield break; }
+                    string lost = null;
+                    yield return AutoLoader.RejoinAfterLoss(e => lost = e, 180f);
+                    if (lost != null) { ctx.Fail("rejoin after the restart: " + lost); yield break; }
+                    ServerReply near = null;
+                    yield return Ask(ctx, Args("near", prefab, R(at.x), R(at.y), R(at.z)), r => near = r);
+                    ctx.AssertEqual(near?.Text("found"), "true", "the reloaded creature is on the server");
+                    ctx.AssertEqual(near?.Text("summary"), "0", "the reloaded creature has no live summary on a Volund server");
+                }
+                else ctx.Log("receivers and save-and-reload are checked on a client of the dedicated server");
+
+                ctx.Fail("missing: serialized bytes per send with credit switched off (no switch in the public API), and framing, send cadence " +
+                    "and frame time in a 20-creature fight (no public per-send measure in the game, the library or the harness)");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- health.floor.paths and server.health.floor
+
+        private static readonly string[] FloorPathNames =
+        {
+            "weapon", "routed", "direct", "poison", "burning", "spirit", "smoke", "stats", "wet", "fall", "edge", "timed",
+        };
+
+        private static bool TickPath(string path) => path == "poison" || path == "burning" || path == "spirit" || path == "smoke" || path == "stats" || path == "wet";
+
+        /// <summary>
+        /// Starts one damage path on <paramref name="v"/>, the way the game or a mod starts it. Status paths install their effect;
+        /// their damage comes from the effect's own tick.
+        /// </summary>
+        private static void StartPath(string path, Character v, Player player, ItemDrop.ItemData sword, SE_Stats drain)
+        {
+            var seman = v.GetSEMan();
+            // No stagger: a staggering creature takes double damage on routed hits (Character.cs:2354-2358), and stagger builds
+            // from blunt, slash, pierce and lightning times the hit's multiplier (HitData.cs:308-311, Character.cs:2474-2475).
+            HitData Calm(HitData hit) { hit.m_staggerMultiplier = 0f; return hit; }
+            switch (path)
+            {
+                case "weapon": Hits.Land(v, Calm(Weapon(player, v, sword))); break;
+                case "routed": Health.TryHit(v, Calm(Plain(v, Blunt(40f)))); break;
+                case "direct": Health.TryDamage(v, Calm(Plain(v, Blunt(40f)))); break;
+                // Split status damage (Character.cs:2398-2406, 2512-2557) and its ticks (SE_Poison.cs:25-39, SE_Burning.cs:28-58).
+                case "poison": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_poison = 1000f })); break;
+                case "burning": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_fire = 1000f })); break;
+                case "spirit": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_spirit = 1000f })); break;
+                case "smoke": seman.AddStatusEffect(SEMan.s_statusEffectSmoked, resetTime: true); break; // Character.cs:944-947
+                case "stats": seman.AddStatusEffect(drain, resetTime: true); break; // SE_Stats.cs:208-232
+                case "wet": v.m_tolerateWater = false; seman.AddStatusEffect(SEMan.s_statusEffectWet, resetTime: true); break; // Character.cs:3517-3523, SE_Wet.cs:17-31
+                // A mod-submitted fall: the game's landing hit kind (Character.cs:2814-2822).
+                case "fall": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_damage = 40f }, HitData.HitType.Fall)); break;
+                // Player.EdgeOfWorldKill's hit, through Character.Damage (Player.cs:1736-1741).
+                case "edge": v.Damage(new HitData { m_damage = { m_damage = 99999f }, m_hitType = HitData.HitType.EdgeOfWorld }); break;
+                // CharacterTimedDestruction.DestroyNow applies 99999 through ApplyDamage on the owner (CharacterTimedDestruction.cs).
+                case "timed": v.gameObject.AddComponent<CharacterTimedDestruction>().Trigger(0.05f); break;
+            }
+        }
+
+        private static void StopPath(string path, Character v)
+        {
+            if (!v) return;
+            v.GetSEMan().RemoveAllStatusEffects(quiet: true);
+            if (path == "timed") foreach (var t in v.GetComponents<CharacterTimedDestruction>()) UnityEngine.Object.Destroy(t);
+        }
+
+        /// <summary>Runs a path on <paramref name="v"/> until its first applied damage; gives the HP lost (zero if none came within the window).</summary>
+        private static IEnumerator RunPath(TestContext ctx, string path, Character v, Applied log, Player player, ItemDrop.ItemData sword, SE_Stats drain,
+            bool expectDamage, Action<float> lost)
+        {
+            float before = v.GetHealth();
+            int had = log.Hits.Count;
+            StartPath(path, v, player, sword, drain);
+            if (expectDamage) yield return Waits.Until(ctx, () => log.Hits.Count > had, 8f, $"{path}: damage applied on {v.m_name}");
+            else if (TickPath(path) || path == "timed") yield return Waits.Never(ctx, () => log.Hits.Count > had, 2.5f, $"{path}: nothing applied at the floor");
+            StopPath(path, v);
+            lost(v ? before - v.GetHealth() : before);
+        }
+
+        private static IEnumerator FloorPaths(TestContext ctx) => FloorRun(ctx, false);
+
+        private static IEnumerator ServerFloor(TestContext ctx) => FloorRun(ctx, true);
+
+        /// <summary>
+        /// health.floor.paths: with floor 10 on A every path leaves A at or above 10, also under a later Final rule replacing the
+        /// damage with 1e10; unselected B loses what an unfloored control loses; A's rows sum to its HP loss; hits at the floor
+        /// add nothing. server.health.floor adds: only the owner changes HP, and the server sees the published coarse damage.
+        /// </summary>
+        private static IEnumerator FloorRun(TestContext ctx, bool server)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var smoke = ObjectDB.instance.GetStatusEffect(SEMan.s_statusEffectSmoked) as SE_Smoke;
+                var wet = ObjectDB.instance.GetStatusEffect(SEMan.s_statusEffectWet) as SE_Wet;
+                if (smoke == null || !(smoke.m_damage.GetTotalDamage() > 0.1f)) ctx.Fail("the game's Smoked effect deals no damage");
+                if (wet == null || !(wet.m_waterDamage > 0.1f)) ctx.Fail("the game's Wet effect deals no water damage");
+                string prefab = FindPrefab(c => Normal(c.m_damageModifiers.m_fire) && Normal(c.m_damageModifiers.m_spirit) && Normal(c.m_damageModifiers.m_poison)
+                    && Normal(c.m_damageModifiers.m_blunt) && Normal(c.m_damageModifiers.m_slash), Boar, "Deer", "Neck");
+                if (prefab == null) ctx.Fail("no creature with Normal blunt, slash, fire, spirit and poison");
+                var sword = ctx.GiveItem("SwordBronze");
+                if (ctx.Failed || sword == null) yield break;
+                var drain = FixtureEffect(scope, "VolundFloorDrain", -40f);
+                Character a = null, b = null, control = null;
+                yield return Spawn(ctx, prefab, 60f, c => a = c);
+                yield return Spawn(ctx, prefab, 120f, c => b = c);
+                yield return Spawn(ctx, prefab, 180f, c => control = c);
+                if (ctx.Failed) yield break;
+                const float Max = 1000000f, Start = 200000f;
+                foreach (var c in new[] { a, b, control }) SetHp(c, Max, Start);
+                var logA = scope.Add("A damage", new Applied(a));
+                var logB = scope.Add("B damage", new Applied(b));
+                var logC = scope.Add("control damage", new Applied(control));
+                var logP = scope.Add("player damage", new Applied(player));
+
+                // The unfloored control first, with no floor registered.
+                var expected = new Dictionary<string, float>();
+                foreach (string path in FloorPathNames)
+                {
+                    control.SetHealth(Start);
+                    yield return RunPath(ctx, path, control, logC, player, sword, drain, true, l => expected[path] = l);
+                    if (!(expected[path] > 0f)) ctx.Fail($"{path}: the control lost no HP");
+                }
+                if (ctx.Failed) yield break;
+
+                var floor = scope.Add("floor 10", Health.Floor(Src("floor"), o => ReferenceEquals(o, a) || ReferenceEquals(o, player), 10f));
+                yield return ctx.WaitFrames(2);
+                float aLoss = 0f;
+                foreach (bool final in new[] { false, true })
+                {
+                    IDisposable rule = null;
+                    if (final)
+                        rule = scope.Add("final 1e10", Health.Intercept(Src("final"), DamageStage.Final,
+                            (cause, amount) => ReferenceEquals(cause.Victim, a) || ReferenceEquals(cause.Victim, player) ? DamageChange.Replace(1e10f) : DamageChange.Keep));
+                    string mode = final ? " (final rule 1e10)" : "";
+                    foreach (string path in FloorPathNames)
+                    {
+                        var victim = path == "edge" ? (Character)player : a;
+                        var log = path == "edge" ? logP : logA;
+                        float start = path == "edge" ? 20f : 10f + expected[path] / 2f;
+                        victim.SetHealth(start);
+                        float lost = 0f;
+                        yield return RunPath(ctx, path, victim, log, player, sword, drain, true, l => lost = l);
+                        float hp = victim.GetHealth();
+                        ctx.Assert(hp >= 10f, $"{path}{mode}: A stays at or above 10 (HP {R(hp)})");
+                        ctx.Assert(hp <= 10f + 0.001f, $"{path}{mode}: the floor took A down to 10, not short of it (HP {R(hp)})");
+                        if (victim == a) aLoss += lost;
+                        float rowsAt = Sum(Rows(a));
+                        // Hits at the floor add nothing.
+                        yield return RunPath(ctx, path, victim, log, player, sword, drain, false, l => lost = l);
+                        ctx.AssertEqual(victim.GetHealth(), hp, $"{path}{mode}: a hit at the floor removes nothing");
+                        ctx.AssertEqual(Sum(Rows(a)), rowsAt, $"{path}{mode}: a hit at the floor adds nothing to A's rows");
+                        if (!final)
+                        {
+                            b.SetHealth(Start);
+                            float bLost = 0f;
+                            yield return RunPath(ctx, path, b, logB, player, sword, drain, true, l => bLost = l);
+                            ctx.AssertEqual(bLost, expected[path], $"{path}: unselected B loses what the unfloored control lost");
+                        }
+                    }
+                    rule?.Dispose();
+                }
+                ctx.AssertApprox(Sum(Rows(a)), aLoss, 0.01f, "A's contributions sum to its actual HP loss");
+                player.SetHealth(player.GetMaxHealth());
+
+                if (server)
+                {
+                    // Only the owner writes HP: the server's copy is the owner's (Character.SetHealth writes the record,
+                    // Character.cs:3020-3043). The server reads the published coarse row: one fresh floored hit on a new victim,
+                    // so the server's row is that hit's HP loss rounded to whole HP (volund-guide.md, the living summary).
+                    Character fresh = null;
+                    yield return Spawn(ctx, prefab, 240f, c => fresh = c);
+                    if (!fresh) yield break;
+                    SetHp(fresh, 1000f, 40.7f);
+                    var floorFresh = scope.Add("floor 10 on the fresh victim", Health.Floor(Src("floor-fresh"), o => ReferenceEquals(o, fresh), 10f));
+                    yield return ctx.WaitFrames(2);
+                    Submit(ctx, fresh, Plain(fresh, Blunt(500f)), new CreditTag(PlayerB, Src("floor-server")), "a floored hit");
+                    float ownerHp = fresh.GetHealth();
+                    ctx.Assert(ownerHp >= 10f, "the owner keeps the fresh victim at or above 10");
+                    var row = One(ctx, Rows(fresh), r => r.PlayerId == PlayerB, "the owner's row for the floored hit");
+                    var key = Peers.KeyOf(fresh);
+                    ServerReply reply = null;
+                    string want = row is Contribution o ? $"{PlayerB}|{(int)ContributionKind.Hit}|{R(Math.Round((double)o.Damage, MidpointRounding.AwayFromZero))}|True" : null;
+                    yield return Poll(ctx, Args("read", key.User, key.Id), r => r.Values.TryGetValue("health", out var h) && h == R(ownerHp)
+                        && r.Values.TryGetValue("rows", out var rows) && rows.StartsWith(want ?? "?", StringComparison.Ordinal), 10f, r => reply = r);
+                    if (reply == null) yield break;
+                    ctx.AssertEqual(reply.Text("health"), R(ownerHp), "the server's copy of the victim's HP is the owner's");
+                    ctx.Assert(want != null && (reply.Text("rows") ?? "").StartsWith(want, StringComparison.Ordinal),
+                        $"the server sees the published coarse damage: '{reply.Text("rows")}' starts '{want}'");
+                    floorFresh.Dispose();
+                }
+                floor.Dispose();
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- health.floor.callbacks
+
+        /// <summary>A lethal hit issued from inside a callback, through the game's own entry point (Character.Damage, Character.cs:2244-2251).</summary>
+        private static void Nested(Character v)
+        {
+            if (v) v.Damage(new HitData { m_damage = { m_damage = 1000000f }, m_point = v.GetCenterPoint() });
+        }
+
+        /// <summary>
+        /// Nested lethal hits from a Final rule and from a channel handler: a selected creature keeps 10, an unselected one takes
+        /// full damage, one created inside the callback keeps 10 until ordinary contact; a 20 floor on an observed boss holds;
+        /// predicate exceptions protect, retry and settle; a replica given to this client honours its floor on the first nested hit.
+        /// </summary>
+        private static IEnumerator FloorCallbacks(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                var warnings = LogCapture.Start(scope, e => e.Source?.SourceName == "Volund");
+                ClearRagdolls(scope, Ragdolls());
+                Character trigger = null, s1 = null, u1 = null, s2 = null, u2 = null, boss = null, x = null, y = null, replica = null;
+                yield return Spawn(ctx, Boar, 0f, c => trigger = c);
+                yield return Spawn(ctx, Boar, 40f, c => s1 = c);
+                yield return Spawn(ctx, Boar, 80f, c => u1 = c);
+                yield return Spawn(ctx, Boar, 120f, c => s2 = c);
+                yield return Spawn(ctx, Boar, 160f, c => u2 = c);
+                yield return Spawn(ctx, Boar, 200f, c => x = c);
+                yield return Spawn(ctx, Boar, 240f, c => y = c);
+                yield return Spawn(ctx, Boar, 280f, c => replica = c);
+                yield return Spawn(ctx, "Eikthyr", 320f, c => boss = c, 12f);
+                if (ctx.Failed) yield break;
+                foreach (var c in new[] { trigger, s1, u1, s2, u2, x, y, replica }) SetHp(c, 1000f, 1000f);
+                Character inside = null;
+                int xCalls = 0, yCalls = 0, insideCalls = 0;
+                bool Applies(object o)
+                {
+                    if (ReferenceEquals(o, x) && ++xCalls == 1) throw new InvalidOperationException("scenario: first selection of X fails");
+                    if (ReferenceEquals(o, y)) { yCalls++; throw new InvalidOperationException("scenario: selection of Y always fails"); }
+                    if (inside != null && ReferenceEquals(o, inside)) insideCalls++;
+                    return ReferenceEquals(o, s1) || ReferenceEquals(o, s2);
+                }
+
+                // A Final rule on the trigger runs whatever nested work the step sets.
+                Action nested = null;
+                scope.Add("final rule on the trigger", Health.Intercept(Src("floor-cb-rule"), DamageStage.Final, (cause, amount) =>
+                {
+                    if (ReferenceEquals(cause.Victim, trigger)) { var work = nested; nested = null; work?.Invoke(); }
+                    return DamageChange.Keep;
+                }));
+                IEnumerator Fire(Action work)
+                {
+                    nested = work;
+                    Health.TryHit(trigger, Plain(trigger, Blunt(1f)));
+                    ctx.Assert(nested == null, "the trigger's Final rule ran");
+                    yield return ctx.WaitFrames(1);
+                }
+
+                scope.Add("floor 10", Health.Floor(Src("floor-cb"), Applies, 10f));
+                // A floor registered while a replica is loaded: give the record away first (see HandBack), register, then let the sweep return it.
+                var view = replica.GetComponent<ZNetView>();
+                view.GetZDO().SetOwner(HarnessMode.ClientOfServer && ZNet.instance.GetServerPeer() != null ? ZNet.instance.GetServerPeer().m_uid : 1L);
+                ctx.Assert(!view.IsOwner(), "the replica is not owned here when its floor is registered");
+                scope.Add("replica floor", Health.Floor(Src("floor-cb-replica"), o => ReferenceEquals(o, replica), 10f));
+
+                // One exception protects X: a nested hit at once (before any update could retry) keeps it at 10.
+                nested = () => Nested(x);
+                Health.TryHit(trigger, Plain(trigger, Blunt(1f)));
+                ctx.AssertEqual(x.GetHealth(), 10f, "X, whose selection threw, is protected at 10");
+                int xAfterHit = xCalls;
+                ctx.AssertEqual(xAfterHit, 1, "X's selection was asked once, and failed");
+
+                // Selected and unselected loaded creatures, and one created and hit inside the callback.
+                yield return Fire(() =>
+                {
+                    Nested(s1);
+                    Nested(u1);
+                    var go = UnityEngine.Object.Instantiate(ZNetScene.instance.GetPrefab(Boar), Creatures.Beside(ctx, 9f, 20f), Quaternion.identity);
+                    FixtureScenery.Track(ctx, go, Boar);
+                    var ai = go.GetComponent<BaseAI>();
+                    if (ai) ai.enabled = false;
+                    go.GetComponent<CharacterDrop>()?.m_drops.Clear();
+                    inside = go.GetComponent<Character>();
+                    Nested(inside);
+                });
+                ctx.AssertEqual(s1 ? s1.GetHealth() : -1f, 10f, "final rule: the selected creature survives at 10");
+                ctx.Assert(!u1 || u1.GetHealth() <= 0f, "final rule: the unselected creature takes full damage on its first hit");
+                ctx.AssertEqual(inside ? inside.GetHealth() : -1f, 10f, "a creature created and hit inside the callback keeps 10");
+                if (inside)
+                {
+                    Health.TryHit(inside, Plain(inside, Blunt(1000000f)));
+                    ctx.Assert(insideCalls >= 1, "its actual selection was asked once outside the callback");
+                    ctx.Assert(inside.GetHealth() <= 0f, "on ordinary contact it uses its actual (unselected) answer");
+                }
+
+                // The same from a channel handler: on a host it loops back on the next update; a client's goes through the server.
+                byte[] ping = { 1 };
+                bool handled = false;
+                var channel = scope.Add("channel", Channels.Open(Src("floor-cb-channel"), 16, message =>
+                {
+                    handled = true;
+                    Nested(s2);
+                    Nested(u2);
+                }));
+                if (HarnessMode.ClientOfServer)
+                {
+                    ServerReply opened = null;
+                    yield return Ask(ctx, new[] { "channel" }, r => opened = r);
+                    if (opened == null) yield break;
+                }
+                channel.ToPeer(Peers.Local, ping);
+                yield return Waits.Until(ctx, () => handled, 10f, "the channel handler ran");
+                ctx.AssertEqual(s2 ? s2.GetHealth() : -1f, 10f, "channel callback: the selected creature survives at 10");
+                ctx.Assert(!u2 || u2.GetHealth() <= 0f, "channel callback: the unselected creature takes full damage");
+
+                // A 20 floor on a boss observed before the floor existed.
+                ctx.Assert(boss.IsBoss(), "the boss fixture is a boss");
+                SetHp(boss, 5000f, 5000f);
+                scope.Add("floor 20", Health.Floor(Src("floor-cb-boss"), o => ReferenceEquals(o, boss), 20f));
+                yield return ctx.WaitFrames(1);
+                yield return Fire(() => Nested(boss));
+                ctx.AssertEqual(boss.GetHealth(), 20f, "the next nested hit on the boss preserves 20");
+
+                // X: a successful retry on the next update replaces the protective answer, without another hit.
+                yield return Waits.Until(ctx, () => xCalls > xAfterHit, 5f, "X's selection is retried on an update with no hit");
+                Health.TryHit(x, Plain(x, Blunt(1000000f)));
+                ctx.Assert(x.GetHealth() <= 0f, "after the successful retry X takes full damage");
+                ctx.AssertEqual(warnings.Lines.Count(l => l.Contains("first selection of X")), 1, "X's exception is logged once");
+
+                // Y: three failures, then it stays selected.
+                yield return Waits.Until(ctx, () => yCalls >= 3, 5f, "Y's selection is tried three times");
+                yield return ctx.WaitFrames(5);
+                ctx.AssertEqual(yCalls, 3, "no fourth try for Y");
+                Health.TryHit(y, Plain(y, Blunt(1000000f)));
+                ctx.AssertEqual(y.GetHealth(), 10f, "Y stays selected after three failures");
+                ctx.AssertEqual(yCalls, 3, "the hit asked Y's selection no more");
+                ctx.AssertEqual(warnings.Lines.Count(l => l.Contains("always fails")), 1, "Y's exception is logged once");
+
+                // The replica, now owned here: its first nested hit honours the floor before any ordinary contact.
+                yield return Waits.Until(ctx, () => replica && view.IsValid() && view.IsOwner(), 10f, "the game gives the replica's record to this client");
+                yield return Fire(() => Nested(replica));
+                ctx.AssertEqual(replica ? replica.GetHealth() : -1f, 10f, "the replica's first nested hit honours its floor");
+
+                ctx.Fail("missing: registering a floor while health is unavailable, and disabling health afterwards to see its status change " +
+                    "(no public way to make health unavailable in a running game)");
+            }
+        }
+
+        // ---------------------------------------------------------------- credit.mass-kill
+
+        /// <summary>
+        /// 70 kills on one owner before its next update: all 70 die, 64 distinct Reported IDs arrive, at most 20 in any sliding
+        /// second. Ragdoll sends and bytes are marked missing.
+        /// </summary>
+        private static IEnumerator MassKill(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                ClearRagdolls(scope, Ragdolls());
+                string listener = null;
+                yield return ListenReports(ctx, id => listener = id);
+                if (listener == null) yield break;
+                var victims = new List<Character>();
+                for (int i = 0; i < 70; i++)
+                {
+                    Character c = null;
+                    yield return Spawn(ctx, Boar, i * (360f / 35f), x => c = x, i < 35 ? 8f : 14f);
+                    if (!c) yield break;
+                    victims.Add(c);
+                }
+                yield return ctx.WaitRealtime(1.5f);
+                var deaths = victims.Select(v => scope.Add("death watch", new DeathWatch(v))).ToList();
+                foreach (var v in victims)
+                    Submit(ctx, v, Plain(v, Blunt(1000000f)), new CreditTag(PlayerB, Src("mass")), "a lethal hit");
+                yield return Waits.Until(ctx, () => deaths.All(d => d.Died), 10f, "all 70 deaths occur");
+                var kills = new HashSet<Guid>(deaths.Where(d => d.Report != null).Select(d => d.Report.KillId));
+                ctx.AssertEqual(kills.Count, 70, "70 distinct kill IDs on the owner");
+
+                ServerReply reply = null;
+                yield return Poll(ctx, new[] { "reports" }, r => r.Values.TryGetValue("n", out var n) && n == "64", 15f, r => reply = r);
+                yield return ctx.WaitRealtime(4f);
+                yield return Ask(ctx, new[] { "reports" }, r => reply = r);
+                if (reply == null) yield break;
+                int count = int.Parse(reply.Text("n") ?? "0", CultureInfo.InvariantCulture);
+                var ids = Enumerable.Range(0, count).Select(i => reply.Text("id" + i)).ToList();
+                var times = Enumerable.Range(0, count).Select(i => double.Parse(reply.Text("t" + i) ?? "0", CultureInfo.InvariantCulture)).OrderBy(t => t).ToList();
+                ctx.AssertEqual(count, 64, "64 Reported arrive on the server");
+                ctx.AssertEqual(ids.Distinct().Count(), 64, "64 distinct kill IDs");
+                ctx.Assert(ids.All(id => Guid.TryParseExact(id, "N", out var g) && kills.Contains(g)), "every Reported is one of the owner's kills");
+                int peak = 0;
+                for (int i = 0; i < times.Count; i++) peak = Math.Max(peak, times.Count(t => t >= times[i] && t < times[i] + 1.0));
+                ctx.Assert(peak <= 20, $"at most 20 arrivals in any sliding second (peak {peak})");
+                yield return ServerFixtures.Release(ctx, listener);
+                ctx.Fail("missing: ragdoll sends, bytes per send and total bytes until the ragdolls disappear (no public per-send measure)");
+            }
+        }
+
+        // ---------------------------------------------------------------- server.credit.report
+
+        /// <summary>
+        /// One Reported on the server and one Credited for the connected contributor, with one kill ID; the reporter handle is
+        /// this client's connection; a vanished victim still yields the event; 256-byte markers arrive exact, 257-byte ones empty
+        /// and incomplete, while the corpse keeps both. Parts that need a second client or the server's timing are marked missing.
+        /// </summary>
+        private static IEnumerator ServerReport(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var ragdolls = Ragdolls();
+                ClearRagdolls(scope, ragdolls);
+                var credited = new List<KillReport>();
+                Action<KillReport> onCredited = credited.Add;
+                scope.Subscribe("credited listener", () => Kills.Credited += onCredited, () => Kills.Credited -= onCredited);
+                string listener = null;
+                yield return ListenReports(ctx, id => listener = id);
+                if (listener == null) yield break;
+
+                foreach (int markerBytes in new[] { 0, 256, 257 })
+                {
+                    string what = markerBytes == 0 ? "a kill" : $"a {markerBytes}-byte marker";
+                    Character v = null;
+                    yield return Spawn(ctx, Boar, 60f + markerBytes / 4f, c => v = c);
+                    if (!v) yield break;
+                    SetHp(v, 1000f, 1000f);
+                    var id = v.GetZDOID();
+                    // The local player is a connected contributor; PlayerC is credited but connected nowhere.
+                    Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(player.GetPlayerID(), Src("report")), what + ": the player's hit");
+                    Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(PlayerC, Src("report")), what + ": an absent player's hit");
+                    var death = scope.Add(what + " death watch", new DeathWatch(v));
+                    string marker = new string('x', markerBytes);
+                    bool ok = Health.TryDamage(v, Plain(v, Blunt(1000000f)), markerBytes == 0 ? null : marker, out var status);
+                    ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what}: the lethal hit is submitted ({status})");
+                    yield return Waits.Until(ctx, () => death.Died, 5f, what + ": the victim dies");
+                    if (!death.Died || death.Report == null) { ctx.Fail(what + ": no owner report"); continue; }
+                    var report = death.Report;
+
+                    ServerReply seen = null;
+                    yield return Poll(ctx, new[] { "report", report.KillId.ToString("N") }, r => r.Values.TryGetValue("found", out var f) && f == "true", 10f, r => seen = r);
+                    if (seen == null || seen.Values["found"] != "true") { ctx.Fail(what + ": no Reported on the server"); continue; }
+                    ctx.Assert(ZDOMan.instance.GetZDO(id) == null, what + ": the victim had vanished before the event was read");
+                    ctx.AssertEqual(seen.Values["count"], "1", what + ": one Reported for the kill ID");
+                    ctx.AssertEqual(seen.Values["reporter"], "true", what + ": the reporting connection is this client's, and the server can identify it");
+                    if (markerBytes <= 256)
+                        ctx.AssertEqual(seen.Values["canon"], Canon(report), what + ": the server's report is the owner's, marker included");
+                    else
+                    {
+                        ctx.AssertEqual(seen.Values["canon"], Canon(report, marker: false), what + ": the server's report is the owner's apart from the marker");
+                        ctx.AssertEqual(seen.Values["marker"], "", what + ": a 257-byte marker arrives empty");
+                        ctx.AssertEqual(seen.Values["complete"], "false", what + ": with LethalMarkerComplete false");
+                    }
+                    yield return Waits.Until(ctx, () => credited.Any(k => k.KillId == report.KillId), 10f, what + ": Credited arrives");
+                    yield return ctx.WaitRealtime(2f);
+                    ctx.AssertEqual(credited.Count(k => k.KillId == report.KillId), 1, what + ": one Credited for the kill ID");
+                    ctx.AssertEqual(report.Lethal.Marker, markerBytes == 0 ? "" : marker, what + ": the owner keeps the marker exact");
+
+                    Ragdoll corpse = null;
+                    yield return Waits.Until(ctx, () => (corpse = NewRagdoll(ragdolls, death.At)) != null, 5f, what + ": the ragdoll is loaded");
+                    if (corpse == null) continue;
+                    ragdolls.Add(corpse);
+                    KillReport onCorpse = null;
+                    yield return Waits.Until(ctx, () => Health.TryReadKill(corpse.GetComponent<ZNetView>(), out onCorpse), 5f, what + ": the corpse has a report");
+                    SameReport(ctx, report, onCorpse, what + ": the corpse keeps the exact marker and report");
+                }
+                yield return ServerFixtures.Release(ctx, listener);
+                ctx.Fail("missing: a spectator connection (a second client); reconnecting a contributor before the server's lookup and reusing a peer " +
+                    "number after it; a disconnected contributor's (absent) notice; an overlapping crash and reconnect; a server restart before forwarding " +
+                    "(no control over the server's lookup and forwarding timing)");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- server.credit.request-own
+
+        private static int s_frames;
+
+        /// <summary>Observation prefix on ZRpc.Invoke(string, object[]) (ZRpc.cs:274): the library's frames leaving this machine.</summary>
+        private static void SeeFrame(string method)
+        {
+            if (method == Peer) s_frames++;
+        }
+
+        private sealed class Asked
+        {
+            internal readonly List<OwnerAnswer> Answers = new List<OwnerAnswer>();
+            internal OwnerRequestTicket Ticket;
+            internal OwnerAnswer Final => Answers.Count > 0 ? Answers[0] : default;
+        }
+
+        private static Asked Request(Character target, HitData hit, CreditTag tag)
+        {
+            var asked = new Asked();
+            asked.Ticket = Health.RequestHit(target, hit, tag, asked.Answers.Add);
+            return asked;
+        }
+
+        /// <summary>
+        /// On its own creature one admitted local request enters the damage rules once with no frame sent; without a gate, with a
+        /// refusing gate or after the instance unloads nothing is applied; the admission names the owner's connection, keeps the
+        /// native attacker and credits the third player; ten at once give two RateLimited; a gate decides a fixture status hash.
+        /// </summary>
+        private static IEnumerator RequestOwn(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            ctx.Assert(Api.IsUsable(ServiceNames.OwnerRequests), "owner-requests usable");
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var harmony = Probes(scope, "request-own");
+                harmony.Patch(GameMethod(typeof(ZRpc), nameof(ZRpc.Invoke), typeof(string), typeof(object[])), prefix: Method(nameof(SeeFrame)));
+                s_frames = 0;
+                int before = s_frames;
+                Peers.AskAdmin(_ => { });
+                yield return Waits.Until(ctx, () => s_frames > before, 5f, "control: a library frame to the server is counted");
+
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                if (!v) yield break;
+                SetHp(v, 1000f, 1000f);
+                var applied = scope.Add("damage log", new Applied(v));
+                var mark = FixtureEffect(scope, "VolundRequestMark", 0f);
+                int otherCalls = 0, early = 0, final = 0;
+                scope.Add("other plugin's gate", Health.AcceptCredit(new Source(PeerGuid, "gate"), request => { otherCalls++; return null; }));
+                scope.Add("early rule", Health.Intercept(Src("request-early"), DamageStage.BeforeResistance, (cause, amount) =>
+                {
+                    if (ReferenceEquals(cause.Victim, v) && cause.CreditPlayerId == PlayerC) early++;
+                    return DamageChange.Keep;
+                }));
+                scope.Add("final rule", Health.Intercept(Src("request-final"), DamageStage.Final, (cause, amount) =>
+                {
+                    if (ReferenceEquals(cause.Victim, v) && cause.CreditPlayerId == PlayerC) final++;
+                    return DamageChange.Keep;
+                }));
+                var tag = new CreditTag(PlayerC, Src("request"), "on-behalf");
+                HitData Hit()
+                {
+                    var hit = Hits.Melee(player, v, Blunt(20f));
+                    return hit;
+                }
+
+                // No gate of this plugin's GUID: refused, nothing applied.
+                float hp = v.GetHealth();
+                var none = Request(v, Hit(), tag);
+                yield return Waits.Until(ctx, () => none.Answers.Count > 0, 6f, "an answer without a gate");
+                ctx.AssertEqual(none.Final.Kind, OwnerAnswerKind.Refused, "no gate of this GUID: refused");
+                ctx.AssertEqual(none.Final.Reason, "No credit gate", "no gate of this GUID: reason");
+                ctx.AssertEqual(v.GetHealth(), hp, "no gate: no damage");
+
+                // A refusing gate: refused with its reason, nothing applied.
+                var refusing = Health.AcceptCredit(Src("gate-refuse"), request => "scenario refuses");
+                var refused = Request(v, Hit(), tag);
+                yield return Waits.Until(ctx, () => refused.Answers.Count > 0, 6f, "an answer with a refusing gate");
+                refusing.Dispose();
+                ctx.AssertEqual(refused.Final.Kind, OwnerAnswerKind.Refused, "refusing gate: refused");
+                ctx.AssertEqual(refused.Final.Reason, "scenario refuses", "refusing gate: its reason");
+                ctx.AssertEqual(v.GetHealth(), hp, "refusing gate: no damage");
+                yield return ctx.WaitFrames(2);
+
+                // An admitting gate that refuses the fixture status hash until told otherwise.
+                bool refuseMark = true;
+                PeerIdentity from = default;
+                int gateCalls = 0;
+                scope.Add("gate", Health.AcceptCredit(Src("gate"), request =>
+                {
+                    gateCalls++;
+                    from = request.Request.From;
+                    var copy = (HitData)request.Hit;
+                    return refuseMark && copy.m_statusEffectHash == mark.NameHash() ? "fixture status refused" : null;
+                }));
+                yield return ctx.WaitFrames(1);
+                int framesBefore = s_frames, hitsBefore = applied.Hits.Count;
+                hp = v.GetHealth();
+                var admitted = Request(v, Hit(), tag);
+                yield return Waits.Until(ctx, () => admitted.Answers.Count > 0, 6f, "an answer with an admitting gate");
+                ctx.AssertEqual(admitted.Final.Kind, OwnerAnswerKind.Admitted, "admitted");
+                ctx.AssertEqual(s_frames, framesBefore, "the local request sent no frame (no network round trip)");
+                ctx.AssertEqual(admitted.Final.Connection.Peer, Peers.Local, "the answer names the answering owner's connection (this one)");
+                ctx.AssertEqual(admitted.Final.OwnerSeen, Peers.Local, "the answering owner is this machine");
+                ctx.AssertEqual(from.Peer, Peers.Local, "the gate saw this client's server-stamped identity");
+                ctx.AssertEqual(applied.Hits.Count, hitsBefore + 1, "the hit is applied once");
+                ctx.AssertEqual(early, 1, "the hit entered the early damage rules once");
+                ctx.AssertEqual(final, 1, "the hit entered the final damage rules once");
+                if (applied.Hits.Count == hitsBefore + 1)
+                {
+                    var h = applied.Hits[applied.Hits.Count - 1];
+                    ctx.AssertEqual(h.Attacker, (Character)player, "the native attacker is preserved");
+                    ctx.AssertApprox(hp - v.GetHealth(), h.Damage, 0.001f, "HP before minus after is the applied damage");
+                    var row = One(ctx, Rows(v), r => r.PlayerId == PlayerC, "the third player's row");
+                    if (row is Contribution c)
+                    {
+                        ctx.AssertEqual(c.Damage, hp - v.GetHealth(), "the row is the HP removed");
+                        ctx.AssertEqual(c.SourceKey, KeyOf(tag.Source), "the row's source key");
+                        ctx.AssertEqual(c.Marker, "on-behalf", "the row's marker");
+                        ctx.AssertEqual(c.Count, 1, "the row's count");
+                        ctx.AssertEqual(c.Contributor, Peers.KeyOf(player), "the row keeps the native attacker's key");
+                    }
+                }
+                ctx.Assert(Flagged(v, player), "the native attacker entered the game's attacker flags (Character.cs:2289-2298)");
+                yield return ctx.WaitRealtime(6f);
+                ctx.AssertEqual(admitted.Answers.Count, 1, "exactly one final answer");
+                ctx.AssertEqual(otherCalls, 0, "a gate under another plugin's GUID never saw a request");
+
+                // The gate decides a fixture status hash: refused, then admitted.
+                var withMark = Hit();
+                withMark.m_statusEffectHash = mark.NameHash();
+                var markRefused = Request(v, withMark, tag);
+                yield return Waits.Until(ctx, () => markRefused.Answers.Count > 0, 6f, "an answer for the refused status hash");
+                ctx.AssertEqual(markRefused.Final.Reason, "fixture status refused", "the gate refused the fixture status hash");
+                ctx.Assert(!Has(v, mark.NameHash()), "the refused hit applied no effect");
+                refuseMark = false;
+                var markAdmitted = Request(v, withMark, tag);
+                yield return Waits.Until(ctx, () => markAdmitted.Answers.Count > 0, 6f, "an answer for the admitted status hash");
+                ctx.AssertEqual(markAdmitted.Final.Kind, OwnerAnswerKind.Admitted, "the gate admitted the fixture status hash");
+                ctx.Assert(Has(v, mark.NameHash()), "only the admitted hit applied the effect (Character.cs:2366-2380)");
+
+                // Ten at once: eight pending, two RateLimited.
+                yield return ctx.WaitRealtime(1.2f);
+                var ten = Enumerable.Range(0, 10).Select(_ => Request(v, Hit(), tag)).ToList();
+                yield return Waits.Until(ctx, () => ten.All(t => t.Answers.Count > 0), 8f, "ten answers");
+                ctx.AssertEqual(ten.Count(t => t.Final.Kind == OwnerAnswerKind.RateLimited), 2, "two of ten simultaneous requests are RateLimited");
+                ctx.AssertEqual(ten.Count(t => t.Final.Kind == OwnerAnswerKind.Admitted), 8, "eight are admitted");
+
+                // After the instance unloads: the player moves out of the active area (ZNetScene.RemoveObjects, ZNetScene.cs:288-319).
+                var id = v.GetZDOID();
+                float stored = Zdo(v).GetFloat(ZDOVars.s_health);
+                var stale = Hit();
+                yield return ctx.TeleportTo(ctx.HomePosition + new Vector3(600f, 0f, 0f));
+                yield return Waits.Until(ctx, () => !v, 30f, "the creature's instance unloads");
+                // RequestHit takes the instance; once it is gone the request can only name it through the stale reference.
+                var unloaded = Request(v, stale, tag);
+                yield return Waits.Until(ctx, () => unloaded.Answers.Count > 0, 8f, "an answer for the unloaded creature");
+                ctx.Assert(unloaded.Final.Kind != OwnerAnswerKind.Admitted, $"an unloaded creature is not hit ({unloaded.Final.Kind})");
+                yield return ctx.TeleportHome();
+                ZNetView back = null;
+                yield return Waits.Until(ctx, () => ZDOMan.instance.GetZDO(id) is ZDO z && (back = ZNetScene.instance.FindInstance(z)) != null, 30f, "the creature loads again");
+                if (back) ctx.AssertEqual(back.GetZDO().GetFloat(ZDOVars.s_health), stored, "the unloaded creature took no damage");
+                ctx.AssertEqual(otherCalls, 0, "the other plugin's gate never saw a request");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- server.credit.request-from-server
+
+        private static readonly Dictionary<Character, short> s_weakSpots = new Dictionary<Character, short>();
+
+        /// <summary>Observation prefix on Character.RPC_Damage (Character.cs:2253): the weak spot the owner lands a hit on.</summary>
+        private static void SeeWeakSpot(Character __instance, HitData hit)
+        {
+            if (s_weakSpots.ContainsKey(__instance) && hit != null) s_weakSpots[__instance] = hit.m_weakSpot;
+        }
+
+        /// <summary>A non-boss creature with a weak spot whose blunt modifier differs from its body's, and that spot's index.</summary>
+        private static (string Prefab, short Index) WeakSpotPrefab()
+        {
+            foreach (var go in ZNetScene.instance.m_prefabs.Where(p => p).OrderBy(p => p.name, StringComparer.Ordinal))
+            {
+                var c = go.GetComponent<Character>();
+                if (!c || c is Player || c.IsBoss()) continue;
+                // Character.Awake fills m_weakSpots from its children (Character.cs:289); a prefab is read the same way.
+                var spots = go.GetComponentsInChildren<WeakSpot>(true);
+                for (short i = 0; i < spots.Length; i++)
+                    if (spots[i].m_damageModifiers.m_blunt != c.m_damageModifiers.m_blunt) return (go.name, i);
+            }
+            return (null, -1);
+        }
+
+        /// <summary>
+        /// A server-side requester asks for a hit on a creature this client owns: one final answer on the server, the damage once
+        /// on the owner, the ledger crediting the requested player, no other plugin's gate seeing it, "No credit gate" with no gate
+        /// of the requester's GUID, and a weak-spot hit on the same weak spot. Explicit only: the dedicated server loads no Character.
+        /// </summary>
+        private static IEnumerator RequestFromServer(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var harmony = Probes(scope, "request-from-server");
+                harmony.Patch(GameMethod(typeof(Character), "RPC_Damage"), prefix: Method(nameof(SeeWeakSpot)));
+                scope.Undo("weak spot watch", () => s_weakSpots.Clear());
+                var (weakPrefab, weakIndex) = WeakSpotPrefab();
+                if (weakPrefab == null) { ctx.Fail("no non-boss creature with a weak spot that changes blunt damage"); yield break; }
+                Character v = null, twin = null, weak = null, weakTwin = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                yield return Spawn(ctx, Boar, 120f, c => twin = c);
+                yield return Spawn(ctx, weakPrefab, 200f, c => weak = c, 9f);
+                yield return Spawn(ctx, weakPrefab, 280f, c => weakTwin = c, 9f);
+                if (ctx.Failed) yield break;
+                foreach (var each in new[] { v, twin, weak, weakTwin }) SetHp(each, 1000f, 1000f);
+                var applied = scope.Add("damage log", new Applied(v));
+                int otherCalls = 0;
+                scope.Add("other plugin's gate", Health.AcceptCredit(new Source(PeerGuid, "gate"), request => { otherCalls++; return null; }));
+                var key = Peers.KeyOf(v);
+
+                // No gate of the requester's GUID on this owner.
+                float hp = v.GetHealth();
+                ServerReply reply = null;
+                yield return Ask(ctx, Args("server-hit", key.User, key.Id, PlayerC, -1, "none"), r => reply = r);
+                if (reply == null) yield break; // the server could not name the target: see the registration's missing part
+                yield return Poll(ctx, new[] { "answers", "none" }, r => r.Values.TryGetValue("n", out var n) && n != "0", 8f, r => reply = r);
+                ctx.AssertEqual(reply?.Text("kind0"), OwnerAnswerKind.Refused.ToString(), "no gate of the requester's GUID: refused");
+                ctx.AssertEqual(reply?.Text("reason0"), "No credit gate", "no gate of the requester's GUID: reason");
+                ctx.AssertEqual(v.GetHealth(), hp, "no gate: no damage");
+
+                // A gate of the requester's GUID admits.
+                PeerIdentity from = default;
+                scope.Add("gate", Health.AcceptCredit(Src("gate"), request => { from = request.Request.From; return null; }));
+                yield return ctx.WaitFrames(1);
+                float twinBefore = twin.GetHealth();
+                Health.TryHit(twin, Plain(twin, Blunt(20f)));
+                float expected = twinBefore - twin.GetHealth();
+                hp = v.GetHealth();
+                yield return Ask(ctx, Args("server-hit", key.User, key.Id, PlayerC, -1, "admit"), r => reply = r);
+                yield return Waits.Until(ctx, () => applied.Hits.Count > 0, 8f, "the requested hit lands on the owner");
+                yield return ctx.WaitRealtime(6f);
+                yield return Ask(ctx, new[] { "answers", "admit" }, r => reply = r);
+                ctx.AssertEqual(reply?.Text("n"), "1", "exactly one final answer reaches the server-side requester");
+                ctx.AssertEqual(reply?.Text("kind0"), OwnerAnswerKind.Admitted.ToString(), "admitted");
+                ctx.AssertEqual(reply?.Text("connection0"), "true", "the answer names this client's connection, as the server sees it");
+                ctx.AssertEqual(applied.Hits.Count, 1, "the damage is applied once on the owner");
+                ctx.AssertEqual(hp - v.GetHealth(), expected, $"exact HP: {R(hp)} before, {R(v.GetHealth())} after, the loss of the same hit submitted on the owner");
+                var row = One(ctx, Rows(v), r => r.PlayerId == PlayerC, "the requested player's row");
+                if (row is Contribution c) ctx.AssertEqual(c.Damage, expected, "the row credits the requested player with the HP removed");
+                var server = ZNet.instance.GetServerPeer();
+                ctx.AssertEqual(from.Peer, server != null ? server.m_uid : 0L, "a client owner identifies the requester by the server-stamped From");
+                ctx.AssertEqual(from.Backend, PeerBackend.Other, "a server-originated request has backend Other");
+                ctx.AssertEqual(from.PlatformUser, "", "a server-originated request has no platform user");
+
+                // A weak-spot hit lands on the same weak spot as the same hit submitted on the owner.
+                s_weakSpots[weak] = -2;
+                s_weakSpots[weakTwin] = -2;
+                var ownSpot = weakTwin.GetComponentsInChildren<WeakSpot>(true)[weakIndex];
+                float wBefore = weakTwin.GetHealth();
+                var local = Plain(weakTwin, Blunt(20f));
+                local.m_hitCollider = ownSpot.GetComponent<Collider>();
+                Hits.Land(weakTwin, local);
+                float weakExpected = wBefore - weakTwin.GetHealth();
+                ctx.AssertEqual(s_weakSpots[weakTwin], weakIndex, "control: the owner's own hit lands on the weak spot");
+                var weakKey = Peers.KeyOf(weak);
+                float weakHp = weak.GetHealth();
+                yield return Ask(ctx, Args("server-hit", weakKey.User, weakKey.Id, PlayerC, weakIndex, "weak"), r => reply = r);
+                yield return Waits.Until(ctx, () => s_weakSpots[weak] != -2, 8f, "the requested weak-spot hit lands");
+                ctx.AssertEqual(s_weakSpots[weak], weakIndex, "the requested hit lands on the same weak spot");
+                ctx.AssertEqual(weakHp - weak.GetHealth(), weakExpected, "and removes what the owner's own weak-spot hit removed");
+                ctx.AssertEqual(otherCalls, 0, "a gate under another plugin's GUID never saw the requests");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- credit.vanilla-server
+
+        /// <summary>
+        /// A Volund client on an unmodified server: the server never advertises Volund, a kill raises no error, RequestHit gets one
+        /// Unavailable answer; a creature saved with a live summary and reloaded 60 world seconds later reads empty on this client.
+        /// Uses only the harness's own server queries (the server runs neither Volund nor this plugin).
+        /// </summary>
+        private static IEnumerator VanillaServer(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            if (!HarnessMode.ClientOfServer) { ctx.Fail("needs a client of an unmodified dedicated server"); yield break; }
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ClearRagdolls(scope, Ragdolls());
+                long server = ZNet.instance.GetServerPeer()?.m_uid ?? 0;
+                yield return Waits.Never(ctx, () => Peers.Ready.Contains(server), 5f, "the server connection never advertises Volund");
+
+                Character v = null, kept = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                yield return Spawn(ctx, Boar, 120f, c => kept = c);
+                if (ctx.Failed) yield break;
+                SetHp(v, 1000f, 1000f);
+                SetHp(kept, 1000f, 1000f);
+
+                var asked = Request(v, Plain(v, Blunt(5f)), new CreditTag(PlayerC, Src("vanilla")));
+                yield return Waits.Until(ctx, () => asked.Answers.Count > 0, 8f, "RequestHit answers");
+                yield return ctx.WaitRealtime(6f);
+                ctx.AssertEqual(asked.Answers.Count, 1, "RequestHit returns one answer");
+                ctx.AssertEqual(asked.Final.Kind, OwnerAnswerKind.Unavailable, "the answer is Unavailable");
+
+                var death = scope.Add("death watch", new DeathWatch(v));
+                Submit(ctx, v, Plain(v, Blunt(1000000f)), new CreditTag(Player.m_localPlayer.GetPlayerID(), Src("vanilla")), "a credited kill");
+                yield return Waits.Until(ctx, () => death.Died, 5f, "the kill happens");
+                yield return ctx.WaitRealtime(3f);
+
+                // A live summary saved with the creature, then the save and reload.
+                Submit(ctx, kept, Plain(kept, Blunt(5f)), new CreditTag(PlayerB, Src("vanilla")), "a hit that publishes a summary");
+                ctx.Assert(Summary(kept) != null, "the creature has a live summary");
+                Vector3 at = kept.transform.position;
+                yield return ctx.WaitRealtime(3f);
+                Run.ExpectDisconnect();
+                ServerLink.Reply restart = null;
+                yield return ServerLink.Query("restart", new string[0], r => restart = r);
+                if (restart == null || !restart.Ok) { ctx.Fail("restart: " + (restart?.Error ?? "no reply")); yield break; }
+                string lost = null;
+                yield return AutoLoader.RejoinAfterLoss(e => lost = e, 180f);
+                if (lost != null) { ctx.Fail("rejoin after the restart: " + lost); yield break; }
+                yield return Advance(ctx, 61.0);
+                Character reloaded = null;
+                yield return Waits.Until(ctx, () => (reloaded = UnityEngine.Object.FindObjectsByType<Character>(FindObjectsSortMode.None)
+                    .Where(c => c && !(c is Player) && (c.transform.position - at).magnitude < 3f).FirstOrDefault()) != null, 30f, "the saved creature reloads");
+                if (reloaded == null) yield break;
+                yield return ctx.WaitRealtime(1f);
+                ctx.AssertEqual(Rows(reloaded).Count, 0, "a Volund reader returns no contribution from the expired summary");
+                ctx.Assert(Summary(reloaded) == null, "a Volund reader removes the expired bytes");
+                ctx.Fail("missing: reading the vanilla server's stored byte array (the harness's zdo_value reads bool, int, long and zdoid only), " +
+                    "so the server's stale value and the omitted-key case cannot be inspected");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- the server's side (volund-credit)
+
+        /// <summary>Kills.Reported on the server, held as a fixture: the reports, their arrival times and the asking peer.</summary>
+        private sealed class ReportLog : IDisposable
+        {
+            internal readonly List<(KillReport Report, double At)> Reports = new List<(KillReport, double)>();
+            private readonly Action<KillReport> handler;
+            internal ReportLog()
+            {
+                handler = r => Reports.Add((r, Time.realtimeSinceStartupAsDouble));
+                Kills.Reported += handler;
+            }
+            public void Dispose()
+            {
+                Kills.Reported -= handler;
+                if (ReferenceEquals(s_reports, this)) s_reports = null;
+            }
+        }
+
+        private static readonly Dictionary<string, List<OwnerAnswer>> s_serverAnswers = new Dictionary<string, List<OwnerAnswer>>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, long> s_serverAsker = new Dictionary<string, long>(StringComparer.Ordinal);
+
+        private static string Answer(long sender, string[] args, ServerAnswer answer)
+        {
+            string verb = args.Length > 0 ? args[0] : "";
+            switch (verb)
+            {
+                case "listen":
+                    if (args.Length != 1) break;
+                    try
+                    {
+                        s_reports?.Dispose();
+                        s_reports = new ReportLog();
+                    }
+                    catch (Exception e) { return "Kills.Reported unavailable: " + e.Message; }
+                    answer.Put("id", ServerFixtures.Hold("credit report listener", s_reports));
+                    return null;
+                case "reports":
+                {
+                    if (s_reports == null) return "no report listener held";
+                    var list = s_reports.Reports;
+                    answer.Put("n", list.Count);
+                    for (int i = 0; i < list.Count; i++)
+                        answer.Put("id" + i, list[i].Report.KillId.ToString("N")).Put("t" + i, list[i].At);
+                    return null;
+                }
+                case "report":
+                {
+                    if (args.Length != 2 || !Guid.TryParseExact(args[1], "N", out var kill)) break;
+                    if (s_reports == null) return "no report listener held";
+                    var matches = s_reports.Reports.Where(x => x.Report.KillId == kill).Select(x => x.Report).ToList();
+                    answer.Put("found", matches.Count > 0).Put("count", matches.Count);
+                    if (matches.Count == 0) return null;
+                    var r = matches[0];
+                    var connection = r.ReportingConnection;
+                    // The reporting connection is the asking client's, and the server can still identify it on that connection.
+                    bool reporter = connection.Peer == sender && Peers.TryIdentify(connection, out var who) && who.Peer == sender;
+                    answer.Put("canon", Canon(r, r.LethalMarkerComplete)).Put("marker", r.Lethal.Marker ?? "")
+                        .Put("complete", r.LethalMarkerComplete).Put("reporter", reporter);
+                    return null;
+                }
+                case "read":
+                {
+                    if (args.Length != 3 || !long.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long user)
+                        || !uint.TryParse(args[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out uint id)) break;
+                    var key = new ObjectKey(user, id);
+                    var rows = new List<Contribution>();
+                    Health.ReadContributions(key, rows);
+                    var zdo = ZDOMan.instance.GetZDO(new ZDOID(user, id));
+                    answer.Put("exists", zdo != null)
+                        .Put("rows", string.Join(";", rows.Select(x => $"{x.PlayerId}|{(int)x.Kind}|{R(x.Damage)}|{x.SummaryOnly}")))
+                        .Put("summary", zdo?.GetByteArray(SummaryKey)?.Length ?? 0)
+                        .Put("health", zdo != null ? R(zdo.GetFloat(ZDOVars.s_health, -1f)) : "")
+                        .Put("owner", zdo?.GetOwner() ?? 0L);
+                    return null;
+                }
+                case "near":
+                {
+                    if (args.Length != 5) break;
+                    var at = new Vector3(float.Parse(args[2], CultureInfo.InvariantCulture), float.Parse(args[3], CultureInfo.InvariantCulture),
+                        float.Parse(args[4], CultureInfo.InvariantCulture));
+                    var all = new List<ZDO>();
+                    int index = 0;
+                    while (!ZDOMan.instance.GetAllZDOsWithPrefabIterative(args[1], all, ref index)) { }
+                    var nearest = all.OrderBy(z => (z.GetPosition() - at).sqrMagnitude).FirstOrDefault();
+                    bool found = nearest != null && (nearest.GetPosition() - at).magnitude < 3f;
+                    answer.Put("found", found).Put("summary", found ? nearest.GetByteArray(SummaryKey)?.Length ?? 0 : 0);
+                    return null;
+                }
+                case "channel":
+                    if (args.Length != 1) break;
+                    try { answer.Put("id", ServerFixtures.Hold("floor callback channel", Channels.Open(Src("floor-cb-channel"), 16, _ => { }))); }
+                    catch (Exception e) { return "could not open the channel: " + e.Message; }
+                    return null;
+                case "server-hit":
+                {
+                    if (args.Length != 6 || !long.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long user)
+                        || !uint.TryParse(args[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out uint id)
+                        || !long.TryParse(args[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out long credited)
+                        || !short.TryParse(args[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out short weak)) break;
+                    var zdo = ZDOMan.instance.GetZDO(new ZDOID(user, id));
+                    if (zdo == null) return $"no record {user}:{id} on the server";
+                    // The dedicated server pins its reference position far outside the world (server Game.cs:667-675) and creates
+                    // instances only near it (server ZNetScene.cs:360-367), so this is null on a dedicated server.
+                    var view = ZNetScene.instance.FindInstance(zdo);
+                    var target = view ? view.GetComponent<Character>() : null;
+                    if (!target) return $"the dedicated server holds no Character for {user}:{id}, and Health.RequestHit takes one";
+                    var hit = Plain(target, Blunt(20f));
+                    if (weak >= 0)
+                    {
+                        var spots = target.GetComponentsInChildren<WeakSpot>(true);
+                        if (weak >= spots.Length) return "no such weak spot on the server's instance";
+                        hit.m_hitCollider = spots[weak].GetComponent<Collider>();
+                    }
+                    string label = args[5];
+                    var answers = new List<OwnerAnswer>();
+                    s_serverAnswers[label] = answers;
+                    s_serverAsker[label] = sender;
+                    Health.RequestHit(target, hit, new CreditTag(credited, Src("from-server")), answers.Add);
+                    answer.Put("sent", true);
+                    return null;
+                }
+                case "answers":
+                {
+                    if (args.Length != 2) break;
+                    if (!s_serverAnswers.TryGetValue(args[1], out var answers)) return "no request labelled " + args[1];
+                    answer.Put("n", answers.Count);
+                    long asker = s_serverAsker[args[1]];
+                    for (int i = 0; i < answers.Count; i++)
+                        answer.Put("kind" + i, answers[i].Kind.ToString()).Put("reason" + i, answers[i].Reason ?? "")
+                            .Put("connection" + i, answers[i].Connection.Peer == asker && Peers.TryIdentify(answers[i].Connection, out var who) && who.Peer == asker);
+                    return null;
+                }
+            }
+            return "usage: volund-credit listen | reports | report <kill> | read <user> <id> | near <prefab> <x> <y> <z> | channel | " +
+                   "server-hit <user> <id> <player> <weak spot> <label> | answers <label>";
+        }
+    }
+
+    internal static class CreditScenarioExtensions
+    {
+        /// <summary>Applies <paramref name="change"/> and gives the same object, for one-line set-up.</summary>
+        internal static T Also<T>(this T value, Action<T> change)
+        {
+            change(value);
+            return value;
+        }
+    }
+}

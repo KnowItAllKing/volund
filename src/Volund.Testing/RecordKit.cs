@@ -189,6 +189,7 @@ namespace Volund.Testing
         }
         internal readonly HashSet<string> WorldKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string[]> keySaves = new List<string[]>();
+        private readonly List<double> timeSaves = new List<double>();
         private readonly List<ObjectSnapshot[]> saves = new List<ObjectSnapshot[]>();
         private int selectedSave = -1;
         internal RecordBook Book;
@@ -196,17 +197,19 @@ namespace Volund.Testing
         public bool RecordProtectionAvailable { get; set; } = true;
         /// <summary>Number of record vehicles present in the live world.</summary>
         public int RecordVehicleCount => objects.Values.Count(v => v.Prefab == VehicleName || bookVehicles.Contains(v));
-        /// <summary>Save after all records have been rewritten. Returns the zero-based backup index.</summary>
+        /// <summary>Save after all records have been rewritten, with the world clock. Returns the zero-based backup index.</summary>
         public int SaveWorld()
         {
             vehicles.BeginSave();
             keySaves.Add(WorldKeys.ToArray());
+            // ZNet.SaveWorldThread writes m_netTime beside the objects; LoadWorld reads it back (client 1836, 1978).
+            timeSaves.Add(WorldTime);
             saves.Add(objects.Values.Where(v => v.Persistent).Select(v => new ObjectSnapshot(v)).ToArray());
             return selectedSave = saves.Count - 1;
         }
-        /// <summary>Discard every change made since the last completed save.</summary>
+        /// <summary>Discard every change made since the last completed save. World time steps back to that save's clock.</summary>
         public void CrashServer() => RestartFromSave();
-        /// <summary>Restart using one of this world's earlier complete snapshots.</summary>
+        /// <summary>Restart using one of this world's earlier complete snapshots. World time steps back to its clock.</summary>
         public void RestoreBackup(int saveIndex)
         {
             if (saveIndex < 0 || saveIndex >= saves.Count) throw new ArgumentOutOfRangeException(nameof(saveIndex));
@@ -219,8 +222,13 @@ namespace Volund.Testing
             WorldUid = worldUid;
             saves.Clear();
             keySaves.Clear();
+            timeSaves.Clear();
             selectedSave = -1;
             RestartFromSave();
+        }
+        private void LoadClock()
+        {
+            if (selectedSave >= 0) WorldTime = timeSaves[selectedSave];
         }
         private void LoadRecords()
         {

@@ -180,7 +180,9 @@ namespace Volund.Testing
         public bool ClassicDistance { get; set; } = true;
         /// <summary>Time before an explicit handoff reaches the server's routing view. May be infinite.</summary>
         public double OwnerSyncDelay { get; set; } = .1;
-        /// <summary>Spawn a record and load its body on a simulating owner.</summary>
+        /// <summary>Spawn a record and load its body on a simulating owner. A record a client spawns exists at first only
+        /// on that client: as in the game, the server receives it through object sync, after any frame the client already
+        /// sent on that link. Use <see cref="RunUntilServerHas"/> before work that needs the server to know it.</summary>
         public KitObject Spawn(string prefab, Vector3 at, KitMachine owner, bool persistent = true)
         {
             if (string.IsNullOrEmpty(prefab)) throw new ArgumentException(nameof(prefab));
@@ -188,11 +190,27 @@ namespace Volund.Testing
             var record = new KitObject(new ObjectKey(owner?.Peer ?? Server.Peer, ++nextObject), prefab, at, persistent, owner);
             objects.Add(record.Key, record);
             var initial = new KitObject.View(1, record.Owner, 1, at, new());
-            record.Views[Server] = initial;
-            if (owner != null) record.Views[owner] = initial;
-            foreach (var client in Clients.Where(c => c.Connected)) QueueOwner(record, Server, client);
+            if (owner == null || owner == Server)
+            {
+                record.Views[Server] = initial;
+                foreach (var client in Clients.Where(c => c.Connected)) QueueOwner(record, Server, client);
+            }
+            else
+            {
+                // ZDOMan.CreateNewZDO, both builds: the creating peer's object reaches the server in a later SendZDOs.
+                record.Views[owner] = initial;
+                QueueOwner(record, owner, Server);
+            }
             if (owner != null && (owner != Server || !DedicatedServer)) Load(owner, record);
             return record;
+        }
+
+        /// <summary>Step until the server has received this record (at most <paramref name="timeoutSeconds"/>). A
+        /// record the server spawned is there at once.</summary>
+        public bool RunUntilServerHas(KitObject record, float timeoutSeconds = 2)
+        {
+            CheckRecord(record);
+            return RunUntil(() => record.Views.ContainsKey(Server), timeoutSeconds);
         }
         private void CheckMachine(KitMachine machine, bool optional = false)
         {
@@ -298,17 +316,23 @@ namespace Volund.Testing
 
         private void Publish(KitObject record, KitMachine machine, KitObject.View view)
         {
-            var prior = record.Views[machine];
+            record.Views.TryGetValue(machine, out var prior);
             record.Views[machine] = view;
             if (machine == Server)
             {
                 if (view.DataRevision != prior.DataRevision) record.Position = view.Position;
                 if (view.Fields != prior.Fields)
                 {
-                    foreach (var key in prior.Fields.Keys)
+                    if (prior.Fields != null) foreach (var key in prior.Fields.Keys)
                         if (!view.Fields.ContainsKey(key)) record.Data.Remove(key);
+                    // Setting one key leaves every other key's array in place, as ZDOExtraData does, so only the data
+                    // revision shows that something else changed.
                     foreach (var pair in view.Fields)
+                    {
+                        if (prior.Fields != null && prior.Fields.TryGetValue(pair.Key, out var before) && ReferenceEquals(before, pair.Value) &&
+                            record.Data.ContainsKey(pair.Key)) continue;
                         record.Data[pair.Key] = (byte[])pair.Value?.Clone();
+                    }
                 }
                 foreach (var client in Clients.Where(c => c.Connected)) QueueOwner(record, machine, client);
             }
@@ -323,7 +347,7 @@ namespace Volund.Testing
             // The server's sync filter keeps the store's own record objects off every client, whatever its position.
             if (bookVehicles.Contains(record)) return;
             if (from == Server && !InSyncArea(to, record)) return;
-            var view = record.Views[from];
+            if (!record.Views.TryGetValue(from, out var view)) return;
             if (record.Views.TryGetValue(to, out var other) && !Newer(view, other))
             {
                 updates.RemoveAll(u => !u.InTransit && u.Record == record && u.From == from && u.To == to);
@@ -347,7 +371,7 @@ namespace Volund.Testing
                 int near = 0;
                 foreach (var record in objects.Values)
                 {
-                    if ((!record.Views.TryGetValue(client, out var seen) || Newer(record.Views[Server], seen)) &&
+                    if (record.Views.TryGetValue(Server, out var sv) && (!record.Views.TryGetValue(client, out var seen) || Newer(sv, seen)) &&
                         InSyncArea(client, record, nearOnly: true)) near++;
                     QueueOwner(record, Server, client);
                 }

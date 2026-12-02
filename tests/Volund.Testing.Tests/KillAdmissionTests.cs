@@ -279,6 +279,42 @@ public class KillAdmissionTests
         Assert.Equal(reports.Take(31).Concat(replacements).Select(r => r.KillId),delivered);
     }
 
+    // A newcomer displaces only a strictly larger backlog than its own would become: a tie keeps the queue as it is.
+    [Fact]
+    public void ABacklogOnlyAsLargeAsTheNewcomersWouldBeIsNotDisplaced()
+    {
+        var kit = Network(9);
+        var server = kit.Server; var delivery = server.Kills.Delivery;
+        var newcomer = kit.Clients[8];
+        var delivered = new List<Guid>();
+        server.Kills.Reported += r => delivered.Add(r.KillId);
+        int Backlog(int client) => client < 4 ? 29 : 28;
+        var staged = new List<Guid>();
+        for (int burst = 0; burst < 2; burst++)
+        {
+            for (int c = 0; c < 9; c++)
+                for (int i = 0; i < (burst == 0 ? 15 : Backlog(c) - 15); i++)
+                {
+                    var r = Report();
+                    staged.Add(r.KillId);
+                    Stage(server,kit.Clients[c],r);
+                }
+            kit.StepTransport(1.01f);
+        }
+        // Four backlogs of 29, four of 28 and the newcomer's 28 fill the queue; its next report would make 29.
+        Assert.Equal(256,delivery.Staged);
+        var extra = Report();
+        Stage(server,newcomer,extra);
+        Assert.Equal(256,delivery.Staged);
+        for (int i = 0; i < 20 && delivery.Staged > 0; i++)
+        {
+            delivery.Update();
+            kit.StepTransport(1.01f);
+        }
+        Assert.Equal(staged.OrderBy(id => id),delivered.OrderBy(id => id));
+        Assert.DoesNotContain(extra.KillId,delivered);
+    }
+
     [Fact]
     public void NewReporterCanEnterEvenWhenEightBacklogsFillTheStagingQueue()
     {

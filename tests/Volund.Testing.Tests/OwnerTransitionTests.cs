@@ -18,6 +18,7 @@ public class OwnerTransitionTests
     {
         for (int i = 0; i < 8; i++) k.Step();
         body = k.Spawn("body", default, Owner);
+        Assert.True(k.RunUntilServerHas(body));
     }
 
     private static object Field(object value, string name) =>
@@ -181,6 +182,7 @@ public class OwnerTransitionTests
         var world = new NetKit(2, options: new NetKitOptions { ClientVersions = new[] { 1, 0 } });
         for (int i = 0; i < 8; i++) world.Step();
         var o = world.Spawn("body", default, world.Clients[1]);
+        Assert.True(world.RunUntilServerHas(o));
         var answers = new List<OwnerAnswer>();
         var t = world.Server.Requests.Send(Key, o.Key, Array.Empty<byte>(), 5, answers.Add);
         Assert.True(world.RunUntil(() => !t.Pending, 1));
@@ -276,6 +278,7 @@ public class OwnerTransitionTests
     {
         Caller.Requests.Handle(Key, _ => OwnerVerdict.Admit());
         var local = k.Spawn("local", default, Caller);
+        Assert.True(k.RunUntilServerHas(local));
         var ends = new List<OwnerAnswer>(); var ids = new List<Guid>();
         for (int i = 0; i < 65; i++)
         {
@@ -516,6 +519,7 @@ public class OwnerTransitionTests
         c.PlatformUser = new string('a', 2049);
         for (int i = 0; i < 10; i++) fresh.Step();
         var o = fresh.Spawn("owned", default, c);
+        Assert.True(fresh.RunUntilServerHas(o));
         var identities = new List<PeerIdentity>();
         c.Requests.Handle(Key, r => { identities.Add(r.From); return OwnerVerdict.Admit(); });
         var t = c.Requests.Send(Key, o.Key, Array.Empty<byte>(), 3, _ => { });
@@ -530,6 +534,7 @@ public class OwnerTransitionTests
     public void LocalDispatchKeepsNewestSnapshotAndAcknowledgedCharactersCanChange()
     {
         var local = k.Spawn("owned", default, Caller);
+        Assert.True(k.RunUntilServerHas(local));
         var identities = new List<PeerIdentity>();
         Caller.Requests.Handle(Key, r => { identities.Add(r.From); return OwnerVerdict.Admit(); });
         long first = Caller.ReportedPlayerId;

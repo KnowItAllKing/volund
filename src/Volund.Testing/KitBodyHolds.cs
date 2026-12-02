@@ -57,6 +57,8 @@ namespace Volund.Testing
         internal KitBodyHolds(KitMachine machine) => Service = machine.OpenHolds();
         /// <summary>Register one mechanic for this machine.</summary>
         public BodyHoldScope Register(Source source, BodyHoldRules rules) => Service.Register(source, rules);
+        /// <summary>As <c>BodyHolds.LongestConfirmSeconds</c>, for this machine.</summary>
+        public double LongestConfirmSeconds => Service.LongestConfirm;
     }
 
     public sealed partial class NetKit

@@ -147,15 +147,21 @@ jobs:
         run: scripts/volund-check.sh coverage
 
       # Strict: every entry resolves in the server build, every fingerprint matches baseline.server.json, and every
-      # difference from the client baseline is a reviewed divergence. The build must also be the one the server
-      # baseline records, as scripts/package.sh requires before packaging.
+      # difference from the client baseline is a reviewed divergence. A reviewed divergence that no longer differs
+      # (vanished) fails too: it means baseline.json was blessed from the server build or a review is stale. The build
+      # must also be the one the server baseline records, as scripts/package.sh requires before packaging.
       - name: Offline registry check (server role)
         run: |
           scripts/volund-check.sh --role server --quiet --json "$RUNNER_TEMP/check.json"
           python3 -I - "$RUNNER_TEMP/check.json" src/Volund/Registry/baseline.server.json <<'PY'
           import json, sys
-          game = json.load(open(sys.argv[1]))["game"]
+          report = json.load(open(sys.argv[1]))
+          game = report["game"]
           baseline = json.load(open(sys.argv[2]))["game"]
+          vanished = report["summary"]["vanishedDifferences"]
+          if vanished:
+              print("::error::Reviewed divergences no longer differ from the client baseline: " + ", ".join(vanished))
+              sys.exit(1)
           if (not game["version"] or game["version"] != baseline["version"]
                   or game["assemblies"] != [{k: v for k, v in a.items() if v is not None} for a in baseline["assemblies"]]):
               print("::error::The server build differs from the identity recorded in baseline.server.json")

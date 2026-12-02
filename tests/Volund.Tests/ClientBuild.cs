@@ -20,19 +20,22 @@ internal static class ClientBuild
     /// <summary>Null when <c>game/</c> is not the server build; otherwise why the test cannot run and what to configure.</summary>
     internal static string SkipReason => s_skipReason.Value;
 
-    private static string Detect()
+    internal static string GameModule => Path.Combine(RegistryTests.Managed, "assembly_valheim.dll");
+    internal static string Registry => Path.Combine(RegistryTests.RepoRoot(), "src", "Volund", "Registry");
+
+    private static string Detect() => Decide(GameModule, ModuleId(GameModule),
+        RecordedId(Path.Combine(Registry, "baseline.server.json")), RecordedId(Path.Combine(Registry, "baseline.json")));
+
+    /// <summary>The skip decision: skip only when <paramref name="current"/> is the recorded server build.</summary>
+    internal static string Decide(string game, Guid? current, Guid? server, Guid? client)
     {
-        string game = Path.Combine(RegistryTests.Managed, "assembly_valheim.dll");
-        string registry = Path.Combine(RegistryTests.RepoRoot(), "src", "Volund", "Registry");
-        Guid? current = ModuleId(game);
-        Guid? server = RecordedId(Path.Combine(registry, "baseline.server.json"));
         if (current == null || current != server) return null;
         return $"Needs the Valheim client build, but {game} is the dedicated server build (MVID {server}, recorded in " +
             $"baseline.server.json). Point VolundRefs/game at the client's valheim_Data/Managed (the build recorded in " +
-            $"baseline.json, MVID {RecordedId(Path.Combine(registry, "baseline.json"))}) to run this test.";
+            $"baseline.json, MVID {client}) to run this test.";
     }
 
-    private static Guid? ModuleId(string path)
+    internal static Guid? ModuleId(string path)
     {
         if (!File.Exists(path)) return null;
         using var stream = File.OpenRead(path);
@@ -41,7 +44,7 @@ internal static class ClientBuild
         return metadata.GetGuid(metadata.GetModuleDefinition().Mvid);
     }
 
-    private static Guid? RecordedId(string baseline)
+    internal static Guid? RecordedId(string baseline)
     {
         if (!File.Exists(baseline)) return null;
         var module = JsonNode.Parse(File.ReadAllText(baseline))?["game"]?["assemblies"]?.AsArray()

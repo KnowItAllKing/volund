@@ -20,6 +20,7 @@ namespace Volund
         private readonly BodyHoldRules rules;
         private readonly Channel channel;
         private readonly double resend, confirm, max, prepare;
+        private readonly bool pause, stopSpin;
         private readonly int perPayer, maxLive;
         private readonly ConsumerFunc<HoldRequest, object, string> admit;
         private readonly ConsumerFunc<HoldRequest, object, HoldPrepare> reserve;
@@ -32,6 +33,7 @@ namespace Volund
             this.service = service; this.source = source; this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
             resend = rules.ResendSeconds; confirm = rules.ConfirmSeconds; max = rules.MaxSeconds;
             prepare = rules.PrepareSeconds; perPayer = rules.MaxPerPayer; maxLive = rules.MaxLiveHolds;
+            pause = rules.PauseLocomotion; stopSpin = rules.SuppressSpinWhileDriven;
             if (!source.IsValid || !(resend >= .2 && resend <= 2) || !(confirm >= HoldDispatch.MinimumConfirmation(resend) && double.IsFinite(confirm)) ||
                 !(max > 0 && max <= 60) || !(prepare > 0 && double.IsFinite(prepare)) || perPayer < 1 || perPayer > 4 || maxLive < 1 || maxLive > 512)
                 throw new ArgumentException("Invalid body hold configuration.");
@@ -43,7 +45,11 @@ namespace Volund
             channel = Peers.Open(new Source("volund", record), 4096, message => inbox.Enqueue(message));
         }
 
-        /// <summary>Request a hold. The payer supplies an atomic debit and its matching refund.</summary>
+        /// <summary>Request a hold. The payer supplies an atomic debit and its matching refund. The ticket leaves
+        /// <see cref="HoldTicket.Pending"/> (<see cref="HoldOutcomeKind.Committed"/> or <see cref="HoldOutcomeKind.Aborted"/>)
+        /// at most 3P + C after the request when no payment was taken, and at most S + 3P + C + 60 seconds after
+        /// payment, with S the requested seconds and P and C this scope's registered rules; an abort after payment
+        /// refunds once. These are upper bounds; a later release may only lower them.</summary>
         public HoldTicket Request(ObjectKey target, byte[] payload, double seconds, Func<bool> tryPay,
             Action<HoldOutcome> refund, Action<HoldOutcome> outcome)
         {

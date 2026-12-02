@@ -15,7 +15,7 @@ namespace Volund.Tests
         private const string GuardType = "Volund.Control.CallbackGuard";
 
         /// <summary>The built Volund.dll; fails (does not skip) when it is missing or older than its sources.</summary>
-        private static ModuleDefinition Volund()
+        internal static ModuleDefinition Volund()
         {
             string root = RegistryTests.RepoRoot();
             string dll = Path.Combine(root, "src", "Volund", "bin", RegistryTests.Configuration, "Volund.dll");

@@ -87,7 +87,9 @@ namespace Volund
                 var who = new PeerIdentity(f.Requester, "", "", PeerBackend.Other, f.Player, default);
                 if (!reserve.Call(service.Guard, new HoldRequest(f, who), body, CurrentDriver, d, out var result, out var error) ||
                     result.Data == null || result.Data.Length > 1024 || error != null)
-                { Drop(f.Target); Reject(f, HoldOp.Decline, error ?? result.Reason ?? "Preparation refused"); return; }
+                { Drop(f.Target); Reject(f, HoldOp.Decline, Consumer(error ?? result.Reason) ?? "Preparation refused"); return; }
+                // Before payment: a hold whose pause cannot be had is refused here and never charged.
+                if (!Pause(d)) { Drop(f.Target); Reject(f, HoldOp.Decline, HoldOutcome.PauseRefused); return; }
                 versions[f.Target] = (f.Revision, default, World.Now + confirm);
                 d.Prepared = f.Copy(HoldOp.Ready).WithoutData();
                 d.Prepared.Data = (byte[])result.Data.Clone();
@@ -115,8 +117,16 @@ namespace Volund
             if (restoring && (!restore.Call(service.Guard, snapshot, body, CurrentDriver, d, out var ok, out var failure) || !ok || failure != null))
             {
                 Drop(f.Target);
-                refused[f.Target] = (f.Revision, failure ?? "Restoration refused");
+                refused[f.Target] = (f.Revision, Consumer(failure) ?? "Restoration refused");
                 Reject(f, HoldOp.Rejected, refused[f.Target].Reason);
+                return;
+            }
+            // A new claim after a handoff or rebuild takes the pause again, or the hold ends with the named answer.
+            if (restoring && !Pause(d))
+            {
+                Drop(f.Target);
+                refused[f.Target] = (f.Revision, HoldOutcome.PauseRefused);
+                Reject(f, HoldOp.Rejected, HoldOutcome.PauseRefused);
                 return;
             }
             if (!d.Lease.Activate()) { Drop(f.Target); return; }
@@ -170,6 +180,10 @@ namespace Volund
             answer.Reason = reason;
             channel.ToServer(answer.Encode());
         }
+        // The pause applies to a creature only; a loose body has no locomotion to pause.
+        private bool Pause(Driver d) => !pause || !(d.Lease.Subject.Adapter is IBodyLocomotion) || d.Lease.PauseLocomotion();
+        // A consumer's text never reads as the library's named pause refusal.
+        private static string Consumer(string reason) => reason == HoldOutcome.PauseRefused ? "Preparation refused" : reason;
         private bool CurrentDriver(Driver d) => !disposed && d.Lease.IsActive && World.Owner(d.Key) == Peers.Local &&
             ReferenceEquals(World.Loaded(d.Key), d.Body);
         private Driver Claim(object body, HoldFrame f)
@@ -186,6 +200,7 @@ namespace Volund
             });
             if (d.Lease == null) return null;
             d.Lease.DeferControlUntilActivation();
+            if (stopSpin) d.Lease.SuppressSpinWhileDriven();
             drivers.Add(f.Target, d);
             return d;
         }

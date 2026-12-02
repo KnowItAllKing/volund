@@ -95,6 +95,43 @@ namespace Volund.Tests
             Assert.Equal(ServiceState.Available, states[ServiceNames.WorldClock].State);
         }
 
+        // The real credit-on-health link: health.rpcdamage is reached by credit's own code and listed for both,
+        // health.damage is listed for health only, so only the link can take credit down with it.
+        [Theory]
+        [InlineData("health.rpcdamage")]
+        [InlineData("health.damage")]
+        public void OneBrokenHealthEntryTakesDamageCreditWithIt(string broken)
+        {
+            Catalog catalog = Catalog.Main;
+            var results = catalog.Entries.Select(e => e.Id == broken
+                ? new EntryResult(e, EntryOutcome.Missing, detail: "not found")
+                : new EntryResult(e, EntryOutcome.Ok)).ToList();
+            var states = ServiceStatusRules.Follow(ServiceStatusRules.EvaluateAll(catalog.Services, results), catalog.Links).ToDictionary(s => s.Service);
+            Assert.Equal(ServiceState.Disabled, states[ServiceNames.Health].State);
+            var credit = states[ServiceNames.DamageCredit];
+            Assert.Equal(ServiceState.Disabled, credit.State);
+            Assert.Contains(credit.Failures, f => f.EntryId == ServiceNames.Health && f.Outcome == "dependency" && f.Required);
+            Assert.Contains(broken, credit.Summary);
+            Assert.Contains("builds on health", credit.Summary);
+            Assert.Equal(ServiceState.Available, states[ServiceNames.PeerChannel].State);
+            Assert.Equal(ServiceState.Available, states[ServiceNames.OwnerRequests].State);
+        }
+
+        // An entry only health's floors use degrades health, which stays usable, so damage credit is untouched.
+        [Fact]
+        public void AnEntryOnlyFloorsUseLeavesDamageCreditAsHealthsStateImplies()
+        {
+            Catalog catalog = Catalog.Main;
+            var results = catalog.Entries.Select(e => e.Id == "health.loaded-characters"
+                ? new EntryResult(e, EntryOutcome.Missing, detail: "not found")
+                : new EntryResult(e, EntryOutcome.Ok)).ToList();
+            var states = ServiceStatusRules.Follow(ServiceStatusRules.EvaluateAll(catalog.Services, results), catalog.Links).ToDictionary(s => s.Service);
+            Assert.Equal(ServiceState.Degraded, states[ServiceNames.Health].State);
+            Assert.True(states[ServiceNames.Health].IsUsable);
+            Assert.Equal(ServiceState.Available, states[ServiceNames.DamageCredit].State);
+            Assert.DoesNotContain(states[ServiceNames.DamageCredit].Failures, f => f.EntryId == ServiceNames.Health);
+        }
+
         [Fact]
         public void APeerChannelFaultInMidSessionDisablesItsDependentsAndLogsEachOnce()
         {

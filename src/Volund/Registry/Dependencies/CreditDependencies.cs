@@ -33,6 +33,25 @@ namespace Volund.Registry.Dependencies
             "HitData", "Deserialize", Scope.Instance, "void", new[] { "ref ZPackage" }, Required);
         internal static readonly MethodDependency MakeHit = Declare.Method("credit.create-hit", "Create an isolated hit for each credit gate and native submission.", Assemblies.Valheim,
             "HitData", ".ctor", Scope.Instance, "void", new[] { "float" }, Required);
+        // A requested hit's weak spot: Character.Damage resolves it from HitData.m_hitCollider, which a serialized hit lacks.
+        // The requester resolves the index on its own instance and carries it in the serialized m_weakSpot; the owner puts
+        // its own instance's collider for that index back before submission. m_weakSpots is a prefab field the game never
+        // assigns, so an index means the same weak spot on every instance of a prefab.
+        internal static readonly MethodDependency FindWeakSpot = Declare.Method("credit.find-weak-spot",
+            "Resolve a requested hit's weak spot on the requester's instance as Character.Damage does.", Assemblies.Valheim,
+            "Character", "FindWeakSpotIndex", Scope.Instance, "short", new[] { "UnityEngine.Collider" }, Required);
+        internal static readonly FieldDependency WeakSpots = Declare.Field("credit.weak-spots",
+            "Find the owner instance's weak spot at the carried index.", Assemblies.Valheim,
+            "Character", "m_weakSpots", Scope.Instance, "WeakSpot[]", Required);
+        internal static readonly FieldDependency WeakSpotCollider = Declare.Field("credit.weak-spot-collider",
+            "Restore the collider the owner's Character.Damage resolves the weak spot from.", Assemblies.Valheim,
+            "WeakSpot", "m_collider", Scope.Instance, "UnityEngine.Collider", Required);
+        internal static readonly FieldDependency HitCollider = Declare.Field("credit.hit-collider",
+            "Read and restore the collider a hit struck.", Assemblies.Valheim,
+            "HitData", "m_hitCollider", Scope.Instance, "UnityEngine.Collider", Required);
+        internal static readonly FieldDependency HitWeakSpot = Declare.Field("credit.hit-weak-spot",
+            "Carry the resolved weak-spot index in the serialized hit.", Assemblies.Valheim,
+            "HitData", "m_weakSpot", Scope.Instance, "short", Required);
         internal static readonly FieldDependency Skill = Declare.Field("health.hit-skill", "Read the hit skill.", Assemblies.Valheim,
             "HitData", "m_skill", Scope.Instance, "Skills+SkillType", Required);
         internal static readonly MethodDependency Prefab = Declare.Method("credit.prefab", "Freeze the victim prefab.", Assemblies.Valheim,

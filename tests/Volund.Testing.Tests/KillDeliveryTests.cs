@@ -17,6 +17,7 @@ public class KillDeliveryTests
     private static KillReport Kill(NetKit k, KitMachine owner, params long[] players)
     {
         var victim = k.Spawn("victim", Vector3.One, owner);
+        if (owner != k.Server && !k.Link(owner, k.Server).Held) Assert.True(k.RunUntilServerHas(victim));
         var hp = victim.Loaded(owner).Health;
         for (int i = 0; i < players.Length; i++)
             hp.RecordContribution(new CreditTag(players[i], Source), new ObjectKey(1,(uint)(i + 1)));
@@ -192,6 +193,7 @@ public class KillDeliveryTests
         var next = k.Clients[1];
         var tag = new CreditTag(first.ReportedPlayerId,Source,"sword strike");
         var target = k.Spawn("victim",Vector3.One,first);
+        Assert.True(k.RunUntilServerHas(target));
         var previous = target.Loaded(first).Health;
         previous.HitWithCredit("PlayerHit",12.25f,tag,skill:"Swords");
         k.Unload(first,target);
@@ -212,6 +214,7 @@ public class KillDeliveryTests
         current.HitWithCredit("PlayerHit",100,new CreditTag(first.ReportedPlayerId,Source,"lethal hit"),skill:"Clubs");
         var frozen = current.Kill;
         var corpse = k.Spawn("corpse",default,next);
+        Assert.True(k.RunUntilServerHas(corpse));
         k.CopyKillTo(next,target,corpse);
         Assert.True(k.RunUntil(() => k.Server.TryReadKill(corpse.Key,out _),2));
         Assert.True(k.Server.TryReadKill(corpse.Key,out var saved));
@@ -232,6 +235,7 @@ public class KillDeliveryTests
     {
         var k = World(1); var owner = k.Clients[0];
         var persistent = k.Spawn("persistent",Vector3.One,owner);
+        Assert.True(k.RunUntilServerHas(persistent));
         var hp = persistent.Loaded(owner).Health;
         hp.RecordContribution(new CreditTag(5,Source));
         var live = new List<Contribution>();
@@ -243,6 +247,7 @@ public class KillDeliveryTests
         var original = hp.Kill;
         Assert.False(k.Server.TryReadKill(persistent.Key,out _));
         var corpse = k.Spawn("corpse",Vector3.One,owner);
+        Assert.True(k.RunUntilServerHas(corpse));
         k.CopyKillTo(owner,persistent,corpse);
         k.Unload(owner,corpse);
         k.Step(.21f);
@@ -257,6 +262,7 @@ public class KillDeliveryTests
         Assert.False(owner.TryReadKill(persistent.Key,out _));
 
         var transient = k.Spawn("transient",default,owner,persistent:false);
+        Assert.True(k.RunUntilServerHas(transient));
         var results = new List<Guid>();
         k.Server.Kills.Reported += report => results.Add(report.KillId);
         var other = transient.Loaded(owner).Health;
@@ -466,6 +472,7 @@ public class KillDeliveryTests
     {
         var k = World(2); var owner = k.Clients[0]; var caller = k.Clients[1];
         var body = k.Spawn("victim",default,owner);
+        Assert.True(k.RunUntilServerHas(body));
         int gates = 0;
         owner.Kills.AcceptCredit(Source,_ => { gates++; return null; });
         var answers = new List<OwnerAnswer>();
@@ -513,6 +520,7 @@ public class KillDeliveryTests
     {
         var k = World(2); var caller = k.Clients[0]; var old = k.Clients[1];
         var victim = k.Spawn("victim", default, old);
+        Assert.True(k.RunUntilServerHas(victim));
         int oldCalls = 0;
         var inspected = new List<CreditRequest>();
         var observed = new List<long>();
@@ -548,6 +556,7 @@ public class KillDeliveryTests
     public void NoGateARefusingGateOrALostInstancePreventsDamage(int scenario)
     {
         var k = World(2); var owner = k.Clients[1]; var o = k.Spawn("victim",default,owner);
+        Assert.True(k.RunUntilServerHas(o));
         var hp = o.Loaded(owner).Health;
         if (scenario != 0) owner.Kills.AcceptCredit(Source,_ =>
         {

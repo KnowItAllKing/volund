@@ -394,7 +394,7 @@ namespace Volund
             if ((claims.Count != 0 || serverWaiting.Count != 0) && endpoint.Now >= nextSweep)
             {
                 foreach (var claim in claims.Where(c => endpoint.Now >= c.Value.Until).ToArray()) claims.Remove(claim.Key);
-                foreach (var wait in serverWaiting.Where(w => WaitAbandoned(w.Value)).ToArray()) serverWaiting.Remove(wait.Key);
+                foreach (var wait in serverWaiting.Where(w => endpoint.Now >= w.Value).ToArray()) serverWaiting.Remove(wait.Key);
                 nextSweep = endpoint.Now + 1;
             }
             if (dirty.Count == 0) { Flush(); return; }

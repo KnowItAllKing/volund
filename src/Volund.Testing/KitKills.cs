@@ -60,7 +60,8 @@ namespace Volund.Testing
             add => Delivery.Listen(false, value, true);
             remove => Delivery.Listen(false, value, false);
         }
-        /// <summary>Admit requested hits. Hit is the proposed generic damage as a boxed float.</summary>
+        /// <summary>Admit requested hits whose credit source has the plugin GUID of <paramref name="key"/>, as in game. Hit is
+        /// the proposed generic damage as a boxed float.</summary>
         public IDisposable AcceptCredit(Source key, Func<CreditRequest,string> gate) => gates.Accept(key, gate);
         /// <summary>Ask the target owner to apply generic damage with the requested attribution.</summary>
         public OwnerRequestTicket RequestHit(ObjectKey target, float amount, CreditTag credit, Action<OwnerAnswer> answered)

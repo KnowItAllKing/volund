@@ -412,7 +412,7 @@ public class RecordTests
         Assert.Equal(x.Value.Holder, y.Value.Holder);
         Assert.Equal(2, x.Value.RemainingSeconds);
         Assert.InRange(y.Value.RemainingSeconds, 1.5, 2);
-        Assert.Equal(LatchState.Busy, server.TryLatch("gate", 19).State);
+        // The server's own TryLatch here would reserve the key for it (see RecordProtocolBoundaryTests); this race is clients only.
         b.CommitLatch("gate", v => y = v); Steps(kit);
         Assert.Equal(LatchState.Busy, y.Value.State);
         kit.JumpWorldTime(999);

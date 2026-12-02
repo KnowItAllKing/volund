@@ -17,16 +17,19 @@ public partial class BodyHoldTests
         public int DataSize = 1;
         public object Restored;
         public HoldSnapshot Last;
+        public Action<object> Prepared, Restoring;
         public override string ServerAdmit(HoldRequest r) { Admissions++; return Allow ? null : "Ineligible"; }
         public override HoldPrepare OwnerPrepare(HoldRequest r, object body)
         {
             Reservations++;
+            Prepared?.Invoke(body);
             var bytes = new byte[DataSize]; bytes[0] = 93;
             return Allow ? HoldPrepare.Ready(bytes) : HoldPrepare.Refuse("Unavailable");
         }
         public override bool OwnerRestore(HoldSnapshot hold, object body)
         {
             Restorations++; Restored = body; Last = hold;
+            Restoring?.Invoke(body);
             return Allow;
         }
         public override Vector3 Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds)
@@ -47,19 +50,26 @@ public partial class BodyHoldTests
         public readonly KitObject Body;
         public readonly List<HoldOutcomeKind> Outcomes = new();
         public int Debits, Refunds;
-        public Setup(double ownerConfirm = 2, bool stationary = false)
+        public Setup(double ownerConfirm = 2, bool stationary = false, bool pause = false, bool stopSpin = false,
+            double prepare = 1, double serverConfirm = 2)
         {
             O.ConfirmSeconds = ownerConfirm;
+            S.ConfirmSeconds = serverConfirm;
+            foreach (var r in new[] { S, O, P }) r.PrepareSeconds = prepare;
+            foreach (var r in new[] { S, O, P }) { r.PauseLocomotion = pause; r.SuppressSpinWhileDriven = stopSpin; }
             if (stationary) O.Velocity = P.Velocity = Vector3.Zero;
             ServerScope = Kit.Server.Holds.Register(Source, S);
             OwnerScope = Owner.Holds.Register(Source, O);
             PayerScope = Payer.Holds.Register(Source, P);
             Body = Kit.Spawn("body", default, Owner);
+            Assert.True(Kit.RunUntilServerHas(Body));
             Assert.True(Kit.RunUntil(() => Kit.Server.Ready.Count == 2 && Owner.Ready.Count > 0 && Payer.Ready.Count > 0, 2));
         }
+        public readonly List<HoldOutcome> Results = new();
+        public Action Paying;
         public HoldTicket Request(double duration = 10, byte[] bytes = null) =>
             PayerScope.Request(Body.Key, bytes ?? new byte[] { 77 }, duration,
-                () => { Debits++; return true; }, _ => Refunds++, h => Outcomes.Add(h.Kind));
+                () => { Paying?.Invoke(); Debits++; return true; }, _ => Refunds++, h => { Outcomes.Add(h.Kind); Results.Add(h); });
         public HoldTicket Start()
         {
             var ticket = Request();
@@ -68,6 +78,33 @@ public partial class BodyHoldTests
             Assert.Equal(1, Debits);
             return ticket;
         }
+    }
+
+    // As in the game, a body a client spawns reaches the server only through a later object send, after the request
+    // already on the socket: a hold requested in the frame the body was spawned is refused before any payment.
+    [Fact]
+    public void AHoldRequestedInTheFrameItsBodyWasSpawnedIsRefusedBeforePayment()
+    {
+        var kit = new NetKit(2);
+        var owner = kit.Clients[0];
+        kit.Server.Holds.Register(Source, new Rules());
+        var scope = owner.Holds.Register(Source, new Rules());
+        kit.Clients[1].Holds.Register(Source, new Rules());
+        Assert.True(kit.RunUntil(() => kit.Server.Ready.Count == 2 && owner.Ready.Count > 0, 2));
+        var body = kit.Spawn("summoned", default, owner);
+        var outcomes = new List<HoldOutcome>();
+        int debits = 0, refunds = 0;
+        scope.Request(body.Key, new byte[] { 1 }, 5, () => { debits++; return true; }, _ => refunds++, outcomes.Add);
+        Assert.True(kit.RunUntil(() => outcomes.Count != 0, 5));
+        var outcome = Assert.Single(outcomes);
+        Assert.Equal((HoldOutcomeKind.Aborted, "No connected body owner"), (outcome.Kind, outcome.Reason));
+        Assert.Equal((0, 0), (debits, refunds));
+        // Once the server has the body, the same request starts.
+        Assert.True(kit.RunUntilServerHas(body));
+        scope.Request(body.Key, new byte[] { 1 }, 5, () => { debits++; return true; }, _ => refunds++, outcomes.Add);
+        Assert.True(kit.RunUntil(() => outcomes.Count == 2, 5));
+        Assert.Equal(HoldOutcomeKind.Committed, outcomes[1].Kind);
+        Assert.Equal((1, 0), (debits, refunds));
     }
 
     [Fact]
@@ -266,6 +303,7 @@ public partial class BodyHoldTests
         for (int i = 0; i < count; i++)
         {
             var body = k.Spawn("body", default, owner);
+            Assert.True(k.RunUntilServerHas(body));
             records.Add(body);
             scopes[1 + i / 4].Request(body.Key, Array.Empty<byte>(), 12, () => { debits++; return true; }, _ => {},
                 outcome => { if (outcome.Kind == HoldOutcomeKind.Committed) commits++; });
@@ -289,10 +327,12 @@ public partial class BodyHoldTests
         var scopes = k.Clients.Select(c => c.Holds.Register(c == k.Clients[128] ? alternate : Source, new Rules { PrepareSeconds = 8 })).ToArray();
         Assert.True(k.RunUntil(() => k.Server.Ready.Count == 129 && k.Clients.All(c => c.Ready.Count > 0), 2));
         int commits = 0, debits = 0, aborts = 0;
+        var bodies = Enumerable.Range(0, 513).Select(i => k.Spawn("body", k.Clients[i / 4].ReferencePosition, k.Clients[i / 4])).ToArray();
+        Assert.All(bodies, b => Assert.True(k.RunUntilServerHas(b)));
         for (int i = 0; i < 513; i++)
         {
             var index = i / 4;
-            var body = k.Spawn("body", k.Clients[index].ReferencePosition, k.Clients[index]);
+            var body = bodies[i];
             scopes[index].Request(body.Key, Array.Empty<byte>(), 60, () => { debits++; return true; }, _ => {},
                 outcome =>
                 {
@@ -326,7 +366,12 @@ public partial class BodyHoldTests
         }
         Submit(s.PayerScope, s.Body.Key);
         Submit(other, s.Body.Key);
-        for (int i = 0; i < 4; i++) Submit(other, s.Kit.Spawn("body", default, s.Owner).Key);
+        for (int i = 0; i < 4; i++)
+        {
+            var extra = s.Kit.Spawn("body", default, s.Owner);
+            Assert.True(s.Kit.RunUntilServerHas(extra));
+            Submit(other, extra.Key);
+        }
         Assert.True(s.Kit.RunUntil(() => yes + no == 6, 3));
         Assert.Equal(4, yes);
         Assert.Equal(2, no);
@@ -422,8 +467,8 @@ public partial class BodyHoldTests
         s.Kit.OwnerSyncDelay = 0;
         s.Kit.Handoff(s.Body, s.Payer);
         s.Kit.OwnerSyncDelay = 20;
-        s.Kit.Step();
-        Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Kit.Server));
+        // The claim reaches the server after the link's delay, whatever it is.
+        Assert.True(s.Kit.RunUntil(() => s.Body.OwnerSeenBy(s.Kit.Server) == s.Payer.Peer, 1));
         Assert.Equal(s.Owner.Peer, s.Body.OwnerSeenBy(s.Owner));
         Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Payer));
     }
@@ -581,6 +626,7 @@ public partial class BodyHoldTests
         foreach (var i in new[] { 0, 0, 1, 1 })
         {
             var body = k.Spawn("body", default, k.Clients[i]);
+            Assert.True(k.RunUntilServerHas(body));
             var t = scopes[i].Request(body.Key, Array.Empty<byte>(), 10, () => { charged++; return true; }, _ => {},
                 h => { if (h.Kind == HoldOutcomeKind.Aborted) aborts++; });
             Assert.True(k.RunUntil(() => !t.Pending, 2));

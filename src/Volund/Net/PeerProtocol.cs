@@ -12,9 +12,19 @@ namespace Volund.Net
         double Now { get; }
         bool Available { get; }
         bool Transmit(long peer, byte[] frame);
+        // A remote connection's admin answer; never the local machine's.
         bool Admin(long peer);
+        // Whether this machine, as the world's server, answers for itself.
+        bool HostAdmin();
         int QueuedBytes(long peer);
         void Warn(string error);
+    }
+
+    internal static class AdminAnswers
+    {
+        // A remote connection counts as an admin only while the admin-list guard is usable: an unguarded server may hold
+        // a list a client sent it. The host's own answer does not depend on the list.
+        internal static bool Decide(bool hostItself, bool guarded, bool listed) => hostItself || (guarded && listed);
     }
 
     internal sealed class PeerProtocol
@@ -26,7 +36,7 @@ namespace Volund.Net
         // traffic never leaves world sync less than 2,112 bytes per send round, and while it holds the queue there world
         // sync gets no more than that. The library yields: it returns RateLimited rather than queue further.
         internal const int SocketOverhead = 64;
-        private const int QueueLimit = 8192 - SocketOverhead;
+        internal const int QueueLimit = 8192 - SocketOverhead;
         internal const int MaxFrame = Header + MaxKey + MaxPayload + 8;
         private enum Kind : byte { Hello, Ack, Data, Relay, Delivered, Ask, Answer, Joined, Left }
         private sealed class Link
@@ -36,10 +46,13 @@ namespace Volund.Net
             private const int RelayFrameLimit = 100, RelayByteLimit = 16384;
             private readonly Queue<(double Time, int Size, long Sender)> Relays = new Queue<(double, int, long)>();
             private int relayBytes;
+            // A sender's first relay to this destination in a trailing second passes both the destination's totals and
+            // its own share, so a frame the queue limit admits is never refused by the share alone, however many
+            // clients are ready. Later frames in that second need room in both. A destination can therefore receive
+            // one frame per ready sender beyond its totals each second.
             internal bool Relay(double now, int size, long senderGeneration, int readySenders)
             {
                 while (Relays.Count > 0 && Relays.Peek().Time <= now - 1) relayBytes -= Relays.Dequeue().Size;
-                if (Relays.Count >= RelayFrameLimit || size > RelayByteLimit - relayBytes) return false;
                 int frames = 0, bytes = 0;
                 foreach (var entry in Relays)
                 {
@@ -47,7 +60,8 @@ namespace Volund.Net
                     frames++;
                     bytes += entry.Size;
                 }
-                if (frames >= RelayFrameLimit / readySenders || bytes + size > RelayByteLimit / readySenders) return false;
+                if (frames != 0 && (Relays.Count >= RelayFrameLimit || size > RelayByteLimit - relayBytes ||
+                    frames >= RelayFrameLimit / readySenders || bytes + size > RelayByteLimit / readySenders)) return false;
                 Relays.Enqueue((now, size, senderGeneration));
                 relayBytes += size;
                 return true;
@@ -85,6 +99,8 @@ namespace Volund.Net
         private readonly object scope = new object();
         private readonly Dictionary<long, PeerConnection> indirect = new Dictionary<long, PeerConnection>();
         private PeerConnection Handle(long peer, long serial) => new PeerConnection(peer, serial, scope);
+        internal bool IsLocalHandle(PeerConnection connection) => ReferenceEquals(connection.Scope, scope) &&
+            Local != 0 && Server != 0 && connection.Peer == Local && connection.Generation == LocalGeneration;
         internal bool IsCurrent(PeerConnection connection) => ReferenceEquals(connection.Scope, scope) &&
             ((Local != 0 && Server != 0 && connection.Peer == Local && connection.Generation == LocalGeneration) ||
              (links.TryGetValue(connection.Peer, out var link) && link.Version == version && link.Generation == connection.Generation) ||
@@ -283,6 +299,9 @@ namespace Volund.Net
             if (!queueChecked && IsServer && OutboundSpace(hop) < FrameSize(channel, bytes.Length))
                 return SendResult.RateLimited;
             Kind route = !IsServer && dest != Server ? Kind.Relay : Kind.Data;
+            // The server forwards a relay only while the destination's queue has room for it, so a larger one could
+            // never arrive.
+            if (route == Kind.Relay && FrameSize(channel, bytes.Length) + 8 > QueueLimit) return SendResult.TooLarge;
             if (Data(hop, route, dest, channel.Key, bytes)) return SendResult.Sent;
             return transport.Available ? SendResult.NotConnected : SendResult.Unavailable;
         }
@@ -412,7 +431,7 @@ namespace Volund.Net
             long id = ++nextQuery;
             bool canAsk = links.TryGetValue(Server, out var link) && link.Version == version;
             queries.Add(id, (transport.Now + 5, IsServer || canAsk ? session : -1, action));
-            if (IsServer) Finish(id, transport.Admin(Local));
+            if (IsServer) Finish(id, transport.HostAdmin());
             else if (canAsk) Control(Server, Kind.Ask, id);
         }
 

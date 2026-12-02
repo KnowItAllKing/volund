@@ -65,12 +65,19 @@ namespace Volund
     /// <summary>Local body and identity supplied to the registered handler.</summary>
     public sealed class OwnerRequest
     {
-        internal OwnerRequest(Guid id, PeerIdentity from, ObjectKey target, object body, byte[] payload)
-        { Id = id; From = from; Target = target; Body = body; Payload = payload; }
+        internal OwnerRequest(Guid id, PeerIdentity from, ObjectKey target, object body, byte[] payload, PeerConnection connection = default)
+        { Id = id; From = from; Target = target; Body = body; Payload = payload; Connection = connection; }
         /// <summary>Original request identifier.</summary>
         public Guid Id { get; }
-        /// <summary>Requester identity sampled by the server. Local host fields come from its character.</summary>
+        /// <summary>Requester identity stamped by the server from the connection the request arrived on: the peer ID and,
+        /// on Steam, the socket's platform ID are the server's own view; the player ID and character are what that client
+        /// last reported, relayed unchanged. A requester cannot put another connection's identity here. Local host fields
+        /// come from its character.</summary>
         public PeerIdentity From { get; }
+        /// <summary>The requester's live connection on this machine, when this machine is the server or host: the
+        /// connection the request arrived on, or the host's own for its local requests. The default on a client owner,
+        /// which has no connection of its own to another client; use <see cref="From"/> there.</summary>
+        public PeerConnection Connection { get; }
         /// <summary>World-session identifier.</summary>
         public ObjectKey Target { get; }
         /// <summary>Local Character, ItemDrop or testing incarnation.</summary>

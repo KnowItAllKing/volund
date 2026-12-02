@@ -126,7 +126,8 @@ namespace Volund
         }
         /// <summary>Send to the world server.</summary>
         public SendResult ToServer(byte[] payload) => Protocol.Send(this, Protocol.Server, payload);
-        /// <summary>Send to a peer through the world server.</summary>
+        /// <summary>Send to a peer through the world server. Between clients, <see cref="SendResult.Sent"/> means the
+        /// connection to the server accepted the frame; the server can still drop the relay without telling the sender.</summary>
         public SendResult ToPeer(long peer, byte[] payload) => Protocol.Send(this, peer, payload);
         /// <summary>Send only if the observed connection generation is still live on this endpoint.</summary>
         public SendResult ToPeer(PeerConnection connection, byte[] payload) =>

@@ -67,6 +67,27 @@ public partial class BodyHoldTests
         Assert.Equal(count, group.Outcomes.Count);
     }
 
+    // Between 0.5 and 1 s the second arm, 2R + 1, decides the minimum.
+    [Theory]
+    [InlineData(.75, 2.5)]
+    [InlineData(.9, 2.8)]
+    public void MinimumInTheMiddleBandIsTwiceResendPlusOne(double resend, double minimum)
+    {
+        Assert.Throws<ArgumentException>(() => new Population(1, false, resend, Math.BitDecrement(minimum)));
+        _ = new Population(1, false, resend, minimum);
+    }
+
+    // A resend interval above 2 s is refused whatever the confirmation period.
+    [Theory]
+    [InlineData(2.5, 60)]
+    [InlineData(10, 1000)]
+    public void ResendAboveTwoSecondsIsRefused(double resend, double confirm)
+    {
+        Assert.Throws<ArgumentException>(() => new Population(1, false, Math.BitIncrement(2.0), 60));
+        Assert.Throws<ArgumentException>(() => new Population(1, false, resend, confirm));
+        _ = new Population(1, false, 2, 5);
+    }
+
     [Theory]
     [InlineData(.2, 1.7)]
     [InlineData(.5, 2)]
@@ -245,6 +266,10 @@ public partial class BodyHoldTests
     public void DispatchOrdersUrgentRenewalFirstStartRetryOrdinaryRenewalAndClear()
     {
         var s = new Setup(stationary: true);
+        // Both later bodies reach the server first, so the clear below is still queued when they start.
+        var retryBody = s.Kit.Spawn("retry", default, s.Owner);
+        var firstBody = s.Kit.Spawn("first", default, s.Owner);
+        Assert.True(s.Kit.RunUntilServerHas(retryBody) && s.Kit.RunUntilServerHas(firstBody));
         var ended = s.Start();
         var owner = s.Kit.Server.Protocol.Connection(s.Owner.Peer);
         var service = s.Kit.Server.Holds.Service;
@@ -254,13 +279,13 @@ public partial class BodyHoldTests
         // The first attempt to send a clear is lost, leaving the real clear in the dispatch queue.
         s.Kit.Step();
         s.Kit.Link(s.Kit.Server, s.Owner).Loss = 0;
-        var retry = s.Kit.Spawn("retry", default, s.Owner).Key;
+        var retry = retryBody.Key;
         s.PayerScope.Request(retry, Array.Empty<byte>(), 10, () => true, _ => {}, _ => {});
         bool LiveSent(ObjectKey key) => s.Kit.Trace.Any(t => t.Kind == "send" && Message(t) is { Op: HoldOp.Live } f && f.Target.Equals(key));
         Assert.True(s.Kit.RunUntil(() => LiveSent(retry), .5f));
         // Keep the first start receipt outstanding while the next body starts.
         s.Kit.Unload(s.Owner, s.Kit.Find(retry));
-        var first = s.Kit.Spawn("first", default, s.Owner).Key;
+        var first = firstBody.Key;
         s.PayerScope.Request(first, Array.Empty<byte>(), 10, () => true, _ => {}, _ => {});
         Assert.True(s.Kit.RunUntil(() => LiveSent(first), .5f));
         // All candidates are due together, in reverse priority order except the two real starts.

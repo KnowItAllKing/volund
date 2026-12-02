@@ -190,7 +190,7 @@ namespace Volund
                 Requester = from.Peer, Revision = ++service.Revision, Payload = f.Payload, Seconds = f.Seconds };
             if (!admit.Call(service.Guard, new HoldRequest(original, who), null, _ => !closing && !disposed, this, out var refusal, out var error) ||
                 error != null || refusal != null)
-            { AbortRequest(from, f, error ?? refusal ?? "Scope closed"); return; }
+            { AbortRequest(from, f, error ?? (refusal == HoldOutcome.PauseRefused ? "Ineligible" : refusal) ?? "Scope closed"); return; }
             var op = new Operation { Frame = original, Payer = from, Identity = payer, Secret = f.Receipt, Until = World.Now + prepare + service.Authority.Wait(f.Target, World.Now) };
             op.Owner = Current(op);
             if (emptyRecords.Remove(f.Target, out var oldClear)) service.Authority.Withdraw(this, oldClear.Frame);

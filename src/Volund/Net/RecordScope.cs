@@ -39,6 +39,8 @@ namespace Volund
         private readonly Dictionary<string, Claim> claims = new Dictionary<string, Claim>();
         private readonly HashSet<string> clientLatchKeys;
         private readonly string[] clientLatchPrefixes;
+        // Keys the server's TryLatch met as claimed, and when each reservation lapses: the blocking claim's end plus
+        // MaxClaimSeconds. While reserved, a client gets Busy and the server's next TryLatch takes the key.
         private readonly Dictionary<string, double> serverWaiting = new Dictionary<string, double>();
         internal int ServerWaits => serverWaiting.Count;
         private double nextBindingWarning;
@@ -195,9 +197,6 @@ namespace Volund
         }
 
         internal const int MaxLatches = 4096, MaxClaimsPerConnection = 16, MaxClaimSeconds = 60;
-        // The server's wait on a key began at the first claim it met and ends at that claim's deadline. A retry
-        // within one claim lifetime after it wins over newer claims. Without one, the server stopped waiting.
-        private bool WaitAbandoned(double deadline) => endpoint.Now >= deadline + MaxClaimSeconds;
         private int LiveClaims(long peer, double now) => claims.Values.Count(c => c.Peer == peer && now < c.Until);
         private bool ClientMayLatch(string key) =>
             clientLatchKeys.Contains(key) || clientLatchPrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal));
@@ -217,15 +216,22 @@ namespace Volund
                 claims.Remove(key);
                 claim = null;
             }
-            if (peer == 0 && claim != null)
+            if (serverWaiting.TryGetValue(key, out var reservedUntil) && endpoint.Now >= reservedUntil)
             {
-                // A fresh client claim cannot extend the deadline already given to a waiting server caller.
-                if (serverWaiting.TryGetValue(key, out var deadline) && WaitAbandoned(deadline)) serverWaiting.Remove(key);
-                if (!serverWaiting.TryGetValue(key, out deadline)) serverWaiting.Add(key, claim.Until);
-                else if (endpoint.Now >= deadline) { claims.Remove(key); claim = null; }
+                serverWaiting.Remove(key);
+                reservedUntil = 0;
             }
+            // A live claim gives every other caller Busy. When the server meets one, the key is reserved for the server
+            // until that claim ends plus MaxClaimSeconds: no client is told Claimed for it meanwhile, so the server's next
+            // TryLatch never ends a claim it granted, and a client re-claiming cannot hold the server off.
             if (claim != null && (op == Op.Take || claim.Peer != peer || claim.Player != player || claim.Platform != platform))
+            {
+                if (peer == 0 && reservedUntil == 0) serverWaiting[key] = claim.Until + MaxClaimSeconds;
                 return Answer(LatchState.Busy, claim.Player, claim);
+            }
+            if (claim == null && peer != 0 && reservedUntil != 0)
+                return new LatchAnswer(LatchState.Busy, 0, reservedUntil - endpoint.Now, reservedUntil);
+            if (peer == 0) serverWaiting.Remove(key);
             if (op == Op.Claim)
             {
                 if (!(ttl > 0) || double.IsInfinity(ttl)) return new LatchAnswer(LatchState.Refused);
@@ -243,6 +249,7 @@ namespace Volund
             claims.Remove(key);
             if (op == Op.Release) return new LatchAnswer(LatchState.Released, player);
             ledger.Latches.Add(key, (player, null));
+            serverWaiting.Remove(key);
             return new LatchAnswer(LatchState.Latched, player);
         }
 

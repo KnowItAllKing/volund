@@ -27,9 +27,41 @@ public class PeerProtocolTests
         public readonly List<(long Peer, byte[] Frame)> Sent = new();
         public readonly List<string> Warnings = new();
         public bool Transmit(long peer, byte[] frame) { Sent.Add((peer, frame)); return !Fail.Contains(peer); }
-        public bool Admin(long peer) => false;
+        public readonly List<string> AdminChecks = new();
+        public bool Admin(long peer) { AdminChecks.Add("remote " + peer); return false; }
+        public bool HostAdmin() { AdminChecks.Add("host"); return true; }
         public int QueuedBytes(long peer) => 0;
         public void Warn(string error) => Warnings.Add(error);
+    }
+
+    // A local handle belongs to one session: a reconnect or world switch ends it, and it is never current without a server.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALocalHandleIsCurrentOnlyInItsOwnSessionAndWithAServer(bool host)
+    {
+        var t = new FakeTransport();
+        long local = host ? 1 : 2;
+        var p = new PeerProtocol(t, new CallbackGuard(_ => { })) { Local = local, Server = 1 };
+        var first = p.Connection(local);
+        Assert.Equal(local, first.Peer);
+        Assert.True(p.IsCurrent(first));
+        if (host) p.Reset();
+        else
+        {
+            p.Connect(1);
+            p.Disconnect(1);
+        }
+        p.Local = local; p.Server = 1;
+        var second = p.Connection(local);
+        Assert.False(p.IsCurrent(first));
+        Assert.True(p.IsCurrent(second));
+        Assert.NotEqual(first, second);
+        Assert.Equal(first.Peer, second.Peer);
+        p.Server = 0;
+        Assert.False(p.IsCurrent(second));
+        p.Server = 1;
+        Assert.True(p.IsCurrent(second));
     }
 
     private static byte[] Hello()
@@ -496,5 +528,59 @@ public class PeerProtocolTests
         kit.Clients[0].Open(Source, 1, _ => { }).ToServer(One);
         kit.Step();
         Assert.Equal(1, calls);
+    }
+}
+
+// The library decides "this machine" by its own handles: a remote connection's ask is answered for that connection.
+public class PeerIdClaimTests
+{
+    private sealed class Transport : IPeerTransport
+    {
+        public readonly List<string> Warnings = new(), AdminChecks = new();
+        public readonly List<(long Peer, byte[] Frame)> Sent = new();
+        public double Now => 0;
+        public bool Available => true;
+        public bool Transmit(long peer, byte[] frame) { Sent.Add((peer, frame)); return true; }
+        public bool Admin(long peer) { AdminChecks.Add("remote " + peer); return false; }
+        public bool HostAdmin() { AdminChecks.Add("host"); return true; }
+        public int QueuedBytes(long peer) => 0;
+        public void Warn(string error) => Warnings.Add(error);
+    }
+
+    // The reply to a remote AskAdmin is that remote connection's answer; only the server's own ask is the host's.
+    [Fact]
+    public void ARemoteAskIsAnsweredForThatConnectionAndOnlyTheHostsOwnAskForTheHost()
+    {
+        var t = new Transport();
+        var server = new PeerProtocol(t, new CallbackGuard(_ => { })) { Local = 1, Server = 1 };
+        server.Connect(5);
+        var ask = new byte[9]; ask[0] = 5; // Kind.Ask
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(ask.AsSpan(1), 3);
+        var hello = new byte[9];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(hello.AsSpan(1), PeerProtocol.Version);
+        server.Receive(5, hello);
+        server.Receive(5, ask);
+        Assert.Equal(new[] { "remote 5" }, t.AdminChecks);
+        var answers = new List<bool?>();
+        server.AskAdmin(answers.Add);
+        server.ExpireQueries();
+        Assert.Equal(new[] { "remote 5", "host" }, t.AdminChecks);
+        Assert.Equal(new bool?[] { true }, answers);
+    }
+
+    // An admin answer by handle is that connection's, and the server's own handle is the host's.
+    [Fact]
+    public void AnAdminAnswerByHandleIsForThatConnectionOnly()
+    {
+        var kit = new NetKit(2);
+        for (int i = 0; i < 6; i++) kit.Step();
+        var c = kit.Clients[1];
+        kit.Server.AdminList.Add(c.ReportedPlatformUser);
+        var handle = kit.Server.Protocol.Connection(c.Peer);
+        Assert.True(kit.Server.IsAdmin(handle));
+        Assert.True(kit.Server.IsAdmin(kit.Server.Protocol.Connection(kit.Server.Peer)));
+        Assert.False(kit.Server.IsAdmin(kit.Server.Protocol.Connection(kit.Clients[0].Peer)));
+        kit.Relog(c);
+        Assert.False(kit.Server.IsAdmin(handle));
     }
 }

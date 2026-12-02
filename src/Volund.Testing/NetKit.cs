@@ -105,7 +105,8 @@ namespace Volund.Testing
                 link.QueueReads++;
                 return link.QueuedBytes;
             }
-            public bool Admin(long peer) => machine.IsAdmin(peer);
+            public bool Admin(long peer) => machine == machine.kit.Server && machine.RemoteAdmin(peer);
+            public bool HostAdmin() => machine == machine.kit.Server;
             public void Warn(string message) => machine.kit.Record("warning " + message);
         }
 
@@ -224,9 +225,19 @@ namespace Volund.Testing
             return Protocol.IsCurrent(connection) && TryIdentify(connection.Peer, out identity);
         }
 
-        /// <summary>Check the server's list using the game's ID for this connection.</summary>
-        public bool IsAdmin(long peer) => this == kit.Server &&
-            (peer == Peer || (TryIdentify(peer, out var who) && AdminList.Contains(who.ReportedPlatformUser)));
+        /// <summary>Check the server's list using the game's ID for this connection. While <see cref="AdminListGuarded"/>
+        /// is false every remote answer is false, as in game; the server's own answer stays true.</summary>
+        public bool IsAdmin(long peer) => this == kit.Server && (peer == Peer || RemoteAdmin(peer));
+        /// <summary>The admin answer for this connection while it is current: the server's own handle answers for the
+        /// server, a remote handle for that connection only.</summary>
+        public bool IsAdmin(PeerConnection connection) => this == kit.Server &&
+            (Protocol.IsLocalHandle(connection) || Protocol.IsCurrent(connection) && connection.Peer != Peer && RemoteAdmin(connection.Peer));
+        internal bool RemoteAdmin(long peer) => Volund.Net.AdminAnswers.Decide(false, AdminListGuarded,
+            TryIdentify(peer, out var who) && AdminList.Contains(who.ReportedPlatformUser));
+
+        /// <summary>Whether the server's <c>admin-list-guard</c> service is usable (default true). Set false to model a
+        /// server whose guard did not install: its list may then hold entries a client sent it.</summary>
+        public bool AdminListGuarded { get; set; } = true;
 
         /// <summary>Request an admin answer for this connection.</summary>
         public void AskAdmin(Action<bool?> answered)
@@ -326,7 +337,8 @@ namespace Volund.Testing
         internal void Retire(PeerProtocol protocol) => retired.Add(protocol);
         /// <summary>Register fresh server services here after a restart, before connections rejoin.</summary>
         public event Action<KitMachine> ServerStarted;
-        /// <summary>Restart the server protocol and reconnect the clients that were online.</summary>
+        /// <summary>Save, then restart the server protocol and reconnect the clients that were online. World time continues
+        /// from the save.</summary>
         public void RestartServer()
         {
             SaveWorld();
@@ -340,6 +352,7 @@ namespace Volund.Testing
             Server.CloseRecordScopes();
             Skipping = false;
             skipNumber++;
+            LoadClock();
             Server.Clock.Restart();
             nextClockSend = Elapsed + 2;
             Server.RestartProtocol();

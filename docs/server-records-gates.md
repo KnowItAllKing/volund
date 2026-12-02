@@ -92,13 +92,13 @@ The last section maps each part of the game adapter that only a game can exercis
     - `RequestOwn` returns null. `TryApply(connection, ...)` returns `Refused` and its callback does not run. The bound record keeps its revision and bytes.
 
 14. **`server.latch.once`**
-    - The server registers the scope with `ClientLatchKeys = { "k", "k2", "k3", "k5", "k6" }` and `ClientLatchPrefixes = { "race.", "hold." }`, and a second scope with `ClientLatchPrefixes = { "hold." }`.
+    - The server registers the scope with `ClientLatchKeys = { "k", "k2", "k3", "k5", "k6", "k7" }` and `ClientLatchPrefixes = { "race.", "hold." }`, and a second scope with `ClientLatchPrefixes = { "hold." }`.
     - `RequestLatch("k", 0)` returns `Latched`, then `AlreadyLatched` with the client's own player ID.
     - `RequestLatch("k2", 2)` returns `Claimed` with `Until` 2 s after the server's clock at receipt. `CommitLatch("k2")` returns `Latched`.
     - `RequestLatch("k3", 0.5f)` returns `Claimed`. `CommitLatch("k3")` sent 1 s later returns `Refused`.
     - `RequestLatch("race.1", 0)` returns `Latched`. `"Race.1"`, `"other"` and a 65-byte key return `Refused`. A listed 64-byte key works.
     - `RequestLatch("k5", 1e30f)` returns `Claimed` with `Until` at most 60 s ahead. The server's `TryLatch("k5", 1)` returns `Busy` at 59 s and `Latched` at 61 s.
-    - The server's wait expires. A client claims `k6` for 5 s, the server's `TryLatch("k6", 1)` returns `Busy`, and the client releases. An hour later another client claims `k6` for 30 s: the server's `TryLatch("k6", 1)` returns `Busy`, and that client's `CommitLatch("k6")` returns `Latched`. Repeat with the server retrying 30 s after the first claim's deadline while a second claim is live: it returns `Latched`.
+    - The server's reservation. A client claims `k6` for 5 s, the server's `TryLatch("k6", 1)` returns `Busy`, and the client releases. 10 s later another client's `RequestLatch("k6", 30)` returns `Busy` with holder 0, and the server's `TryLatch("k6", 1)` returns `Latched`. On `k7` (listed like `k6`): a client claims for 5 s, the server's `TryLatch` returns `Busy`, the server never asks again, and 66 s after the claim another client's `RequestLatch("k7", 30)` returns `Claimed` and its `CommitLatch` returns `Latched`.
     - Sixteen concurrent claims on `hold.` keys, eight in each scope, return `Claimed`. The seventeenth returns `Refused`. After the client disconnects and rejoins, sixteen claims succeed again.
     - With 4095 latches in a scope, one client latch succeeds and the next returns `Refused`.
     - After a restart, `TryLatch("k", 9)` and `TryLatch("k2", 9)` return `AlreadyLatched` with the original holders.

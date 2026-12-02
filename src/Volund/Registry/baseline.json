@@ -1226,6 +1226,15 @@
         "field SEMan.m_statusEffectsHashSet"
       ]
     },
+    "credit.find-weak-spot": {
+      "hash": "aa3b7e2f166461191a184eaff112f33aafb225688fffe52796054b88f3af7858",
+      "instructions": 39,
+      "references": [
+        "call UnityEngine.Object.op_Equality(UnityEngine.Object, UnityEngine.Object)",
+        "field Character.m_weakSpots",
+        "field WeakSpot.m_collider"
+      ]
+    },
     "credit.fire-dose": {
       "hash": "935c5fa6518d5e745a31c3a0233732b313d5ed9262e3571044e7ccf498c3eb8c",
       "instructions": 36,

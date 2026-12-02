@@ -86,12 +86,16 @@ namespace Volund.Net
         {
             var scope = new BodyHoldScope(this, source, rules);
             scopes.Add(source, scope);
+            // Grants are shared per body across scopes, so the fence wait is bounded by the longest confirmation any
+            // scope has granted with; a disposed scope's grants can outlive it, so this never decreases.
+            LongestConfirm = Math.Max(LongestConfirm, rules.ConfirmSeconds);
             probeInterval = Math.Min(probeInterval, scope.ProbeInterval);
             renewalScopes.Add(scope.ScopeId, scope);
             return scope;
         }
         internal int Count((bool Player, long Id) payer) => scopes.Values.Sum(s => s.Count(payer));
         internal int CountOwner(PeerConnection owner) => scopes.Values.Sum(s => s.CountOwner(owner));
+        internal double LongestConfirm { get; private set; }
         internal void Remove(Source scope)
         {
             if (scopes.Remove(scope, out var endpoint)) renewalScopes.Remove(endpoint.ScopeId);

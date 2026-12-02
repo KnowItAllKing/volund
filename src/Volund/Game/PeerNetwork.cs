@@ -49,8 +49,12 @@ namespace Volund
             var network = Game.PeerNetwork.Instance;
             return network.Protocol.IsCurrent(connection) && network.HasRoute(connection.Peer) && TryIdentify(connection.Peer, out who);
         }
-        /// <summary>Use the game's admin check. On backends that take the list ID from the client, this answer has the same assurance as the game's own admin system.</summary>
-        public static bool IsAdmin(long peer) => Game.PeerNetwork.Instance.Admin(peer);
+        /// <summary>Use the game's admin check. On backends that take the list ID from the client, this answer has the same assurance as the game's own admin system.
+        /// While the <c>admin-list-guard</c> service is not usable, every remote peer's answer is false; the host's own stays true.</summary>
+        public static bool IsAdmin(long peer) => Game.PeerNetwork.Instance.IsAdmin(peer);
+        /// <summary>The admin answer for this connection while it is current on this machine: the host's own handle answers
+        /// for the host, a remote handle for that connection only.</summary>
+        public static bool IsAdmin(PeerConnection connection) => Game.PeerNetwork.Instance.IsAdmin(connection);
         /// <summary>Ask about this connection. The callback receives null after five real seconds without a reply.</summary>
         public static void AskAdmin(Action<bool?> answered)
         {
@@ -270,6 +274,7 @@ namespace Volund.Game
 
         private bool InServerWorld => Protocol.IsServer && world != null && ReferenceEquals(net.Get(), world);
 
+        // The game admits no joining peer whose ID equals the server's or a live connection's (ZNet.RPC_PeerInfo, IsConnected).
         private ZNetPeer FindReady(long number) => InServerWorld
             ? peers.Call(world).Find(candidate => id.Get(candidate) == number && ready.Call(candidate))
             : null;
@@ -283,12 +288,23 @@ namespace Volund.Game
             return connection == null ? 0 : queueSize.Call(socket.Get(connection));
         }, int.MaxValue);
 
+        // A remote connection's answer, behind Peers.IsAdmin and the server's reply to AskAdmin. Never the host's own.
         public bool Admin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>
         {
-            if (InServerWorld && peer == Protocol.Local) return true;
             var connection = FindReady(peer);
-            return connection != null && admin.Call(world, host.Call(socket.Get(connection)));
+            return AdminAnswers.Decide(false, Api.IsUsable(ServiceNames.AdminListGuard),
+                connection != null && admin.Call(world, host.Call(socket.Get(connection))));
         }, false);
+
+        // The host answers for itself only on its own server world.
+        public bool HostAdmin() => ServiceGate.Run(ServiceNames.PeerChannel, "checking host admin", () => InServerWorld, false);
+
+        // A number naming a remote connection is answered for that connection; only this machine's own number is the host.
+        internal bool IsAdmin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>
+            peer == Protocol.Local ? HostAdmin() : Admin(peer), false);
+
+        internal bool IsAdmin(PeerConnection connection) =>
+            Protocol.IsLocalHandle(connection) ? HostAdmin() : Protocol.IsCurrent(connection) && HasRoute(connection.Peer) && Admin(connection.Peer);
 
         internal PeerIdentity LocalIdentity()
         {

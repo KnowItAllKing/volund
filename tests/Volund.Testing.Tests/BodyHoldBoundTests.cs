@@ -185,7 +185,7 @@ public partial class BodyHoldTests
         Assert.True(s.Kit.RunUntil(() => !t.Pending, 3));
         Assert.Equal(HoldOutcomeKind.Aborted, Assert.Single(s.Results).Kind);
         s.Kit.RunUntil(() => false, 2);
-        Assert.Empty(ServerGrants(s.Kit).Where(g => g.Id == t.Id));
+        Assert.DoesNotContain(ServerGrants(s.Kit), g => g.Id == t.Id);
         if (declined) Assert.Equal(0, grantsAtPayment);
         Assert.Equal(0, s.Body.Loaded(s.Owner).Motion.Writes);
     }

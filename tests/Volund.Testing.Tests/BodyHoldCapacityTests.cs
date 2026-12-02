@@ -14,13 +14,13 @@ public partial class BodyHoldTests
         internal readonly List<(int Index, HoldOutcome Result)> Outcomes = new();
         internal int Charges, Refunds;
 
-        internal Population(int count, bool distributed, double resend = .5, double confirm = 2, bool moving = false)
+        internal Population(int count, bool distributed, double resend = .5, double confirm = 2, bool moving = false, bool pause = false)
         {
             int machines = (count + 3) / 4;
             Kit = new NetKit(machines + 1);
             Destination = Kit.Clients[machines];
             var alternate = new Source("example", "other");
-            Rules Configuration() => new Rules { ResendSeconds = resend, ConfirmSeconds = confirm,
+            Rules Configuration() => new Rules { ResendSeconds = resend, ConfirmSeconds = confirm, PauseLocomotion = pause,
                 Velocity = moving ? System.Numerics.Vector3.UnitX : System.Numerics.Vector3.Zero };
             Kit.Server.Holds.Register(Source, Configuration());
             Kit.Server.Holds.Register(alternate, Configuration());
@@ -28,12 +28,12 @@ public partial class BodyHoldTests
             var other = Kit.Clients.Select(c => c.Holds.Register(alternate, Configuration())).ToArray();
             foreach (var c in Kit.Clients.Where(c => c != Destination)) c.ReferencePosition = new System.Numerics.Vector3(1000, 0, 1000);
             Assert.True(Kit.RunUntil(() => Kit.Server.Ready.Count == machines + 1 && Kit.Clients.All(c => c.Ready.Count == 1), 2));
+            for (int i = 0; i < count; i++) Bodies.Add(Kit.Spawn("body", default, distributed ? Kit.Clients[i / 4] : Destination));
+            Assert.All(Bodies, b => Assert.True(Kit.RunUntilServerHas(b)));
             for (int i = 0; i < count; i++)
             {
                 int index = i;
-                var body = Kit.Spawn("body", default, distributed ? Kit.Clients[i / 4] : Destination);
-                Assert.True(Kit.RunUntilServerHas(body));
-                Bodies.Add(body);
+                var body = Bodies[i];
                 (i % 2 == 0 ? scopes : other)[i / 4].Request(body.Key, Array.Empty<byte>(), 30 + .1 * i, () => { Charges++; return true; },
                     _ => Refunds++, h => Outcomes.Add((index, h)));
             }

@@ -17,16 +17,19 @@ public partial class BodyHoldTests
         public int DataSize = 1;
         public object Restored;
         public HoldSnapshot Last;
+        public Action<object> Prepared, Restoring;
         public override string ServerAdmit(HoldRequest r) { Admissions++; return Allow ? null : "Ineligible"; }
         public override HoldPrepare OwnerPrepare(HoldRequest r, object body)
         {
             Reservations++;
+            Prepared?.Invoke(body);
             var bytes = new byte[DataSize]; bytes[0] = 93;
             return Allow ? HoldPrepare.Ready(bytes) : HoldPrepare.Refuse("Unavailable");
         }
         public override bool OwnerRestore(HoldSnapshot hold, object body)
         {
             Restorations++; Restored = body; Last = hold;
+            Restoring?.Invoke(body);
             return Allow;
         }
         public override Vector3 Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds)
@@ -47,9 +50,10 @@ public partial class BodyHoldTests
         public readonly KitObject Body;
         public readonly List<HoldOutcomeKind> Outcomes = new();
         public int Debits, Refunds;
-        public Setup(double ownerConfirm = 2, bool stationary = false)
+        public Setup(double ownerConfirm = 2, bool stationary = false, bool pause = false, bool stopSpin = false)
         {
             O.ConfirmSeconds = ownerConfirm;
+            foreach (var r in new[] { S, O, P }) { r.PauseLocomotion = pause; r.SuppressSpinWhileDriven = stopSpin; }
             if (stationary) O.Velocity = P.Velocity = Vector3.Zero;
             ServerScope = Kit.Server.Holds.Register(Source, S);
             OwnerScope = Owner.Holds.Register(Source, O);
@@ -58,9 +62,11 @@ public partial class BodyHoldTests
             Assert.True(Kit.RunUntilServerHas(Body));
             Assert.True(Kit.RunUntil(() => Kit.Server.Ready.Count == 2 && Owner.Ready.Count > 0 && Payer.Ready.Count > 0, 2));
         }
+        public readonly List<HoldOutcome> Results = new();
+        public Action Paying;
         public HoldTicket Request(double duration = 10, byte[] bytes = null) =>
             PayerScope.Request(Body.Key, bytes ?? new byte[] { 77 }, duration,
-                () => { Debits++; return true; }, _ => Refunds++, h => Outcomes.Add(h.Kind));
+                () => { Paying?.Invoke(); Debits++; return true; }, _ => Refunds++, h => { Outcomes.Add(h.Kind); Results.Add(h); });
         public HoldTicket Start()
         {
             var ticket = Request();

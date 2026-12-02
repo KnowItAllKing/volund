@@ -8,17 +8,39 @@ using Volund.Net;
 
 namespace Volund
 {
-    /// <summary>Consumer policy on each participating machine.</summary>
+    /// <summary>Consumer policy on each participating machine. With P = <see cref="PrepareSeconds"/>,
+    /// C = <see cref="ConfirmSeconds"/> and R = <see cref="ResendSeconds"/> as registered, these bounds are guaranteed;
+    /// each is an upper bound that a later release may only lower:
+    /// <list type="bullet">
+    /// <item><b>Latest start.</b> From the server's admission of a request, the server either accepts the owner's start
+    /// receipt or ends the operation by its first update at or after admission + 3P + W, where W is the fence wait: the
+    /// time left at admission on the previous grant for the same body, from any scope, at most
+    /// <c>BodyHolds.LongestConfirmSeconds</c> on the server.</item>
+    /// <item><b>Owner cap.</b> An owner stops driving no later than min(C, the server's C) after the probe time of the
+    /// newest confirmation it accepted.</item>
+    /// <item><b>Requester outcome.</b> See <see cref="BodyHoldScope.Request"/>.</item>
+    /// <item><b>No grant after an ending.</b> Once the server ends an operation (release, deadline, refusal, overflow,
+    /// service stop), it sends no further grant or renewal for it. One already sent is bounded by the owner cap.</item>
+    /// </list></summary>
     public abstract class BodyHoldRules
     {
-        /// <summary>Seconds between repeated owner snapshots.</summary>
+        /// <summary>Seconds between repeated owner snapshots (R).</summary>
         public double ResendSeconds { get; set; } = .5;
-        /// <summary>Maximum real seconds a local command can use an unrenewed confirmation. For resend interval R, the minimum is max(R + max(1, R) + 0.5, 2R + 1).</summary>
+        /// <summary>Maximum real seconds a local command can use an unrenewed confirmation (C). For resend interval R, the minimum is max(R + max(1, R) + 0.5, 2R + 1).</summary>
         public double ConfirmSeconds { get; set; } = 2;
         /// <summary>Maximum accepted duration in world seconds.</summary>
         public double MaxSeconds { get; set; } = 60;
-        /// <summary>Real seconds allowed for each setup phase.</summary>
+        /// <summary>Real seconds allowed for each setup phase (P): offering, confirming payment, starting.</summary>
         public double PrepareSeconds { get; set; } = 1;
+        /// <summary>Optional, off by default. On the owner, once <see cref="OwnerPrepare"/> succeeds and before payment,
+        /// pause the creature's locomotion and AI on the reserved claim, and keep them paused for the hold's life; a new
+        /// claim after a handoff or rebuild takes the pause again. Without it a reservation leaves normal AI running
+        /// until the first command. When the pause cannot be taken the hold ends <see cref="HoldOutcomeKind.Aborted"/>
+        /// with <see cref="HoldOutcome.PauseRefused"/>, before payment or with a refund. No effect on a loose body.</summary>
+        public bool PauseLocomotion { get; set; }
+        /// <summary>Optional, off by default. On the owner, zero a loose body's spin on every command applied to it, so a
+        /// struck item does not spin its body-local contact point off the surface. No effect on a creature.</summary>
+        public bool SuppressSpinWhileDriven { get; set; }
         /// <summary>Maximum simultaneous reservations and holds in this scope.</summary>
         public int MaxLiveHolds { get; set; } = 512;
         /// <summary>Concurrent operations allowed for a payer in this scope.</summary>
@@ -103,6 +125,9 @@ namespace Volund
     /// <summary>Requester notification.</summary>
     public readonly struct HoldOutcome
     {
+        /// <summary>The <see cref="Reason"/> of an <see cref="HoldOutcomeKind.Aborted"/> outcome when the owner could not
+        /// pause the creature (<see cref="BodyHoldRules.PauseLocomotion"/>). No consumer refusal carries this text.</summary>
+        public const string PauseRefused = "Locomotion pause refused";
         internal HoldOutcome(HoldFrame f, HoldOutcomeKind kind)
         { HoldId = f.Id; Kind = kind; Reason = f.Reason; Deadline = f.Deadline; }
         /// <summary>Original operation.</summary>

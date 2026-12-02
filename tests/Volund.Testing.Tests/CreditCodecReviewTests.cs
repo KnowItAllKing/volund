@@ -35,7 +35,7 @@ public class CreditCodecReviewTests
         l.Add(99,default,ContributionKind.Hit,"","","",1,40);
         l.AppliedEffect(2,7,3);
         var pos = new Vector3(4,-5,6);
-        l.Freeze(Id,Victim,41,85,92,pos);
+        l.Freeze(Id,Victim,41,85,92,pos,(2,215.75f,true));
         Assert.Equal(0,l.Applier(2));
         l.AppliedEffect(2,9,5);
         Assert.Equal(0,l.Applier(2));
@@ -46,6 +46,7 @@ public class CreditCodecReviewTests
         Assert.Null(l.Report(new LethalHit(Guid.NewGuid(),"x","",0,"")));
         var copy = CreditLedger.Decode(bytes).Report(Hit);
         Assert.Equal((Id,Victim,41,85L,92d,pos),(copy.KillId,copy.Victim,copy.VictimPrefab,copy.VictimPlayerId,copy.At,copy.Position));
+        Assert.Equal((2,215.75f,true),(copy.VictimLevel,copy.VictimMaxHealth,copy.VictimTamed));
         Assert.Equal(99,copy.Contributions[^1].PlayerId);
         Assert.DoesNotContain(copy.Contributions,e=>e.PlayerId==2);
         Assert.Equal(l.Report(Hit).Contributions.ToArray(),copy.Contributions.ToArray());
@@ -64,7 +65,7 @@ public class CreditCodecReviewTests
     {
         using var buffer = new MemoryStream();
         using var w = new BinaryWriter(buffer);
-        w.Write((byte)(fault == "flag" ? 2 : 1));
+        w.Write((byte)(fault == "flag" ? 3 : 1));
         w.Write((fault == "uuid" ? Guid.Empty : Id).ToByteArray());
         w.Write(fault == "victim" ? 0L : Victim.User); w.Write(fault == "victim" ? 0u : Victim.Id); w.Write(41); w.Write(85L);
         w.Write(fault == "death time" ? double.NaN : 92d);
@@ -96,7 +97,9 @@ public class CreditCodecReviewTests
     [InlineData("position")][InlineData("appliers")][InlineData("trailing")][InlineData("false summary")]
     public void FrozenReaderRejectsTheWholeInvalidValue(string fault)
     {
-        Assert.NotNull(CreditLedger.Decode(Frozen("valid")).Report(Hit));
+        var legacy = CreditLedger.Decode(Frozen("valid")).Report(Hit);
+        Assert.NotNull(legacy);
+        Assert.Equal((0,0f,false),(legacy.VictimLevel,legacy.VictimMaxHealth,legacy.VictimTamed));
         var invalid = CreditLedger.Decode(Frozen(fault));
         Assert.Equal(0,invalid.Read(new()));
         Assert.False(invalid.Victim.IsValid);

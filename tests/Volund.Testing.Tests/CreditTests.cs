@@ -70,7 +70,7 @@ public class CreditTests
         var restored = new List<Contribution>();
         Assert.Equal(4, CreditLedger.Decode(bytes).Read(restored));
         Assert.Equal(new long[] {1,2,3,4}, restored.Select(e => e.PlayerId));
-        Assert.Equal(61 + 1 + 4 * 208 + 1, bytes.Length);
+        Assert.Equal(61 + 9 + 1 + 4 * 208 + 1, bytes.Length);
         Assert.True(bytes.Length <= CreditLedger.MaxBytes);
         foreach (int cut in new[] { 0, 3, bytes.Length - 1 })
             Assert.Equal(0, CreditLedger.Decode(bytes[..cut]).Read(new()));
@@ -244,7 +244,7 @@ public class CreditTests
         var death = Guid.NewGuid();
         ledger.Freeze(death, new ObjectKey(10, 4), 100, 0, 55, default);
         var bytes = ledger.Encode();
-        Assert.Equal(1086,bytes.Length);
+        Assert.Equal(1086 + 9,bytes.Length);
         var restored = CreditLedger.Decode(bytes);
         Assert.Equal(death,restored.DeathId);
         Assert.Equal(bytes,restored.Encode());

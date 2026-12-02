@@ -5,6 +5,10 @@ namespace Volund.Registry.Dependencies
     internal static class CreditDependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.DamageCredit) };
+        internal static readonly MethodDependency Level = Declare.Method("credit.victim-level", "Read the victim's level at death.", Assemblies.Valheim,
+            "Character", "GetLevel", Scope.Instance, "int", Array.Empty<string>(), Required);
+        internal static readonly MethodDependency Tamed = Declare.Method("credit.victim-tamed", "Read whether the victim was tamed at death.", Assemblies.Valheim,
+            "Character", "IsTamed", Scope.Instance, "bool", Array.Empty<string>(), Required);
         internal static readonly MethodDependency PoisonDose = Declare.Method("credit.poison-dose","Watch the accepted poison dose and remainder rule.",Assemblies.Valheim,
             "SE_Poison","AddDamage",Scope.Instance,"void",new[] { "float" },Required).WatchOnly();
         internal static readonly MethodDependency FireDose = Declare.Method("credit.fire-dose","Watch the active and minimum fire tick rules.",Assemblies.Valheim,

@@ -1435,6 +1435,21 @@
         "field ZDO.m_uid"
       ]
     },
+    "credit.victim-level": {
+      "hash": "44f0e03b84becfe49f9b291462d839e4ef5f7fff6e9a8554f919346868b55cab",
+      "instructions": 3,
+      "references": [
+        "field Character.m_level"
+      ]
+    },
+    "credit.victim-tamed": {
+      "hash": "2599d828c2654b06126741b0fcd6aa7bc1f04e1530fd7b8f244477b9b7954109",
+      "instructions": 4,
+      "references": [
+        "call Character.IsTamed(float)",
+        "call UnityEngine.Time.get_time()"
+      ]
+    },
     "credit.world-data": {
       "hash": "a479fde1f56cf3d89b8f575e92642feabb5072371fb8287bbce2fd116c155a48",
       "instructions": 39,

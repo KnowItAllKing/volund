@@ -97,6 +97,12 @@ namespace Volund
         public int VictimPrefab { get; }
         /// <summary>Player ID from the victim record.</summary>
         public long VictimPlayerId { get; }
+        /// <summary>Level observed by the victim's owner at death.</summary>
+        public int VictimLevel { get; }
+        /// <summary>Maximum hit points observed by the victim's owner at death.</summary>
+        public float VictimMaxHealth { get; }
+        /// <summary>Whether the victim's owner observed it as tamed at death.</summary>
+        public bool VictimTamed { get; }
         /// <summary>World seconds at death.</summary>
         public double At { get; }
         /// <summary>Victim's world position at death.</summary>
@@ -110,9 +116,11 @@ namespace Volund
         /// <summary>Frozen contributions in ledger order.</summary>
         public IReadOnlyList<Contribution> Contributions { get; }
         internal KillReport(ObjectKey victim, int prefab, long player, double at, Vector3 position,
-            LethalHit lethal, Contribution[] contributions, bool markerComplete = true, PeerConnection reporter = default)
+            LethalHit lethal, Contribution[] contributions, bool markerComplete = true, PeerConnection reporter = default,
+            (int Level, float MaxHealth, bool Tamed) facts = default)
         {
             Victim = victim; VictimPrefab = prefab; VictimPlayerId = player; At = at;
+            (VictimLevel, VictimMaxHealth, VictimTamed) = facts;
             Position = position; Lethal = lethal; LethalMarkerComplete = markerComplete; ReportingConnection = reporter; Contributions = Array.AsReadOnly(contributions);
         }
     }
@@ -125,7 +133,8 @@ namespace Volund.Control
         internal const string Key = "volund.health.credit.v1";
         internal const int LedgerBytes = 1024, MaxEntries = 16;
         // Death flag, GUID, victim facts, contribution table, and an empty effect table.
-        internal const int MaxBytes = 61 + LedgerBytes + 1;
+        private const int VictimFactsBytes = 9;
+        internal const int MaxBytes = 61 + VictimFactsBytes + LedgerBytes + 1;
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly List<Contribution> entries = new List<Contribution>();
         private readonly List<(int Hash, long Player, double At)> effects = new List<(int, long, double)>();
@@ -133,6 +142,7 @@ namespace Volund.Control
         internal ObjectKey Victim;
         internal int Prefab;
         internal long VictimPlayer;
+        private (int Level, float MaxHealth, bool Tamed) facts;
         internal double At;
         internal Vector3 Position;
 
@@ -185,10 +195,12 @@ namespace Volund.Control
                 entries.RemoveAt(0);
             }
         }
-        internal void Freeze(Guid id, ObjectKey victim, int prefab, long player, double now, Vector3 position)
+        internal void Freeze(Guid id, ObjectKey victim, int prefab, long player, double now, Vector3 position,
+            (int Level, float MaxHealth, bool Tamed) facts = default)
         {
             if (DeathId != Guid.Empty) return;
             DeathId = id; Victim = victim; Prefab = prefab; VictimPlayer = player; At = now; Position = position;
+            this.facts = facts;
             effects.Clear();
         }
         internal void Recover()
@@ -202,20 +214,22 @@ namespace Volund.Control
         {
             var ledger = new CreditLedger();
             ledger.entries.AddRange(report.Contributions);
-            ledger.Freeze(report.KillId, report.Victim, report.VictimPrefab, report.VictimPlayerId, report.At, report.Position);
+            ledger.Freeze(report.KillId, report.Victim, report.VictimPrefab, report.VictimPlayerId, report.At, report.Position,
+                (report.VictimLevel, report.VictimMaxHealth, report.VictimTamed));
             return ledger.Encode();
         }
         internal KillReport Report(LethalHit lethal, bool complete = true, PeerConnection reporter = default) => lethal.HitId != Guid.Empty && DeathId == lethal.HitId
-            ? new KillReport(Victim, Prefab, VictimPlayer, At, Position, lethal, entries.ToArray(), complete, reporter) : null;
+            ? new KillReport(Victim, Prefab, VictimPlayer, At, Position, lethal, entries.ToArray(), complete, reporter, facts) : null;
         internal int Read(List<Contribution> into) { into.AddRange(entries); return entries.Count; }
         internal byte[] Encode()
         {
             using var buffer = new MemoryStream();
             using var w = new BinaryWriter(buffer, Utf8, true);
             if (DeathId == Guid.Empty) throw new InvalidOperationException("Only a frozen ledger can be encoded.");
-            w.Write((byte)1);
+            w.Write((byte)2);
             w.Write(DeathId.ToByteArray()); w.Write(Victim.User); w.Write(Victim.Id); w.Write(Prefab);
             w.Write(VictimPlayer); w.Write(At); w.Write(Position.X); w.Write(Position.Y); w.Write(Position.Z);
+            w.Write(facts.Level); w.Write(facts.MaxHealth); w.Write(facts.Tamed);
             w.Write((byte)entries.Count);
             foreach (var e in entries)
             {
@@ -246,11 +260,20 @@ namespace Volund.Control
                 using var stream = new MemoryStream(data, false);
                 using var r = new BinaryReader(stream, Utf8);
                 var result = new CreditLedger();
-                if (r.ReadByte() != 1) return empty;
+                byte version = r.ReadByte();
+                if (version < 1 || version > 2 || (version == 1 && data.Length > MaxBytes - VictimFactsBytes)) return empty;
                 result.DeathId = new Guid(r.ReadBytes(16));
                 result.Victim = new ObjectKey(r.ReadInt64(), r.ReadUInt32()); result.Prefab = r.ReadInt32();
                 result.VictimPlayer = r.ReadInt64(); result.At = r.ReadDouble();
                 result.Position = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                if (version == 2)
+                {
+                    int level = r.ReadInt32();
+                    float maxHealth = r.ReadSingle();
+                    byte tamed = r.ReadByte();
+                    if (!Finite(maxHealth) || tamed > 1) return empty;
+                    result.facts = (level, maxHealth, tamed == 1);
+                }
                 if (result.DeathId == Guid.Empty || !result.Victim.IsValid || !Finite(result.At) ||
                     !Finite(result.Position.X) || !Finite(result.Position.Y) || !Finite(result.Position.Z)) return empty;
                 int count = r.ReadByte();

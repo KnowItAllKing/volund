@@ -97,6 +97,10 @@ namespace Volund.Testing
         public ObjectKey Victim { get; set; }
         /// <summary>Replicated player identity of the victim.</summary>
         public long VictimPlayerId { get; set; }
+        /// <summary>Level of the simulated victim at the next death.</summary>
+        public int VictimLevel { get; set; } = 1;
+        /// <summary>Whether the simulated victim is tamed.</summary>
+        public bool VictimTamed { get; set; }
         /// <summary>Prefab hash of the simulated victim.</summary>
         public int Prefab { get; set; }
         /// <summary>Position of the simulated victim.</summary>
@@ -188,7 +192,7 @@ namespace Volund.Testing
         }
         private float localHealth;
         /// <summary>Maximum hit points of the simulated target.</summary>
-        public float Maximum { get; }
+        public float Maximum { get; set; }
         /// <summary>Source of the last accepted healing attempt.</summary>
         public Source LastHeal { get; private set; }
 
@@ -268,7 +272,8 @@ namespace Volund.Testing
                     if (Health == 0)
                     {
                         LethalHit.TryRead($"{delivery.Id:N}|{kind}|{contributor.User}:{contributor.Id}|0|", out _lethal);
-                        _ledger.Freeze(delivery.Id, Victim, Prefab, VictimPlayerId, WorldTime, Position);
+                        _ledger.Freeze(delivery.Id, Victim, Prefab, VictimPlayerId, WorldTime, Position,
+                            (VictimLevel, Maximum, VictimTamed));
                         if (record != null) record.Lethal = _lethal;
                         Delivery?.Submit(Kill);
                         _summary.Clear();

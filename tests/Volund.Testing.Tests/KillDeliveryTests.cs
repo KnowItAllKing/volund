@@ -24,6 +24,42 @@ public class KillDeliveryTests
         return hp.Kill;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VictimFactsFreezeAtDeathAndReachTheCorpseServerAndContributor(bool serverOwned)
+    {
+        var kit = World(1);
+        var contributor = kit.Clients[0];
+        var owner = serverOwned ? kit.Server : contributor;
+        var victim = kit.Spawn("victim", Vector3.One, owner);
+        var corpse = kit.Spawn("corpse", Vector3.One, owner);
+        kit.Load(owner, victim);
+        var health = victim.Loaded(owner).Health;
+        var reported = new List<KillReport>();
+        var credited = new List<KillReport>();
+        kit.Server.Kills.Reported += reported.Add;
+        contributor.Kills.Credited += credited.Add;
+        health.HitWithCredit("Hit", 10, new CreditTag(contributor.ReportedPlayerId, Source));
+        health.VictimLevel = 3;
+        health.Maximum = 312.5f;
+        health.VictimTamed = !serverOwned;
+        health.Hit("Fall", 200);
+        var frozen = health.Kill;
+        health.VictimLevel = 1;
+        health.Maximum = 100;
+        health.VictimTamed = serverOwned;
+
+        kit.CopyKillTo(owner, victim, corpse);
+        Assert.True(kit.RunUntil(() => credited.Count == 1 && kit.Server.TryReadKill(corpse.Key, out _), 3));
+        Assert.True(kit.Server.TryReadKill(corpse.Key, out var stored));
+        foreach (var report in new[] { frozen, health.Kill, stored, Assert.Single(reported), Assert.Single(credited) })
+        {
+            Assert.Equal(frozen.KillId, report.KillId);
+            Assert.Equal((3, 312.5f, !serverOwned), (report.VictimLevel, report.VictimMaxHealth, report.VictimTamed));
+        }
+    }
+
     [Fact]
     public void DelayedDuplicateAndReorderedReportsReachDistinctContributorsOnce()
     {
@@ -384,14 +420,15 @@ public class KillDeliveryTests
         for (int i = 1; i <= 16; i++)
             ledger.Add(i,new ObjectKey(i,4),ContributionKind.Hit,"src","tag",new string('x',i == 16 ? 24 : 9),i,1);
         var id = Guid.NewGuid();
-        ledger.Freeze(id,new ObjectKey(20,5),12,42,85,new Vector3(1,2,3));
+        ledger.Freeze(id,new ObjectKey(20,5),12,42,85,new Vector3(1,2,3),(3,725.5f,true));
         var lethal = new LethalHit(id,new string('k',32),new string('a',32),short.MinValue,new string('é',128));
         var original = ledger.Report(lethal);
         var bytes = KillWire.Encode(original);
-        Assert.Equal(1416,bytes.Length);
+        Assert.Equal(1416 + 9,bytes.Length);
         var copy = KillWire.Decode(bytes,default);
         Assert.Equal(original.Contributions.ToArray(),copy.Contributions.ToArray());
         Assert.Equal(lethal,copy.Lethal);
+        Assert.Equal((3,725.5f,true),(copy.VictimLevel,copy.VictimMaxHealth,copy.VictimTamed));
         Assert.True(copy.LethalMarkerComplete);
         Assert.Null(KillWire.Decode(bytes.Append((byte)7).ToArray(),default));
         bytes[1] = 0;

@@ -9,13 +9,13 @@ namespace Volund.Net
 {
     internal static class KillWire
     {
-        internal const int Maximum = 1416;
+        internal const int Maximum = CreditLedger.MaxBytes + 330;
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
         internal static byte[] Encode(KillReport report)
         {
             byte[] frozen = CreditLedger.EncodeFrozen(report);
-            if (frozen.Length > 1086 || !OwnerWire.Fits(report.Lethal.Kind, 32) || !OwnerWire.Fits(report.Lethal.AttackerId, 32))
+            if (frozen.Length > CreditLedger.MaxBytes || !OwnerWire.Fits(report.Lethal.Kind, 32) || !OwnerWire.Fits(report.Lethal.AttackerId, 32))
                 return null;
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream, Utf8);
@@ -48,7 +48,7 @@ namespace Volund.Net
                 if (r.ReadByte() != 1) return null;
                 byte flag = r.ReadByte();
                 int size = r.ReadUInt16();
-                if (flag > 1 || size > 1086 || size > payload.Length - 4) return null;
+                if (flag > 1 || size > CreditLedger.MaxBytes || size > payload.Length - 4) return null;
                 var ledger = CreditLedger.Decode(r.ReadBytes(size));
                 if (ledger.DeathId == Guid.Empty || !ledger.Victim.IsValid) return null;
                 var kind = Text(r, r.ReadByte(), 32);

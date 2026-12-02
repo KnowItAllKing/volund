@@ -29,6 +29,8 @@ namespace Volund
         private static readonly Stopwatch Realtime = Stopwatch.StartNew();
         private static readonly GameField<HitData,Skills.SkillType> SkillField = Bind.Field<HitData,Skills.SkillType>(D.Skill);
         private static readonly GameMethod<Func<ZDO,int>> Prefab = Bind.Method<Func<ZDO,int>>(D.Prefab);
+        private static readonly GameMethod<Func<Character,int>> Level = Bind.Method<Func<Character,int>>(D.Level);
+        private static readonly GameMethod<Func<Character,bool>> Tamed = Bind.Method<Func<Character,bool>>(D.Tamed);
         private static readonly GameAccessor<ZDO,ushort> Revision = Bind.Accessor<ZDO,ushort>(D.Revision);
         private static readonly GameStaticGetter<ZDOMan> Records = Bind.StaticGetter<ZDOMan>(BodyDependencies.Data);
         private static readonly GameMethod<Func<ZDOMan,ZDOID,ZDO>> FindRecord = Bind.Method<Func<ZDOMan,ZDOID,ZDO>>(BodyDependencies.Lookup);
@@ -374,7 +376,8 @@ namespace Volund
                 if (after <= 0 && ReadLethal(state.Data, out var lethal) && lethal.HitId == delivery.Id)
                 {
                     var p = c.transform.position;
-                    state.Ledger.Freeze(lethal.HitId, PeerNetwork.KeyOf(c), Prefab.Call(state.Data), LocalIdentity(c), at, new Position(p.x, p.y, p.z));
+                    state.Ledger.Freeze(lethal.HitId, PeerNetwork.KeyOf(c), Prefab.Call(state.Data), LocalIdentity(c), at,
+                        new Position(p.x, p.y, p.z), (Level.Call(c), MaxHp.Call(c), Tamed.Call(c)));
                     Kills.Delivery?.Submit(state.Ledger.Report(lethal));
                     state.Summary.Clear();
                 }

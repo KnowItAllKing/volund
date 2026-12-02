@@ -1,0 +1,48 @@
+# In-game test manifest, read by an external test harness that is not part of this repository (see
+# tests/Volund.Scenarios/README.md). Library only: two flavours, no Jotunn, no pack, no playtest.
+schema = 1
+project = "volund"
+
+[build]
+# The scenario plugin builds Volund through its project reference. The harness's build is given to it through the
+# BenchHarnessDir and BenchHooksDir properties, which have no default.
+command = ["dotnet", "build", "tests/Volund.Scenarios/Volund.Scenarios.csproj", "-c", "Debug"]
+subject = "knowitallking.volund"          # the plugin under test: results take its version from here
+
+[[plugin]]                                 # each entry: plugins/<folder>/ = every .dll and .pdb of <output>
+folder = "Volund"
+output = "src/Volund/bin/Debug"
+[[plugin]]
+folder = "Volund.Scenarios"
+output = "tests/Volund.Scenarios/bin/Debug"
+scenarios = true                           # test profiles only, never a playtest
+
+[flavour.lib]                              # BepInEx, preloader, Volund, harness, scenario plugin
+thirdparty = []                            # the BepInEx core only (always present)
+plugins = ["Volund", "Volund.Scenarios"]
+harness = "scenarios"
+[flavour.boot]                             # BepInEx, preloader, Volund, harness in boot mode
+thirdparty = []
+plugins = ["Volund"]
+harness = "boot"
+
+[slots]
+home = "vllib"
+[slot.vllib]                               # short names only: the bench derives the folder, id and lock
+flavour = "lib"
+[slot.vlboot]
+flavour = "boot"
+
+[server]
+instances = [1, 2, 3]
+flavours = ["lib", "boot"]
+world = "vl_serverworld"
+version_check = "none"                     # no Jotunn: no version refusal client
+
+[names]
+character = "vl_tester"
+world = "vl_testworld"
+seed = "vltest0001"
+
+[bans]
+assemblies = []

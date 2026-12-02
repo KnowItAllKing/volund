@@ -37,7 +37,7 @@ namespace Volund
     }
 
     /// <summary>Identity fields for one connection on the server.</summary>
-    public readonly struct PeerIdentity
+    public readonly struct PeerIdentity : IEquatable<PeerIdentity>
     {
         internal PeerIdentity(long peer, string socketUser, string gameUser, PeerBackend backend, long player, ObjectKey character)
         {
@@ -61,6 +61,18 @@ namespace Volund
         public long ReportedPlayerId { get; }
         /// <summary>Last character key reported by this client.</summary>
         public ObjectKey ReportedCharacter { get; }
+        /// <summary>Equal when every field is equal. Two identities of one peer differ once the client reports something new.</summary>
+        public bool Equals(PeerIdentity other) => Peer == other.Peer && PlatformUser == other.PlatformUser &&
+            (ReportedPlatformUser ?? "") == (other.ReportedPlatformUser ?? "") && Backend == other.Backend &&
+            ReportedPlayerId == other.ReportedPlayerId && ReportedCharacter == other.ReportedCharacter;
+        /// <inheritdoc/>
+        public override bool Equals(object value) => value is PeerIdentity other && Equals(other);
+        /// <inheritdoc/>
+        public override int GetHashCode() => HashCode.Combine(Peer, PlatformUser, ReportedPlatformUser ?? "", Backend, ReportedPlayerId, ReportedCharacter);
+        /// <summary>Compare two identities field by field.</summary>
+        public static bool operator ==(PeerIdentity a, PeerIdentity b) => a.Equals(b);
+        /// <summary>Compare two identities field by field.</summary>
+        public static bool operator !=(PeerIdentity a, PeerIdentity b) => !a.Equals(b);
     }
 
     /// <summary>The result of submitting a message to the local transport.</summary>

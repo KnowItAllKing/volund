@@ -7,7 +7,7 @@ using Volund.Control;
 namespace Volund
 {
     /// <summary>A character-file player ID, or the world itself.</summary>
-    public readonly struct RecordSubject
+    public readonly struct RecordSubject : IEquatable<RecordSubject>
     {
         private RecordSubject(long player) => PlayerId = player;
         /// <summary>Zero denotes the world.</summary>
@@ -19,6 +19,16 @@ namespace Volund
         /// <summary>Select a character by its nonzero player ID.</summary>
         public static RecordSubject Character(long playerId) => playerId != 0 ? new RecordSubject(playerId) : throw new ArgumentOutOfRangeException(nameof(playerId));
         internal static RecordSubject From(long id) => new RecordSubject(id);
+        /// <summary>Equal when both name the same player, or both the world.</summary>
+        public bool Equals(RecordSubject other) => PlayerId == other.PlayerId;
+        /// <inheritdoc/>
+        public override bool Equals(object value) => value is RecordSubject other && Equals(other);
+        /// <inheritdoc/>
+        public override int GetHashCode() => PlayerId.GetHashCode();
+        /// <summary>Compare two subjects.</summary>
+        public static bool operator ==(RecordSubject a, RecordSubject b) => a.Equals(b);
+        /// <summary>Compare two subjects.</summary>
+        public static bool operator !=(RecordSubject a, RecordSubject b) => !a.Equals(b);
     }
 
     /// <summary>A caller-owned snapshot of one record.</summary>

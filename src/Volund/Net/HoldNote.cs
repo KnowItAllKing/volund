@@ -6,7 +6,7 @@ using Volund.Contracts;
 namespace Volund
 {
     /// <summary>Compact public facts on the target record. Preparation and command data travel privately to the owner.</summary>
-    public readonly struct HoldObservation
+    public readonly struct HoldObservation : IEquatable<HoldObservation>
     {
         internal HoldObservation(ObjectKey target, Guid id, long player, double start, double deadline, long revision)
         { Target = target; HoldId = id; PayerPlayerId = player; Start = start; Deadline = deadline; Revision = revision; }
@@ -22,6 +22,17 @@ namespace Volund
         public double Deadline { get; }
         /// <summary>Server revision.</summary>
         public long Revision { get; }
+        /// <summary>Equal when every field is equal.</summary>
+        public bool Equals(HoldObservation other) => Target == other.Target && HoldId == other.HoldId && PayerPlayerId == other.PayerPlayerId &&
+            Start.Equals(other.Start) && Deadline.Equals(other.Deadline) && Revision == other.Revision;
+        /// <inheritdoc/>
+        public override bool Equals(object value) => value is HoldObservation other && Equals(other);
+        /// <inheritdoc/>
+        public override int GetHashCode() => HashCode.Combine(Target, HoldId, PayerPlayerId, Start, Deadline, Revision);
+        /// <summary>Compare two observations.</summary>
+        public static bool operator ==(HoldObservation a, HoldObservation b) => a.Equals(b);
+        /// <summary>Compare two observations.</summary>
+        public static bool operator !=(HoldObservation a, HoldObservation b) => !a.Equals(b);
     }
 }
 

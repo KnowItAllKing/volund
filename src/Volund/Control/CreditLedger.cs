@@ -8,7 +8,7 @@ using Volund.Contracts;
 namespace Volund
 {
     /// <summary>A player ID and consumer key supplied by the caller on the victim's owner.</summary>
-    public readonly struct CreditTag
+    public readonly struct CreditTag : IEquatable<CreditTag>
     {
         /// <summary>Player to credit.</summary>
         public long PlayerId { get; }
@@ -23,6 +23,17 @@ namespace Volund
         // Escape the separator so different GUID/name pairs always have different keys.
         internal string Key => Source.PluginGuid.Replace("%", "%25").Replace("/", "%2F") + "/" +
             Source.Name.Replace("%", "%25").Replace("/", "%2F");
+        /// <summary>Equal when the player, the source (GUID and name, see <see cref="Volund.Source"/>) and the marker are equal.</summary>
+        public bool Equals(CreditTag other) => PlayerId == other.PlayerId && Source.Equals(other.Source) && string.Equals(Marker ?? "", other.Marker ?? "", StringComparison.Ordinal);
+        /// <inheritdoc/>
+        public override bool Equals(object value) => value is CreditTag other && Equals(other);
+        /// <inheritdoc/>
+        public override int GetHashCode() => HashCode.Combine(PlayerId, Source, Marker ?? "");
+        /// <summary>Compare two tags.</summary>
+        public static bool operator ==(CreditTag a, CreditTag b) => a.Equals(b);
+        /// <summary>Compare two tags.</summary>
+        public static bool operator !=(CreditTag a, CreditTag b) => !a.Equals(b);
+
         internal bool Fits => Source.IsValid && Source.PluginGuid.Length < 64 && Source.Name.Length < 64 && Control.CreditLedger.Fits(Key, 64) && Control.CreditLedger.Fits(Marker, 64);
     }
 

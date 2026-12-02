@@ -45,16 +45,18 @@ Usage:
 
 Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies changed (review), 4 placeholder id.";
 
-        internal static int Main(string[] args)
+        internal static int Main(string[] args) => Guarded(() => Run(args, Console.Out, Console.Error), Console.Error);
+
+        internal static int Guarded(Func<int> run, TextWriter error)
         {
             try
             {
-                return Run(args, Console.Out, Console.Error);
+                return run();
             }
             catch (Exception e)
             {
                 // Usage errors return through Fail; anything thrown here is a checker defect, so keep its stack trace.
-                Console.Error.WriteLine("volund-check: unexpected error: " + e);
+                error.WriteLine("volund-check: unexpected error: " + e);
                 return CheckReport.ExitUsage;
             }
         }

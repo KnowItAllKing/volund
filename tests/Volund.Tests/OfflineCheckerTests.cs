@@ -274,6 +274,20 @@ namespace Volund.Tests
         }
 
         [Fact]
+        public void AnUnexpectedErrorKeepsItsStackTraceAndAUsageErrorDoesNot()
+        {
+            var error = new StringWriter();
+            Assert.Equal(2, Program.Guarded(() => throw new InvalidOperationException("checker defect"), error));
+            Assert.Contains("checker defect", error.ToString());
+            Assert.Contains(nameof(AnUnexpectedErrorKeepsItsStackTraceAndAUsageErrorDoesNot), error.ToString());
+            error = new StringWriter();
+            Assert.Equal(2, Program.Guarded(() => Program.Run(new[] { "--bogus" }, new StringWriter(), error), error));
+            Assert.Contains("unexpected argument '--bogus'", error.ToString());
+            Assert.DoesNotContain(" at ", error.ToString().Split('\n')[0]);
+            Assert.DoesNotContain("unexpected error", error.ToString());
+        }
+
+        [Fact]
         public void MalformedRoleCannotSilentlySelectClient()
         {
             Assert.Equal(2, Program.Run(new[] { "--assemblies", Fixture.GameDir(), "--role=server", "--quiet" },

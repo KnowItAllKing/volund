@@ -468,6 +468,22 @@ For off-game tests, construct a `Volund.Testing.NetKit`, register handlers with 
 
 Use `Relog(client, peerId)` to exercise ID reuse. `RestartServer()` discards server channel registrations and reconnects online clients. Subscribe to `ServerStarted` to register fresh handlers before those clients rejoin. The clock and account fixtures remain under the test's control.
 
+### Requests to a body owner
+
+Use `OwnerRequests.Handle(source, handler)` on each machine that can own the body. Pass the same source to `OwnerRequests.Send(source, target, payload, timeoutSeconds, answered, ended)`. The plugin GUID and local name identify a handler regardless of priority. Each part allows up to 512 UTF-8 bytes. Keep the registration until plugin unload. Get the target with `Peers.KeyOf` and discard its key on leaving the world.
+
+The handler receives the loaded `Character` or `ItemDrop` and a copy of the payload. It returns `OwnerVerdict.Admit(reply)` or `OwnerVerdict.Refuse(reason)`. Payloads, replies and encoded reasons each allow up to 512 bytes. For a remote client, the server reads the requester's identity from its connection and stamps the forwarded request. The peer-channel section describes each field's source. For a request originating locally or from the server itself, only the local peer ID is available. Account strings are empty, backend is `Other`, player ID is zero and the character key is empty.
+
+A request for a locally owned body runs without network traffic. Other requests go to the server, which reads its own copy of the ZDO. Replication lag has no upper bound. The destination checks its own owner and loaded instance before running a handler. An unloaded owner answers `OwnerChanged` with the peer it sees. A missing record has owner zero. On `OwnerChanged` the server can look up the owner and forward twice more. The dedicated server can own a record, but does not run a body handler. A host can handle its loaded local body. Routing never requests ownership.
+
+Each requester allows eight pending requests and twenty submissions per trailing second. A positive timeout of up to ten seconds starts at submission on a monotonic clock. Remote hops check remaining time with a round trip. Delayed packets can exhaust the budget before a handler starts. A late reply is discarded. The owner remembers handled IDs for ten seconds, with room for 4,096 entries. Once the window fills it refuses new work until space opens.
+
+`answered` runs once and may run before `Send` returns. An absent registration gives `Refused` with reason `NoHandler`. A handler exception gives `Refused`. Local limits give `RateLimited`. An invalid request, incompatible server, disconnected sender or unavailable service gives `Unavailable`. Silence gives `NoAnswer`, including when admission succeeded and its reply was lost. Canceling a pending ticket completes it locally as `Unavailable`. Use `Api.GetStatus(ServiceNames.OwnerRequests)` for local service health.
+
+To drive a claim, queue the claim from the handler and return its admission decision. The body services refuse claim acquisition inside guarded callbacks. When the queued work runs, check that the same body is still loaded and owned. Call `OwnerRequests.NotifyEnded(request, reason)` from the claim's end callback, or on a failed start. The optional `ended` callback receives that best-effort notification separately from the admission answer. `ticket.Cancel()` releases the end listener when the caller no longer needs it. Ownership loss ends the old claim. A rebuild or handoff requires a fresh claim.
+
+In `NetKit`, each machine has a `Requests` facade. `Spawn` loads an instance on a simulating owner. `Load` and `Unload` control replicas independently. `KitInstance.Motion` exposes the body claim service for that incarnation. Explicit `Handoff` changes ownership without loading another instance. `OwnerSyncDelay` defaults to 0.1 seconds and accepts positive infinity for a permanently stale server view. Enable `SweepOwnership` to run the game's ordered sweep. Fixtures with clients default to a dedicated server. Set `DedicatedServer = false` for a host. Restart renumbers persistent records and clears owners and instances. This step by itself models no save or crash boundary.
+
 ## Diagnosing service issues after a game update
 
 ### For mod authors and users

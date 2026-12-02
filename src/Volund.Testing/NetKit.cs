@@ -79,7 +79,7 @@ namespace Volund.Testing
     }
 
     /// <summary>One endpoint running the production peer protocol.</summary>
-    public sealed class KitMachine
+    public sealed partial class KitMachine
     {
         private sealed class Adapter : IPeerTransport
         {
@@ -108,6 +108,7 @@ namespace Volund.Testing
         internal KitMachine(NetKit kit, long peer, int version)
         {
             this.kit = kit;
+            fixtureId = peer;
             Peer = peer;
             ReportedPlayerId = 1000 + peer;
             PlatformUser = ReportedPlatformUser = "account-" + peer.ToString(CultureInfo.InvariantCulture);
@@ -115,12 +116,15 @@ namespace Volund.Testing
             Version = version;
             guard = new CallbackGuard(kit.Record);
             Protocol = new PeerProtocol(new Adapter(this), guard, version);
+            Requests = new KitOwnerRequests(this);
         }
         internal void RestartProtocol()
         {
+            Requests.Router.Close();
             Protocol.Shutdown();
             kit.Retire(Protocol);
             Protocol = new PeerProtocol(new Adapter(this), guard, Version);
+            Requests = new KitOwnerRequests(this);
         }
         /// <summary>Matching direct connections joining on this machine's update.</summary>
         public event Action<PeerConnection> Joined
@@ -205,7 +209,7 @@ namespace Volund.Testing
     }
 
     /// <summary>One world server and a fixed set of client machines with deterministic link faults.</summary>
-    public sealed class NetKit
+    public sealed partial class NetKit
     {
         private sealed class Packet
         {
@@ -230,6 +234,7 @@ namespace Volund.Testing
         {
             var online = Clients.Where(c => c.Connected).ToArray();
             foreach (var c in online) Disconnect(c);
+            RestartObjects();
             Server.RestartProtocol();
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             ServerStarted?.Invoke(Server);
@@ -253,9 +258,12 @@ namespace Volund.Testing
         {
             if (clients < 0) throw new ArgumentOutOfRangeException(nameof(clients));
             options ??= new NetKitOptions();
+            DedicatedServer = clients > 0;
             clientFirst = options.ClientRegistersFirst;
             random = unchecked((uint)seed);
             Server = new KitMachine(this, nextPeer, options.ServerVersion) { Connected = true };
+            // Dedicated Game.FixedUpdate, line 674, pins the reference position outside the world.
+            if (DedicatedServer) Server.ReferencePosition = new System.Numerics.Vector3(1000000, 0, 1000000);
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             var machines = new List<KitMachine>();
             Clients = machines.AsReadOnly();
@@ -285,6 +293,7 @@ namespace Volund.Testing
             var link = Link(Server, client);
             if (!client.Connected) return;
             client.Connected = false;
+            foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
             joining.Remove(client);
             registered.Remove((Server, client));
             registered.Remove((client, Server));
@@ -365,6 +374,7 @@ namespace Volund.Testing
             if (!(seconds > 0) || float.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
             WorldTime += seconds;
             Elapsed += seconds;
+            StepObjects(seconds);
             var due = pending.Where(p => !p.Link.Held && p.At <= Elapsed).OrderBy(p => p.At).ThenBy(p => p.Order).ToArray();
             foreach (var p in due)
             {
@@ -382,6 +392,10 @@ namespace Volund.Testing
             foreach (var old in retired.ToArray()) { retired.Remove(old); old.Update(); }
             Server.Protocol.Update();
             foreach (var client in Clients) client.Protocol.Update();
+            Server.Requests.Router.Update();
+            foreach (var client in Clients) client.Requests.Router.Update();
+            TickBodies(seconds);
+            if (objectViolation != null) throw new InvalidOperationException(objectViolation);
             if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
         }
 

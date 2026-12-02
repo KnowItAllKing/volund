@@ -74,6 +74,7 @@ namespace Volund.Game
         {
             ServiceGate.TryRun(ServiceNames.AdminListGuard, "protecting the server admin list", AdminListGuard.Install);
             ServiceGate.TryRun(ServiceNames.PeerChannel, "installing peer channel", PeerNetwork.Install);
+            ServiceGate.TryRun(ServiceNames.OwnerRequests, "installing owner requests", OwnerNetwork.Install);
             bool headless = Application.isBatchMode;
             ServiceGate.TryRun(ServiceNames.PlayerContacts, "checking character contact layers", PlayerContacts.CheckLayers);
             ServiceGate.TryRun(ServiceNames.Health, "installing owner health hooks", Health.Install);
@@ -130,6 +131,7 @@ namespace Volund.Game
             _check?.FlushPendingWrite();
             if (!ServiceGate.TryRun(ServiceNames.PeerChannel, "updating peer connections", PeerNetwork.Instance.Tick))
                 PeerNetwork.Instance.Protocol.ExpireQueries();
+            OwnerNetwork.Update();
             ServiceStates.Deliver();
             ServiceGate.TryRun(ServiceNames.Items, "observing local inventory", Items.Observe);
             PlayerContacts.Observe();
@@ -192,6 +194,7 @@ namespace Volund.Game
             PlayerHoldsDriver.Shutdown();
             Items.Shutdown();
             Health.Shutdown();
+            OwnerNetwork.Stop();
             PeerNetwork.Stop(quitting);
             Hooks.UnpatchAll();
         };

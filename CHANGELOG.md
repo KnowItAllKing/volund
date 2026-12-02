@@ -13,6 +13,7 @@
 - The live report records module version IDs without reading game files. Full-assembly type rename hints are available in the offline checker.
 - Probe results now reach `Api.StatusChanged` subscribers, including Volund’s player-hold handler, on the next Volund `Update`. In 0.6.0 subscribers heard during the probe. `Api.GetStatus` still reflects the result immediately.
 - Registry descriptions no longer name a consumer's tests. This wording change does not affect behavior.
+- `owner-requests` routes bounded requests to a loaded body owner and reports claim endings. Coverage checks ownership-taking calls and bindings. NetKit can hand off, unload and rebuild bodies, delay the server’s ownership view, and run the ordered ownership sweep.
 
 ## 0.6.0 (Valheim 1.0.32)
 

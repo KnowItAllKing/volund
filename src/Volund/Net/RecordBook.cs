@@ -220,52 +220,125 @@ namespace Volund.Net
             this.vehicles = vehicles;
             World = world;
             Session = session;
+            var aside = new List<(object Handle, string Scope, long Player, string Latch, byte[] Data, string Reason)>();
             // Group by durable keys. A latch's holder is a value, not part of its key.
             var groups = vehicles.Scan().GroupBy(v => (v.Scope, Player: v.Latch == "" ? v.Player : 0, v.Latch))
                 .OrderBy(g => g.Key.Scope, StringComparer.Ordinal).ThenBy(g => g.Key.Player).ThenBy(g => g.Key.Latch, StringComparer.Ordinal);
             foreach (var group in groups)
             {
                 var key = group.Key;
-                Row selectedRow = null;
-                object winner = null;
-                long holder = 0;
-                int valid = 0;
+                var copies = new List<(object Handle, long Player, byte[] Data, Row Row)>();
                 foreach (var saved in group)
                 {
-                    quarantine.Add(saved.Handle);
-                    if (!ValidScope(key.Scope) || saved.Data == null) continue;
-                    if (key.Latch == "")
-                    {
-                        Row row;
-                        try { row = Row.Decode(saved.Handle, saved.Data); }
-                        catch (Exception e) when (e is InvalidDataException || e is IOException || e is ArgumentException || e is FormatException) { continue; }
-                        if ((row.Platform.Length == 0) != (saved.Player == 0)) continue;
-                        selectedRow = row;
-                    }
-                    else if (!RecordScope.ValidKey(key.Latch) || saved.Player == 0 || saved.Data.Length != 0) continue;
-                    winner = saved.Handle;
-                    holder = saved.Player;
-                    valid++;
+                    string reason = Check(key.Scope, key.Latch, saved.Player, saved.Data, saved.Handle, out var row);
+                    if (reason == null) copies.Add((saved.Handle, saved.Player, saved.Data, row));
+                    else aside.Add((saved.Handle, saved.Scope, saved.Player, saved.Latch, saved.Data, reason));
                 }
-                if (valid != 1) continue;
+                if (copies.Count == 0) continue;
+                int kept = Choose(key.Latch, copies, out string outcome);
+                if (copies.Count > 1)
+                    warn?.Invoke($"server-records: {copies.Count} copies of {Describe(key.Latch, key.Player)} in scope {Quote(key.Scope)}; {outcome}.");
+                for (int i = 0; i < copies.Count; i++)
+                    if (i != kept) aside.Add((copies[i].Handle, key.Scope, copies[i].Player, key.Latch, copies[i].Data, "duplicate"));
+                if (kept < 0) continue;
+                var copy = copies[kept];
                 var ledger = For(key.Scope);
-                if (key.Latch == "")
+                if (key.Latch == "" ? ledger.Rows.Count >= 4096 : ledger.Latches.Count >= RecordScope.MaxLatches)
                 {
-                    if (ledger.Rows.Count >= 4096) continue;
-                    ledger.Rows.Add(key.Player, selectedRow);
+                    aside.Add((copy.Handle, key.Scope, copy.Player, key.Latch, copy.Data, "over the scope limit"));
+                    continue;
                 }
-                else
-                {
-                    if (ledger.Latches.Count >= RecordScope.MaxLatches) continue;
-                    ledger.Latches.Add(key.Latch, (holder, winner));
-                }
-                quarantine.Remove(winner);
-                owned.Add(winner);
-                vehicles.Reown(winner);
-                stamps[winner] = vehicles.Stamp(winner);
+                if (key.Latch == "") ledger.Rows.Add(key.Player, copy.Row);
+                else ledger.Latches.Add(key.Latch, (copy.Player, copy.Handle));
+                owned.Add(copy.Handle);
+                vehicles.Reown(copy.Handle);
+                stamps[copy.Handle] = vehicles.Stamp(copy.Handle);
             }
-            if (quarantine.Count != 0) warn?.Invoke($"server-records: set aside {quarantine.Count} invalid or conflicting vehicles for removal at the next save.");
+            foreach (var item in aside) quarantine.Add(item.Handle);
+            if (aside.Count != 0 && warn != null)
+            {
+                warn($"server-records: set aside {aside.Count} saved objects for removal at the next save. Their contents follow.");
+                Report(aside, warn);
+            }
             vehicles.SaveStarted += Save;
+        }
+
+        // Null for a sound copy. A row is decoded into its record.
+        private static string Check(string scope, string latch, long player, byte[] data, object handle, out Row row)
+        {
+            row = null;
+            if (scope == null) return "misplaced or not persistent";
+            if (!ValidScope(scope)) return "invalid scope";
+            if (data == null) return "no data";
+            if (latch != "")
+                return !RecordScope.ValidKey(latch) ? "invalid latch key" : player == 0 ? "latch without holder" : data.Length != 0 ? "latch with data" : null;
+            try { row = Row.Decode(handle, data); }
+            catch (Exception e) when (e is InvalidDataException || e is IOException || e is ArgumentException || e is FormatException) { return "undecodable"; }
+            return (row.Platform.Length == 0) != (player == 0) ? "binding does not match subject" : null;
+        }
+
+        // The highest revision wins. Copies sharing it must be identical, or none is used. Latches compare holders.
+        // The outcome depends only on the copies' contents, never on the order the world listed them.
+        private static int Choose(string latch, List<(object Handle, long Player, byte[] Data, Row Row)> copies, out string outcome)
+        {
+            if (latch != "")
+            {
+                bool same = copies.All(c => c.Player == copies[0].Player);
+                outcome = same ? $"kept holder {copies[0].Player}" : "the holders differ, so none is used";
+                return same ? 0 : -1;
+            }
+            long top = copies.Max(c => c.Row.Revision);
+            var best = Enumerable.Range(0, copies.Count).Where(i => copies[i].Row.Revision == top).ToList();
+            if (best.Count == 1) { outcome = $"kept revision {top}"; return best[0]; }
+            if (best.All(i => copies[i].Data.AsSpan().SequenceEqual(copies[best[0]].Data)))
+            {
+                outcome = $"kept one of {best.Count} identical copies at revision {top}";
+                return best[0];
+            }
+            outcome = $"{best.Count} differing copies share revision {top}, so none is used";
+            return -1;
+        }
+
+        private static string Describe(string latch, long player) =>
+            latch != "" ? $"latch {Quote(latch)}" : player == 0 ? "the world record" : $"character {player}";
+
+        internal const int ReportBytesPerObject = 65536, ReportBytesPerLoad = 1048576;
+        // Write each set-aside object once, in a form a person can copy back by hand.
+        private static void Report(List<(object Handle, string Scope, long Player, string Latch, byte[] Data, string Reason)> aside, Action<string> warn)
+        {
+            int budget = ReportBytesPerLoad;
+            for (int i = 0; i < aside.Count; i++)
+            {
+                var item = aside[i];
+                if (budget == 0)
+                {
+                    warn($"server-records: the per-load limit of {ReportBytesPerLoad} bytes was reached. The bytes of {aside.Count - i} further set-aside objects were not written.");
+                    return;
+                }
+                var data = item.Data ?? Array.Empty<byte>();
+                int count = Math.Min(data.Length, Math.Min(ReportBytesPerObject, budget));
+                budget -= count;
+                string cut = count == data.Length ? "" : count == ReportBytesPerObject
+                    ? $" Cut at the per-object limit of {ReportBytesPerObject} bytes."
+                    : $" Cut at the per-load limit of {ReportBytesPerLoad} bytes.";
+                warn($"server-records: set-aside object {i + 1} of {aside.Count} ({item.Reason}): scope {Quote(item.Scope)} player {item.Player} " +
+                    $"latch {Quote(item.Latch)} data {data.Length} bytes, base64 {Convert.ToBase64String(data, 0, count)}.{cut}");
+            }
+        }
+
+        // Keys come from saved objects. Quote each one on one line and within a readable length.
+        private static string Quote(string value)
+        {
+            if (value == null) return "unknown";
+            var text = new System.Text.StringBuilder("\"");
+            foreach (char c in value.Length > 256 ? value.Substring(0, 256) : value)
+            {
+                if (c >= ' ' && c <= '~' && c != '"' && c != '\\') text.Append(c);
+                else text.Append("\\u").Append(((int)c).ToString("x4", System.Globalization.CultureInfo.InvariantCulture));
+            }
+            text.Append('"');
+            if (value.Length > 256) text.Append(" (cut at 256 of ").Append(value.Length).Append(" characters)");
+            return text.ToString();
         }
 
         internal Ledger For(string scope)

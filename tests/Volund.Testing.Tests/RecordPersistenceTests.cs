@@ -66,11 +66,12 @@ public class RecordPersistenceTests
         var scope = kit.Server.Records(Source);
         Assert.True(scope.Ready);
         Assert.Equal(9, Read(kit.Server.Records(other)));
-        if (corrupt) Assert.Equal(6, Read(scope));
-        else Assert.False(scope.TryRead(RecordSubject.World, out _));
+        // An identical copy is a duplicate of the same revision. Either way the sound record is kept.
+        Assert.Equal(6, Read(scope));
         Assert.Single(kit.Trace, e => e.Data.Contains("set aside"));
+        Assert.Single(kit.Trace, e => e.Data.Contains(corrupt ? "(undecodable)" : "(duplicate)"));
         kit.RestartServer();
-        Assert.Equal(corrupt ? 2 : 1, kit.RecordVehicleCount);
+        Assert.Equal(2, kit.RecordVehicleCount);
         Assert.Equal(9, Read(kit.Server.Records(other)));
         Assert.Single(kit.Trace, e => e.Data.Contains("set aside"));
     }

@@ -110,34 +110,114 @@ public class RecordHardeningTests
         public object Stamp(object handle) => (Revisions.GetValueOrDefault(handle), payloads.GetValueOrDefault(handle));
     }
 
-    [Fact]
-    public void OpeningSetsAsideDuplicateUndecodableAndInconsistentObjectsAndKeepsEveryOtherRecord()
+    // Every branch of the duplicate rule, in three listing orders. Contents alone decide the outcome.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void DuplicatesKeepTheHighestRevisionOrOneOfIdenticalCopiesAndDropDifferingTies(int order)
     {
         var fake = new FakeVehicles();
-        object real = new(), copy = new(), broken = new(), stranger = new(), gate = new(), gateCopy = new(), other = new(), mismatch = new();
-        fake.Saved.Add((real, Scope, 42, "", Image("acct", 1, 1, 1)));
-        fake.Saved.Add((copy, Scope, 42, "", Image("forger", 9, 9, 2)));
-        fake.Saved.Add((broken, "5/otherscope", 7, "", new byte[] { 255 }));
-        fake.Saved.Add((stranger, "5/otherscope", 8, "", Image("acct-8", 2, 2, 8)));
-        fake.Saved.Add((gate, Scope, 5, "gate", Array.Empty<byte>()));
-        fake.Saved.Add((gateCopy, Scope, 6, "gate", Array.Empty<byte>()));
-        fake.Saved.Add((other, Scope, 5, "door", Array.Empty<byte>()));
-        fake.Saved.Add((mismatch, Scope, 0, "", Image("acct", 1, 1, 3)));
+        var older = Image("acct", 1, 1, 1);
+        var newer = Image("acct", 9, 9, 2);
+        var same = Image("acct", 4, 4, 3);
+        var tieA = Image("acct", 5, 5, 4);
+        var tieB = Image("acct", 5, 5, 5);
+        var saved = new List<(object Handle, string Scope, long Player, string Latch, byte[] Data)>
+        {
+            (new object(), Scope, 42, "", older), (new object(), Scope, 42, "", newer),
+            (new object(), Scope, 43, "", same), (new object(), Scope, 43, "", (byte[])same.Clone()), (new object(), Scope, 43, "", Image("acct", 2, 2, 9)),
+            (new object(), Scope, 44, "", tieA), (new object(), Scope, 44, "", tieB), (new object(), Scope, 44, "", Image("acct", 3, 3, 9)),
+            (new object(), Scope, 5, "gate", Array.Empty<byte>()), (new object(), Scope, 6, "gate", Array.Empty<byte>()),
+            (new object(), Scope, 5, "door", Array.Empty<byte>()), (new object(), Scope, 5, "door", Array.Empty<byte>()),
+            (new object(), Scope, 45, "", new byte[] { 255 }), (new object(), Scope, 45, "", Image("acct", 2, 2, 7)),
+        };
+        if (order == 1) saved.Reverse();
+        if (order == 2) saved = saved.OrderBy(v => v.Data.Length).ThenBy(v => v.Player).ThenByDescending(v => v.Latch).ToList();
+        fake.Saved.AddRange(saved);
         var warnings = new List<string>();
         using var book = RecordBook.Open(true, fake, 1, 1, warnings.Add);
-        var ledger = book.For(Scope);
-        Assert.Empty(ledger.Rows);
-        Assert.Equal(new[] { "door" }, ledger.Latches.Keys);
-        Assert.Equal(2, book.For("5/otherscope").Rows.Single().Value.Revision);
-        Assert.Equal(new[] { stranger, other }, fake.Reowned);
-        var warning = Assert.Single(warnings);
-        Assert.Contains("6 ", warning);
+        var rows = book.For(Scope).Rows;
+        Assert.Equal(new long[] { 42, 43, 45 }, rows.Keys.OrderBy(k => k));
+        Assert.Equal(new[] { 9L, 4L, 2L }, new[] { rows[42].Revision, rows[43].Revision, rows[45].Revision });
+        Assert.Equal(new byte[] { 2, 3, 7 }, new[] { rows[42].Bytes.Single(), rows[43].Bytes.Single(), rows[45].Bytes.Single() });
+        Assert.Equal(new[] { "door" }, book.For(Scope).Latches.Keys);
+        Assert.Equal(5, book.For(Scope).Latches["door"].Holder);
+        Assert.Equal(new[]
+        {
+            "server-records: 2 copies of character 42 in scope \"7/exampleprogress\"; kept revision 9.",
+            "server-records: 3 copies of character 43 in scope \"7/exampleprogress\"; kept one of 2 identical copies at revision 4.",
+            "server-records: 3 copies of character 44 in scope \"7/exampleprogress\"; 2 differing copies share revision 5, so none is used.",
+            "server-records: 2 copies of latch \"door\" in scope \"7/exampleprogress\"; kept holder 5.",
+            "server-records: 2 copies of latch \"gate\" in scope \"7/exampleprogress\"; the holders differ, so none is used.",
+        }.OrderBy(w => w, StringComparer.Ordinal), warnings.Where(w => w.Contains(" copies of ")).OrderBy(w => w, StringComparer.Ordinal));
+        Assert.Single(warnings, w => w.StartsWith("server-records: set aside 10 saved objects"));
+        var dumped = warnings.Where(w => w.Contains("set-aside object")).ToList();
+        Assert.Equal(10, dumped.Count);
+        Assert.Equal(9, dumped.Count(w => w.Contains("(duplicate)")));
+        Assert.Single(dumped, w => w.Contains("(undecodable)") && w.Contains("player 45") && w.Contains("base64 /w==."));
+        Assert.Single(dumped, w => w.Contains("player 42") && w.Contains("base64 " + Convert.ToBase64String(older) + "."));
+        var kept = new HashSet<object>(fake.Reowned);
+        Assert.Equal(4, kept.Count);
         fake.Fire();
-        Assert.Equal(new HashSet<object> { stranger, other }, fake.SweptOwned);
-        Assert.Equal(new HashSet<object> { real, copy, broken, gate, gateCopy, mismatch }, fake.SweptQuarantine);
+        Assert.Equal(kept, fake.SweptOwned);
+        Assert.Equal(10, fake.SweptQuarantine.Count);
         fake.Fire();
         Assert.Empty(fake.SweptQuarantine);
-        Assert.Single(warnings);
+        Assert.Equal(16, warnings.Count);
+    }
+
+    [Fact]
+    public void SetAsideBytesAreWrittenOnceWithinThePerObjectAndPerLoadLimits()
+    {
+        var fake = new FakeVehicles();
+        var big = new byte[70000];
+        new Random(3).NextBytes(big);
+        fake.Saved.Add((new object(), Scope, 1, "", big));
+        var parts = new List<byte[]>();
+        for (int i = 0; i < 20; i++)
+        {
+            var data = new byte[60000];
+            data[0] = 2;
+            data[1] = (byte)i;
+            parts.Add(data);
+            fake.Saved.Add((new object(), Scope, 100 + i, "", data));
+        }
+        var warnings = new List<string>();
+        using var book = RecordBook.Open(true, fake, 1, 1, warnings.Add);
+        var lines = warnings.Where(w => w.StartsWith("server-records: set-aside object ")).ToList();
+        string Base64(string line) => line.Substring(line.IndexOf("base64 ") + 7, line.IndexOf('.', line.IndexOf("base64 ")) - line.IndexOf("base64 ") - 7);
+        Assert.Contains("data 70000 bytes", lines[0]);
+        Assert.EndsWith("Cut at the per-object limit of 65536 bytes.", lines[0]);
+        Assert.Equal(big.Take(RecordBook.ReportBytesPerObject), Convert.FromBase64String(Base64(lines[0])));
+        int whole = (RecordBook.ReportBytesPerLoad - RecordBook.ReportBytesPerObject) / 60000;
+        for (int i = 0; i < whole; i++)
+        {
+            Assert.DoesNotContain("Cut at", lines[1 + i]);
+            Assert.Equal(parts[i], Convert.FromBase64String(Base64(lines[1 + i])));
+        }
+        int rest = RecordBook.ReportBytesPerLoad - RecordBook.ReportBytesPerObject - whole * 60000;
+        Assert.EndsWith("Cut at the per-load limit of 1048576 bytes.", lines[1 + whole]);
+        Assert.Equal(parts[whole].Take(rest), Convert.FromBase64String(Base64(lines[1 + whole])));
+        Assert.Equal(2 + whole, lines.Count);
+        int skipped = 21 - lines.Count;
+        Assert.Single(warnings, w => w == $"server-records: the per-load limit of 1048576 bytes was reached. The bytes of {skipped} further set-aside objects were not written.");
+        Assert.Equal(lines.Count + 2, warnings.Count);
+        fake.Fire();
+        Assert.Equal(lines.Count + 2, warnings.Count);
+    }
+
+    [Fact]
+    public void ASetAsideObjectsKeysAreQuotedOnOneLine()
+    {
+        var fake = new FakeVehicles();
+        fake.Saved.Add((new object(), null, 7, "x\ny\"", new byte[] { 1, 2 }));
+        fake.Saved.Add((new object(), new string('s', 300), 8, "", new byte[] { 3 }));
+        var warnings = new List<string>();
+        using var book = RecordBook.Open(true, fake, 1, 1, warnings.Add);
+        Assert.All(warnings, w => Assert.DoesNotContain('\n', w));
+        Assert.Contains(warnings, w => w.Contains("(misplaced or not persistent): scope unknown player 7 latch \"x\\u000ay\\u0022\" data 2 bytes, base64 AQI=."));
+        Assert.Contains(warnings, w => w.Contains("(invalid scope): scope \"" + new string('s', 256) + "\" (cut at 256 of 300 characters) player 8"));
     }
 
     [Fact]
@@ -468,6 +548,8 @@ public class RecordHardeningTests
             ("0/x", 17, "", good),
             ("/exampleprogress", 18, "", good),
             ("x/exampleprogress", 19, "", good),
+            (Scope, 0, "", Image("acct", 1, 1, 3)),
+            (Scope, 21, "", Image("", 1, 1, 3)),
         };
         foreach (var b in bad) fake.Saved.Add((new object(), b.Scope, b.Player, b.Latch, b.Data));
         object sound = new();
@@ -478,7 +560,11 @@ public class RecordHardeningTests
         Assert.Empty(book.For(Scope).Latches);
         Assert.Empty(book.For("07/exampleprogress").Rows);
         Assert.Empty(book.For("17/exampleprogress").Rows);
-        Assert.Contains($"set aside {bad.Length} ", Assert.Single(warnings));
+        Assert.Contains($"set aside {bad.Length} ", warnings[0]);
+        Assert.Equal(new[] { "latch without holder", "latch with data", "undecodable", "undecodable", "undecodable", "undecodable",
+            "invalid scope", "invalid scope", "invalid scope", "invalid scope", "invalid scope",
+            "binding does not match subject", "binding does not match subject" }.OrderBy(r => r),
+            warnings.Skip(1).Select(w => w.Substring(w.IndexOf('(') + 1, w.IndexOf(')') - w.IndexOf('(') - 1)).OrderBy(r => r));
         fake.Fire();
         Assert.Equal(new HashSet<object> { sound }, fake.SweptOwned);
         Assert.Equal(bad.Length, fake.SweptQuarantine.Count);
@@ -495,7 +581,9 @@ public class RecordHardeningTests
         using var book = RecordBook.Open(true, fake, 1, 1, warnings.Add);
         Assert.Equal(4096, book.For(Scope).Rows.Count);
         Assert.Equal(4096, book.For(Scope).Latches.Count);
-        Assert.Contains("set aside 2 ", Assert.Single(warnings));
+        Assert.Contains("set aside 2 ", warnings[0]);
+        Assert.Equal(2, warnings.Count(w => w.Contains("(over the scope limit)")));
+        Assert.Equal(3, warnings.Count);
     }
 
     [Theory]

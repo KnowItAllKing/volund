@@ -62,7 +62,12 @@ The last section maps each break the review found only a game can catch, and eac
    - Repeat with a forged latch for a key the server later latches: `TryLatch` returns `Latched` for the server's holder.
    - Repeat with a forged copy of an existing subject, a forged copy with undecodable bytes, a vehicle at (100, 0, 100), and an ordinary prefab positioned at Storage. After the save and restart, each forgery is gone and the real record has its original bytes and revision.
    - Check that the sector-0 chunk file and the portal chunk hold no entry for any removed object after the save.
-   - Start from a save made with Volund's records disabled, holding a duplicate of a real record and an undecodable vehicle. Records in other scopes load. The duplicated subject has no record. The log has exactly one `"set aside 3"` line (both copies and the undecodable object). After the next save all three are gone.
+   - Start from a save made with Volund's records disabled that holds, for one scope: an older copy (revision 2) of a record whose current revision is 3, two identical copies of a second record, two differing copies of a third record at the same revision, and an undecodable vehicle. Records in other scopes load.
+     - The first record reads revision 3, the second reads its saved bytes, the third has no record.
+     - The log has one `copies of` line per subject: `kept revision 3`, `kept one of 2 identical copies at revision N`, and `2 differing copies share revision N, so none is used`.
+     - The log has one `"set aside 5 saved objects"` line, then five `set-aside object` lines whose base64 decodes to each object's saved bytes.
+     - Repeat with the objects saved in the reverse order. The same records load and the same lines appear.
+     - After the next save the five set-aside objects are gone, and a restart logs none of these lines.
 
 9. **`server.records.restart`**
    - Grant, save, stop the server through the scripts, start it, and let the client rejoin.

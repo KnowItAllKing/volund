@@ -88,17 +88,55 @@ namespace Volund
             return data == null ? 0 : PlayerId.Call(data, "playerID", 0);
         }
 
-        /// <summary>Limit damage on selected owned subjects. Overlapping floors keep the highest minimum.</summary>
+        /// <summary>
+        /// Limit damage on selected owned subjects. Overlapping floors keep the highest minimum. Throws
+        /// <see cref="InvalidOperationException"/> when floors are unavailable while the rest of health works: the game
+        /// members floors need did not check out (health is then degraded and its status names them), or floor
+        /// selection faulted earlier in the session and floors were switched off.
+        /// </summary>
         public static IDisposable Floor(Source owner, Predicate<object> applies, float minimum)
         {
             Api.Require(ServiceNames.Health);
             if (!Installed || Callbacks.Guard.ShutdownPending) throw new InvalidOperationException("Owner health hooks are unavailable.");
+            if (FloorsOff != null) throw new InvalidOperationException("Health floors are unavailable: " + FloorsOff);
             var registration = Floors.Add(owner,applies,minimum,RememberLoadedCharacters);
             Api.Require(ServiceNames.Health);
             return registration;
         }
+
+        // Floors are one part of health with their own boundary: a fault in selecting them switches floors off (health
+        // degraded, logged once) and leaves interception, healing and hits running.
+        private static bool s_floorsInstalled;
+        private static string s_floorsFault;
+        private static string FloorsOff => s_floorsFault ?? (s_floorsInstalled ? null : FloorEntriesMissing());
+        private static string FloorEntriesMissing()
+        {
+            var missing = new[] { HealthDependencies.LoadedCharacters, HealthDependencies.CharacterAwake }.Where(d => d.Resolved == null).Select(d => d.Id).ToArray();
+            return missing.Length > 0 ? $"{string.Join(" and ", missing)} did not pass the start-up self-check." : "the floor hook was not installed.";
+        }
+        private static bool FloorRun(string what, Action action)
+        {
+            if (FloorsOff != null || !Api.IsUsable(ServiceNames.Health)) return false;
+            try
+            {
+                action();
+                return true;
+            }
+            catch (Exception e)
+            {
+                SwitchFloorsOff(what, e);
+                return false;
+            }
+        }
+        private static void SwitchFloorsOff(string what, Exception e)
+        {
+            if (s_floorsFault != null) return;
+            s_floorsFault = $"switched off after a fault in {what} ({e.GetType().Name}: {e.Message}).";
+            Floors.Clear();
+            ServiceStates.Degrade(ServiceNames.Health, "health.floor", what, e);
+        }
         private static bool RememberLoadedCharacters(HealthFloors floors) =>
-            ServiceGate.TryRun(ServiceNames.Health,"selecting floors for loaded characters",() =>
+            FloorRun("selecting floors for loaded characters",() =>
             {
                 foreach (var c in LoadedCharacters.Call().ToArray()) if (c) floors.Remember(c,LoadedCharacter);
             });
@@ -107,22 +145,35 @@ namespace Volund
         private static bool LoadedCharacter(object subject) => subject is Character c && c;
         private static void CharacterLoaded(Character __instance)
         {
-            if (Floors.Tracking) ServiceGate.TryRun(ServiceNames.Health,"selecting floors on a loaded character",() => Floors.Observe(__instance,LoadedCharacter));
+            if (Floors.Tracking) FloorRun("selecting floors on a loaded character",() => Floors.Observe(__instance,LoadedCharacter));
         }
-        internal static void RetryFloorSelections() => Floors.RetryPending();
+        internal static void RetryFloorSelections()
+        {
+            if (Floors.Any) FloorRun("retrying floor selections", Floors.RetryPending);
+        }
 
         private static void ObserveFloors(Character c)
         {
-            if (Floors.Any) ServiceGate.TryRun(ServiceNames.Health, "selecting owner health floors", () =>
+            if (Floors.Any) FloorRun("selecting owner health floors", () =>
             {
                 if (Ready(c)) Floors.Minimum(c, Ready);
             });
         }
 
+        private static float FloorMinimum(Character c)
+        {
+            try { return Floors.Minimum(c, Ready); }
+            catch (Exception e)
+            {
+                SwitchFloorsOff("reading the floor for a hit", e);
+                return 0;
+            }
+        }
+
         private static float LimitDamage(Character c, DamageDelivery delivery, float amount)
         {
             if (!Floors.Any || !(amount > 0)) return amount;
-            float minimum = Floors.Minimum(c, Ready);
+            float minimum = FloorMinimum(c);
             if (!Ready(c)) return 0;
             delivery.Floor = Math.Min(Hp.Call(c), minimum);
             if (minimum == 0) return amount;

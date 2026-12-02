@@ -237,7 +237,7 @@ namespace Volund
             _ = Apply.Call;
             if (!Application.isBatchMode) _ = TombSetup.Call;
             var s = ServiceCatalog.Health;
-            Hooks.Postfix(s,D.CharacterAwake,Patch(nameof(CharacterLoaded)));
+            s_floorsInstalled = Hooks.Postfix(s,D.CharacterAwake,Patch(nameof(CharacterLoaded))) != null && D.LoadedCharacters.Resolved != null;
             foreach (var tick in new[] { D.Stats, D.Wet }) Hooks.Transpiler(s, tick, Patch(nameof(RoutedStatusIL)));
             foreach (var tick in new[] { D.Poison, D.Burning, D.Smoke }) Hooks.Transpiler(s, tick, Patch(nameof(DirectStatusIL)));
             Hooks.Prefix(s, D.RpcDamage, Patch(nameof(DecodeStatus)), Priority.First);
@@ -256,7 +256,7 @@ namespace Volund
             Hooks.Transpiler(s, D.RpcHeal, Patch(nameof(HealIL)));
             _installed = Api.IsUsable(ServiceNames.Health);
         }
-        internal static void Shutdown() { _installed = false; Rules.Clear(); Floors.Clear(); ResetCredit(); }
+        internal static void Shutdown() { _installed = false; s_floorsInstalled = false; Rules.Clear(); Floors.Clear(); ResetCredit(); }
 
         private static readonly GameMethod<Func<Character,bool>> DebugFlying = Bind.Method<Func<Character,bool>>(M.IsDebugFlying);
         private static readonly GameMethod<Func<Character,bool>> Teleporting = Bind.Method<Func<Character,bool>>(M.IsTeleporting);

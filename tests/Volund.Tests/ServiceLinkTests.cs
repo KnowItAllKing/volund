@@ -164,5 +164,18 @@ namespace Volund.Tests
                 ServiceStates.Reset(ServiceCatalog.All.Select(s => s.Id));
             }
         }
+
+        [Fact]
+        public void HealthRequiresNothingThatOnlyFloorsUse()
+        {
+            var optional = Catalog.Main.Entries.Where(e => e.Needs.Any(n => n.Service == ServiceCatalog.Health && n.Kind == NeedKind.Optional)).Select(e => e.Id).OrderBy(s => s).ToArray();
+            Assert.Equal(new[] { "health.loaded-character", "health.loaded-characters" }, optional);
+            var results = Catalog.Main.Entries.Select(e => optional.Contains(e.Id)
+                ? new EntryResult(e, EntryOutcome.Missing, detail: "not found")
+                : new EntryResult(e, EntryOutcome.Ok)).ToList();
+            var health = ServiceStatusRules.Evaluate(ServiceCatalog.Health, results);
+            Assert.Equal(ServiceState.Degraded, health.State);
+            Assert.Equal(optional, health.Failures.Select(f => f.EntryId).OrderBy(s => s).ToArray());
+        }
     }
 }

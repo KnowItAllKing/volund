@@ -61,8 +61,12 @@ namespace Volund.Net
             if (gates.Count == 0) return OwnerVerdict.Refuse("No credit gate");
             if (!DecodeRequest(request.Payload, out var credit, out var bytes) ||
                 !InspectHit(bytes, out var attacker) || !hits.Live(request)) return OwnerVerdict.Refuse("Invalid hit");
+            // Only the gates of the plugin named by the credit's source judge it; another plugin's gates never see it.
+            bool judged = false;
             foreach (var entry in gates.Snapshot)
             {
+                if (!string.Equals(entry.Source.PluginGuid, credit.Source.PluginGuid, StringComparison.Ordinal)) continue;
+                judged = true;
                 var copy = hits.Decode(bytes, attacker);
                 if (copy == null) return OwnerVerdict.Refuse("Invalid attacker or hit");
                 var context = new CreditRequest(request, copy, credit);
@@ -71,6 +75,7 @@ namespace Volund.Net
                 if (!live || error != null) return OwnerVerdict.Refuse("Credit gate failed or target changed");
                 if (reason != null) return OwnerVerdict.Refuse(OwnerWire.Fits(reason, 512) ? reason : "Credit refused");
             }
+            if (!judged) return OwnerVerdict.Refuse("No credit gate");
             return hits.Live(request) && hits.Apply(request, bytes, attacker, credit) ? OwnerVerdict.Admit() : OwnerVerdict.Refuse("Hit unavailable");
         }
 

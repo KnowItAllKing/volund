@@ -45,6 +45,59 @@ public class RequestedCreditTests
         else { Assert.NotSame(first,second); Assert.Equal(1,second[0]); }
     }
 
+    // A requested hit is judged only by the gates registered under its credit source's plugin GUID.
+    [Fact]
+    public void OnlyTheGatesOfTheCreditSourcesPluginJudgeAHit()
+    {
+        var hits = new HitFixture();
+        var gates = new CreditRequests(hits,new CallbackGuard(_ => {}));
+        var seen = new List<string>();
+        using var other = gates.Accept(new Source("other.plugin","catch-all",100),r => { seen.Add("other"); return null; });
+        byte[] Payload(string guid) => CreditRequests.Encode(new CreditTag(7,new Source(guid,"hit")),KitKills.HitBytes(10));
+        var refused = gates.Apply(Request(Payload("test")));
+        Assert.Equal((false,"No credit gate"),(refused.Accepted,refused.Reason));
+        Assert.Empty(seen);
+        Assert.Equal(0,hits.Applies);
+        using var own = gates.Accept(new Source("test","mine"),r => { seen.Add("test:" + r.Credit.Source.PluginGuid); return null; });
+        using var strict = gates.Accept(new Source("third.plugin","strict"),r => { seen.Add("third"); return "never"; });
+        Assert.True(gates.Apply(Request(Payload("test"))).Accepted);
+        Assert.Equal(new[] { "test:test" },seen);
+        Assert.Equal(1,hits.Applies);
+        // GUIDs compare exactly, as plugin GUIDs do.
+        var cased = gates.Apply(Request(Payload("Test")));
+        Assert.Equal((false,"No credit gate"),(cased.Accepted,cased.Reason));
+        seen.Clear();
+        Assert.True(gates.Apply(Request(Payload("other.plugin"))).Accepted);
+        Assert.Equal(new[] { "other" },seen);
+        var third = gates.Apply(Request(Payload("third.plugin")));
+        Assert.Equal((false,"never"),(third.Accepted,third.Reason));
+    }
+
+    [Fact]
+    public void ACatchAllGateOfAnotherPluginNoLongerAdmitsARequestedHit()
+    {
+        var k = new NetKit(2); for (int i = 0; i < 5; i++) k.Step();
+        var owner = k.Clients[0]; var caller = k.Clients[1];
+        var victim = k.Spawn("victim",default,owner);
+        Assert.True(k.RunUntil(() => victim.OwnerSeenBy(k.Server) == owner.Peer && victim.PositionSeenBy(caller).HasValue,2));
+        int otherCalls = 0;
+        using var catchAll = owner.Kills.AcceptCredit(new Source("other.plugin","everything"),_ => { otherCalls++; return null; });
+        OwnerAnswer Hit()
+        {
+            var answers = new List<OwnerAnswer>();
+            var t = caller.Kills.RequestHit(victim.Key,10,Tag,answers.Add);
+            Assert.True(k.RunUntil(() => !t.Pending,3));
+            return Assert.Single(answers);
+        }
+        var refused = Hit();
+        Assert.Equal((OwnerAnswerKind.Refused,"No credit gate"),(refused.Kind,refused.Reason));
+        Assert.Equal(100,victim.Loaded(owner).Health.Health);
+        using var own = owner.Kills.AcceptCredit(new Source(Source.PluginGuid,"gate"),_ => null);
+        Assert.Equal(OwnerAnswerKind.Admitted,Hit().Kind);
+        Assert.Equal(90,victim.Loaded(owner).Health.Health);
+        Assert.Equal(0,otherCalls);
+    }
+
     [Fact]
     public void InvalidNativeFieldsAreRefusedIncludingOnTheSubmittingEndpoint()
     {

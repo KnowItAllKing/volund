@@ -113,7 +113,9 @@ namespace Volund
 
         internal static void CloseRequests() { requestedHits = null; creditRequests = null; makeRecordId = null; }
 
-        /// <summary>Admit requested hits on this owner. At least one gate must be registered and every gate must return null.</summary>
+        /// <summary>Admit requested hits on this owner whose <see cref="CreditTag.Source"/> has the same plugin GUID as
+        /// <paramref name="owner"/>. A hit is judged only by the gates of its source's plugin: at least one must be
+        /// registered (otherwise it is refused with "No credit gate") and every one must return null.</summary>
         public static IDisposable AcceptCredit(Source owner, Func<CreditRequest,string> gate)
         {
             Api.Require(ServiceNames.OwnerRequests);

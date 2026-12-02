@@ -38,8 +38,6 @@ namespace Volund
         private readonly Dictionary<string, Claim> claims = new Dictionary<string, Claim>();
         private readonly HashSet<string> clientLatchKeys;
         private readonly string[] clientLatchPrefixes;
-        private readonly Dictionary<string, double> serverWaiting = new Dictionary<string, double>();
-        internal int ServerWaits => serverWaiting.Count;
         private double nextBindingWarning;
         private sealed class Claim
         {
@@ -180,9 +178,6 @@ namespace Volund
         }
 
         internal const int MaxLatches = 4096, MaxClaimsPerConnection = 16, MaxClaimSeconds = 60;
-        // The server's wait on a key began at the first claim it met and ends at that claim's deadline. A retry
-        // within one claim lifetime after it wins over newer claims. Without one, the server stopped waiting.
-        private bool WaitAbandoned(double deadline) => endpoint.Now >= deadline + MaxClaimSeconds;
         private int LiveClaims(long peer, double now) => claims.Values.Count(c => c.Peer == peer && now < c.Until);
         private bool ClientMayLatch(string key) =>
             clientLatchKeys.Contains(key) || clientLatchPrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal));
@@ -202,13 +197,9 @@ namespace Volund
                 claims.Remove(key);
                 claim = null;
             }
-            if (peer == 0 && claim != null)
-            {
-                // A fresh client claim cannot extend the deadline already given to a waiting server caller.
-                if (serverWaiting.TryGetValue(key, out var deadline) && WaitAbandoned(deadline)) serverWaiting.Remove(key);
-                if (!serverWaiting.TryGetValue(key, out deadline)) serverWaiting.Add(key, claim.Until);
-                else if (endpoint.Now >= deadline) { claims.Remove(key); claim = null; }
-            }
+            // A live claim gives every other caller Busy, the server included. The server keeps no wait of its own: once
+            // a claim is released, committed, expired or its connection gone, the next caller is served as if the key
+            // had never been claimed, so a claim granted later is never ended by an earlier Busy.
             if (claim != null && (op == Op.Take || claim.Peer != peer || claim.Player != player || claim.Platform != platform))
                 return Answer(LatchState.Busy, claim.Player, claim);
             if (op == Op.Claim)

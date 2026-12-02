@@ -280,19 +280,6 @@ public class RecordProtocolBoundaryTests
     }
 
     [Fact]
-    public void LaterClaimCannotExtendTheServersOriginalWait()
-    {
-        var s = new Session("a");
-        s.Request(Operation.Claim, 1, "a", 1, 600);
-        var first = s.Answer();
-        Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
-        s.Kit.Elapsed = first.Until;
-        s.Request(Operation.Claim, 2, "a", 2, 600);
-        Assert.Equal(LatchState.Claimed, s.Answer().State);
-        Assert.Equal(LatchState.Latched, s.Server.TryLatch("a", 7).State);
-    }
-
-    [Fact]
     public void SenderOutboxHas128ReadSlotsAndDiscardsLateDeliveries()
     {
         var s = new Session();
@@ -445,7 +432,7 @@ public class RecordProtocolBoundaryTests
     }
 
     [Fact]
-    public void AResetForgetsTheServersWaitTogetherWithTheClaims()
+    public void AResetForgetsTheClaims()
     {
         var s = new Session("a");
         s.Request(Operation.Claim, 1, "a", 1, 10);
@@ -459,7 +446,7 @@ public class RecordProtocolBoundaryTests
     }
 
     [Fact]
-    public void OnlyTheServerGetsABoundedWaitOverChainedClaims()
+    public void ChainedClaimsKeepAnotherClientBusyUntilCommitted()
     {
         var s = new Session("a");
         var other = s.Kit.Clients[1];
@@ -476,24 +463,67 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(LatchState.Latched, s.Answer().State);
     }
 
+    // The server's Busy leaves nothing behind: a claim granted after the claim the server met has ended (by its deadline
+    // here) is never ended by the server's next TryLatch, however soon that comes.
     [Theory]
-    [InlineData(59.9, LatchState.Latched)]
-    [InlineData(60, LatchState.Busy)]
-    public void TheServersWaitEndsOneClaimLifetimeAfterItsDeadline(double after, LatchState expected)
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(59.9)]
+    [InlineData(3600)]
+    public void AClaimGrantedAfterTheServersBusyIsNeverEndedByIt(double after)
     {
         var s = new Session("a");
         s.Request(Operation.Claim, 1, "a", 1, 10);
         var first = s.Answer();
         Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
-        s.Kit.Elapsed = first.Until + after - 5;
+        s.Kit.Elapsed = first.Until + after;
         s.Request(Operation.Claim, 2, "a", 2, 10);
         Assert.Equal(LatchState.Claimed, s.Answer().State);
-        s.Kit.Elapsed = first.Until + after;
-        Assert.Equal(expected, s.Server.TryLatch("a", 7).State);
+        Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
+        s.Request(Operation.Commit, 3, "a", 2);
+        Assert.Equal((LatchState.Latched, s.Client.ReportedPlayerId), (s.Answer().State, s.Server.TryLatch("a", 7).Holder));
     }
 
     [Fact]
-    public void AFreshClaimLongAfterTheServerStoppedWaitingIsNotEnded()
+    public void TheServerTakesAKeyOnceTheClaimItMetHasExpired()
+    {
+        var s = new Session("a");
+        s.Request(Operation.Claim, 1, "a", 1, 10);
+        var first = s.Answer();
+        Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
+        s.Kit.Elapsed = first.Until;
+        Assert.Equal((LatchState.Latched, 7L), (s.Server.TryLatch("a", 7).State, s.Server.TryLatch("a", 8).Holder));
+    }
+
+    // The release-candidate review's probe: client A claims and the server meets it; A releases early; client B claims
+    // afresh after A's deadline. B's claim stands against the server and B's commit latches the key.
+    [Fact]
+    public void AFreshClaimAfterAnEarlyReleaseIsNotEndedByTheServersEarlierBusy()
+    {
+        var kit = new NetKit(2);
+        for (int i = 0; i < 8; i++) kit.Step();
+        var server = kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = new[] { "k" } });
+        var a = kit.Clients[0].Records(Source);
+        var b = kit.Clients[1].Records(Source);
+        LatchAnswer Ask(Action<Action<LatchAnswer>> send)
+        {
+            LatchAnswer? answer = null;
+            send(v => answer = v);
+            Assert.True(kit.RunUntil(() => answer.HasValue, 6));
+            return answer.Value;
+        }
+        Assert.Equal(LatchState.Claimed, Ask(r => a.RequestLatch("k", 10, r)).State);
+        Assert.Equal(LatchState.Busy, server.TryLatch("k", 1).State);
+        Assert.Equal(LatchState.Released, Ask(r => a.ReleaseLatch("k", r)).State);
+        kit.RunUntil(() => false, 12);
+        Assert.Equal(LatchState.Claimed, Ask(r => b.RequestLatch("k", 30, r)).State);
+        Assert.Equal(LatchState.Busy, server.TryLatch("k", 1).State);
+        Assert.Equal(LatchState.Latched, Ask(r => b.CommitLatch("k", r)).State);
+        Assert.Equal(kit.Clients[1].ReportedPlayerId, server.TryLatch("k", 1).Holder);
+    }
+
+    [Fact]
+    public void AFreshClaimLongAfterAnEarlyReleaseIsNotEnded()
     {
         var kit = new NetKit(2);
         for (int i = 0; i < 8; i++) kit.Step();
@@ -504,12 +534,10 @@ public class RecordProtocolBoundaryTests
         a.RequestLatch("gate", 5, v => x = v);
         Assert.True(kit.RunUntil(() => x.HasValue, 2));
         Assert.Equal(LatchState.Busy, server.TryLatch("gate", 1).State);
-        Assert.Equal(1, server.ServerWaits);
         x = null;
         a.ReleaseLatch("gate", v => x = v);
         Assert.True(kit.RunUntil(() => x.HasValue, 2));
         for (int i = 0; i < 36; i++) kit.Step(100);
-        Assert.Equal(0, server.ServerWaits);
         b.RequestLatch("gate", 30, v => y = v);
         Assert.True(kit.RunUntil(() => y.HasValue, 2));
         Assert.Equal(LatchState.Claimed, y.Value.State);

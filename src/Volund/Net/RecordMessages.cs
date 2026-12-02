@@ -295,7 +295,6 @@ namespace Volund
             replies.Clear();
             outbox.Clear();
             claims.Clear();
-            serverWaiting.Clear();
             dirty.Clear();
             tokens.Clear();
             pushes.Clear();
@@ -318,10 +317,9 @@ namespace Volund
             if (queries.Count != 0) foreach (var pair in queries.Where(q => endpoint.Now >= q.Value.Deadline).ToArray())
                 if (queries.Remove(pair.Key)) Fail(pair.Value);
             if (!Ready) return;
-            if ((claims.Count != 0 || serverWaiting.Count != 0) && endpoint.Now >= nextSweep)
+            if (claims.Count != 0 && endpoint.Now >= nextSweep)
             {
                 foreach (var claim in claims.Where(c => endpoint.Now >= c.Value.Until).ToArray()) claims.Remove(claim.Key);
-                foreach (var wait in serverWaiting.Where(w => WaitAbandoned(w.Value)).ToArray()) serverWaiting.Remove(wait.Key);
                 nextSweep = endpoint.Now + 1;
             }
             if (dirty.Count == 0) { Flush(); return; }

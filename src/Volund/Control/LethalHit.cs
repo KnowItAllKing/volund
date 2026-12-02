@@ -17,7 +17,7 @@ namespace Volund
         /// <summary>Marker supplied for this direct hit, otherwise empty.</summary>
         public string Marker { get; }
 
-        private LethalHit(Guid id, string kind, string attacker, short tier, string marker)
+        internal LethalHit(Guid id, string kind, string attacker, short tier, string marker)
         {
             HitId = id;
             Kind = kind;

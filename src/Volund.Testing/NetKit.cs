@@ -11,6 +11,10 @@ namespace Volund.Testing
     /// <summary>Protocol versions for mixed-version fixtures. Zero models a missing plugin.</summary>
     public sealed class NetKitOptions
     {
+        /// <summary>World generation seed, independent of the link fault seed.</summary>
+        public int WorldSeed { get; set; }
+        /// <summary>World identity reported by the server.</summary>
+        public long WorldUid { get; set; } = 1;
         /// <summary>Register the client first to exercise the reverse handshake race.</summary>
         public bool ClientRegistersFirst { get; set; }
         /// <summary>Server version.</summary>
@@ -46,6 +50,7 @@ namespace Volund.Testing
         internal KitLink(Action<KitLink> discard) => this.discard = discard;
         /// <summary>Bytes of simulated background traffic already queued on this outbound socket.</summary>
         public int QueuedBytes { get; set; }
+        internal int QueueReads { get; set; }
         /// <summary>Base transit time.</summary>
         public double Delay { get; set; }
         /// <summary>Maximum random additional delay, preserving FIFO.</summary>
@@ -95,7 +100,10 @@ namespace Volund.Testing
             public int QueuedBytes(long peer)
             {
                 var client = machine.kit.Clients.FirstOrDefault(c => c.Connected && c.Peer == peer);
-                return client == null ? 0 : machine.kit.Link(machine, client).QueuedBytes;
+                if (client == null) return 0;
+                var link = machine.kit.Link(machine, client);
+                link.QueueReads++;
+                return link.QueuedBytes;
             }
             public bool Admin(long peer) => machine.IsAdmin(peer);
             public void Warn(string message) => machine.kit.Record("warning " + message);
@@ -103,6 +111,7 @@ namespace Volund.Testing
 
         private readonly NetKit kit;
         private readonly CallbackGuard guard;
+        internal CallbackGuard Guard => guard;
         internal PeerProtocol Protocol { get; private set; }
         internal readonly int Version;
         internal KitMachine(NetKit kit, long peer, int version)
@@ -117,14 +126,19 @@ namespace Volund.Testing
             guard = new CallbackGuard(kit.Record);
             Protocol = new PeerProtocol(new Adapter(this), guard, version);
             Requests = new KitOwnerRequests(this);
+            Kills = OpenKills();
+            Clock = new WorldClockKit(kit, this, guard);
         }
         internal void RestartProtocol()
         {
+            ForgetHealthMemory();
+            Kills.Delivery.Dispose();
             Requests.Router.Close();
             Protocol.Shutdown();
             kit.Retire(Protocol);
             Protocol = new PeerProtocol(new Adapter(this), guard, Version);
             Requests = new KitOwnerRequests(this);
+            Kills = OpenKills();
         }
         /// <summary>Matching direct connections joining on this machine's update.</summary>
         public event Action<PeerConnection> Joined
@@ -146,7 +160,12 @@ namespace Volund.Testing
         public long Peer { get; internal set; }
         /// <summary>Reported character-file identity.</summary>
         public long ReportedPlayerId { get; set; }
+        internal bool HasPeerInfo;
+        internal double ClientSeconds;
+        internal bool BedSleeping;
+        internal double LastClockArrival;
         internal uint Login { get; set; }
+        internal long JoinOrder { get; set; }
         /// <summary>Reported character key for this login.</summary>
         public ObjectKey ReportedCharacter => new ObjectKey(Peer, Login);
         /// <summary>Socket-bound identity. Set empty for a reported-only backend.</summary>
@@ -162,8 +181,15 @@ namespace Volund.Testing
         /// <summary>True while the endpoint has joined this world.</summary>
         public bool Connected { get; internal set; }
         /// <summary>Offset from the fixture world clock.</summary>
-        public double ClockOffset { get; set; }
-        /// <summary>Time observed on this machine.</summary>
+        public double ClockOffset
+        {
+            get => clockOffset;
+            set { clockOffset = value; Clock.Observe(); }
+        }
+        private double clockOffset;
+        /// <summary>This machine's world clock and sleep limits.</summary>
+        public WorldClockKit Clock { get; }
+        /// <summary>Fixture server time plus the configured offset. Clock.RawNow models received game time.</summary>
         public double WorldTime => kit.WorldTime + (this == kit.Server ? 0 : ClockOffset);
         /// <summary>Server-side frames dropped by the rate limiter.</summary>
         public long RateDrops => Protocol.RateDrops;
@@ -220,6 +246,75 @@ namespace Volund.Testing
             internal byte[] Frame;
         }
         private readonly Dictionary<(KitMachine, KitMachine), KitLink> links = new Dictionary<(KitMachine, KitMachine), KitLink>();
+        private readonly List<(KitMachine Client, double At, double? Time, bool? Sleeping)> clockPackets =
+            new List<(KitMachine, double, double?, bool?)>();
+        private double nextClockSend = 2;
+        private uint clockRandom;
+        private double skipSpeed, skipTarget;
+        private long skipNumber;
+        private bool bedSkip;
+        internal bool Skipping { get; private set; }
+
+        /// <summary>Start a server sleep skip. Step the kit to walk the clock. Command skips omit the bed notifications.</summary>
+        public void StartSleepSkip(double target, bool fromBed = true)
+        {
+            if (!double.IsFinite(target) || target < WorldTime) throw new ArgumentOutOfRangeException(nameof(target));
+            skipSpeed = (target - WorldTime) / 12;
+            bedSkip = fromBed;
+            long number = ++skipNumber;
+            skipTarget = target;
+            Server.Clock.Evaluate(target, limited => { if (number == skipNumber) skipTarget = limited; });
+            Skipping = true;
+            if (bedSkip) BroadcastClock(null, true);
+        }
+
+        private void BroadcastClock(double? seconds, bool? sleeping)
+        {
+            foreach (var c in Clients)
+            {
+                var link = Link(Server, c);
+                if (!c.HasPeerInfo || link.Disconnected) continue;
+                clockRandom = unchecked(clockRandom * 1664525u + 1013904223u);
+                c.LastClockArrival = Math.Max(c.LastClockArrival, Elapsed + link.Delay + link.Jitter * (clockRandom / 4294967296d));
+                clockPackets.Add((c, c.LastClockArrival, seconds, sleeping));
+            }
+        }
+
+        private void AdvanceClocks(float seconds)
+        {
+            WorldTime += seconds;
+            if (Skipping)
+            {
+                double target = skipTarget;
+                WorldTime = Math.Min(WorldTime + seconds * skipSpeed, target);
+                if (WorldTime >= target)
+                {
+                    Skipping = false;
+                    if (bedSkip) BroadcastClock(null, false);
+                }
+            }
+            foreach (var c in Clients)
+                if (c.HasPeerInfo) c.ClientSeconds += seconds;
+            if (Elapsed >= nextClockSend)
+            {
+                BroadcastClock(WorldTime, null);
+                nextClockSend = Elapsed + 2;
+            }
+            for (int i = 0; i < clockPackets.Count;)
+            {
+                var packet = clockPackets[i];
+                var c = packet.Client;
+                var link = Link(Server, c);
+                if (packet.At > Elapsed || link.Held) { i++; continue; }
+                clockPackets.RemoveAt(i);
+                if (link.Disconnected) continue;
+                c.Clock.Observe();
+                if (packet.Time.HasValue) c.ClientSeconds = packet.Time.Value;
+                if (packet.Sleeping.HasValue) c.BedSleeping = packet.Sleeping.Value;
+                c.Clock.Observe();
+            }
+        }
+
         private readonly List<Packet> pending = new List<Packet>();
         private readonly List<KitTrace> trace = new List<KitTrace>();
         private readonly HashSet<(KitMachine, KitMachine)> registered = new HashSet<(KitMachine, KitMachine)>();
@@ -241,22 +336,31 @@ namespace Volund.Testing
             var online = Clients.Where(c => c.Connected).ToArray();
             foreach (var c in online) Disconnect(c);
             Server.CloseRecordScopes();
+            Skipping = false;
+            skipNumber++;
+            Server.Clock.Restart();
+            nextClockSend = Elapsed + 2;
             Server.RestartProtocol();
             Server.Peer = ++nextPeer;
             RestartObjects();
             LoadRecords();
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             ServerStarted?.Invoke(Server);
+            Server.Clock.Observe();
             foreach (var c in online) Connect(c);
         }
         private uint random;
-        private long nextPeer = 1, order;
+        private long nextPeer = 1, order, joinOrder;
         private bool guardViolation;
         internal double Elapsed;
         /// <summary>World server.</summary>
         public KitMachine Server { get; }
         /// <summary>Client machines in creation order.</summary>
         public IReadOnlyList<KitMachine> Clients { get; }
+        /// <summary>Schedule seed shared with admitted clients.</summary>
+        public int Seed { get; }
+        /// <summary>Current world identity. <see cref="SwitchWorld"/> changes it.</summary>
+        public long WorldUid { get; private set; }
         /// <summary>Server world time.</summary>
         public double WorldTime { get; private set; }
         /// <summary>Timestamped transport events and frame bytes in delivery order.</summary>
@@ -268,11 +372,14 @@ namespace Volund.Testing
             if (clients < 0) throw new ArgumentOutOfRangeException(nameof(clients));
             options ??= new NetKitOptions();
             DedicatedServer = clients > 0;
+            Seed = options.WorldSeed;
+            WorldUid = options.WorldUid;
             clientFirst = options.ClientRegistersFirst;
-            random = unchecked((uint)seed);
+            clockRandom = random = unchecked((uint)seed);
             Server = new KitMachine(this, nextPeer, options.ServerVersion) { Connected = true };
             // Dedicated Game.FixedUpdate, line 674, pins the reference position outside the world.
             if (DedicatedServer) Server.ReferencePosition = new System.Numerics.Vector3(1000000, 0, 1000000);
+            Server.Clock.Observe();
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             var machines = new List<KitMachine>();
             Clients = machines.AsReadOnly();
@@ -293,6 +400,7 @@ namespace Volund.Testing
         {
             pending.RemoveAll(packet => packet.Link == link);
             foreach (var update in updates.Where(u => Link(u.From, u.To) == link)) update.InTransit = false;
+            clockPackets.RemoveAll(packet => Link(Server, packet.Client) == link);
         }
 
         internal void CheckGuard(CallbackGuard guard) { if (!guard.InCallback) guardViolation = true; }
@@ -300,15 +408,33 @@ namespace Volund.Testing
         /// <summary>Get the link for one direct direction.</summary>
         public KitLink Link(KitMachine from, KitMachine to) => links[(from, to)];
         /// <summary>Move world time independently of transport deadlines.</summary>
-        public void JumpWorldTime(double seconds) => WorldTime += seconds;
+        public void JumpWorldTime(double seconds)
+        {
+            WorldTime += seconds;
+            ObserveClocks();
+        }
+
+        private void ObserveClocks()
+        {
+            Server.Clock.Observe();
+            foreach (var client in Clients) client.Clock.Observe();
+        }
 
         /// <summary>Disconnect a client and discard all traffic belonging to this connection.</summary>
         public void Disconnect(KitMachine client)
         {
             var link = Link(Server, client);
             if (!client.Connected) return;
+            clockPackets.RemoveAll(p => p.Client == client);
+            client.BedSleeping = false;
+            client.LastClockArrival = 0;
+            client.HasPeerInfo = false;
             client.Connected = false;
+            client.ForgetHealthMemory();
             foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
+            // ZDOMan.RemoveOrphanNonPersistentZDOS: client 1458-1470, dedicated 1441-1453.
+            foreach (var record in objects.Values.Where(o => !o.Persistent && o.OwnerSeenBy(Server) != Server.Peer &&
+                !Clients.Any(c => c.Connected && c.Peer == o.OwnerSeenBy(Server))).ToArray()) DestroyRecord(record);
             updates.RemoveAll(u => u.From == client || u.To == client);
             foreach (var record in objects.Values) record.Views.Remove(client);
             joining.Remove(client);
@@ -318,6 +444,7 @@ namespace Volund.Testing
             link.LastArrival = Link(client, Server).LastArrival = 0;
             Server.Protocol.Disconnect(client.Peer);
             client.Protocol.Reset();
+            client.Clock.SetEnvironment(null);
         }
 
         /// <summary>Reconnect with the current identity.</summary>
@@ -329,6 +456,7 @@ namespace Volund.Testing
                 throw new ArgumentException("Peer ID already connected.");
             foreach (var record in objects.Values) QueueOwner(record, Server, client);
             client.Login++;
+            client.JoinOrder = ++joinOrder;
             client.Connected = true;
             client.Protocol.Local = client.Peer;
             client.Protocol.Server = Server.Peer;
@@ -389,9 +517,27 @@ namespace Volund.Testing
         /// <summary>Advance transport time, deliver due frames, then run one update per machine.</summary>
         public void Step(float seconds = .02f)
         {
+            StepTransport(seconds);
+            Server.TickRecords();
+            foreach (var client in Clients) client.TickRecords();
+            Server.Kills.Delivery.Update();
+            foreach (var client in Clients) client.Kills.Delivery.Update();
+            Server.Requests.Router.Update();
+            foreach (var client in Clients) client.Requests.Router.Update();
+            ObserveClocks();
+            Server.Clock.Update();
+            foreach (var c in Clients) c.Clock.Update();
+            TickBodies(seconds);
+            if (objectViolation != null) throw new InvalidOperationException(objectViolation);
+            if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
+        }
+
+        // Let a replacement connection finish its handshake before the next service update.
+        internal void StepTransport(float seconds = .02f)
+        {
             if (!(seconds > 0) || float.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
-            WorldTime += seconds;
             Elapsed += seconds;
+            AdvanceClocks(seconds);
             StepObjects(seconds);
             var due = pending.Where(p => !p.Link.Held && p.At <= Elapsed).OrderBy(p => p.At).ThenBy(p => p.Order).ToArray();
             foreach (var p in due)
@@ -403,6 +549,8 @@ namespace Volund.Testing
             }
             foreach (var c in joining.ToArray())
             {
+                c.HasPeerInfo = true;
+                c.ClientSeconds = WorldTime;
                 if (clientFirst) Register(Server, c);
                 else Register(c, Server);
                 joining.Remove(c);
@@ -410,13 +558,6 @@ namespace Volund.Testing
             foreach (var old in retired.ToArray()) { retired.Remove(old); old.Update(); }
             Server.Protocol.Update();
             foreach (var client in Clients) client.Protocol.Update();
-            Server.TickRecords();
-            foreach (var client in Clients) client.TickRecords();
-            Server.Requests.Router.Update();
-            foreach (var client in Clients) client.Requests.Router.Update();
-            TickBodies(seconds);
-            if (objectViolation != null) throw new InvalidOperationException(objectViolation);
-            if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
         }
 
         /// <summary>Advance by default steps until the condition holds or the deadline passes.</summary>

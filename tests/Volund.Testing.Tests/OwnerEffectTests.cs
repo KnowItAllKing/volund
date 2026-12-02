@@ -16,6 +16,7 @@ public class OwnerEffectTests
         var owner = k.Clients[0];
         var caller = local ? owner : k.Clients[1];
         var o = k.Spawn("creature", default, owner);
+        k.Step(.11f);
         var key = new Source("test.fixture", "hold");
         OwnerRequest received = null;
         owner.Requests.Handle(key, r => { received = r; return OwnerVerdict.Admit(); });

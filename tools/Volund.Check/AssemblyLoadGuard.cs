@@ -96,7 +96,6 @@ namespace Volund.Check
             // construct delegates from verified MethodInfo handles. No operation here accepts an assembly name.
             const string instructions = "System.Collections.Generic.List`1<HarmonyLib.CodeInstruction>";
             const string rewriteArgs = "(" + instructions + ",System.Reflection.Emit.ILGenerator)";
-            const string capturedArgs = "(" + instructions + ")";
             return member.FullName switch
             {
                 "System.Type System.Reflection.Assembly::GetType(System.String,System.Boolean)" =>
@@ -107,9 +106,7 @@ namespace Volund.Check
                 "HarmonyLib.CodeInstruction HarmonyLib.CodeInstruction::Call(System.Type,System.String,System.Type[],System.Type[])" =>
                     caller.FullName is instructions + " Volund.Health::RewriteApply" + rewriteArgs
                         or instructions + " Volund.Health::RewriteHeal" + rewriteArgs
-                        or instructions + " Volund.Health::RewriteRouted" + rewriteArgs
-                        or instructions + " Volund.Health/<>c__DisplayClass74_0::<ReplaceCall>b__0" + capturedArgs
-                        or instructions + " Volund.Health/<>c::<TombIL>b__91_0" + capturedArgs,
+                        or instructions + " Volund.Health::RewriteRouted" + rewriteArgs,
                 _ => false
             };
         }

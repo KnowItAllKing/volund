@@ -78,10 +78,15 @@ namespace Volund.Game
             if (!Api.IsUsable(ServiceNames.ServerRecords))
                 Warn("server-records unavailable. Existing vehicles in the loaded world may replicate. No new records will be created.");
             ServiceGate.TryRun(ServiceNames.OwnerRequests, "installing owner requests", OwnerNetwork.Install);
+            ServiceGate.TryRun(ServiceNames.WorldClock, "installing world clock", ClockDriver.Install);
             bool headless = Application.isBatchMode;
             ServiceGate.TryRun(ServiceNames.PlayerContacts, "checking character contact layers", PlayerContacts.CheckLayers);
             ServiceGate.TryRun(ServiceNames.Health, "installing owner health hooks", Health.Install);
             if (!Api.IsUsable(ServiceNames.Health)) Hooks.Remove(ServiceCatalog.Health);
+            ServiceGate.TryRun(ServiceNames.DamageCredit, "installing damage credit", Health.InstallCredit);
+            if (!Api.IsUsable(ServiceNames.DamageCredit)) Hooks.Remove(ServiceCatalog.DamageCredit);
+            ServiceGate.TryRun(ServiceNames.DamageCredit, "opening kill channels", Kills.Install);
+            ServiceGate.TryRun(ServiceNames.DamageCredit, "registering requested hits", Health.OpenRequests);
             ServiceGate.TryRun(ServiceNames.EquipCompletion, "installing timed equip completion", Items.InstallEquipCompletion);
             ServiceGate.TryRun(ServiceNames.Items, "installing inventory hooks", Items.Install);
             LooseBodies.Start();
@@ -137,8 +142,12 @@ namespace Volund.Game
             if (!ServiceGate.TryRun(ServiceNames.ServerRecords, "updating records", RecordService.Tick))
                 RecordService.CancelRegistrations();
             OwnerNetwork.Update();
+            ClockDriver.Update();
+            ServiceGate.TryRun(ServiceNames.DamageCredit, "delivering kill reports", () => Kills.Delivery?.Update());
             ServiceStates.Deliver();
             ServiceGate.TryRun(ServiceNames.Items, "observing local inventory", Items.Observe);
+            ServiceGate.TryRun(ServiceNames.Health, "retrying health floor predicates", Health.RetryFloorSelections);
+            ServiceGate.TryRun(ServiceNames.DamageCredit, "publishing credit records", Health.FlushCredit);
             PlayerContacts.Observe();
             PlayerHoldsDriver.Observe();
             MotionDriver.Watchdog();
@@ -200,7 +209,10 @@ namespace Volund.Game
             Items.Shutdown();
             Health.Shutdown();
             RecordService.Stop();
+            Health.CloseRequests();
+            Kills.Stop();
             OwnerNetwork.Stop();
+            ClockDriver.Stop();
             PeerNetwork.Stop(quitting);
             Hooks.UnpatchAll();
         };

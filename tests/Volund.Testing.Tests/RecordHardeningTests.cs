@@ -23,15 +23,42 @@ public class RecordHardeningTests
     }
 
     // A client's object messages can create any prefab and fields at any position, and invalidate its sector list.
+    // The client writes its own copy and the server applies the data when it arrives.
     private static KitObject Forge(NetKit kit, KitMachine by, long player, string latch, byte[] payload)
     {
         var forged = kit.Spawn(Vehicle, Storage, by);
-        forged.Data["scope"] = Encoding.UTF8.GetBytes(Scope);
-        forged.Data["player"] = BitConverter.GetBytes(player);
-        forged.Data["latch"] = Encoding.UTF8.GetBytes(latch);
-        forged.Data["payload"] = payload;
+        kit.SetData(forged, by, "scope", Encoding.UTF8.GetBytes(Scope));
+        kit.SetData(forged, by, "player", BitConverter.GetBytes(player));
+        kit.SetData(forged, by, "latch", Encoding.UTF8.GetBytes(latch));
+        kit.SetData(forged, by, "payload", payload);
+        Assert.True(kit.RunUntil(() => forged.Data.TryGetValue("payload", out var bytes) && bytes.AsSpan().SequenceEqual(payload), 2));
         forged.IndexedPosition = Vector3.Zero;
         return forged;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AClientInRangeOfStorageReceivesRecordObjectsOnlyWithoutProtection(bool protectedWorld)
+    {
+        var kit = new NetKit(1);
+        Steps(kit);
+        var c = kit.Clients[0];
+        var s = kit.Server.Records(Source);
+        Assert.Equal(RecordWrite.Applied, s.TryApply(Character(c), Guid.NewGuid(), _ => new byte[] { 4 }));
+        kit.SaveWorld();
+        kit.RecordProtectionAvailable = protectedWorld;
+        kit.RestartServer();
+        kit.Server.Records(Source);
+        c.ReferencePosition = Storage;
+        Steps(kit, 100);
+        var vehicle = kit.RecordVehicle(0);
+        if (protectedWorld)
+        {
+            Assert.Null(vehicle.PositionSeenBy(c));
+            Assert.Null(vehicle.DataSeenBy(c, "payload"));
+        }
+        else Assert.Equal(vehicle.Data["payload"], vehicle.DataSeenBy(c, "payload"));
     }
 
     [Theory]
@@ -290,7 +317,8 @@ public class RecordHardeningTests
             case "transient": target.Persistent = false; break;
             case "sector": target.IndexedPosition = Vector3.Zero; break;
             case "payload": target.Data["payload"][^1] = 9; break;
-            case "field": target.Data["extra"] = new byte[] { 1 }; break;
+            // A server-side mod writing through the object API raises the data revision.
+            case "field": kit.SetData(target, kit.Server, "extra", new byte[] { 1 }); break;
         }
         kit.SaveWorld();
         var after = Enumerable.Range(0, 2).Select(kit.RecordVehicle).ToArray();

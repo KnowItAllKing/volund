@@ -266,7 +266,14 @@ namespace Volund.Game
             return connection != null && admin.Call(world, host.Call(socket.Get(connection)));
         }, false);
 
-        private static ObjectKey Key(ZDOID key) => new ObjectKey(KeyUser.Get(key), KeyId.Get(key));
+        internal PeerIdentity LocalIdentity()
+        {
+            ZDOID character = default;
+            long player = 0;
+            if (!UnityEngine.Application.isBatchMode && world != null) BodyPeers.Identify(world, Protocol.Local, out character, out player);
+            return new PeerIdentity(Protocol.Local, "", "", PeerBackend.Other, player, Key(character));
+        }
+        internal static ObjectKey Key(ZDOID key) => new ObjectKey(KeyUser.Get(key), KeyId.Get(key));
         internal static ObjectKey KeyOf(Character c) => c == null ? default : KeyOf(CharacterView.Get(c));
         internal static ObjectKey KeyOf(ItemDrop drop) => drop == null ? default : KeyOf(DropView.Get(drop));
         internal static ObjectKey KeyOf(ZNetView view)

@@ -76,7 +76,7 @@ namespace Volund.Testing
                 prefab = record.Prefab;
                 position = record.Position;
                 distant = record.Distant;
-                data = record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value.Clone());
+                data = record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value?.Clone());
             }
             internal KitObject Restore()
             {
@@ -85,7 +85,7 @@ namespace Volund.Testing
                 record.Persistent = true;
                 record.Distant = distant;
                 record.Data.Clear();
-                foreach (var pair in data) record.Data.Add(pair.Key, (byte[])pair.Value.Clone());
+                foreach (var pair in data) record.Data.Add(pair.Key, (byte[])pair.Value?.Clone());
                 return record;
             }
         }
@@ -129,28 +129,26 @@ namespace Volund.Testing
             public void ClearFields(object handle)
             {
                 var v = (KitObject)handle;
+                // ZDOExtraData.Release drops every field and the owner.
                 v.Data.Clear();
                 kit.SetOwner(v, kit.Server, 0);
             }
             public bool Exists(object handle) => handle is KitObject v && kit.Find(v.Key) == v;
-            // The kit has no revisions: compare every durable field. The payload array is compared by reference, as
-            // the game's revision does not change for an in-place edit.
+            // As in the game: the server's owner and data revisions, the fields that change without a revision, and
+            // the payload array by reference. The book compares the array's contents for an in-place edit.
             public object Stamp(object handle)
             {
                 var v = (KitObject)handle;
-                var fields = new StringBuilder();
-                fields.Append(v.Prefab).Append('|').Append(v.Position).Append('|').Append(v.IndexedPosition).Append('|')
-                    .Append(v.Persistent).Append('|').Append(v.Distant).Append('|').Append(v.OwnerSeenBy(kit.Server));
-                foreach (var pair in v.Data.OrderBy(p => p.Key, StringComparer.Ordinal))
-                    fields.Append('|').Append(pair.Key).Append('=').Append(pair.Key == "payload" ? "" : Convert.ToBase64String(pair.Value));
+                var view = v.Views[kit.Server];
                 v.Data.TryGetValue("payload", out var payload);
-                return (fields.ToString(), payload);
+                return (view.Revision, view.DataRevision, v.Prefab, v.Position, v.IndexedPosition, v.Persistent, payload);
             }
             public object Create() => kit.Spawn(VehicleName, RecordPosition, null);
             public void Write(object handle, string scope, long player, string latch, byte[] data)
             {
                 var v = (KitObject)handle;
-                if (v.OwnerSeenBy(kit.Server) != kit.Server.Peer) throw new InvalidOperationException("Write to a record without server ownership.");
+                var view = v.Views[kit.Server];
+                if (view.Owner != kit.Server.Peer) throw new InvalidOperationException("Write to a record without server ownership.");
                 if (v.Data.Count != 0) throw new InvalidOperationException("Foreign data survived a rewrite.");
                 v.Prefab = VehicleName;
                 v.Position = RecordPosition;
@@ -159,16 +157,17 @@ namespace Volund.Testing
                 v.Data["scope"] = Encoding.UTF8.GetBytes(scope);
                 v.Data["player"] = BitConverter.GetBytes(player);
                 v.Data["latch"] = Encoding.UTF8.GetBytes(latch);
+                // ZDO.Set keeps the caller's array and raises the data revision on the owning server.
                 v.Data["payload"] = data;
+                v.Views[kit.Server] = new KitObject.View(view.Revision, view.Owner, unchecked(view.DataRevision + 1), RecordPosition,
+                    new Dictionary<string, byte[]>(v.Data));
             }
         }
         private readonly Vehicles vehicles;
         private readonly HashSet<KitObject> bookVehicles = new HashSet<KitObject>();
         private void RemoveObject(KitObject v)
         {
-            foreach (var body in v.Instances.Values) Retire(body);
-            v.Instances.Clear();
-            objects.Remove((v.Key.User, v.Key.Id));
+            DestroyRecord(v);
             bookVehicles.Remove(v);
         }
         internal readonly HashSet<string> WorldKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -178,8 +177,6 @@ namespace Volund.Testing
         internal RecordBook Book;
         /// <summary>Whether record replication protection can install on the next server start.</summary>
         public bool RecordProtectionAvailable { get; set; } = true;
-        /// <summary>World identity for this fixture.</summary>
-        public long WorldUid { get; private set; } = 1;
         /// <summary>Number of record vehicles present in the live world.</summary>
         public int RecordVehicleCount => objects.Values.Count(v => v.Prefab == VehicleName || bookVehicles.Contains(v));
         /// <summary>Save after all records have been rewritten. Returns the zero-based backup index.</summary>
@@ -221,7 +218,7 @@ namespace Volund.Testing
             objects.Values.Where(v => v.Prefab == VehicleName || bookVehicles.Contains(v)).ElementAt(index);
         /// <summary>Remove one backing object between world saves.</summary>
         public void DeleteRecordVehicle(int index) => RemoveObject(RecordVehicle(index));
-        /// <summary>Replace a backing object's live fields between saves.</summary>
+        /// <summary>Apply a peer's newer data to a backing object between saves, as the server does for any object ID.</summary>
         public void OverwriteRecordVehicle(int index)
         {
             var v = RecordVehicle(index);
@@ -229,6 +226,8 @@ namespace Volund.Testing
             v.Position = Vector3.Zero;
             v.IndexedPosition = new Vector3(64, 0, 64);
             v.Data["scope"] = v.Data["payload"] = v.Data["foreign"] = new byte[] { 255 };
+            var view = v.Views[Server];
+            v.Views[Server] = new KitObject.View(view.Revision, view.Owner, unchecked(view.DataRevision + 1), v.Position, new Dictionary<string, byte[]>(v.Data));
             SetOwner(v, Server, 0);
         }
         /// <summary>Read current server-side backing-object ownership.</summary>

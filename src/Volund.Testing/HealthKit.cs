@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Volund.Control;
+using Volund.Contracts;
 
 namespace Volund.Testing
 {
@@ -11,6 +12,163 @@ namespace Volund.Testing
             new System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery>();
         private readonly CallbackGuard _guard;
         private readonly DamageRules _rules;
+        private readonly HealthFloors _floors;
+        private CreditLedger _ledger = new CreditLedger();
+        private CreditSummary _summary = new CreditSummary();
+        private byte[] _published;
+        private double _realtime;
+        internal abstract class Record
+        {
+            internal const string SummaryKey = CreditSummary.Key;
+            private const string CorpseKey = CreditLedger.Key, DeathKey = "volund.health.death.v1";
+            internal abstract double Elapsed { get; }
+            protected abstract byte[] Read(string key);
+            protected abstract void Write(string key, byte[] bytes);
+            internal float Hp
+            {
+                get => Read("health") is byte[] bytes && bytes.Length == 4 ? BitConverter.ToSingle(bytes,0) : 100;
+                set => Write("health",BitConverter.GetBytes(value));
+            }
+            internal byte[] Published
+            {
+                get => Read(SummaryKey);
+                set => Write(SummaryKey,value);
+            }
+            internal LethalHit Lethal
+            {
+                get
+                {
+                    var bytes = Read(DeathKey);
+                    return bytes != null && LethalHit.TryRead(System.Text.Encoding.UTF8.GetString(bytes),out var hit) ? hit : default;
+                }
+                set => Write(DeathKey,System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant(
+                    $"{value.HitId:N}|{value.Kind}|{value.AttackerId}|{value.ToolTier}|{value.Marker}")));
+            }
+            internal byte[] Corpse
+            {
+                get => Read(CorpseKey);
+                set => Write(CorpseKey,value);
+            }
+        }
+        private Record record;
+        internal sealed class OwnerMemory
+        {
+            internal int Revision = -1;
+            internal CreditLedger Ledger;
+            internal CreditSummary Summary;
+        }
+        internal int OwnerRevision { get; private set; }
+        internal void Attach(Record saved, OwnerMemory memory, int revision)
+        {
+            OwnerRevision = revision;
+            record = saved;
+            _realtime = saved.Elapsed;
+            _lethal = saved.Lethal;
+            _published = saved.Published;
+            if (memory != null && memory.Revision == revision)
+            {
+                _ledger = memory.Ledger; _summary = memory.Summary;
+            }
+            else
+            {
+                TransferToNewOwner();
+                if (memory != null) { memory.Revision = revision; memory.Ledger = _ledger; memory.Summary = _summary; }
+            }
+        }
+        private LethalHit _lethal;
+        internal Net.KillDelivery Delivery { get; set; }
+        private readonly Dictionary<object,(string Name, bool Local)> players = new Dictionary<object,(string,bool)>();
+        private readonly HashSet<string> attackerFlags = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>Name-keyed native attacker flags in the model.</summary>
+        public IReadOnlyCollection<string> AttackerFlags => attackerFlags;
+        /// <summary>Calls to the local player's native kill receiver in the model.</summary>
+        public int LocalRegistrations { get; private set; }
+        /// <summary>Routed native kill registrations for other players in the model.</summary>
+        public int RemoteRegistrations { get; private set; }
+        /// <summary>Include a named attacker in the simulated game's player list.</summary>
+        public void AddPlayer(object body, string name, bool local) => players.Add(body, (name, local));
+
+        /// <summary>Set false to model the same native hits without credit observation.</summary>
+        public bool CreditEnabled { get; set; } = true;
+        /// <summary>World timestamp supplied by the scenario.</summary>
+        public double WorldTime { get; set; }
+        /// <summary>Session key supplied for a simulated victim.</summary>
+        public ObjectKey Victim { get; set; }
+        /// <summary>Replicated player identity of the victim.</summary>
+        public long VictimPlayerId { get; set; }
+        /// <summary>Prefab hash of the simulated victim.</summary>
+        public int Prefab { get; set; }
+        /// <summary>Position of the simulated victim.</summary>
+        public System.Numerics.Vector3 Position { get; set; }
+        /// <summary>Number of complete snapshots published by this owner.</summary>
+        public int Writes { get; private set; }
+
+        /// <summary>Read the synchronous owner report or this machine's frozen corpse copy.</summary>
+        public KillReport Kill => record?.Corpse is byte[] frozen ? CreditLedger.Decode(frozen).Report(record.Lethal)
+            : Owned ? _ledger.Report(_lethal) : null;
+        /// <summary>Append contributions to the supplied list.</summary>
+        public int ReadContributions(List<Contribution> into)
+        {
+            if (record?.Corpse is byte[] frozen) return CreditLedger.Decode(frozen).Read(into);
+            if (Owned) return _ledger.Read(into);
+            return CreditSummary.Decode(record != null ? record.Published : _published,WorldTime).Read(into);
+        }
+        internal byte[] Frozen() => Kill == null ? null : CreditLedger.EncodeFrozen(Kill);
+        /// <summary>Register an owner health floor.</summary>
+        public IDisposable Floor(Source source, Predicate<object> applies, float minimum) => _floors.Add(source, applies, minimum);
+
+        /// <summary>Supply the observed result of an effect application. Rejection preserves existing credit.</summary>
+        public void ApplyEffect(int hash, long playerId, bool accepted)
+            => ObserveEffect(hash,playerId,CreditEffectChange.HitAdd,accepted);
+
+        /// <summary>Attribute the observed native result. Poison compares its dose and remaining damage after application.</summary>
+        public void ObserveEffect(int hash,long playerId,CreditEffectChange change,bool present,float dose=0,float remaining=0)
+        {
+            var applier = StatusCredit.Applier(change,present,playerId,dose,remaining);
+            if (!applier.HasValue || !CreditEnabled || !Ready(this)) return;
+            _ledger.AppliedEffect(hash, applier.Value, WorldTime);
+            _summary.Effect(hash,applier.Value,WorldTime);
+            Flush();
+        }
+        /// <summary>Record zero-damage movement with an optional contributing object.</summary>
+        public bool RecordContribution(CreditTag tag, ObjectKey contributor = default)
+        {
+            if (!CreditEnabled || _guard.InCallback || _guard.ShutdownPending || !Ready(this) || !tag.Fits) return false;
+            _ledger.Add(tag.PlayerId, contributor, ContributionKind.Displacement, tag.Key, tag.Marker, "", WorldTime, 0);
+            _summary.Add(tag.PlayerId,ContributionKind.Displacement,WorldTime,0);
+            Flush();
+            return true;
+        }
+        /// <summary>Advance the publication timer independently of world-clock corrections.</summary>
+        public void Advance(double seconds)
+        {
+            if (!(seconds >= 0) || double.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
+            _realtime = record?.Elapsed ?? _realtime + seconds;
+            _floors.RetryPending();
+            Flush();
+        }
+        private void Flush()
+        {
+            if (Owned && Publish(_summary,WorldTime,_realtime,record,ref _published)) Writes++;
+        }
+        internal static bool Publish(CreditSummary summary, double now, double elapsed, Record target, ref byte[] previous)
+        {
+            summary.Expire(now);
+            if (!summary.Due(elapsed)) return false;
+            var next = summary.Encode(now);
+            bool changed = !next.AsSpan().SequenceEqual(target != null ? target.Published : previous);
+            if (changed && target != null) target.Published = next;
+            previous = next;
+            summary.Published(elapsed);
+            return changed;
+        }
+        /// <summary>Replace the owner memory with the latest complete snapshot received by the successor.</summary>
+        public void TransferToNewOwner()
+        {
+            _ledger = new CreditLedger();
+            _summary = CreditSummary.Decode(_published,WorldTime);
+            _summary.Inherit(_ledger);
+        }
         /// <summary>Warnings emitted by the guarded callbacks.</summary>
         public readonly List<string> Warnings = new List<string>();
         /// <summary>Whether the simulated local peer owns this object.</summary>
@@ -18,7 +176,12 @@ namespace Volund.Testing
         /// <summary>Whether the target still exists during damage or healing.</summary>
         public bool Exists = true;
         /// <summary>Current simulated hit points.</summary>
-        public float Health { get; private set; }
+        public float Health
+        {
+            get => record?.Hp ?? localHealth;
+            private set { localHealth = value; if (record != null) record.Hp = value; }
+        }
+        private float localHealth;
         /// <summary>Maximum hit points of the simulated target.</summary>
         public float Maximum { get; }
         /// <summary>Source of the last accepted healing attempt.</summary>
@@ -28,11 +191,15 @@ namespace Volund.Testing
         public HealthKit(float health = 100) : this(null, health) { }
 
         /// <summary>Share the item session's callback guard when testing a debit backed by item records.</summary>
-        public HealthKit(ItemsKit items, float health = 100)
+        public HealthKit(ItemsKit items, float health = 100) : this(health, items?.Session.Guard) { }
+
+        internal HealthKit(float health, CallbackGuard guard)
         {
             Maximum = Health = health;
-            _guard = items?.Session.Guard ?? new CallbackGuard(Warnings.Add);
+            _guard = guard ?? new CallbackGuard(Warnings.Add);
             _rules = new DamageRules(_guard, Warnings.Add);
+            _floors = new HealthFloors(_guard, Warnings.Add);
+            _floors.Remember(this, s => ReferenceEquals(this,s) && Exists);
         }
 
         /// <summary>Register a damage rule for one stage and return its removal handle.</summary>
@@ -44,9 +211,22 @@ namespace Volund.Testing
         /// <summary>One incoming hit. Supply the retained fraction after base-game resistance/shields, or skip the early stage for a direct tick.</summary>
         public float Hit(string kind, float amount, float retained = 1, bool direct = false, object attacker = null, bool statusTick = false, object identity = null)
         {
+            return HitWithCredit(kind, amount, null, retained, direct, attacker, statusTick, identity);
+        }
+
+        /// <summary>Simulate a hit with the attacker's observed player ID and the status effect hash when applicable.</summary>
+        public float HitWithCredit(string kind, float amount, CreditTag? credit, float retained = 1, bool direct = false,
+            object attacker = null, bool statusTick = false, object identity = null, long attackerPlayerId = 0,
+            ObjectKey contributor = default, string skill = "", int effect = 0)
+        {
+            if (!Ready(this) || credit.HasValue && (!CreditEnabled || !credit.Value.Fits) || !CreditLedger.Fits(skill, 32)) return 0;
+            if (_floors.Any) _floors.Minimum(this, Ready);
             if (!Ready(this)) return 0;
             var delivery = identity == null ? new DamageDelivery() : _deliveries.GetValue(identity, _ => new DamageDelivery());
-            var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, statusTick: statusTick);
+            long player = credit?.PlayerId ?? (statusTick ? _ledger.Applier(effect) : attackerPlayerId);
+            var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, null, statusTick,
+                CreditEnabled ? skill : "", CreditEnabled ? player : 0);
+            if (!direct && attacker != null && players.TryGetValue(attacker, out var named)) attackerFlags.Add(named.Name);
             if (!direct) amount = _rules.Run(DamageStage.BeforeResistance, cause, amount, Ready, delivery);
             if (!(amount > 0) || !Ready(this) || !delivery.BeginApply()) return 0;
             try
@@ -54,22 +234,54 @@ namespace Volund.Testing
                 if (cause.IsFall)
                 {
                     amount = _rules.Run(DamageStage.FallBeforeShields, cause, amount, Ready, delivery);
+                    amount = Limit(amount, out _);
                 }
                 amount *= retained;
                 if (!Ready(this)) return 0;
                 delivery.Scaled(amount);
                 if (amount <= 0.1f) return 0;
                 amount = _rules.Run(DamageStage.Final, cause, amount, Ready, delivery);
+                amount = Limit(amount, out var minimum);
                 if (!Ready(this)) return 0;
                 delivery.Applied = true;
                 float before = Health;
-                Health = Math.Max(0, before - amount);
+                Health = Math.Max(minimum, before - amount);
+                if (before > 0 && Health == 0)
+                {
+                    foreach (var registered in players.Values)
+                    {
+                        if (!attackerFlags.Contains(registered.Name)) continue;
+                        if (registered.Local) LocalRegistrations++;
+                        else RemoteRegistrations++;
+                    }
+                }
+                if (CreditEnabled && Health < before)
+                {
+                    var path = StatusCredit.Kind(statusTick,cause.IsFall,attacker != null,credit.HasValue);
+                    _ledger.Add(player, contributor, path, credit?.Key ?? "", credit?.Marker ?? "", skill, WorldTime, before - Health);
+                    _summary.Add(player,path,WorldTime,before-Health);
+                    if (Health == 0)
+                    {
+                        LethalHit.TryRead($"{delivery.Id:N}|{kind}|{contributor.User}:{contributor.Id}|0|", out _lethal);
+                        _ledger.Freeze(delivery.Id, Victim, Prefab, VictimPlayerId, WorldTime, Position);
+                        if (record != null) record.Lethal = _lethal;
+                        Delivery?.Submit(Kill);
+                        _summary.Clear();
+                    }
+                    Flush();
+                }
                 return before - Health;
             }
             finally
             {
                 delivery.Settle(_guard, Warnings.Add);
             }
+        }
+
+        private float Limit(float amount, out float minimum)
+        {
+            minimum = Math.Min(Health, _floors.Minimum(this, Ready));
+            return minimum > 0 ? Math.Min(amount, Health - minimum) : amount;
         }
 
         /// <summary>Apply healing with the requested scaling and payment. Returns the actual gain.</summary>

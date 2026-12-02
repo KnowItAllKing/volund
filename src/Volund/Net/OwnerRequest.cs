@@ -20,21 +20,29 @@ namespace Volund
         Unavailable,
         /// <summary>A previously admitted effect stopped.</summary>
         Ended,
-        /// <summary>The local sender exceeded its budget.</summary>
-        RateLimited
+        /// <summary>The requesting connection exceeded its submission or active request budget.</summary>
+        RateLimited,
+        /// <summary>The target owner connection left.</summary>
+        OwnerLeft,
+        /// <summary>The router stopped tracking an admitted effect.</summary>
+        ListenerEnded
     }
 
     /// <summary>A final answer or a separate best-effort end notification.</summary>
     public readonly struct OwnerAnswer
     {
-        internal OwnerAnswer(Guid id, OwnerAnswerKind kind, long seen = 0, string reason = "", byte[] reply = null)
-        { RequestId = id; Kind = kind; OwnerSeen = seen; Reason = reason; Reply = reply ?? Array.Empty<byte>(); }
+        internal OwnerAnswer(Guid id, OwnerAnswerKind kind, long seen = 0, string reason = "", byte[] reply = null, PeerConnection connection = default)
+        { RequestId = id; Kind = kind; OwnerSeen = seen; Reason = reason; Reply = reply ?? Array.Empty<byte>(); Connection = connection; }
         /// <summary>Request identifier.</summary>
         public Guid RequestId { get; }
         /// <summary>Outcome.</summary>
         public OwnerAnswerKind Kind { get; }
         /// <summary>Owner reported by the answering machine, zero if unknown.</summary>
         public long OwnerSeen { get; }
+        /// <summary>Connection that checked the body or reported the effect end, scoped to the requester.
+        /// Empty for router-generated answers or when the original connection can no longer be identified.</summary>
+        public PeerConnection Connection { get; }
+        internal OwnerAnswer From(PeerConnection connection) => new(RequestId, Kind, OwnerSeen, Reason, Reply, connection);
         /// <summary>Consumer refusal or end reason.</summary>
         public string Reason { get; }
         /// <summary>Consumer reply bytes.</summary>
@@ -61,7 +69,7 @@ namespace Volund
         { Id = id; From = from; Target = target; Body = body; Payload = payload; }
         /// <summary>Original request identifier.</summary>
         public Guid Id { get; }
-        /// <summary>Server-observed requester, or local peer with unavailable connection fields.</summary>
+        /// <summary>Requester identity sampled by the server. Local host fields come from its character.</summary>
         public PeerIdentity From { get; }
         /// <summary>World-session identifier.</summary>
         public ObjectKey Target { get; }
@@ -94,7 +102,8 @@ namespace Volund
         internal ConsumerAction<OwnerAnswer> Answered, Ended;
         internal Guid Token;
         internal PeerConnection Owner;
-        internal double Deadline;
+        internal long OwnerPeer;
+        internal double Deadline, ListenerUntil;
         internal bool Local;
         internal readonly System.Collections.Generic.Dictionary<(PeerConnection, Guid), OwnerAnswer> EarlyEnds = new System.Collections.Generic.Dictionary<(PeerConnection, Guid), OwnerAnswer>();
     }

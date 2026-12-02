@@ -40,7 +40,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly PropertyDependency EnvInstance = Declare.Property("envman.instance",
             "The environment manager, present once a world is loading; the environment probe waits for it.",
-            Game, "EnvMan", "instance", Scope.Static, "EnvMan", get: true, set: false, DiagnosticsOnly);
+            Game, "EnvMan", "instance", Scope.Static, "EnvMan", get: true, set: false, new[] { Need.Required(Diagnostics), Need.Required(ServiceCatalog.WorldClock) });
 
         internal static readonly FieldDependency Environments = Declare.Field("envman.environments",
             "The list of known environments.",

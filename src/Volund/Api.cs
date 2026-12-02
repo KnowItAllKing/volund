@@ -11,10 +11,15 @@ namespace Volund
         public const string ServerRecords = "server-records";
         /// <summary>Requests handled by a loaded body owner.</summary>
         public const string OwnerRequests = "owner-requests";
+        /// <summary>World time, schedule inputs and server sleep limits.</summary>
+        public const string WorldClock = "world-clock";
+
         /// <summary>Protects the live server admin list from incoming snapshots.</summary>
         public const string AdminListGuard = "admin-list-guard";
         /// <summary>Connection-based byte channels and server admin checks.</summary>
         public const string PeerChannel = "peer-channel";
+        /// <summary>Owner-side hit contributions and kill reports.</summary>
+        public const string DamageCredit = "damage-credit";
 
         /// <summary>Persistent age credit at native plant and animal maturity checks.</summary>
         public const string Growth = "growth";

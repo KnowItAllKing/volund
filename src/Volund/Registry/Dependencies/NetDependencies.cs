@@ -22,7 +22,7 @@ namespace Volund.Registry.Dependencies
             "Keep incoming list snapshots off the server.", Assemblies.Valheim, "ZNet", "RPC_AdminList", Scope.Instance, "void", new[] { "ZRpc", "ZPackage" }, Required);
 
         internal static readonly MethodDependency Server = Declare.Method("net.is-server",
-            "Determine this world's role.", Assemblies.Valheim, "ZNet", "IsServer", Scope.Instance, "bool", System.Array.Empty<string>(), Required);
+            "Determine this world's role.", Assemblies.Valheim, "ZNet", "IsServer", Scope.Instance, "bool", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.WorldClock) });
 
         internal static readonly MethodDependency Package = Declare.Method("net.package-create",
             "Wrap an encoded frame.", Assemblies.Valheim, "ZPackage", ".ctor", Scope.Instance, "void", new[] { "byte[]" }, Required);

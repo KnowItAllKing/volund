@@ -179,6 +179,10 @@ namespace Volund.Game
             }, false);
         }
 
+        internal bool SupportsClock(ZNet current, ZNetPeer peer) => Available && ReferenceEquals(world, current) &&
+            connected.TryGetValue(Protocol.Server, out var connection) && ReferenceEquals(connection, rpc.Get(peer)) &&
+            Protocol.Supports(Protocol.Server);
+
         internal bool Identify(long peer, out PeerIdentity identity)
         {
             identity = default;

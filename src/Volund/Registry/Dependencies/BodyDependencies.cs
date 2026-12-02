@@ -139,7 +139,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency ServerPeer = Declare.Method("body.serverpeer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetServerPeer",
-            Scope.Instance, "ZNetPeer", new string[0], Network);
+            Scope.Instance, "ZNetPeer", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.WorldClock) });
 
         internal static readonly MethodDependency LocalPeer = Declare.Method("body.localpeer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetUID",

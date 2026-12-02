@@ -462,6 +462,36 @@ Volund makes the server ignore admin lists sent by peers. Valheim also registers
 
 For off-game tests, construct a `Volund.Testing.NetKit`, register handlers with `Server.Open` and `Clients[i].Open`, and call `Step` to advance time and delivery. Use `Link(from, to)` to change one direction's delay, jitter, loss, duplication or reordering, or to hold traffic until release. Replaying the same script with the same seed reproduces the trace.
 
+## Scheduling by world time
+
+Read `WorldClock` on the game thread. Every numeric property is nullable. Check `WorldClock.Ready` before computing a schedule and use `ReadyChanged` to start or suspend work as readiness changes. Clear cached world identity and schedule state when readiness is lost. A seed or UID of zero can be a real value.
+
+| Property | Source and first valid reading |
+| --- | --- |
+| `Seed`, `WorldUid` | On a client, the server's peer-info message supplies the world seed and UID. Volund waits for the current admitted server connection to announce the matching peer protocol. A disconnected or incompatible client reads null. On a host or dedicated server, Volund reads the world after the saved clock finishes loading successfully. |
+| `RawNow` | Game world time in seconds. Client peer info supplies the initial time. The game advances it locally and accepts later server corrections. Volund uses the same admission and reset rules as for the seed. |
+| `Now` | Starts at the first valid raw reading of each session. A small backward correction holds the last published time until raw time catches up. A backward step of at least five seconds or a forward step greater than five seconds takes effect immediately. |
+| `DayLength` | Seconds per day from the local environment instance, read live. This value can arrive before or after peer info and remains readable while that instance exists. The peer-info message carries no day length. A serialized scene or mod can override the field default. |
+| `Ready` | Time, seed and UID are available and the live day length is positive. Consumers can inspect each value's `HasValue` separately. |
+
+`Jumped` delivers a tuple with the previous published `Old` time and corrected `New` time. The threshold compares successive raw readings. A hold can make `Old` differ from the previous raw reading. Valheim sends net time about every two seconds and sets no bound on the correction size. Five seconds is Volund's threshold. The first sample of a new session establishes a starting point without raising a jump.
+
+```csharp
+if (!WorldClock.Ready) return;
+long day = (long)Math.Floor(WorldClock.Now.Value / WorldClock.DayLength.Value);
+ulong slot = Volund.Contracts.Schedule.Slot(WorldClock.Seed.Value, "example.weather", day);
+```
+
+The same seed, key and index produce the same slot everywhere. The hash uses 64-bit FNV-1a over the four-byte seed, the exact UTF-16 code units of the key, and the eight-byte index, in that order. Each integer uses its least significant byte first. Signed inputs use two's complement. The empty key is valid. Null throws `ArgumentNullException`.
+
+Two machines can choose different current indices for a short time around a boundary, by their clock difference. Use the same keys, settings and day length on all machines. Decide a boundary's world-wide consequences on the server, or make local effects tolerate a few seconds on either side. A large rollback can revisit a whole slot. Consumers that apply a consequence once should record which slot they applied.
+
+`SleepSkip.Limit(source, now => latest)` registers a callback until its handle is disposed. Only the server or host runs it. Every callback sees the same raw skip-start time in seconds and returns an absolute target in world seconds. Return null to abstain. Volund visits sources in rank order and uses the earliest finite bound or the target its postfix sees, whichever is earlier. A bound in the past stops a forward skip at its start time. A thrown callback is logged and removed. A duplicate source registration logs a warning and leaves the first one in place.
+
+The last-priority postfix shortens the target. The game keeps its original walking speed, so a shorter skip finishes sooner. Another mod writing the target afterward can move it later.
+
+For an off-game test, create a `NetKit` with two clients, set each machine's `Clock.SetEnvironment(secondsPerDay)`, and step until both clocks are ready. Give the clients different `ClockOffset` values and use `JumpWorldTime` to put them on opposite sides of an index boundary. Subscribe to `Clock.Jumped` to test corrections, and call `Server.Clock.SkipTarget(gameTarget)` to test the registered limits.
+
 ## Diagnosing service issues after a game update
 
 ### For mod authors and users

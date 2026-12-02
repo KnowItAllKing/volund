@@ -1,0 +1,151 @@
+using System;
+using System.Reflection;
+using HarmonyLib;
+using Volund.Control;
+using Volund.Net;
+using Volund.Registry;
+using Volund.Registry.Dependencies;
+using D = Volund.Registry.Dependencies.ClockDependencies;
+
+namespace Volund
+{
+    /// <summary>Game-thread clock readings. Each nullable value is absent until its source is ready.</summary>
+    public static class WorldClock
+    {
+        /// <summary>World seconds with small backward corrections absorbed.</summary>
+        public static double? Now => Game.ClockDriver.Read.Now;
+        /// <summary>World seconds including every observed correction.</summary>
+        public static double? RawNow => Game.ClockDriver.Read.RawNow;
+        /// <summary>Seconds per day on the live local environment.</summary>
+        public static long? DayLength => Game.ClockDriver.Read.DayLength;
+        /// <summary>Seed for the current admitted world.</summary>
+        public static int? Seed => Game.ClockDriver.Read.Seed;
+        /// <summary>UID for the current admitted world.</summary>
+        public static long? WorldUid => Game.ClockDriver.Read.WorldUid;
+        /// <summary>Time and identity are present and the live day length is positive.</summary>
+        public static bool Ready => Game.ClockDriver.Read.Ready;
+        /// <summary>Changes to combined readiness.</summary>
+        public static event Action<bool> ReadyChanged
+        {
+            add => Game.ClockDriver.State.Readiness.Add(value);
+            remove => Game.ClockDriver.State.Readiness.Remove(value);
+        }
+        /// <summary>Published time before and after a backward correction of at least five seconds or forward jump over five seconds.</summary>
+        public static event Action<(double Old, double New)> Jumped
+        {
+            add => Game.ClockDriver.State.Jumps.Add(value);
+            remove => Game.ClockDriver.State.Jumps.Remove(value);
+        }
+    }
+
+    /// <summary>Server-side limits on a sleep skip.</summary>
+    public static class SleepSkip
+    {
+        /// <summary>Supply the latest permitted target from the raw time at skip start. Return null to abstain.</summary>
+        public static IDisposable Limit(Source owner, Func<double, double?> latestTarget)
+        {
+            Api.Require(ServiceNames.WorldClock);
+            return Game.ClockDriver.Limits.Add(owner, latestTarget);
+        }
+    }
+}
+
+namespace Volund.Game
+{
+    internal static class ClockDriver
+    {
+        internal static ClockState State = new ClockState(Callbacks.Guard, VolundPlugin.Warn);
+        internal static SkipLimits Limits = new SkipLimits(Callbacks.Guard, VolundPlugin.Warn);
+        private static readonly GameStaticGetter<EnvMan> Env = Bind.StaticGetter<EnvMan>(DiagnosticsDependencies.EnvInstance);
+        private static readonly GameField<EnvMan, long> Day = Bind.Field<EnvMan, long>(D.Day);
+        private static readonly GameField<EnvMan, double> Target = Bind.Field<EnvMan, double>(D.Target);
+        private static readonly GameStaticGetter<ZNet> Net = Bind.StaticGetter<ZNet>(PresentationDependencies.Net);
+        private static readonly GameMethod<Func<ZNet, double>> Time = Bind.Method<Func<ZNet, double>>(PresentationDependencies.Time);
+        private static readonly GameMethod<Func<ZNet, bool>> Server = Bind.Method<Func<ZNet, bool>>(NetDependencies.Server);
+        private static readonly GameMethod<Func<ZNet, ZNetPeer>> Peer = Bind.Method<Func<ZNet, ZNetPeer>>(BodyDependencies.ServerPeer);
+        private static readonly GameAccessor<ZNet, bool> Stopped = Bind.Accessor<ZNet, bool>(D.Stopped);
+        private static readonly GameStaticField<bool> LoadError = Bind.StaticField<bool>(D.LoadError);
+        private static readonly GameStaticField<World> World = Bind.StaticField<World>(D.World);
+        private static readonly GameField<World, int> Seed = Bind.Field<World, int>(D.Seed);
+        private static readonly GameField<World, long> Uid = Bind.Field<World, long>(D.Uid);
+        private static ZNet loadedServer;
+        private static object session;
+        private static bool refreshing;
+
+        internal static ClockState Read { get { Refresh(); return State; } }
+
+        internal static void Install()
+        {
+            var service = ServiceCatalog.WorldClock;
+            MethodInfo Patch(string name) => typeof(ClockDriver).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static);
+            Hooks.Postfix(service, D.Load, Patch(nameof(Loaded)));
+            foreach (var write in new[] { D.SetTime, D.ReceivedTime })
+            {
+                Hooks.Prefix(service, write, Patch(nameof(Refresh)), Priority.First);
+                Hooks.Postfix(service, write, Patch(nameof(Refresh)), Priority.Last);
+            }
+            Hooks.Postfix(service, D.Morning, Patch(nameof(Clamp)), Priority.Last);
+        }
+
+        private static void Loaded(ZNet __instance) => loadedServer = __instance;
+
+        internal static void Refresh()
+        {
+            if (refreshing) return;
+            refreshing = true;
+            try
+            {
+                if (!ServiceGate.TryRun(ServiceNames.WorldClock, "reading world clock", Sample))
+                    State.Observe(null, null, null, null);
+            }
+            finally { refreshing = false; }
+            State.Deliver();
+        }
+
+        private static void Sample()
+        {
+            var env = Env.Get();
+            long? day = env == null ? null : Day.Get(env);
+            var net = Net.Get();
+            object current = null;
+            if (net != null && !Stopped.Get(net))
+            {
+                if (Server.Call(net))
+                {
+                    if (ReferenceEquals(net, loadedServer) && !LoadError.Get()) current = net;
+                }
+                else
+                {
+                    var peer = Peer.Call(net);
+                    if (peer != null && PeerNetwork.Instance.SupportsClock(net, peer)) current = peer;
+                }
+            }
+            if (!ReferenceEquals(session, current))
+            {
+                session = current;
+                State.Observe(null, null, null, day);
+            }
+            var world = current == null ? null : World.Get();
+            if (world == null) State.Observe(null, null, null, day);
+            else State.Observe(Time.Call(net), Seed.Get(world), Uid.Get(world), day);
+        }
+
+        private static void Clamp(EnvMan __instance) => ServiceGate.TryRun(ServiceNames.WorldClock, "limiting sleep", () =>
+        {
+            var net = Net.Get();
+            if (net == null || !Server.Call(net) || Stopped.Get(net)) return;
+            double target = Target.Get(__instance);
+            double result = Limits.Apply(Time.Call(net), target);
+            if (result < target && !Callbacks.Guard.ShutdownPending && net == Net.Get() && !Stopped.Get(net))
+                Target.Set(__instance, Math.Min(Target.Get(__instance), result));
+        });
+
+        internal static void Stop()
+        {
+            session = null;
+            loadedServer = null;
+            State = new ClockState(Callbacks.Guard, VolundPlugin.Warn);
+            Limits = new SkipLimits(Callbacks.Guard, VolundPlugin.Warn);
+        }
+    }
+}

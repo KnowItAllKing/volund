@@ -11,6 +11,10 @@ namespace Volund.Testing
     /// <summary>Protocol versions for mixed-version fixtures. Zero models a missing plugin.</summary>
     public sealed class NetKitOptions
     {
+        /// <summary>World generation seed, independent of the link fault seed.</summary>
+        public int WorldSeed { get; set; }
+        /// <summary>World identity reported by the server.</summary>
+        public long WorldUid { get; set; } = 1;
         /// <summary>Server version.</summary>
         public int ServerVersion { get; set; } = PeerProtocol.Version;
         /// <summary>Per-client versions, in client order. Unspecified clients use the production version.</summary>
@@ -87,6 +91,7 @@ namespace Volund.Testing
             Version = version;
             guard = new CallbackGuard(kit.Record);
             Protocol = new PeerProtocol(new Adapter(this), guard, version);
+            Clock = new WorldClockKit(kit, this, guard);
         }
         /// <summary>Current connection ID.</summary>
         public long Peer { get; internal set; }
@@ -107,7 +112,14 @@ namespace Volund.Testing
         /// <summary>True while the endpoint has joined this world.</summary>
         public bool Connected { get; internal set; }
         /// <summary>Offset from the fixture world clock.</summary>
-        public double ClockOffset { get; set; }
+        public double ClockOffset
+        {
+            get => clockOffset;
+            set { clockOffset = value; Clock.Observe(); }
+        }
+        private double clockOffset;
+        /// <summary>This machine's world clock and sleep limits.</summary>
+        public WorldClockKit Clock { get; }
         /// <summary>Time observed on this machine.</summary>
         public double WorldTime => kit.WorldTime + (this == kit.Server ? 0 : ClockOffset);
         /// <summary>Server-side frames dropped by the rate limiter.</summary>
@@ -168,6 +180,10 @@ namespace Volund.Testing
         public KitMachine Server { get; }
         /// <summary>Client machines in creation order.</summary>
         public IReadOnlyList<KitMachine> Clients { get; }
+        /// <summary>Schedule seed shared with admitted clients.</summary>
+        public int Seed { get; }
+        /// <summary>Current world identity.</summary>
+        public long WorldUid { get; }
         /// <summary>Server world time.</summary>
         public double WorldTime { get; private set; }
         /// <summary>Timestamped transport events and frame bytes in delivery order.</summary>
@@ -178,8 +194,11 @@ namespace Volund.Testing
         {
             if (clients < 0) throw new ArgumentOutOfRangeException(nameof(clients));
             options ??= new NetKitOptions();
+            Seed = options.WorldSeed;
+            WorldUid = options.WorldUid;
             random = unchecked((uint)seed);
             Server = new KitMachine(this, nextPeer, options.ServerVersion) { Connected = true };
+            Server.Clock.Observe();
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             var machines = new List<KitMachine>();
             Clients = machines.AsReadOnly();
@@ -201,7 +220,17 @@ namespace Volund.Testing
         /// <summary>Get the link for one direct direction.</summary>
         public KitLink Link(KitMachine from, KitMachine to) => links[(from, to)];
         /// <summary>Move world time independently of transport deadlines.</summary>
-        public void JumpWorldTime(double seconds) => WorldTime += seconds;
+        public void JumpWorldTime(double seconds)
+        {
+            WorldTime += seconds;
+            ObserveClocks();
+        }
+
+        private void ObserveClocks()
+        {
+            Server.Clock.Observe();
+            foreach (var client in Clients) client.Clock.Observe();
+        }
 
         /// <summary>Disconnect a client and discard all traffic belonging to this connection.</summary>
         public void Disconnect(KitMachine client)
@@ -213,6 +242,7 @@ namespace Volund.Testing
             link.LastArrival = Link(client, Server).LastArrival = 0;
             Server.Protocol.Disconnect(client.Peer);
             client.Protocol.Reset();
+            client.Clock.SetEnvironment(null);
         }
 
         /// <summary>Reconnect with the current identity.</summary>
@@ -273,6 +303,7 @@ namespace Volund.Testing
             }
             Server.Protocol.Update();
             foreach (var client in Clients) client.Protocol.Update();
+            ObserveClocks();
             if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
         }
 

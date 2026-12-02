@@ -7,6 +7,9 @@ namespace Volund
     /// <summary>Names of the services Volund offers. Pass these to <see cref="Api.GetStatus"/> and friends.</summary>
     public static class ServiceNames
     {
+        /// <summary>World time, schedule inputs and server sleep limits.</summary>
+        public const string WorldClock = "world-clock";
+
         /// <summary>Connection-based byte channels and server admin checks.</summary>
         public const string PeerChannel = "peer-channel";
 

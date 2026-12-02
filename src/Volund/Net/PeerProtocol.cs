@@ -58,6 +58,7 @@ namespace Volund.Net
         internal long Local, Server;
         internal long RateDrops { get; private set; }
         internal bool IsServer => Local != 0 && Server == Local;
+        internal bool Supports(long peer) => links.TryGetValue(peer, out var link) && link.Version == version;
         internal long[] Ready => links.Where(p => p.Value.Version == version).Select(p => p.Key).OrderBy(p => p).ToArray();
 
         internal PeerProtocol(IPeerTransport transport, CallbackGuard guard, int version = Version)

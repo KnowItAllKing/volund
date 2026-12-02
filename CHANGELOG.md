@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Mods can send bounded messages to the server or another peer and ask the server whether a connection is an admin. The independent `admin-list-guard` service makes dedicated servers and hosts ignore admin lists sent by peers, even if the channel is unavailable. Clients continue to accept the server’s snapshots. Valheim registers the list receiver on both roles, and on the server that receiver could overwrite the live list in memory.
+- A received message carries its sender's connection handle for later replies. The server reserves a relay share for each ready client and leaves room in its socket queue for world sync.
 - `Volund.Testing.NetKit` runs the same channel protocol off-game with a server, clients, a clock and seeded link faults.
 - The offline checker supports `--role server`. Both baselines now record `no-body` for methods without managed IL. Packaging checks both builds and includes their assembly identities in the release notes.
 - Coverage requires a method record in both baselines. Use `--client-baseline` or `--server-baseline` to check alternate files. A managed body appearing or disappearing exits 3, as does an unreviewed or stale client/server pair.

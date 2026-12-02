@@ -21,19 +21,30 @@ namespace Volund.Net
     {
         internal const int Version = 2, MaxPayload = 8192;
         private const int Header = 11, MaxKey = 512;
+        // Leave 2,048 bytes for world sync and 64 for the direct RPC envelope.
+        private const int QueueLimit = 8192 - 64;
         internal const int MaxFrame = Header + MaxKey + MaxPayload + 8;
         private enum Kind : byte { Hello, Ack, Data, Relay, Delivered, Ask, Answer, Joined, Left }
         private sealed class Link
         {
             internal int? Version;
             internal long Generation;
-            internal readonly Queue<(double Time, int Size)> Relays = new Queue<(double, int)>();
+            private const int RelayFrameLimit = 100, RelayByteLimit = 16384;
+            private readonly Queue<(double Time, int Size, long Sender)> Relays = new Queue<(double, int, long)>();
             private int relayBytes;
-            internal bool Relay(double now, int size)
+            internal bool Relay(double now, int size, long senderGeneration, int readySenders)
             {
                 while (Relays.Count > 0 && Relays.Peek().Time <= now - 1) relayBytes -= Relays.Dequeue().Size;
-                if (Relays.Count >= 100 || size > 16384 - relayBytes) return false;
-                Relays.Enqueue((now, size));
+                if (Relays.Count >= RelayFrameLimit || size > RelayByteLimit - relayBytes) return false;
+                int frames = 0, bytes = 0;
+                foreach (var entry in Relays)
+                {
+                    if (entry.Sender != senderGeneration) continue;
+                    frames++;
+                    bytes += entry.Size;
+                }
+                if (frames >= RelayFrameLimit / readySenders || bytes + size > RelayByteLimit / readySenders) return false;
+                Relays.Enqueue((now, size, senderGeneration));
                 relayBytes += size;
                 return true;
             }
@@ -71,7 +82,8 @@ namespace Volund.Net
         private readonly Dictionary<long, PeerConnection> indirect = new Dictionary<long, PeerConnection>();
         private PeerConnection Handle(long peer, long serial) => new PeerConnection(peer, serial, scope);
         internal bool IsCurrent(PeerConnection connection) => ReferenceEquals(connection.Scope, scope) &&
-            ((links.TryGetValue(connection.Peer, out var link) && link.Version == version && link.Generation == connection.Generation) ||
+            ((Local != 0 && Server != 0 && connection.Peer == Local && connection.Generation == LocalGeneration) ||
+             (links.TryGetValue(connection.Peer, out var link) && link.Version == version && link.Generation == connection.Generation) ||
              (indirect.TryGetValue(connection.Peer, out var remote) && remote.Generation == connection.Generation));
 
         private void ForgetMembership()
@@ -103,6 +115,7 @@ namespace Volund.Net
         internal long SuppressedWarnings { get; private set; }
         internal long RelayDrops { get; private set; }
         internal long Local, Server;
+        private long LocalGeneration => -1 - session;
         internal bool HasQueries => queries.Count != 0;
         internal long RateDrops { get; private set; }
         internal bool IsServer => Local != 0 && Server == Local;
@@ -222,14 +235,14 @@ namespace Volund.Net
             {
                 int size = Header + KeyEncoding.GetByteCount(channel.Key) + bytes.Length;
                 if (!loopback.Admit(transport.Now, size)) { RateDrops++; return SendResult.RateLimited; }
-                inbox.Enqueue((++nextDelivery, channel, Local, new ChannelMessage(Local, true, (byte[])bytes.Clone())));
+                inbox.Enqueue((++nextDelivery, channel, Local, new ChannelMessage(Handle(Local, LocalGeneration), true, (byte[])bytes.Clone())));
                 return SendResult.Queued;
             }
             long hop = IsServer ? dest : Server;
             if (!links.TryGetValue(hop, out var link)) return SendResult.NotConnected;
             if (link.Version != version) return SendResult.NoPeerSupport;
             if (!IsServer && dest != Local && dest != Server && !members.ContainsKey(dest)) return SendResult.NoPeerSupport;
-            if (IsServer && transport.QueuedBytes(hop) > 10240 - Header - KeyEncoding.GetByteCount(channel.Key) - bytes.Length)
+            if (IsServer && transport.QueuedBytes(hop) > QueueLimit - Header - KeyEncoding.GetByteCount(channel.Key) - bytes.Length)
                 return SendResult.RateLimited;
             Kind route = !IsServer && dest != Server ? Kind.Relay : Kind.Data;
             if (Data(hop, route, dest, channel.Key, bytes)) return SendResult.Sent;
@@ -333,13 +346,18 @@ namespace Volund.Net
                 if (links.TryGetValue(value, out var target) && target.Version == version)
                 {
                     if (value != peer && target.Generation != token) return;
-                    if (transport.QueuedBytes(value) <= 10240 - frame.Length && target.Relay(transport.Now, frame.Length)) Data(value, Kind.Delivered, peer, key, payload);
+                    int readySenders = links.Values.Count(l => l.Version == version);
+                    if (transport.QueuedBytes(value) <= QueueLimit - frame.Length &&
+                        target.Relay(transport.Now, frame.Length, link.Generation, readySenders))
+                        Data(value, Kind.Delivered, peer, key, payload);
                     else RelayDrops++;
                 }
                 return;
             }
             long sender = kind == Kind.Delivered ? value : peer;
-            inbox.Enqueue((++nextDelivery, channel, peer, new ChannelMessage(sender, !IsServer && kind == Kind.Data, payload)));
+            var connection = kind != Kind.Delivered ? Handle(peer, link.Generation) :
+                sender == Local ? Handle(Local, LocalGeneration) : indirect[sender];
+            inbox.Enqueue((++nextDelivery, channel, peer, new ChannelMessage(connection, !IsServer && kind == Kind.Data, payload)));
         }
 
         internal void Shutdown()
@@ -386,12 +404,14 @@ namespace Volund.Net
                 var item = inbox.Dequeue();
                 if (!Current(item.Channel)) continue;
                 bool go = item.Channel.Handler.Call<object>(guard, item.Message, null, null, out string error);
-                if (error != null) Warn(error);
+                if (error != null) Warn(error, ref item.Channel.NextWarning);
                 if (!go) return;
             }
         }
 
-        private void Warn(string error)
+        private void Warn(string error) => Warn(error, ref nextWarning);
+
+        private void Warn(string error, ref double nextWarning)
         {
             if (transport.Now < nextWarning) { SuppressedWarnings++; return; }
             nextWarning = transport.Now + 1;

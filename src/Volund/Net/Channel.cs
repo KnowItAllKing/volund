@@ -15,11 +15,21 @@ namespace Volund
         PlayFab
     }
 
-    /// <summary>A direct connection generation local to this endpoint.</summary>
-    public readonly struct PeerConnection
+    /// <summary>Identifies one peer connection as observed by this endpoint.</summary>
+    public readonly struct PeerConnection : IEquatable<PeerConnection>
     {
         internal PeerConnection(long peer, long generation, object scope) { Peer = peer; Generation = generation; Scope = scope; }
         internal object Scope { get; }
+        /// <inheritdoc/>
+        public bool Equals(PeerConnection other) => ReferenceEquals(Scope, other.Scope) && Peer == other.Peer && Generation == other.Generation;
+        /// <inheritdoc/>
+        public override bool Equals(object value) => value is PeerConnection other && Equals(other);
+        /// <inheritdoc/>
+        public override int GetHashCode() => HashCode.Combine(Scope, Peer, Generation);
+        /// <summary>Compare scoped connection identities.</summary>
+        public static bool operator ==(PeerConnection a, PeerConnection b) => a.Equals(b);
+        /// <summary>Compare scoped connection identities.</summary>
+        public static bool operator !=(PeerConnection a, PeerConnection b) => !a.Equals(b);
         /// <summary>Peer-selected ID, reusable after departure.</summary>
         public long Peer { get; }
         /// <summary>Local generation distinguishing successive connections.</summary>
@@ -77,8 +87,10 @@ namespace Volund
     /// <summary>A delivered application message.</summary>
     public readonly struct ChannelMessage
     {
-        internal ChannelMessage(long sender, bool server, byte[] payload)
-        { Sender = sender; FromServer = server; Payload = payload; }
+        internal ChannelMessage(PeerConnection connection, bool server, byte[] payload)
+        { Connection = connection; Sender = connection.Peer; FromServer = server; Payload = payload; }
+        /// <summary>Connection handle of the original sender on the receiving endpoint.</summary>
+        public PeerConnection Connection { get; }
         /// <summary>Original sender, stamped by the server for relayed messages.</summary>
         public long Sender { get; }
         /// <summary>True when the server originated the message.</summary>
@@ -93,6 +105,7 @@ namespace Volund
         internal readonly Net.PeerProtocol Protocol;
         internal readonly string Key;
         internal readonly int Maximum;
+        internal double NextWarning;
         internal readonly ConsumerAction<ChannelMessage> Handler;
         internal Channel(Net.PeerProtocol protocol, string key, int maximum, Action<ChannelMessage> handler)
         {

@@ -32,12 +32,14 @@ namespace Volund.Testing
                 if (machine == machine.kit.Server && machine.kit.DedicatedServer) return null;
                 return record?.Loaded(machine);
             }
-            public PeerIdentity Identity(long peer) => peer == machine.Peer ? new PeerIdentity(peer, "", "", PeerBackend.Other, 0, default) :
+            public PeerIdentity Identity(long peer) => peer == machine.Peer ? new PeerIdentity(peer, "", "", PeerBackend.Other, machine.kit.DedicatedServer ? 0 : machine.ReportedPlayerId,
+                machine.kit.DedicatedServer ? default : machine.ReportedCharacter) :
                 machine.TryIdentify(peer, out var who) ? who : default;
             public void Warn(string text) => machine.kit.Record(text);
         }
         internal OwnerRouter OpenRequests() => new OwnerRouter(new OwnerWorld(this), Protocol, guard);
-        internal void CheckOwnerGuard() => kit.CheckGuard(guard);
+        internal int GuardedOwnerCalls { get; private set; }
+        internal void CheckOwnerGuard() { GuardedOwnerCalls++; kit.CheckGuard(guard); }
         /// <summary>Owner request registration and submission on this machine.</summary>
         public KitOwnerRequests Requests { get; private set; }
     }

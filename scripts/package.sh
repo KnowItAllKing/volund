@@ -25,7 +25,7 @@ check=tools/Volund.Check/bin/Release/net10.0/volund-check.dll
 plugin=src/Volund/bin/Release
 kit=src/Volund.Testing/bin/Release
 refs="$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)"
-dotnet "$check" coverage --volund "$plugin/Volund.dll"
+dotnet "$check" coverage --assemblies "${refs}game" --server-assemblies "${refs}server" --volund "$plugin/Volund.dll"
 mkdir -p dist
 tmp=$(mktemp -d dist/.volund-XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT

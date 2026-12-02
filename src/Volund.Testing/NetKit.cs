@@ -147,6 +147,7 @@ namespace Volund.Testing
         /// <summary>Reported character-file identity.</summary>
         public long ReportedPlayerId { get; set; }
         internal uint Login { get; set; }
+        internal long JoinOrder { get; set; }
         /// <summary>Reported character key for this login.</summary>
         public ObjectKey ReportedCharacter => new ObjectKey(Peer, Login);
         /// <summary>Socket-bound identity. Set empty for a reported-only backend.</summary>
@@ -242,7 +243,7 @@ namespace Volund.Testing
             foreach (var c in online) Connect(c);
         }
         private uint random;
-        private long nextPeer = 1, order;
+        private long nextPeer = 1, order, joinOrder;
         private bool guardViolation;
         internal double Elapsed;
         /// <summary>World server.</summary>
@@ -299,6 +300,9 @@ namespace Volund.Testing
             if (!client.Connected) return;
             client.Connected = false;
             foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
+            // ZDOMan.RemoveOrphanNonPersistentZDOS: client 1458-1470, dedicated 1441-1453.
+            foreach (var record in objects.Values.Where(o => !o.Persistent && o.OwnerSeenBy(Server) != Server.Peer &&
+                !Clients.Any(c => c.Connected && c.Peer == o.OwnerSeenBy(Server))).ToArray()) DestroyRecord(record);
             updates.RemoveAll(u => u.From == client || u.To == client);
             foreach (var record in objects.Values) record.Views.Remove(client);
             joining.Remove(client);
@@ -319,6 +323,7 @@ namespace Volund.Testing
                 throw new ArgumentException("Peer ID already connected.");
             foreach (var record in objects.Values) QueueOwner(record, Server, client);
             client.Login++;
+            client.JoinOrder = ++joinOrder;
             client.Connected = true;
             client.Protocol.Local = client.Peer;
             client.Protocol.Server = Server.Peer;

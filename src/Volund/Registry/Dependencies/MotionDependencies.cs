@@ -174,7 +174,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency NView = Declare.Field("character.nview",
             "The player's network view, for the ownership check.",
-            Game, "Character", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.PeerChannel) });
+            Game, "Character", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests) });
 
         internal static readonly FieldDependency ZAnim = Declare.Field("character.zanim",
             "The synchronised animator: a driven player's pose is written here so other players see it.",

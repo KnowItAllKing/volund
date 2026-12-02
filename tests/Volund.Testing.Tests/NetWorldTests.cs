@@ -153,4 +153,20 @@ public class NetWorldTests
         k.Server.Requests.Send(key, o.Key, Array.Empty<byte>(), 2, _ => { });
         Assert.Throws<InvalidOperationException>(() => k.Step());
     }
+    [Fact]
+    public void ADelayedOlderRevisionCannotUndoANewerAssignment()
+    {
+        var k = new NetKit(3) { OwnerSyncDelay = 0 };
+        var a = k.Clients[0]; var b = k.Clients[1]; var c = k.Clients[2];
+        var record = k.Spawn("body", default, a);
+        var upstream = k.Link(b, k.Server);
+        upstream.Reorder = 100;
+        k.Handoff(record, b); k.Step();
+        Assert.Equal(a.Peer, record.OwnerSeenBy(k.Server));
+        upstream.Reorder = 0;
+        k.Handoff(record, c, b); k.Step(); k.Step();
+        Assert.Equal(c.Peer, record.OwnerSeenBy(k.Server));
+        k.Step(101);
+        foreach (var machine in k.Clients.Append(k.Server)) Assert.Equal(c.Peer, record.OwnerSeenBy(machine));
+    }
 }

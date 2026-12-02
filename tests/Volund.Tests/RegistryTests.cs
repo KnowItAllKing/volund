@@ -94,6 +94,7 @@ namespace Volund.Tests
 
         [Theory]
         [InlineData("ZRpc", "Invoke", ServiceNames.PeerChannel, ServiceNames.AdminListGuard)]
+        [InlineData("ZRpc", "Invoke", ServiceNames.OwnerRequests, ServiceNames.AdminListGuard)]
         [InlineData("ZNet", "RPC_AdminList", ServiceNames.AdminListGuard, ServiceNames.PeerChannel)]
         public void ChannelAndAdminGuardFailIndependently(string type, string member, string affected, string healthy)
         {

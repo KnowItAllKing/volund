@@ -224,9 +224,14 @@ namespace Volund.Testing
             return Protocol.IsCurrent(connection) && TryIdentify(connection.Peer, out identity);
         }
 
-        /// <summary>Check the server's list using the game's ID for this connection.</summary>
-        public bool IsAdmin(long peer) => this == kit.Server &&
-            (peer == Peer || (TryIdentify(peer, out var who) && AdminList.Contains(who.ReportedPlatformUser)));
+        /// <summary>Check the server's list using the game's ID for this connection. While <see cref="AdminListGuarded"/>
+        /// is false every remote answer is false, as in game; the server's own answer stays true.</summary>
+        public bool IsAdmin(long peer) => this == kit.Server && Volund.Net.AdminAnswers.Decide(peer == Peer, AdminListGuarded,
+            TryIdentify(peer, out var who) && AdminList.Contains(who.ReportedPlatformUser));
+
+        /// <summary>Whether the server's <c>admin-list-guard</c> service is usable (default true). Set false to model a
+        /// server whose guard did not install: its list may then hold entries a client sent it.</summary>
+        public bool AdminListGuarded { get; set; } = true;
 
         /// <summary>Request an admin answer for this connection.</summary>
         public void AskAdmin(Action<bool?> answered)

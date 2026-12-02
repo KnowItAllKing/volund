@@ -37,6 +37,7 @@
 - `test-input` now requires the character's view and its validity and ownership checks, `traversal-input` the blocking, ground and jump members its controls read, and `bodies` the last ground body; `diagnostics` uses the server peer and network instance optionally. Each service already used them; after a game update that breaks one, the service reports itself unavailable at start-up instead of failing at first use.
 - `health` requires nothing new. The two members only `Health.Floor` uses are optional: without them health is degraded and `Floor` refuses, and a fault in floor selection switches floors off without disabling health.
 - A dedicated server or host ignores admin lists sent by peers (`admin-list-guard`).
+- While `admin-list-guard` is not usable, a remote peer's admin answer is false: `Peers.IsAdmin` returns false and the server answers `AskAdmin` with false, because an unguarded server may hold a list a client sent it. The host's own answer stays true. Earlier candidates answered from the list whatever the guard's state.
 
 ### Tooling and tests
 

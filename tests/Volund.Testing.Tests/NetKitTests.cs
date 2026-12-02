@@ -184,6 +184,38 @@ public class NetKitTests
         Assert.Equal(new bool?[] { false, true, null }, answers);
     }
 
+    // An unguarded server may hold an admin list a client sent it, so no remote connection is an admin then.
+    [Fact]
+    public void WithoutTheAdminListGuardNoRemoteConnectionIsAnAdmin()
+    {
+        var kit = Ready();
+        var c = kit.Clients[0];
+        kit.Server.AdminList.Add(c.ReportedPlatformUser);
+        bool? Ask()
+        {
+            var answers = new List<bool?>();
+            c.AskAdmin(answers.Add);
+            Assert.True(kit.RunUntil(() => answers.Count == 1, 1));
+            return answers[0];
+        }
+        bool? AskHost()
+        {
+            var answers = new List<bool?>();
+            kit.Server.AskAdmin(answers.Add);
+            Assert.True(kit.RunUntil(() => answers.Count == 1, 1));
+            return answers[0];
+        }
+        Assert.True(kit.Server.IsAdmin(c.Peer));
+        Assert.True(Ask());
+        kit.Server.AdminListGuarded = false;
+        Assert.False(kit.Server.IsAdmin(c.Peer));
+        Assert.False(Ask());
+        Assert.True(kit.Server.IsAdmin(kit.Server.Peer));
+        Assert.True(AskHost());
+        kit.Server.AdminListGuarded = true;
+        Assert.True(Ask());
+    }
+
     [Fact]
     public void RelogLeavesOldAdminQueryToTimeOutAndLoopbackUsesTheRealRelay()
     {

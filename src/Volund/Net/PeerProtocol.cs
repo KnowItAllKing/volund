@@ -17,6 +17,13 @@ namespace Volund.Net
         void Warn(string error);
     }
 
+    internal static class AdminAnswers
+    {
+        // A remote connection counts as an admin only while the admin-list guard is usable: an unguarded server may hold
+        // a list a client sent it. The host's own answer does not depend on the list.
+        internal static bool Decide(bool hostItself, bool guarded, bool listed) => hostItself || (guarded && listed);
+    }
+
     internal sealed class PeerProtocol
     {
         internal const int Version = 2, MaxPayload = 8192;

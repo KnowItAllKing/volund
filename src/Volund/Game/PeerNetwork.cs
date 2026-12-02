@@ -49,7 +49,8 @@ namespace Volund
             var network = Game.PeerNetwork.Instance;
             return network.Protocol.IsCurrent(connection) && network.HasRoute(connection.Peer) && TryIdentify(connection.Peer, out who);
         }
-        /// <summary>Use the game's admin check. On backends that take the list ID from the client, this answer has the same assurance as the game's own admin system.</summary>
+        /// <summary>Use the game's admin check. On backends that take the list ID from the client, this answer has the same assurance as the game's own admin system.
+        /// While the <c>admin-list-guard</c> service is not usable, every remote peer's answer is false; the host's own stays true.</summary>
         public static bool IsAdmin(long peer) => Game.PeerNetwork.Instance.Admin(peer);
         /// <summary>Ask about this connection. The callback receives null after five real seconds without a reply.</summary>
         public static void AskAdmin(Action<bool?> answered)
@@ -268,11 +269,12 @@ namespace Volund.Game
             return connection == null ? 0 : queueSize.Call(socket.Get(connection));
         }, int.MaxValue);
 
+        // Behind both Peers.IsAdmin and the server's reply to AskAdmin.
         public bool Admin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>
         {
-            if (InServerWorld && peer == Protocol.Local) return true;
             var connection = FindReady(peer);
-            return connection != null && admin.Call(world, host.Call(socket.Get(connection)));
+            return AdminAnswers.Decide(InServerWorld && peer == Protocol.Local, Api.IsUsable(ServiceNames.AdminListGuard),
+                connection != null && admin.Call(world, host.Call(socket.Get(connection))));
         }, false);
 
         internal PeerIdentity LocalIdentity()

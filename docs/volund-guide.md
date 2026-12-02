@@ -426,6 +426,42 @@ Volund can check footing for walking on steep faces and capture a creature’s c
 
 Both `traversal-input` and `oriented-presentation` include dedicated off-game testing kits.
 
+## Sending messages between peers
+
+Open the same channel on the server and on every participating client. The source's plugin GUID and local name identify the channel. Their encoded key, including its length prefix, must fit in 512 UTF-8 bytes. Keep the returned handle until your plugin unloads, then dispose it. The server also needs the registration when it only relays messages.
+
+```csharp
+private Channel updates;
+
+private void OpenChannel()
+{
+    updates = Channels.Open(new Source("example.my-mod", "updates"), 256, message =>
+    {
+        ApplyUpdate(message.Sender, message.Payload);
+    });
+}
+```
+
+Call these APIs on the game thread. Use `updates.ToServer(bytes)` to reach the world server and `updates.ToPeer(peer, bytes)` for one destination. On a client, even a send addressed to its own peer ID goes through the server. A host sending to itself receives the message on the next Volund update. `ToAll` sends from the server to its matching remote connections. A handler runs inside Volund's callback guard, and Volund logs a handler exception and continues with later messages.
+
+The server identifies the sender from the receiving connection. For client-to-client delivery the server stamps that original peer ID. On the receiving client, `Sender` is the origin and `FromServer` says whether the server originated the message. Treat application bytes as input from that sender.
+
+`Api.GetStatus(ServiceNames.PeerChannel)` reports the local service's health. `Peers.Ready` lists matching direct connections. Each side announces its protocol version after the game admits a connection. An unmodified peer ignores the discovery RPC. Until versions match, sends to that connection return `NoPeerSupport`, and it receives no application traffic. The connection stays open. `NotConnected` means there is no direct route. `Sent` means the local transport accepted the message. The destination can still disconnect or drop it. A host loopback returns `Queued`.
+
+Choose a payload limit between 0 and 8192 bytes. Both endpoints enforce their own limit, and the server checks its limit before relaying. In any trailing second the server accepts up to 200 frames and 65,536 frame bytes per sender, including the channel key and protocol header. It drops excess frames and records the cumulative count in `peerRateDrops` in its self-check report. Local loopback can return `RateLimited`. Remote drops have no acknowledgement.
+
+### Identity and admin checks
+
+On the server, `Peers.TryIdentify(peer, out var who)` reads a live remote connection. On Steam, `PlatformUser` is the ID supplied by the socket. It is empty on PlayFab and other backends where Volund has no socket-bound platform ID. `TicketAccepted` means the platform accepted the game's request to begin a ticket check. The game does not record final confirmation, and the flag is false on backends without that check.
+
+Use the peer ID to distinguish live connections. On a private server whose players know each other, a nonempty socket-bound ID can bind a record to the account that first used it. It provides no proof against a determined impostor. `PlayerId` and `Character` are the last values the client reported. Keys returned by `Peers.KeyOf` identify objects within one world session.
+
+`GamePlatformUser` is the ID Valheim uses for its lists. It equals the socket ID on Steam. PlayFab obtains this value from the client. `Peers.IsAdmin(peer)` uses the server's own list with the game's ID, so on such a backend its answer is only as strong as the game's admin system. The local host has admin rights. On a client, use `Peers.AskAdmin(answer => ...)` for its own connection. A missing answer yields null after five seconds of real time. Enforce privileged operations on the server.
+
+Volund makes the server ignore admin lists sent by peers. Valheim also registers its admin-list receiver on the server, where processing a peer's snapshot could clear and replace the live list. Clients still receive the server's snapshots.
+
+For off-game tests, construct a `Volund.Testing.NetKit`, register handlers with `Server.Open` and `Clients[i].Open`, and call `Step` to advance time and delivery. Use `Link(from, to)` to change one direction's delay, jitter, loss, duplication or reordering, or to hold traffic until release. Replaying the same script with the same seed reproduces the trace.
+
 ## Diagnosing service issues after a game update
 
 ### For mod authors and users

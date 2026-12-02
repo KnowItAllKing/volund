@@ -5,6 +5,7 @@ namespace Volund.Registry.Dependencies
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.Bodies) };
 
         private static readonly Need[] Both = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) };
+        private static readonly Need[] Network = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel) };
         private static readonly Need[] NaturalContacts = { Need.Optional(ServiceCatalog.Bodies), Need.Optional(ServiceCatalog.LooseBodies) };
 
         internal static readonly MethodDependency WaterVolumeAt = Declare.Method("body.water-volume-at",
@@ -130,31 +131,31 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency Peer = Declare.Method("body.peer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetPeer",
-            Scope.Instance, "ZNetPeer", new[] { "long" }, Both);
+            Scope.Instance, "ZNetPeer", new[] { "long" }, Network);
 
         internal static readonly MethodDependency Peers = Declare.Method("body.peers",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetPeers",
-            Scope.Instance, "System.Collections.Generic.List<ZNetPeer>", new string[0], Both);
+            Scope.Instance, "System.Collections.Generic.List<ZNetPeer>", new string[0], Network);
 
         internal static readonly MethodDependency ServerPeer = Declare.Method("body.serverpeer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetServerPeer",
-            Scope.Instance, "ZNetPeer", new string[0], Both);
+            Scope.Instance, "ZNetPeer", new string[0], Network);
 
         internal static readonly MethodDependency LocalPeer = Declare.Method("body.localpeer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetUID",
-            Scope.Static, "long", new string[0], Both);
+            Scope.Static, "long", new string[0], Network);
 
         internal static readonly FieldDependency PeerId = Declare.Field("body.peerid",
             "Match the transport connection to its authenticated peer and character.", Assemblies.Valheim,
-            "ZNetPeer", "m_uid", Scope.Instance, "long", Both);
+            "ZNetPeer", "m_uid", Scope.Instance, "long", Network);
 
         internal static readonly FieldDependency Connection = Declare.Field("body.connection",
             "Match the transport connection to its authenticated peer and character.", Assemblies.Valheim,
-            "ZNetPeer", "m_rpc", Scope.Instance, "ZRpc", Both);
+            "ZNetPeer", "m_rpc", Scope.Instance, "ZRpc", Network);
 
         internal static readonly FieldDependency PeerCharacter = Declare.Field("body.peercharacter",
             "Match the transport connection to its authenticated peer and character.", Assemblies.Valheim,
-            "ZNetPeer", "m_characterID", Scope.Instance, "ZDOID", Both);
+            "ZNetPeer", "m_characterID", Scope.Instance, "ZDOID", Network);
 
         internal static readonly PropertyDependency LocalCharacter = Declare.Property("body.local-character",
             "Identify the host player on a local server connection.", Assemblies.Valheim, "ZNet", "LocalPlayerCharacterID",
@@ -162,7 +163,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency ViewData = Declare.Method("body.view-data",
             "Pin a claim to a particular incarnation of a network view.", Assemblies.Valheim, "ZNetView", "GetZDO",
-            Scope.Instance, "ZDO", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation) });
+            Scope.Instance, "ZDO", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.PeerChannel) });
 
         internal static readonly MethodDependency SavedFlag = Declare.Method("body.saved-flag",
             "Check player life on the server without requiring the character in its scene.", Assemblies.Valheim,

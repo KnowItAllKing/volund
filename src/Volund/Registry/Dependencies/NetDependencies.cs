@@ -1,0 +1,54 @@
+namespace Volund.Registry.Dependencies
+{
+    internal static class NetDependencies
+    {
+        private static readonly Need[] Required = { Need.Required(ServiceCatalog.PeerChannel) };
+        internal static readonly MethodDependency RpcRegister = Declare.Method("net.rpc-register",
+            "Register the receiver on this connection.", Assemblies.Valheim, "ZRpc", "Register", Scope.Instance, "void", new[] { "string", "System.Action<ZRpc,T>" }, Required);
+
+        internal static readonly MethodDependency Invoke = Declare.Method("net.rpc-invoke",
+            "Send a frame on a direct connection.", Assemblies.Valheim, "ZRpc", "Invoke", Scope.Instance, "void", new[] { "string", "object[]" }, Required);
+
+        internal static readonly MethodDependency Ready = Declare.Method("net.peer-ready",
+            "Wait for peer-info admission.", Assemblies.Valheim, "ZNetPeer", "IsReady", Scope.Instance, "bool", System.Array.Empty<string>(), Required);
+
+        internal static readonly MethodDependency Host = Declare.Method("net.socket-host",
+            "Read the identifier used by game lists.", Assemblies.Valheim, "ISocket", "GetHostName", Scope.Instance, "string", System.Array.Empty<string>(), Required);
+
+        internal static readonly MethodDependency Admin = Declare.Method("net.is-admin",
+            "Consult the live server list.", Assemblies.Valheim, "ZNet", "IsAdmin", Scope.Instance, "bool", new[] { "string" }, Required);
+
+        internal static readonly MethodDependency AdminList = Declare.Method("net.admin-list-rpc",
+            "Keep incoming list snapshots off the server.", Assemblies.Valheim, "ZNet", "RPC_AdminList", Scope.Instance, "void", new[] { "ZRpc", "ZPackage" }, Required);
+
+        internal static readonly MethodDependency Server = Declare.Method("net.is-server",
+            "Determine this world's role.", Assemblies.Valheim, "ZNet", "IsServer", Scope.Instance, "bool", System.Array.Empty<string>(), Required);
+
+        internal static readonly MethodDependency Package = Declare.Method("net.package-create",
+            "Wrap an encoded frame.", Assemblies.Valheim, "ZPackage", ".ctor", Scope.Instance, "void", new[] { "byte[]" }, Required);
+
+        internal static readonly MethodDependency Bytes = Declare.Method("net.package-bytes",
+            "Copy an admitted frame.", Assemblies.Valheim, "ZPackage", "GetArray", Scope.Instance, "byte[]", System.Array.Empty<string>(), Required);
+
+        internal static readonly MethodDependency Size = Declare.Method("net.package-size",
+            "Check a frame before copying.", Assemblies.Valheim, "ZPackage", "Size", Scope.Instance, "int", System.Array.Empty<string>(), Required);
+
+        internal static readonly FieldDependency Socket = Declare.Field("net.peer-socket",
+            "Read the connection socket.", Assemblies.Valheim, "ZNetPeer", "m_socket", Scope.Instance, "ISocket", Required);
+
+        internal static readonly FieldDependency Player = Declare.Field("net.peer-player",
+            "Read the last reported player.", Assemblies.Valheim, "ZNetPeer", "m_playerID", Scope.Instance, "long", Required);
+
+        internal static readonly FieldDependency DropView = Declare.Field("net.drop-view",
+            "Identify a dropped object.", Assemblies.Valheim, "ItemDrop", "m_nview", Scope.Instance, "ZNetView", Required);
+
+        internal static readonly FieldDependency Backend = Declare.Field("net.backend",
+            "Determine which ticket check the game used.", Assemblies.Valheim, "ZNet", "m_onlineBackend", Scope.Static, "OnlineBackendType", Required);
+
+        internal static readonly PropertyDependency KeyUser = Declare.Property("net.key-user",
+            "Expand the process-local user table index.", Assemblies.Valheim, "ZDOID", "UserID", Scope.Instance, "long", true, false, Required);
+
+        internal static readonly PropertyDependency KeyId = Declare.Property("net.key-id",
+            "Read the object counter.", Assemblies.Valheim, "ZDOID", "ID", Scope.Instance, "uint", true, false, Required);
+    }
+}

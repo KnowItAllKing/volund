@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Mods can send bounded messages to the server or another peer and ask the server whether a connection is an admin. The server now ignores admin lists sent to it by peers. Valheim registers the list receiver on both roles, and on the server that receiver could overwrite the live list in memory.
+- `Volund.Testing.NetKit` runs the same channel protocol off-game with a server, clients, a clock and seeded link faults.
+
 - The offline checker supports `--role server`. Both baselines now record `no-body` for methods without managed IL. Packaging checks both builds and includes their assembly identities in the release notes.
 
 - Compare a live report with the reviewed module version IDs using `scripts/volund-check.sh compare-live --report <file>`.

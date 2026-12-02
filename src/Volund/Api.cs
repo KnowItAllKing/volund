@@ -7,6 +7,9 @@ namespace Volund
     /// <summary>Names of the services Volund offers. Pass these to <see cref="Api.GetStatus"/> and friends.</summary>
     public static class ServiceNames
     {
+        /// <summary>Connection-based byte channels and server admin checks.</summary>
+        public const string PeerChannel = "peer-channel";
+
         /// <summary>Persistent age credit at native plant and animal maturity checks.</summary>
         public const string Growth = "growth";
         /// <summary>Fixed support and swept clearance for an upright player proxy.</summary>

@@ -102,6 +102,7 @@ namespace Volund.Checking
         internal GameIdentity BaselineGame;
         internal string Role;
         internal string ReportPath;
+        internal long PeerRateDrops;
         internal List<string> UnreviewedDifferences = new List<string>();
 
         internal int Count(EntryOutcome o) => Results.Count(r => r.Outcome == o);
@@ -258,6 +259,7 @@ namespace Volund.Checking
             w.Name("volund").BeginObject().Prop("version", VolundVersion).Prop("pluginGuid", PluginGuid).EndObject();
             w.Name("game");
             WriteGame(w, Game);
+            if (Mode == "runtime") w.Prop("peerRateDrops", PeerRateDrops);
             if (Mode == "offline")
             {
                 w.Name("baseline").BeginObject().Prop("path", BaselinePath).Prop("present", BaselineGame != null);

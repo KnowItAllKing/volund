@@ -83,6 +83,12 @@ namespace Volund.Checking
                 foreach (ParameterInfo p in m.GetParameters()) mv.Parameters.Add(Param(p));
                 view.Methods.Add(mv);
             }
+            foreach (ConstructorInfo constructor in t.GetConstructors(All).Where(c => !c.IsStatic))
+            {
+                var mv = new MethodView { Name = ".ctor", ReturnType = "void", Native = constructor };
+                foreach (ParameterInfo parameter in constructor.GetParameters()) mv.Parameters.Add(Param(parameter));
+                view.Methods.Add(mv);
+            }
             foreach (FieldInfo f in t.GetFields(All))
                 view.Fields.Add(new FieldView { Name = f.Name, IsStatic = f.IsStatic, Type = Format(f.FieldType), Native = f });
             foreach (PropertyInfo p in t.GetProperties(All))

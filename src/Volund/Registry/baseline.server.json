@@ -2720,6 +2720,101 @@
         "field UnityEngine.Vector3.z"
       ]
     },
+    "net.admin-list-rpc": {
+      "hash": "b356a08dd47e143a4c252aede7f17376249da8ae92d97f53b9b4207c554e5b4d",
+      "instructions": 24,
+      "references": [
+        "call System.Collections.Generic.List<string>.Add(!0)",
+        "call System.Collections.Generic.List<string>.Clear()",
+        "call ZPackage.ReadInt()",
+        "call ZPackage.ReadString()",
+        "field ZNet.m_adminListForRpc"
+      ]
+    },
+    "net.is-admin": {
+      "hash": "82b6100641e1c5a7945bb4a95c4b739a4bbac3348c83d010a1c3836f8605ac0e",
+      "instructions": 6,
+      "references": [
+        "call ZNet.ListContainsId(SyncedList, string)",
+        "field ZNet.m_adminList"
+      ]
+    },
+    "net.is-server": {
+      "hash": "20f9b339bfb6c0074fecfe132a8bcbb07afe7fe972f2d1d31c86faaa62c01eca",
+      "instructions": 2,
+      "references": [
+        "field ZNet.m_isServer"
+      ]
+    },
+    "net.package-bytes": {
+      "hash": "61e44d9ffe422368e6bb0287a2bc81093ba471c33f8ff599e5a28211064933ef",
+      "instructions": 6,
+      "references": [
+        "call System.IO.MemoryStream.ToArray()",
+        "call ZPackage.Flush()",
+        "field ZPackage.m_stream"
+      ]
+    },
+    "net.package-create": {
+      "hash": "563aaa2037bbb62dccd5be13cfb7015cbada46a773c17d154b2f637169a860a1",
+      "instructions": 29,
+      "references": [
+        "call System.IO.BinaryReader..ctor(System.IO.Stream)",
+        "call System.IO.BinaryWriter..ctor(System.IO.Stream)",
+        "call System.IO.MemoryStream..ctor()",
+        "call System.IO.Stream.Write(byte[], int, int)",
+        "call System.IO.Stream.set_Position(long)",
+        "call object..ctor()",
+        "field ZPackage.m_reader",
+        "field ZPackage.m_stream",
+        "field ZPackage.m_writer"
+      ]
+    },
+    "net.package-size": {
+      "hash": "bbd4dff4a475a8c8ab5b3d08c9ed8e9b0586b3275a6b03c772f780775943774f",
+      "instructions": 7,
+      "references": [
+        "call System.IO.Stream.get_Length()",
+        "call ZPackage.Flush()",
+        "field ZPackage.m_stream"
+      ]
+    },
+    "net.peer-ready": {
+      "hash": "834436f636ae04cd7b09276e7d1bc874af9493f45b3c57e294b6478262063395",
+      "instructions": 6,
+      "references": [
+        "field ZNetPeer.m_uid"
+      ]
+    },
+    "net.rpc-invoke": {
+      "hash": "209ece74987a700f14e3835cc0909fb66bf10e46ed8bf98c5e863d17b5107576",
+      "instructions": 29,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call ZPackage.Clear()",
+        "call ZPackage.Write(int)",
+        "call ZPackage.Write(string)",
+        "call ZRpc.IsConnected()",
+        "call ZRpc.SendPackage(ZPackage)",
+        "call ZRpc.Serialize(object[], ref ZPackage)",
+        "field ZRpc.m_DEBUG",
+        "field ZRpc.m_pkg"
+      ]
+    },
+    "net.rpc-register": {
+      "hash": "af56fd6a8da9aec323603896f14a15a0037b60fa186fea7c5fe66edf3c8fc4fe",
+      "instructions": 15,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call System.Collections.Generic.Dictionary<int,ZRpc+RpcMethodBase>.Add(!0, !1)",
+        "call System.Collections.Generic.Dictionary<int,ZRpc+RpcMethodBase>.Remove(!0)",
+        "call ZRpc+RpcMethod<T>..ctor(System.Action<ZRpc,T>)",
+        "field ZRpc.m_functions"
+      ]
+    },
+    "net.socket-host": {
+      "status": "no-body"
+    },
     "player.attach-start": {
       "hash": "f347ed97e198e3a50bc414698fce366a7d693fc29f463cc14a7fdb373eb25881",
       "instructions": 88,

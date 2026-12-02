@@ -10,6 +10,7 @@ namespace Volund.Registry
     /// <summary>The services Volund offers. Each dependency declares which of these need it.</summary>
     internal static class ServiceCatalog
     {
+        internal static readonly Service PeerChannel = new Service(ServiceNames.PeerChannel, "Direct connection channels and admin checks.");
         internal static readonly Service Growth = new Service(ServiceNames.Growth, "Persistent credit on native maturity clocks.");
 
         internal static readonly Service Health = new Service(ServiceNames.Health, "Damage, healing and lethal-hit attribution on the character owner.");
@@ -45,7 +46,7 @@ namespace Volund.Registry
 
         internal static readonly Service EquipCompletion = new Service(ServiceNames.EquipCompletion, "Native timed equip completion.");
 
-        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth };
+        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel };
     }
 
     /// <summary>
@@ -59,6 +60,7 @@ namespace Volund.Registry
         internal static readonly Type[] DeclarationClasses =
         {
             typeof(GrowthDependencies),
+            typeof(NetDependencies),
             typeof(MotionDependencies),
             typeof(HealthDependencies),
             typeof(BodyDependencies),

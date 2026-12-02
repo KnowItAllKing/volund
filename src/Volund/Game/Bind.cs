@@ -19,6 +19,19 @@ namespace Volund.Game
         internal static GameField<TOwner, TValue> Field<TOwner, TValue>(FieldDependency entry) => new GameField<TOwner, TValue>(entry);
         internal static GameStaticField<TValue> StaticField<TValue>(FieldDependency entry) => new GameStaticField<TValue>(entry);
         internal static GameMethod<TDelegate> Method<TDelegate>(MethodDependency entry) where TDelegate : Delegate => new GameMethod<TDelegate>(entry);
+        internal static GameMethod<TDelegate> GenericMethod<TDelegate, TArgument>(MethodDependency entry) where TDelegate : Delegate =>
+            new GameMethod<TDelegate>(entry, typeof(TArgument));
+
+        internal static Func<TArgument, TResult> Constructor<TArgument, TResult>(MethodDependency entry)
+        {
+            var constructor = Resolved<ConstructorInfo>(entry);
+            if (constructor.DeclaringType != typeof(TResult))
+                throw new DependencyUnavailableException(entry, "the constructor belongs to a different type.");
+            var arg = System.Linq.Expressions.Expression.Parameter(typeof(TArgument));
+            return System.Linq.Expressions.Expression.Lambda<Func<TArgument, TResult>>(
+                System.Linq.Expressions.Expression.New(constructor, arg), arg).Compile();
+        }
+
         internal static GameProperty<TValue> Property<TValue>(PropertyDependency entry) => new GameProperty<TValue>(entry);
 
         /// <summary>An instance property through typed delegates: no reflection or boxing per call (for per-tick use).</summary>
@@ -141,7 +154,12 @@ namespace Volund.Game
         private readonly MethodDependency _entry;
         private TDelegate _call;
 
-        internal GameMethod(MethodDependency entry) => _entry = entry;
+        private readonly Type _argument;
+        internal GameMethod(MethodDependency entry, Type argument = null)
+        {
+            _entry = entry;
+            _argument = argument;
+        }
 
         internal MethodDependency Entry => _entry;
 
@@ -151,6 +169,7 @@ namespace Volund.Game
             {
                 if (_call != null) return _call;
                 MethodInfo m = Bind.Resolved<MethodInfo>(_entry);
+                if (_argument != null) m = m.MakeGenericMethod(_argument);
                 try
                 {
                     return _call = (TDelegate)Delegate.CreateDelegate(typeof(TDelegate), null, m);

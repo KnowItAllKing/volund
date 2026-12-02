@@ -135,7 +135,8 @@ The last section maps each part of the game adapter that only a game can exercis
 19. **`server.records.log-flood`**
     - Prepare a save made with Volund's records disabled that holds 20,000 objects at Storage with the vehicle prefab and no fields, 20 vehicles with 60,000-byte undecodable payloads, and three pairs of latch objects for one key with different holders.
     - Load it with Volund. Every line Volund writes for this load is printable ASCII, there are at most 1,000 such lines, and their total length is at most 1,048,576 characters.
-    - The first line reads `set aside 20046 saved objects`. The last line reads `the log limit of 1048576 bytes and 1000 lines per world load was reached` with the number of lines left out. A line shortened by the load limit ends `Cut at the per-load limit.`
+    - The first line reads `set aside 20026 saved objects` (20,000 + 20 + 3 × 2). The last line reads `the log limit of 1048576 bytes and 1000 lines per world load was reached` with the number of lines left out. No line here is cut by the byte limit: the empty objects are listed first and use up the line limit with short lines.
+    - Separately, load a save that holds only the 20 vehicles with 60,000-byte undecodable payloads. The first line reads `set aside 20 saved objects`. The payloads exceed the byte limit after a few whole lines: those lines carry each payload in full, the next ends `Cut at the per-load limit.` and carries a prefix of its payload, and the last line reads the log limit line with the number of lines left out. The total stays within 1,048,576 characters.
     - Records in other scopes load. After the next save all the set-aside objects are gone, and the following load writes none of these lines.
 
 20. **`server.records.world-version`**

@@ -107,6 +107,7 @@ namespace Volund.Testing
 
         private readonly NetKit kit;
         private readonly CallbackGuard guard;
+        internal CallbackGuard Guard => guard;
         internal PeerProtocol Protocol { get; private set; }
         internal readonly int Version;
         internal KitMachine(NetKit kit, long peer, int version)
@@ -126,6 +127,7 @@ namespace Volund.Testing
         }
         internal void RestartProtocol()
         {
+            ForgetHealthMemory();
             Kills.Delivery.Dispose();
             Requests.Router.Close();
             Protocol.Shutdown();
@@ -414,6 +416,7 @@ namespace Volund.Testing
             client.LastClockArrival = 0;
             client.HasPeerInfo = false;
             client.Connected = false;
+            client.ForgetHealthMemory();
             foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
             // ZDOMan.RemoveOrphanNonPersistentZDOS: client 1458-1470, dedicated 1441-1453.
             foreach (var record in objects.Values.Where(o => !o.Persistent && o.OwnerSeenBy(Server) != Server.Peer &&

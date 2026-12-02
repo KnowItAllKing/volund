@@ -31,8 +31,10 @@ namespace Volund.Testing
             internal CreditLedger Ledger;
             internal CreditSummary Summary;
         }
+        internal int OwnerRevision { get; private set; }
         internal void Attach(Record saved, OwnerMemory memory, int revision)
         {
+            OwnerRevision = revision;
             record = saved;
             Health = saved.Hp;
             _lethal = saved.Lethal;

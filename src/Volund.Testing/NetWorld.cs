@@ -32,6 +32,7 @@ namespace Volund.Testing
         internal readonly Dictionary<KitMachine, KitInstance> Instances = new Dictionary<KitMachine, KitInstance>();
         internal readonly Dictionary<KitMachine, long> Generations = new Dictionary<KitMachine, long>();
         internal readonly HealthKit.Record Health = new HealthKit.Record();
+        internal int RevisionSeenBy(KitMachine machine) => Views.TryGetValue(machine,out var view) ? view.Revision : 0;
         internal readonly Dictionary<KitMachine, (ushort Revision, long Owner)> Views = new();
         internal KitObject(ObjectKey key, string prefab, Vector3 at, bool persistent, KitMachine owner)
         { Key = key; Prefab = prefab; Position = at; Persistent = persistent; Owner = owner?.Peer ?? 0; }
@@ -57,9 +58,10 @@ namespace Volund.Testing
 
     public sealed partial class KitMachine
     {
-        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<KitObject,HealthKit.OwnerMemory> healthMemory = new();
+        private System.Runtime.CompilerServices.ConditionalWeakTable<KitObject,HealthKit.OwnerMemory> healthMemory = new();
+        internal void ForgetHealthMemory() => healthMemory = new();
         internal void AttachHealth(HealthKit health, KitObject record) =>
-            health.Attach(record.Health, record.OwnerSeenBy(this) == Peer ? healthMemory.GetOrCreateValue(record) : null, record.Views.TryGetValue(this,out var view) ? view.Revision : 0);
+            health.Attach(record.Health, record.OwnerSeenBy(this) == Peer ? healthMemory.GetOrCreateValue(record) : null, record.RevisionSeenBy(this));
         internal HealthKit CreateHealth(KitObject record)
         {
             var health = new HealthKit(100, guard) { Delivery = Kills.Delivery, Victim = record.Key,
@@ -260,7 +262,8 @@ namespace Volund.Testing
                 var motion = pair.Value.Motion;
                 bool lost = motion.Owned && record.OwnerSeenBy(pair.Key) != pair.Key.Peer;
                 motion.Owned = record.OwnerSeenBy(pair.Key) == pair.Key.Peer;
-                if (!pair.Value.Health.Owned && motion.Owned) pair.Key.AttachHealth(pair.Value.Health,record);
+                if (motion.Owned && (!pair.Value.Health.Owned || pair.Value.Health.OwnerRevision != record.RevisionSeenBy(pair.Key)))
+                    pair.Key.AttachHealth(pair.Value.Health,record);
                 pair.Value.Health.Owned = motion.Owned;
                 if (lost) motion.Tick(0);
             }

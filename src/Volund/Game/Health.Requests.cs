@@ -107,7 +107,8 @@ namespace Volund
         {
             if (OwnerNetwork.Router == null) return;
             requestedHits = new RequestedHits();
-            creditRequests = new CreditRequests(OwnerNetwork.Router, requestedHits, Callbacks.Guard);
+            creditRequests = new CreditRequests(requestedHits, Callbacks.Guard);
+            OwnerNetwork.Router.Register(CreditRequests.Key,creditRequests);
         }
 
         internal static void CloseRequests() { requestedHits = null; creditRequests = null; makeRecordId = null; }

@@ -22,16 +22,24 @@ namespace Volund
         internal static void Install() => Delivery = new KillDelivery(PeerNetwork.Instance.Protocol, Callbacks.Guard, new World());
         internal static void Stop() { Delivery?.Dispose(); Delivery = null; }
 
+        private static KillDelivery RequireDelivery()
+        {
+            Api.Require(ServiceNames.DamageCredit);
+            Api.Require(ServiceNames.PeerChannel);
+            return Delivery ?? throw new ServiceUnavailableException(new ServiceStatus(ServiceNames.DamageCredit,
+                ServiceState.Disabled, null, "Kill delivery is inactive."));
+        }
+
         /// <summary>On the server, one notice per recent kill ID, with the reporting connection.</summary>
         public static event Action<KillReport> Reported
         {
-            add { Api.Require(ServiceNames.DamageCredit); Delivery.Listen(true, value, true); }
+            add => RequireDelivery().Listen(true, value, true);
             remove => Delivery?.Listen(true, value, false);
         }
         /// <summary>On a contributing player's machine, one server notice per recent kill ID.</summary>
         public static event Action<KillReport> Credited
         {
-            add { Api.Require(ServiceNames.DamageCredit); Delivery.Listen(false, value, true); }
+            add => RequireDelivery().Listen(false, value, true);
             remove => Delivery?.Listen(false, value, false);
         }
     }

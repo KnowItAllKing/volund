@@ -362,12 +362,14 @@ namespace Volund
 
         // Deserialize adds the keys it receives. Omission of this key must clear the old replica
         // even when a snapshot has no byte-array group at all. This local removal raises no revision.
-        private static void BeforeReceive(ZDO __instance) => ServiceGate.TryRun(CreditService,"replacing the received summary",() =>
+        private static void BeforeReceive(ZDO __instance) => ServiceGate.TryRun(CreditService,"replacing the received summary",ClearReceivedSummary,__instance);
+        private static void ClearReceivedSummary(ZDO __instance)
         {
             received.Remove(__instance);
             RemoveSummary.Call(__instance,summaryHash);
-        });
-        private static void AfterReceive(ZDO __instance) => ServiceGate.TryRun(CreditService,"expiring received summaries",() =>
+        }
+        private static void AfterReceive(ZDO __instance) => ServiceGate.TryRun(CreditService,"expiring received summaries",TrackReceivedSummary,__instance);
+        private static void TrackReceivedSummary(ZDO __instance)
         {
             var bytes = ReadBytes.Call(__instance,SummaryKey,null);
             if (bytes == null) return;
@@ -377,7 +379,7 @@ namespace Volund
             var summary = CreditSummary.Decode(bytes,Now);
             if (summary.Empty) RemoveSummary.Call(__instance,summaryHash);
             else received[__instance] = (PeerNetwork.Key(RecordId.Get(__instance)),summary.Expires);
-        });
+        }
 
         private static bool HasTick(StatusEffect effect) =>
             effect is SE_Stats || effect is SE_Poison || effect is SE_Burning || effect is SE_Smoke;

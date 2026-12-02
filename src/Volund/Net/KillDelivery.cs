@@ -111,6 +111,7 @@ namespace Volund.Net
             private int peak;
             internal int Count => seen.Count;
             internal int Capacity => seen.EnsureCapacity(0);
+            internal bool Full => accepted.Count >= 64;
             internal void Expire(double now)
             {
                 while (history.Count > 0 && history.Peek().At <= now - 1800)
@@ -138,10 +139,20 @@ namespace Volund.Net
                 Expire(0);
             }
         }
-        private readonly Dictionary<PeerConnection,Queue<double>> rates = new Dictionary<PeerConnection,Queue<double>>();
+        private sealed class Reporter
+        {
+            internal readonly Queue<double> Arrivals = new();
+            internal readonly Queue<double> Grants = new();
+            internal int Pending;
+        }
+        private readonly Dictionary<PeerConnection,Reporter> rates = new();
         private readonly List<ConsumerAction<KillReport>> serverListeners = new List<ConsumerAction<KillReport>>();
         private readonly List<ConsumerAction<KillReport>> clientListeners = new List<ConsumerAction<KillReport>>();
-        private readonly Queue<(bool Notice, ChannelMessage Message)> incoming = new Queue<(bool, ChannelMessage)>();
+        private readonly List<(bool Notice, ChannelMessage Message, double Until)> incoming = new();
+        internal int Staged => incoming.Count;
+        internal int Reporters => rates.Count;
+        internal int PendingSends => outgoing.Count;
+        internal int PendingNotices => retries.Count;
         private readonly Queue<byte[]> outgoing = new Queue<byte[]>();
         private readonly PeerProtocol peers;
         private readonly IKillWorld world;
@@ -194,23 +205,47 @@ namespace Volund.Net
             if (wire != null) outgoing.Enqueue(wire);
         }
 
-        private void Receive(bool isNotice, ChannelMessage message)
+        internal void Receive(bool isNotice, ChannelMessage message)
         {
             Session();
-            if (closed || !peers.IsCurrent(message.Connection) || incoming.Count >= 256) return;
+            if (closed || !peers.IsCurrent(message.Connection)) return;
             if (isNotice)
             {
                 if (!message.FromServer || message.Connection != peers.Connection(peers.Server)) return;
+                if (incoming.Count >= 256) return;
             }
             else
             {
                 if (!peers.IsServer) return;
-                if (!rates.TryGetValue(message.Connection, out var hits)) rates.Add(message.Connection, hits = new Queue<double>());
+                if (!rates.TryGetValue(message.Connection, out var reporter)) rates.Add(message.Connection, reporter = new Reporter());
+                var hits = reporter.Arrivals;
                 ExpireRate(hits, world.Now);
-                if (hits.Count >= PerPeer) return;
+                if (hits.Count >= PerPeer || reporter.Pending >= 32) return;
+                if (incoming.Count >= 256 && !MakeRoom(reporter)) return;
+                reporter.Pending++;
                 hits.Enqueue(world.Now);
             }
-            incoming.Enqueue((isNotice, message));
+            incoming.Add((isNotice, message, world.Now + 5));
+        }
+
+        // At capacity a newcomer can displace the newest report from the largest backlog.
+        // Keep the older reports' place and never evict a notice already addressed to the host.
+        private bool MakeRoom(Reporter newcomer)
+        {
+            var largest = default(PeerConnection);
+            int count = newcomer.Pending + 1;
+            foreach (var pair in rates)
+            {
+                if (pair.Value.Pending <= count) continue;
+                largest = pair.Key;
+                count = pair.Value.Pending;
+            }
+            if (largest == default) return false;
+            int index = incoming.FindLastIndex(item => !item.Notice && item.Message.Connection == largest);
+            if (index < 0) return false;
+            incoming.RemoveAt(index);
+            rates[largest].Pending--;
+            return true;
         }
 
         internal void Update()
@@ -233,19 +268,45 @@ namespace Volund.Net
                 if (result == SendResult.Sent || result == SendResult.Queued) sends.Enqueue(world.Now);
                 outgoing.Dequeue();
             }
+            if (incoming.Count == 0) return;
+            foreach (var reporter in rates.Values) ExpireRate(reporter.Grants, world.Now);
             for (int n = incoming.Count; n > 0 && incoming.Count > 0; n--)
             {
-                var (isNotice, msg) = incoming.Dequeue();
+                int index = NextMessage();
+                if (index < 0) break;
+                var (isNotice, msg, until) = incoming[index];
+                incoming.RemoveAt(index);
                 if (!peers.IsCurrent(msg.Connection)) continue;
+                if (!isNotice && rates.TryGetValue(msg.Connection,out var senderBudget)) senderBudget.Pending--;
+                if (!isNotice && world.Now >= until) continue;
                 var report = KillWire.Decode(msg.Payload, isNotice ? default : msg.Connection);
                 if (report == null || !(isNotice ? credited.First(report.KillId) : Reports.Admit(report.KillId, world.Now))) continue;
+                if (!isNotice) rates[msg.Connection].Grants.Enqueue(world.Now);
+                long receivedSession = session;
                 foreach (var listener in (isNotice ? clientListeners : serverListeners).ToArray())
                 {
-                    if (!listener.Call<object>(guard, report, null, null, out string error) || closed || session != peers.Session) return;
+                    if (closed || receivedSession != peers.Session) return;
+                    if (!listener.Call<object>(guard, report, null, null, out string error)) return;
                     if (error != null) world.Warn(error);
                 }
-                if (!isNotice && session == peers.Session) Forward(report, msg.Payload);
+                if (!isNotice && !closed && receivedSession == peers.Session) Forward(report, msg.Payload);
             }
+        }
+
+        // Ties are FIFO. Leave valid reports staged when the sliding global window is full.
+        private int NextMessage()
+        {
+            int best = -1, fewest = int.MaxValue;
+            for (int i = 0; i < incoming.Count; i++)
+            {
+                var item = incoming[i];
+                if (item.Notice || world.Now >= item.Until || !rates.TryGetValue(item.Message.Connection, out var reporter)) return i;
+                if (Reports.Full || reporter.Grants.Count >= PerPeer || reporter.Grants.Count >= fewest) continue;
+                fewest = reporter.Grants.Count;
+                best = i;
+                if (fewest == 0) break;
+            }
+            return best;
         }
         private void Forward(KillReport report, byte[] payload)
         {

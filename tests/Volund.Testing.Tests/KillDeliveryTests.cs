@@ -345,7 +345,8 @@ public class KillDeliveryTests
         for (int i = 0; i < 26; i++)
             first.Kills.Delivery.Submission.ToServer(KillWire.Encode(Report(Guid.NewGuid())));
         for (int i = 0; i < 12; i++) k.Step();
-        Assert.Equal(84,reported.Count);
+        k.Step(1); k.Step();
+        Assert.Equal(100,reported.Count);
     }
 
     [Theory]

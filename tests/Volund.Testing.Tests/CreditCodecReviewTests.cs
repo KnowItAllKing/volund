@@ -66,7 +66,7 @@ public class CreditCodecReviewTests
         using var w = new BinaryWriter(buffer);
         w.Write((byte)(fault == "flag" ? 2 : 1));
         w.Write((fault == "uuid" ? Guid.Empty : Id).ToByteArray());
-        w.Write(Victim.User); w.Write(Victim.Id); w.Write(41); w.Write(85L);
+        w.Write(fault == "victim" ? 0L : Victim.User); w.Write(fault == "victim" ? 0u : Victim.Id); w.Write(41); w.Write(85L);
         w.Write(fault == "death time" ? double.NaN : 92d);
         w.Write(fault == "position" ? float.PositiveInfinity : 4f); w.Write(-5f); w.Write(6f);
         int n = fault switch { "rows" => 17, "bytes" => 16, "duplicate" => 2, _ => 1 };
@@ -74,14 +74,14 @@ public class CreditCodecReviewTests
         for (int i=0; i<n; i++)
         {
             w.Write(fault == "duplicate" ? 1L : (long)i+1); w.Write(0L); w.Write(0u);
-            w.Write((byte)(fault == "kind" ? 5 : fault == "false summary" ? 128 : 0));
-            w.Write(fault == "source" ? new string('s',65) : "");
+            w.Write((byte)(fault == "kind" ? 5 : fault is "false summary" or "inherited tag" ? 128 : 0));
+            w.Write(fault == "source" ? new string('s',65) : fault == "inherited tag" ? "unavailable" : "");
             if (fault == "utf8") { w.Write((byte)1); w.Write((byte)0xff); }
             else w.Write(fault == "marker" ? new string('m',65) : "");
             w.Write(fault == "skill" ? new string('k',33) : fault == "bytes" ? new string('k',16) : "");
-            w.Write(fault == "first" ? double.NegativeInfinity : 1d); w.Write(fault == "last" ? double.NaN : 2d);
+            w.Write(fault == "first" ? double.NegativeInfinity : 1d); w.Write(fault == "last" ? double.NaN : fault == "inherited tag" ? 1d : 2d);
             w.Write(fault == "nan" ? float.NaN : fault == "infinite" ? float.PositiveInfinity : 2f);
-            w.Write(fault == "count" ? 0 : 1);
+            w.Write(fault is "count" or "inherited tag" ? 0 : 1);
         }
         w.Write((byte)(fault == "appliers" ? 1 : 0));
         if (fault == "trailing") w.Write((byte)0);
@@ -89,7 +89,7 @@ public class CreditCodecReviewTests
     }
 
     [Theory]
-    [InlineData("flag")][InlineData("uuid")][InlineData("rows")][InlineData("bytes")]
+    [InlineData("victim")][InlineData("inherited tag")][InlineData("flag")][InlineData("uuid")][InlineData("rows")][InlineData("bytes")]
     [InlineData("duplicate")][InlineData("kind")][InlineData("source")][InlineData("marker")]
     [InlineData("skill")][InlineData("utf8")][InlineData("first")][InlineData("last")]
     [InlineData("count")][InlineData("nan")][InlineData("infinite")][InlineData("death time")]

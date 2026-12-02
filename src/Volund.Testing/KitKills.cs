@@ -34,7 +34,9 @@ namespace Volund.Testing
         private KitKills OpenKills()
         {
             var world = new KillWorld(this);
-            return new KitKills(new KillDelivery(Protocol, guard, world), new CreditRequests(Requests.Router, world, guard), Requests);
+            var gates = new CreditRequests(world,guard);
+            Requests.Router.Register(CreditRequests.Key,gates);
+            return new KitKills(new KillDelivery(Protocol, guard, world), gates, Requests);
         }
     }
 
@@ -66,6 +68,11 @@ namespace Volund.Testing
             if (!credit.Source.IsValid || float.IsNaN(amount) || float.IsInfinity(amount))
                 return requests.Router.Refuse("Invalid hit or credit source", answered);
             if (!credit.Fits) return requests.Router.Refuse(CreditRequests.CreditTooLarge, answered);
+            return requests.Send(CreditRequests.Key, target, CreditRequests.Encode(credit, HitBytes(amount)), 5, answered);
+        }
+
+        internal static byte[] HitBytes(float amount)
+        {
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
             w.Write(1u); w.Write(amount); w.Write((short)0); w.Write((byte)0);
@@ -73,7 +80,7 @@ namespace Volund.Testing
             w.Write(0); w.Write((short)0); w.Write((char)ushort.MaxValue); w.Write(0f);
             w.Write((short)0); w.Write((byte)0); w.Write((byte)0);
             w.Write(0f); w.Write(0f); w.Write(0f); w.Write((short)0);
-            return requests.Send(CreditRequests.Key, target, CreditRequests.Encode(credit, stream.ToArray()), 5, answered);
+            return stream.ToArray();
         }
     }
 }

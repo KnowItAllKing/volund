@@ -42,6 +42,15 @@ namespace Volund
             }
         }
 
+        // Receive hooks run for every network object. Pass the object without allocating a closure.
+        internal delegate void GameHook<T>(T value);
+        internal static void TryRun<T>(string service, string what, GameHook<T> action, T value)
+        {
+            if (!Api.IsUsable(service)) return;
+            try { action(value); }
+            catch (Exception error) { ServiceStates.Fault(service, what, error); }
+        }
+
         /// <summary>
         /// Runs <paramref name="func"/> if the service is usable and returns its result; otherwise, or when it throws
         /// (which disables the service), returns <paramref name="fallback"/>. Use in hook bodies, where the fallback

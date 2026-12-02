@@ -44,10 +44,9 @@ namespace Volund.Net
             internal ConsumerFunc<CreditRequest,object,string> Check;
             public void Dispose() => Owner.guard.Defer(() => Owner.gates.Remove(this));
         }
-        internal CreditRequests(OwnerRouter router, ICreditHits hits, CallbackGuard guard)
+        internal CreditRequests(ICreditHits hits, CallbackGuard guard)
         {
             this.hits = hits; this.guard = guard;
-            router.Register(Key, this);
         }
         internal IDisposable Accept(Source owner, Func<CreditRequest,string> gate)
         {
@@ -84,7 +83,7 @@ namespace Volund.Net
             w.Write(credit.Source.Priority); w.Write(credit.Marker); w.Write(hit);
             return stream.Length <= 512 ? stream.ToArray() : null;
         }
-        private static string Text(BinaryReader r)
+        internal static string ReadText(BinaryReader r)
         {
             int n = r.ReadByte();
             if (n > 64 || n > r.BaseStream.Length - r.BaseStream.Position) throw new FormatException();
@@ -99,8 +98,8 @@ namespace Volund.Net
                 using var r = new BinaryReader(new MemoryStream(payload, false), OwnerWire.Utf8);
                 if (r.ReadByte() != 1) return false;
                 long player = r.ReadInt64();
-                var source = new Source(Text(r), Text(r), r.ReadInt32());
-                credit = new CreditTag(player, source, Text(r));
+                var source = new Source(ReadText(r), ReadText(r), r.ReadInt32());
+                credit = new CreditTag(player, source, ReadText(r));
                 hit = r.ReadBytes((int)(r.BaseStream.Length - r.BaseStream.Position));
                 return credit.Fits;
             }

@@ -95,8 +95,8 @@ namespace Volund.Net
         private long session;
         private bool closed;
         private readonly Dictionary<Source, IOwnerOperation> operations = new Dictionary<Source, IOwnerOperation>();
-        private delegate void Returned(OwnerAnswer answer);
-        private delegate bool StillPending();
+        internal delegate void Returned(OwnerAnswer answer);
+        internal delegate bool StillPending();
         private readonly Queue<(OwnerWire Request, double Deadline, StillPending Valid, Returned Done)> work =
             new Queue<(OwnerWire, double, StillPending, Returned)>();
         internal void Register(Source key, IOwnerOperation operation)
@@ -258,7 +258,7 @@ namespace Volund.Net
             t.Ended = null;
             Finish(t, OwnerAnswerKind.Unavailable);
         }
-        private void InvokeWhenReady(OwnerWire m, double deadline, StillPending valid, Returned done)
+        internal void InvokeWhenReady(OwnerWire m, double deadline, StillPending valid, Returned done)
         {
             // Native operations must execute outside protocol and consumer callbacks so ordinary health
             // rules and payments run. Public owner handlers retain their synchronous guarded dispatch.

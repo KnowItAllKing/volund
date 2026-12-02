@@ -31,13 +31,29 @@ namespace Volund.Testing
     {
         internal readonly Dictionary<KitMachine, KitInstance> Instances = new Dictionary<KitMachine, KitInstance>();
         internal readonly Dictionary<KitMachine, long> Generations = new Dictionary<KitMachine, long>();
-        internal readonly HealthKit.Record Health = new HealthKit.Record();
-        internal int RevisionSeenBy(KitMachine machine) => Views.TryGetValue(machine,out var view) ? view.Revision : 0;
-        internal readonly Dictionary<KitMachine, (ushort Revision, long Owner)> Views = new();
+        internal readonly struct View
+        {
+            internal readonly ushort Revision;
+            internal readonly uint DataRevision;
+            internal readonly long Owner;
+            internal readonly Vector3 Position;
+            internal readonly Dictionary<string, byte[]> Fields;
+            internal View(ushort revision, long owner, uint dataRevision, Vector3 position, Dictionary<string, byte[]> fields)
+            { Revision = revision; Owner = owner; DataRevision = dataRevision; Position = position; Fields = fields; }
+            internal View WithOwner(ushort revision, long owner) => new(revision, owner, DataRevision, Position, Fields);
+            internal View WithData(Vector3 position, Dictionary<string, byte[]> fields) => new(Revision, Owner, unchecked(DataRevision + 1), position, fields);
+        }
+        internal readonly Dictionary<KitMachine, View> Views = new();
+        internal int RevisionSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Revision : 0;
         internal KitObject(ObjectKey key, string prefab, Vector3 at, bool persistent, KitMachine owner)
         { Key = key; Prefab = prefab; Position = at; Persistent = persistent; Owner = owner?.Peer ?? 0; }
         /// <summary>Owner in this machine's copy of the record, including while its scene instance is unloaded.</summary>
         public long OwnerSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Owner : 0;
+        /// <summary>Position in the machine’s last received record, or null before its first sync.</summary>
+        public Vector3? PositionSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Position : null;
+        /// <summary>Copy of a data field in the machine's record, or null if absent.</summary>
+        public byte[] DataSeenBy(KitMachine machine, string key) =>
+            Views.TryGetValue(machine, out var view) && view.Fields.TryGetValue(key, out var bytes) ? (byte[])bytes?.Clone() : null;
         /// <summary>Session-scoped object identifier.</summary>
         public ObjectKey Key { get; internal set; }
         /// <summary>Prefab name.</summary>
@@ -60,12 +76,32 @@ namespace Volund.Testing
     {
         private System.Runtime.CompilerServices.ConditionalWeakTable<KitObject,HealthKit.OwnerMemory> healthMemory = new();
         internal void ForgetHealthMemory() => healthMemory = new();
-        internal void AttachHealth(HealthKit health, KitObject record) =>
-            health.Attach(record.Health, record.OwnerSeenBy(this) == Peer ? healthMemory.GetOrCreateValue(record) : null, record.RevisionSeenBy(this));
+        internal void AttachHealth(HealthKit health, KitObject record)
+        {
+            health.WorldTime = WorldTime;
+            health.Attach(HealthRecord(record), record.OwnerSeenBy(this) == Peer ? healthMemory.GetOrCreateValue(record) : null, record.RevisionSeenBy(this));
+        }
+        private sealed class HealthReplica(KitMachine machine, KitObject record) : HealthKit.Record
+        {
+            internal override double Elapsed => machine.kit.Elapsed;
+            protected override byte[] Read(string key) => record.DataSeenBy(machine,key);
+            protected override void Write(string key, byte[] bytes)
+            {
+                if (bytes == null) machine.kit.RemoveData(record,machine,key);
+                else machine.kit.SetData(record,machine,key,bytes);
+            }
+        }
+        internal HealthKit.Record HealthRecord(KitObject record) => new HealthReplica(this,record);
+        internal void FlushUnloadedCredit(KitObject record)
+        {
+            if (!healthMemory.TryGetValue(record,out var memory) || memory.Revision != record.RevisionSeenBy(this)) return;
+            byte[] previous = null;
+            HealthKit.Publish(memory.Summary,WorldTime,kit.Elapsed,HealthRecord(record),ref previous);
+        }
         internal HealthKit CreateHealth(KitObject record)
         {
             var health = new HealthKit(100, guard) { Delivery = Kills.Delivery, Victim = record.Key,
-                Position = record.Position, WorldTime = kit.WorldTime, Owned = record.OwnerSeenBy(this) == Peer };
+                Position = record.PositionSeenBy(this) ?? default, WorldTime = WorldTime, Owned = record.OwnerSeenBy(this) == Peer };
             AttachHealth(health,record);
             return health;
         }
@@ -76,20 +112,26 @@ namespace Volund.Testing
             var record = this == kit.Server ? kit.Find(key) : null;
             if (record == null || into == null) return 0;
             var local = record.OwnerSeenBy(this) == Peer ? record.Loaded(this) : null;
-            if (local != null && record.Health.Corpse == null) return local.Health.ReadContributions(into);
-            return record.Health.Corpse != null ? Control.CreditLedger.Decode(record.Health.Corpse).Read(into) :
-                Control.CreditSummary.Decode(record.Health.Published,kit.WorldTime).Read(into);
+            var fields = HealthRecord(record);
+            if (local != null && fields.Corpse == null) return local.Health.ReadContributions(into);
+            return fields.Corpse != null ? Control.CreditLedger.Decode(fields.Corpse).Read(into) :
+                Control.CreditSummary.Decode(fields.Published,WorldTime).Read(into);
         }
         /// <summary>Read a frozen report by its record key on the server.</summary>
         public bool TryReadKill(ObjectKey key, out KillReport report)
         {
             var record = this == kit.Server ? kit.Find(key) : null;
             var local = record?.OwnerSeenBy(this) == Peer ? record.Loaded(this) : null;
-            report = record?.Health.Corpse != null ? Control.CreditLedger.Decode(record.Health.Corpse).Report(record.Health.Lethal) : local?.Health.Kill;
+            var fields = record == null ? null : HealthRecord(record);
+            report = fields?.Corpse != null ? Control.CreditLedger.Decode(fields.Corpse).Report(fields.Lethal) : local?.Health.Kill;
             return report != null;
         }
         /// <summary>Reference position used by the optional server sweep.</summary>
         public Vector3 ReferencePosition { get; set; }
+        /// <summary>Peer-reported near sync distance, in sectors. Defaults to the world fixture's setting.</summary>
+        public int? SyncNearDistance { get; set; }
+        /// <summary>Peer-reported classic sync shape. Defaults to the world fixture's setting.</summary>
+        public bool? SyncClassicDistance { get; set; }
         /// <summary>Record a consumer driving this incarnation during this step.</summary>
         public void Drive(KitInstance body) => kit.Drive(this, body);
         /// <summary>Fails a fixture if a library adapter tries to take ownership.</summary>
@@ -104,8 +146,7 @@ namespace Volund.Testing
         {
             internal KitObject Record;
             internal KitMachine From, To;
-            internal ushort Revision;
-            internal long Owner;
+            internal KitObject.View View;
             internal double Due;
             internal bool InTransit;
         }
@@ -129,7 +170,10 @@ namespace Volund.Testing
             CheckMachine(owner, true);
             var record = new KitObject(new ObjectKey(owner?.Peer ?? Server.Peer, ++nextObject), prefab, at, persistent, owner);
             objects.Add(record.Key, record);
-            foreach (var machine in Clients.Append(Server)) record.Views[machine] = (1, record.Owner);
+            var initial = new KitObject.View(1, record.Owner, 1, at, new());
+            record.Views[Server] = initial;
+            if (owner != null) record.Views[owner] = initial;
+            foreach (var client in Clients.Where(c => c.Connected)) QueueOwner(record, Server, client);
             if (owner != null && (owner != Server || !DedicatedServer)) Load(owner, record);
             return record;
         }
@@ -151,8 +195,9 @@ namespace Volund.Testing
             if (victim.OwnerSeenBy(owner) != owner.Peer || corpse.OwnerSeenBy(owner) != owner.Peer) return;
             var hp = victim.Loaded(owner)?.Health;
             if (hp?.Kill == null) return;
-            corpse.Health.Corpse = hp.Frozen();
-            corpse.Health.Lethal = hp.Kill.Lethal;
+            var fields = owner.HealthRecord(corpse);
+            fields.Corpse = hp.Frozen();
+            fields.Lethal = hp.Kill.Lethal;
         }
         /// <summary>Fixture-driven ownership transfer. Does not load a body.</summary>
         public void Handoff(KitObject record, KitMachine to)
@@ -170,45 +215,126 @@ namespace Volund.Testing
 
         private void SetOwner(KitObject record, KitMachine writer, long owner)
         {
-            record.Views.TryGetValue(writer, out var old);
+            if (!record.Views.TryGetValue(writer, out var old))
+                throw new InvalidOperationException("The writer has not received this record.");
             if (old.Owner == owner) return;
             record.Owner = owner;
-            Apply(record, writer, unchecked((ushort)(old.Revision + 1)), owner);
-        }
-
-        private void Apply(KitObject record, KitMachine machine, ushort revision, long owner)
-        {
-            record.Views[machine] = (revision, owner);
-            if (machine == Server)
-            {
-                foreach (var client in Clients.Where(c => c.Connected)) QueueOwner(record, machine, client);
-            }
-            else if (Server.Connected && record.Views[Server].Revision < revision) QueueOwner(record, machine, Server);
+            Publish(record, writer, old.WithOwner(unchecked((ushort)(old.Revision + 1)), owner));
             RefreshAuthority(record);
         }
 
+        private static bool Moved(Vector3 before, Vector3 after) => Vector3.DistanceSquared(before, after) >= 1e-10f;
+
+        /// <summary>Publish changed position data from a machine that locally owns this record.</summary>
+        public void SetPosition(KitObject record, KitMachine writer, Vector3 position)
+        {
+            var view = OwnedView(record, writer);
+            // ZDO.InternalSetPosition and IncreaseDataRevision, both builds 488-499 and 587-595.
+            if (Moved(view.Position, position)) Publish(record, writer, view.WithData(position, view.Fields));
+        }
+
+        /// <summary>Publish a byte-array field as new record data from its locally observed owner.</summary>
+        public void SetData(KitObject record, KitMachine writer, string key, byte[] value)
+        {
+            if (value == null) throw new ArgumentNullException(nameof(value));
+            var view = OwnedView(record, writer);
+            // Each fixture write supplies a new array. ZDOHelper.InitAndSet compares array identity
+            // (client 143-159, dedicated 158-174), so equal bytes can still advance the revision.
+            var fields = new Dictionary<string, byte[]>(view.Fields) { [key] = (byte[])value.Clone() };
+            Publish(record, writer, view.WithData(view.Position, fields));
+        }
+
+        /// <summary>Remove a local byte field. A local owner also marks its record dirty for sync.</summary>
+        public bool RemoveData(KitObject record, KitMachine machine, string key)
+        {
+            CheckRecord(record);
+            CheckMachine(machine);
+            if (!machine.Connected || !record.Views.TryGetValue(machine, out var view) || !view.Fields.ContainsKey(key)) return false;
+            var fields = new Dictionary<string, byte[]>(view.Fields);
+            fields.Remove(key);
+            // ZDO.Remove (both 837-840) only erases local data. An owner can publish the change
+            // by calling IncreaseDataRevision (both 587-595).
+            if (view.Owner == machine.Peer) Publish(record, machine, view.WithData(view.Position, fields));
+            else record.Views[machine] = new KitObject.View(view.Revision, view.Owner, view.DataRevision, view.Position, fields);
+            if (machine == Server) record.Data.Remove(key);
+            return true;
+        }
+
+        private KitObject.View OwnedView(KitObject record, KitMachine writer)
+        {
+            CheckRecord(record);
+            CheckMachine(writer);
+            if (!writer.Connected || !record.Views.TryGetValue(writer, out var view) || view.Owner != writer.Peer)
+                throw new InvalidOperationException("The writer does not own its local copy.");
+            return view;
+        }
+
+        private void Publish(KitObject record, KitMachine machine, KitObject.View view)
+        {
+            var prior = record.Views[machine];
+            record.Views[machine] = view;
+            if (machine == Server)
+            {
+                if (view.DataRevision != prior.DataRevision) record.Position = view.Position;
+                if (view.Fields != prior.Fields)
+                {
+                    foreach (var key in prior.Fields.Keys)
+                        if (!view.Fields.ContainsKey(key)) record.Data.Remove(key);
+                    foreach (var pair in view.Fields)
+                        record.Data[pair.Key] = (byte[])pair.Value?.Clone();
+                }
+                foreach (var client in Clients.Where(c => c.Connected)) QueueOwner(record, machine, client);
+            }
+            else QueueOwner(record, machine, Server);
+        }
+
+        private static bool Newer(KitObject.View candidate, KitObject.View seen) =>
+            candidate.DataRevision > seen.DataRevision || candidate.Revision > seen.Revision;
+
         private void QueueOwner(KitObject record, KitMachine from, KitMachine to)
         {
+            if (from == Server && !InSyncArea(to, record)) return;
             var view = record.Views[from];
-            if (record.Views.TryGetValue(to, out var other) && other.Revision >= view.Revision) return;
-            updates.Add(new OwnerUpdate { Record = record, From = from, To = to, Owner = view.Owner,
-                Revision = view.Revision, Due = Elapsed + OwnerSyncDelay });
+            if (record.Views.TryGetValue(to, out var other) && !Newer(view, other))
+            {
+                updates.RemoveAll(u => !u.InTransit && u.Record == record && u.From == from && u.To == to);
+                return;
+            }
+            foreach (var update in updates.Where(u => u.Record == record && u.From == from && u.To == to))
+            {
+                if (!update.InTransit) { update.View = view; return; }
+                if (update.View.Revision == view.Revision && update.View.DataRevision == view.DataRevision) return;
+            }
+            updates.Add(new OwnerUpdate { Record = record, From = from, To = to, View = view, Due = Elapsed + OwnerSyncDelay });
         }
 
         private void SyncOwners()
         {
-            // ZDO.IsOwner/SetOwner 1386-1405 (both builds). With unchanged data revision
-            // RPC_ZDOData applies only newer owner revisions: client 1160-1172, server 1143-1155.
-            // SendZDOs yields to queued traffic (client 1060-1072, server 1043-1055).
+            // CreateSyncList selects ordinary updates by the receiving peer's reference sector:
+            // ZDOMan client 1264-1292, dedicated 1247-1275. A peer entering range needs the current record.
+            var busyNear = new HashSet<KitMachine>();
+            foreach (var client in Clients.Where(c => c.Connected))
+            {
+                int near = 0;
+                foreach (var record in objects.Values)
+                {
+                    if ((!record.Views.TryGetValue(client, out var seen) || Newer(record.Views[Server], seen)) &&
+                        InSyncArea(client, record, nearOnly: true)) near++;
+                    QueueOwner(record, Server, client);
+                }
+                if (near >= 10) busyNear.Add(client);
+            }
             foreach (var u in updates.OrderBy(u => u.Due).ToArray())
             {
                 if (Find(u.Record.Key) != u.Record || !u.From.Connected || !u.To.Connected ||
-                    u.Record.Views.TryGetValue(u.To, out var seen) && seen.Revision >= u.Revision)
+                    u.Record.Views.TryGetValue(u.To, out var seen) && !Newer(u.View, seen) ||
+                    !u.InTransit && u.From == Server && !InSyncArea(u.To, u.Record, nearOnly: busyNear.Contains(u.To)))
                 { updates.Remove(u); continue; }
                 var link = Link(u.From, u.To);
                 if (u.Due > Elapsed || link.Held) continue;
                 if (!u.InTransit)
                 {
+                    // SendZDOs yields to queued traffic, client 1060-1072, dedicated 1043-1055.
                     if (link.Disconnected || link.QueuedBytes > 8192 || Draw() < link.Loss)
                     { u.Due = Elapsed + .05; continue; }
                     u.InTransit = true;
@@ -217,9 +343,49 @@ namespace Volund.Testing
                     if (u.Due > Elapsed) continue;
                 }
                 updates.Remove(u);
-                Apply(u.Record, u.To, u.Revision, u.Owner);
+                // RPC_ZDOData: client 1160-1183, dedicated 1143-1166. Newer data replaces the
+                // whole view, even with an older owner revision. Otherwise only a newer owner applies.
+                var received = u.View;
+                bool ownerMoved = false;
+                bool newData = !u.Record.Views.TryGetValue(u.To, out seen) || received.DataRevision > seen.DataRevision;
+                if (seen.Fields != null)
+                {
+                    if (newData)
+                        received = ReadData(received, seen, u.To, out ownerMoved);
+                    else received = seen.WithOwner(received.Revision, received.Owner);
+                }
+                if (newData && u.To.Version != 0 && received.Fields.TryGetValue(HealthKit.Record.SummaryKey,out var summary)
+                    && Control.CreditSummary.Decode(summary,u.To.WorldTime).Empty)
+                {
+                    var fields = new Dictionary<string, byte[]>(received.Fields);
+                    fields.Remove(HealthKit.Record.SummaryKey);
+                    received = new KitObject.View(received.Revision,received.Owner,received.DataRevision,received.Position,fields);
+                }
+                if (u.To == Server || ownerMoved)
+                    Publish(u.Record, u.To, received);
+                else u.Record.Views[u.To] = received;
+                RefreshAuthority(u.Record);
             }
         }
+
+        private static KitObject.View ReadData(KitObject.View incoming, KitObject.View seen, KitMachine receiver, out bool ownerMoved)
+        {
+            uint revision = incoming.DataRevision;
+            ownerMoved = incoming.Owner == receiver.Peer && Moved(seen.Position, incoming.Position);
+            if (ownerMoved) revision++;
+            // Deserialize reads the keys present in the packet. Omitted byte-array keys remain:
+            // ZDO 975-1009, ZDODataHelper 70-83 and BinarySearchDictionary.Reserve 243-249 on both builds.
+            var fields = incoming.Fields;
+            if (seen.Fields.Keys.Any(key => !fields.ContainsKey(key)))
+            {
+                fields = new Dictionary<string, byte[]>(seen.Fields);
+                // Volund removes its old live-summary key before native deserialization.
+                if (receiver.Version != 0) fields.Remove(HealthKit.Record.SummaryKey);
+                foreach (var pair in incoming.Fields) fields[pair.Key] = pair.Value;
+            }
+            return new KitObject.View(incoming.Revision, incoming.Owner, revision, incoming.Position, fields);
+        }
+
         /// <summary>Build an incarnation if this machine has none.</summary>
         public void Load(KitMachine on, KitObject record)
         {
@@ -276,12 +442,17 @@ namespace Volund.Testing
                 foreach (var pair in record.Instances.ToArray())
                 {
                     var body = pair.Value;
-                    body.Health.WorldTime = WorldTime;
-                    body.Health.Position = record.Position;
+                    body.Health.WorldTime = pair.Key.WorldTime;
+                    body.Health.Position = record.PositionSeenBy(pair.Key) ?? default;
                     body.Health.Advance(seconds);
                     int before = body.Motion.Writes;
                     body.Motion.Tick(seconds);
-                    if (body.Motion.Writes != before) Drive(pair.Key, body);
+                    if (body.Motion.Writes != before)
+                    {
+                        Drive(pair.Key, body);
+                        var position = record.Views[pair.Key].Position;
+                        SetPosition(record, pair.Key, position + body.Motion.Velocity * seconds);
+                    }
                 }
             }
         }
@@ -313,11 +484,28 @@ namespace Volund.Testing
                 record.Instances.Clear();
                 record.Owner = 0;
                 record.Views.Clear();
-                record.Views[Server] = (1, 0);
-                record.Health.Published = null;
+                if (Server.Version != 0) record.Data.Remove(HealthKit.Record.SummaryKey);
+                record.Views[Server] = new KitObject.View(1, 0, 1, record.Position, record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value?.Clone()));
                 if (!record.Persistent) continue;
                 record.Key = new ObjectKey(1, ++nextObject);
                 objects.Add(record.Key, record);
+            }
+        }
+        private double nextCreditSweep;
+        private void ExpireCreditCopies()
+        {
+            if (Elapsed < nextCreditSweep) return;
+            nextCreditSweep = Elapsed + .2;
+            foreach (var record in objects.Values)
+            foreach (var pair in record.Views.ToArray())
+            {
+                var machine = pair.Key;
+                if (machine.Version == 0) continue;
+                if (pair.Value.Owner == machine.Peer && record.Loaded(machine) == null)
+                    machine.FlushUnloadedCredit(record);
+                if (!record.Views[machine].Fields.TryGetValue(HealthKit.Record.SummaryKey,out var bytes)) continue;
+                if (Control.CreditSummary.Decode(bytes,machine.WorldTime).Empty)
+                    RemoveData(record,machine,HealthKit.Record.SummaryKey);
             }
         }
         private void StepObjects(float seconds)
@@ -325,6 +513,7 @@ namespace Volund.Testing
             drivers.Clear();
             if (DedicatedServer) Server.ReferencePosition = new Vector3(1000000, 0, 1000000);
             SyncOwners();
+            ExpireCreditCopies();
             if (!SweepOwnership) return;
             sweepTimer += seconds;
             if (sweepTimer <= 2) return;
@@ -354,6 +543,29 @@ namespace Volund.Testing
             for (int z = -NearDistance; z <= NearDistance; z++)
                 if (SectorIndex(sx + x, sz + z) == index &&
                     (ClassicDistance || x * x + z * z < radius * radius)) return true;
+            return false;
+        }
+        private bool InSyncArea(KitMachine client, KitObject record, bool nearOnly = false)
+        {
+            // ZDOMan.FindSectorObjects: client 1194-1262, dedicated 1177-1245. Ordinary records
+            // use near sectors; distant records also use the far ring. Both builds' SimulationDistance
+            // presets add two far sectors. ZoneSystem.ZonesWithinRadius uses +0.5 near and +0.8 far.
+            int near = client.SyncNearDistance ?? NearDistance;
+            bool classic = client.SyncClassicDistance ?? ClassicDistance;
+            bool distant = record.Distant && !nearOnly;
+            int limit = near + (distant ? 2 : 0);
+            double radius = limit + (distant ? .8 : .5);
+            int sx = Sector(client.ReferencePosition.X), sz = Sector(client.ReferencePosition.Z);
+            int x = Sector(record.Position.X), z = Sector(record.Position.Z);
+            int dx = x - sx, dz = z - sz;
+            bool Matches(int i, int j) => Math.Max(Math.Abs(i), Math.Abs(j)) <= limit &&
+                (classic || (double)i * i + (double)j * j < radius * radius);
+            if (Matches(dx, dz)) return true;
+            if (SectorIndex(x, z) != 0) return false;
+            // All out-of-grid sectors share the zero bucket with the first in-grid sector.
+            for (int i = -limit; i <= limit; i++)
+                for (int j = -limit; j <= limit; j++)
+                    if (Matches(i, j) && SectorIndex(sx + i, sz + j) == 0) return true;
             return false;
         }
         private static int SectorIndex(int x, int z) => x < -256 || z < -256 || x >= 256 || z >= 256 ? 0 :

@@ -163,6 +163,7 @@ public class KillDeliveryTests
         var rows = new List<Contribution>();
         target.Loaded(first).Health.ReadContributions(rows);
         Assert.Equal(("sword strike",12.25f,false),(rows[0].Marker,rows[0].Damage,rows[0].SummaryOnly));
+        Assert.True(k.RunUntil(() => target.PositionSeenBy(next).HasValue && target.DataSeenBy(next,CreditSummary.Key) != null,2));
         k.Handoff(target,next);
         k.Load(next,target);
         var current = target.Loaded(next).Health;
@@ -176,6 +177,7 @@ public class KillDeliveryTests
         var frozen = current.Kill;
         var corpse = k.Spawn("corpse",default,next);
         k.CopyKillTo(next,target,corpse);
+        Assert.True(k.RunUntil(() => k.Server.TryReadKill(corpse.Key,out _),2));
         Assert.True(k.Server.TryReadKill(corpse.Key,out var saved));
         Assert.True(k.RunUntil(() => notices.Count != 0,3));
         k.Step(1);
@@ -197,6 +199,8 @@ public class KillDeliveryTests
         var hp = persistent.Loaded(owner).Health;
         hp.RecordContribution(new CreditTag(5,Source));
         var live = new List<Contribution>();
+        Assert.Equal(0,k.Server.ReadContributions(persistent.Key,live));
+        Assert.True(k.RunUntil(() => persistent.DataSeenBy(k.Server,CreditSummary.Key) != null,2));
         Assert.Equal(1,k.Server.ReadContributions(persistent.Key,live));
         Assert.True(live[0].SummaryOnly);
         hp.Hit("Fall",120);
@@ -208,6 +212,7 @@ public class KillDeliveryTests
         k.Step(.21f);
         k.Unload(owner,persistent);
         Assert.Null(persistent.Loaded(k.Server));
+        Assert.True(k.RunUntil(() => k.Server.TryReadKill(corpse.Key,out _),2));
         Assert.True(k.Server.TryReadKill(corpse.Key,out var received));
         Assert.Equal(original.KillId,received.KillId);
         var entries = new List<Contribution>();
@@ -413,6 +418,7 @@ public class KillDeliveryTests
         k.Step();
         Assert.False(ticket.Pending);
         Assert.Equal(OwnerAnswerKind.Admitted,Assert.Single(answer).Kind);
+        Assert.Equal(host.Protocol.Connection(host.Peer),answer[0].Connection);
         Assert.Equal(new[] {"first","second","final"},stages);
         Assert.Equal(85,hp.Health);
         Assert.Equal(host.Peer,body.Owner);
@@ -476,7 +482,9 @@ public class KillDeliveryTests
         old.Kills.AcceptCredit(Source, _ => { oldCalls++; return null; });
         var answers = new List<OwnerAnswer>();
         var tag = new CreditTag(777,Source,"requested");
+        Assert.True(k.RunUntil(() => victim.PositionSeenBy(caller).HasValue,2));
         var ticket = caller.Kills.RequestHit(victim.Key,14,tag,answers.Add);
+        k.Step(.001f);
         k.OwnerSyncDelay = 0;
         k.Handoff(victim,caller); k.Load(caller,victim);
         var hp = victim.Loaded(caller).Health;

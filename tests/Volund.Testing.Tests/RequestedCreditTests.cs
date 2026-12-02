@@ -92,6 +92,7 @@ public class RequestedCreditTests
         for (int i=0;i<20;i++) k.Step();
         var old = k.Clients[0]; var next = k.Clients[1]; var caller = k.Clients[2];
         var victim = k.Spawn("victim",default,old);
+        Assert.True(k.RunUntil(()=>victim.PositionSeenBy(next).HasValue && victim.PositionSeenBy(caller).HasValue,2));
         k.Link(k.Server,old).Hold();
         k.Handoff(victim,next); k.Load(next,victim);
         Assert.True(k.RunUntil(() => victim.OwnerSeenBy(k.Server)==next.Peer,2));
@@ -107,8 +108,26 @@ public class RequestedCreditTests
         k.Link(k.Server,old).Release();
         for (int i=0;i<20;i++) k.Step();
         Assert.Equal(OwnerAnswerKind.Admitted,Assert.Single(answers).Kind);
+        Assert.Equal(caller.Protocol.Connection(next.Peer),answers[0].Connection);
         Assert.Equal((0,1),(oldCalls,newCalls));
         Assert.Equal(90,victim.Loaded(next).Health.Health);
+    }
+
+    [Fact]
+    public void AClientRequestAnsweredOnTheHostCarriesTheHostConnection()
+    {
+        var kit = new NetKit(1) { DedicatedServer = false };
+        var caller = kit.Clients[0];
+        var victim = kit.Spawn("victim",default,kit.Server);
+        Assert.True(kit.RunUntil(() => victim.PositionSeenBy(caller).HasValue, 2));
+        kit.Server.Kills.AcceptCredit(Source,_ => null);
+        var answers = new List<OwnerAnswer>();
+        var ticket = caller.Kills.RequestHit(victim.Key,8,Tag,answers.Add);
+        Assert.True(kit.RunUntil(() => !ticket.Pending, 3));
+        var answer = Assert.Single(answers);
+        Assert.Equal(OwnerAnswerKind.Admitted,answer.Kind);
+        Assert.Equal(caller.Protocol.Connection(kit.Server.Peer),answer.Connection);
+        Assert.Equal(92,victim.Loaded(kit.Server).Health.Health);
     }
 
     [Fact]
@@ -117,7 +136,8 @@ public class RequestedCreditTests
         var k=new NetKit(2); var owner=k.Clients[0]; var temporary=k.Clients[1];
         var victim=k.Spawn("victim",default,owner);
         victim.Loaded(owner).Health.HitWithCredit("Hit",3,new CreditTag(5,Source,"private"));
-        k.OwnerSyncDelay=10;
+        Assert.True(k.RunUntil(()=>victim.DataSeenBy(k.Server,CreditSummary.Key)!=null,2));
+        k.OwnerSyncDelay=.2;
         k.Handoff(victim,temporary,k.Server);
         k.OwnerSyncDelay=0;
         k.Handoff(victim,owner,k.Server);

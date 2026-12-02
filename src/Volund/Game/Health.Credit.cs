@@ -17,8 +17,8 @@ namespace Volund
 {
     public static partial class Health
     {
-        private const string CreditKey = "volund.health.credit.v1";
-        private const string SummaryKey = "volund.health.summary.v1";
+        private const string CreditKey = CreditLedger.Key;
+        private const string SummaryKey = CreditSummary.Key;
         private static readonly GameMethod<Func<string,int>> KeyHash = Bind.Method<Func<string,int>>(D.KeyHash);
         private static readonly GameMethod<Func<ZDO,int,bool>> RemoveSummary = Bind.Method<Func<ZDO,int,bool>>(D.Remove);
         private static readonly GameMethod<Action<ZDO>> DataChanged = Bind.Method<Action<ZDO>>(D.Changed);

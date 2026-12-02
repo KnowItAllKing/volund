@@ -96,6 +96,7 @@ public class NetWorldTests
     {
         var k = new NetKit(2); var a = k.Clients[0]; var b = k.Clients[1];
         var o = k.Spawn("body", default, a); var first = o.Loaded(a);
+        k.Step(.11f);
         a.Drive(first);
         if (rebuild)
         {
@@ -115,6 +116,7 @@ public class NetWorldTests
         var k = new NetKit(2);
         var a = k.Clients[0]; var b = k.Clients[1];
         var record = k.Spawn("body", default, a);
+        k.Step(.11f);
         var key = new Source("fixture", "drive");
         Assert.True(record.Loaded(a).Motion.Claim(key, (_, _) => Vector3.One, _ => { }).Activate());
         k.Handoff(record, b);
@@ -130,6 +132,7 @@ public class NetWorldTests
     {
         var k = new NetKit(2); var a = k.Clients[0]; var b = k.Clients[1];
         var o = k.Spawn("body", default, a);
+        k.Step(.11f);
         k.Link(b, k.Server).Loss = 1;
         k.Handoff(o, b);
         k.Step(1);
@@ -159,6 +162,7 @@ public class NetWorldTests
         var k = new NetKit(3) { OwnerSyncDelay = 0 };
         var a = k.Clients[0]; var b = k.Clients[1]; var c = k.Clients[2];
         var record = k.Spawn("body", default, a);
+        k.Step();
         var upstream = k.Link(b, k.Server);
         upstream.Reorder = 100;
         k.Handoff(record, b); k.Step();
@@ -206,5 +210,184 @@ public class NetWorldTests
         k.Link(b, k.Server).Release();
         k.Step(3); k.Step();
         Assert.All(k.Clients.Append(k.Server), m => Assert.Equal(0, record.OwnerSeenBy(m)));
+    }
+
+    [Fact]
+    public void NewerPositionAndFieldsRestoreAFormerOwnerAfterAServerHandoff()
+    {
+        var k = new NetKit(3) { OwnerSyncDelay = 0 };
+        var old = k.Clients[0]; var next = k.Clients[1]; var observer = k.Clients[2];
+        var o = k.Spawn("body", default, old);
+        k.Step();
+        k.Link(k.Server, old).Hold();
+        k.Handoff(o, next, k.Server);
+        k.Step();
+        Assert.Equal(next.Peer, o.OwnerSeenBy(observer));
+        var bytes = new byte[] { 9 };
+        k.SetData(o, old, "phase", bytes);
+        bytes[0] = 2;
+        k.SetPosition(o, old, Vector3.One);
+        k.Step(); k.Step();
+        foreach (var machine in k.Clients.Append(k.Server))
+        {
+            Assert.Equal(old.Peer, o.OwnerSeenBy(machine));
+            Assert.Equal(Vector3.One, o.PositionSeenBy(machine));
+            Assert.Equal(new byte[] { 9 }, o.DataSeenBy(machine, "phase"));
+        }
+        k.Link(k.Server, old).Release(); k.Step();
+        Assert.Equal(old.Peer, o.OwnerSeenBy(old));
+        Assert.Equal(Vector3.One, o.Position);
+        Assert.Equal(new byte[] { 9 }, o.Data["phase"]);
+        k.RestartServer();
+        Assert.Equal(new byte[] { 9 }, o.DataSeenBy(k.Server, "phase"));
+    }
+
+    [Fact]
+    public void NewerOwnerWithOlderDataPreservesTheLocalPositionAndFields()
+    {
+        var k = new NetKit(2) { OwnerSyncDelay = 0 };
+        var a = k.Clients[0]; var b = k.Clients[1];
+        var o = k.Spawn("body", default, a);
+        k.Step();
+        k.Link(a, k.Server).Hold();
+        k.SetPosition(o, a, Vector3.UnitX);
+        k.SetData(o, a, "value", new byte[] { 3 });
+        k.Handoff(o, b, k.Server); k.Step();
+        Assert.Equal(b.Peer, o.OwnerSeenBy(a));
+        Assert.Equal(Vector3.UnitX, o.PositionSeenBy(a));
+        Assert.Equal(new byte[] { 3 }, o.DataSeenBy(a, "value"));
+        Assert.Throws<InvalidOperationException>(() => k.SetPosition(o, a, default));
+    }
+
+    [Fact]
+    public void LeavingInterestKeepsTheFormerOwnerStaleUntilReentry()
+    {
+        var k = new NetKit(2);
+        var a = k.Clients[0]; var b = k.Clients[1];
+        var far = new Vector3(1024, 0, 0);
+        b.ReferencePosition = far;
+        var o = k.Spawn("body", default, a);
+        k.Step(.2f);
+        Assert.Null(o.PositionSeenBy(b));
+        Assert.Throws<InvalidOperationException>(() => k.Handoff(o, b));
+        b.ReferencePosition = default;
+        Assert.True(k.RunUntil(() => o.OwnerSeenBy(b) == a.Peer, 1));
+        a.ReferencePosition = far;
+        k.Unload(a, o);
+        k.Handoff(o, b); k.Load(b, o);
+        k.Step(.2f); k.Step(.2f);
+        Assert.Equal(b.Peer, o.OwnerSeenBy(k.Server));
+        Assert.Equal(a.Peer, o.OwnerSeenBy(a));
+        var answers = new List<OwnerAnswer>();
+        a.Requests.Send(new Source("fixture", "interest"), o.Key, Array.Empty<byte>(), 2, answers.Add);
+        Assert.True(k.RunUntil(() => answers.Count == 1, 1));
+        Assert.Equal(OwnerAnswerKind.OwnerChanged, answers[0].Kind);
+        Assert.Equal(a.Peer, answers[0].OwnerSeen);
+        Assert.Equal(a.Protocol.Connection(a.Peer), answers[0].Connection);
+        Assert.Equal(0, b.GuardedOwnerCalls);
+        a.ReferencePosition = default;
+        Assert.True(k.RunUntil(() => o.OwnerSeenBy(a) == b.Peer, 1));
+    }
+
+    [Fact]
+    public void NearDistanceAndShapeBelongToEachReceiverAndDistantRecordsWaitForNearTraffic()
+    {
+        var k = new NetKit(2) { OwnerSyncDelay = 0 };
+        var a = k.Clients[0]; var b = k.Clients[1];
+        a.SyncNearDistance = b.SyncNearDistance = 2;
+        b.SyncClassicDistance = false;
+        var edge = k.Spawn("edge", new Vector3(128, 0, 128), null);
+        var far = k.Spawn("far", new Vector3(256, 0, 0), null); far.Distant = true;
+        var ordinary = k.Spawn("ordinary", far.Position, null);
+        for (int i = 0; i < 10; i++) k.Spawn("near", default, null);
+        k.Step();
+        Assert.Equal(edge.Position, edge.PositionSeenBy(a));
+        Assert.Null(edge.PositionSeenBy(b));
+        Assert.Null(far.PositionSeenBy(a));
+        k.Step();
+        Assert.Equal(far.Position, far.PositionSeenBy(a));
+        Assert.Null(ordinary.PositionSeenBy(a));
+        b.SyncNearDistance = 3;
+        k.Step();
+        Assert.Equal(edge.Position, edge.PositionSeenBy(b));
+    }
+
+    [Fact]
+    public void ReconnectQueuesOnlyInRangeRecordsAndBusyLinksRetryAtTheGameThreshold()
+    {
+        var k = new NetKit(2);
+        var a = k.Clients[0]; var b = k.Clients[1];
+        var o = k.Spawn("body", default, a);
+        var far = k.Spawn("far", new Vector3(512, 0, 0), a);
+        var link = k.Link(k.Server, b);
+        link.QueuedBytes = 8193;
+        k.Step(.11f);
+        Assert.Null(o.PositionSeenBy(b));
+        link.QueuedBytes = 8192; k.Step(.06f);
+        Assert.Equal(a.Peer, o.OwnerSeenBy(b));
+        k.Disconnect(b);
+        Assert.Null(o.PositionSeenBy(b));
+        k.Handoff(o, null, k.Server);
+        k.Connect(b);
+        Assert.Null(o.PositionSeenBy(b));
+        k.Step(.11f);
+        Assert.Equal(o.Position, o.PositionSeenBy(b));
+        Assert.Equal(0, o.OwnerSeenBy(b));
+        Assert.Null(far.PositionSeenBy(b));
+    }
+
+    [Fact]
+    public void DedicatedReferencePositionIsRepinnedOnEveryStep()
+    {
+        var k = new NetKit(1) { SweepOwnership = true };
+        k.Server.ReferencePosition = default;
+        var o = k.Spawn("body", default, null);
+        k.Step(2.01f);
+        Assert.Equal(k.Clients[0].Peer, o.OwnerSeenBy(k.Server));
+        Assert.Equal(new Vector3(1000000, 0, 1000000), k.Server.ReferencePosition);
+    }
+
+    [Fact]
+    public void OmittedByteFieldsPersistUntilTheObserverErasesItsOwnCopy()
+    {
+        var k = new NetKit(2) { OwnerSyncDelay = 0 };
+        var owner = k.Clients[0]; var observer = k.Clients[1];
+        var o = k.Spawn("body", default, owner);
+        k.SetData(o, owner, "note", new byte[] { 4 });
+        k.Step(); k.Step();
+        Assert.Equal(new byte[] { 4 }, o.DataSeenBy(observer, "note"));
+        var read = o.DataSeenBy(observer, "note"); read[0] = 0;
+        Assert.True(k.RemoveData(o, owner, "note"));
+        k.SetPosition(o, owner, Vector3.One);
+        k.Step(); k.Step();
+        Assert.Null(o.DataSeenBy(owner, "note"));
+        Assert.Equal(Vector3.One, o.PositionSeenBy(observer));
+        Assert.Equal(new byte[] { 4 }, o.DataSeenBy(observer, "note"));
+        Assert.True(k.RemoveData(o, observer, "note"));
+        Assert.False(k.RemoveData(o, observer, "note"));
+        Assert.Null(o.DataSeenBy(observer, "note"));
+        Assert.Equal(new byte[] { 4 }, o.DataSeenBy(k.Server, "note"));
+        Assert.True(k.RemoveData(o, k.Server, "note"));
+        Assert.False(o.Data.ContainsKey("note"));
+    }
+
+    [Fact]
+    public void FormerOwnersActiveMotionPublishesPositionAfterTheServerSweep()
+    {
+        var k = new NetKit(2) { OwnerSyncDelay = 0, SweepOwnership = true };
+        var old = k.Clients[0]; var next = k.Clients[1];
+        var record = k.Spawn("body", default, old);
+        k.Step();
+        old.ReferencePosition = new Vector3(1024, 0, 0);
+        var motion = record.Loaded(old).Motion;
+        Assert.True(motion.Claim(new Source("fixture", "move"), (_, _) => Vector3.UnitX, _ => { }).Activate());
+        k.Step(2.01f);
+        Assert.Equal(next.Peer, record.OwnerSeenBy(k.Server));
+        Assert.Equal(old.Peer, record.OwnerSeenBy(old));
+        Assert.True(motion.Writes > 0);
+        k.Step(); k.Step();
+        Assert.Equal(old.Peer, record.OwnerSeenBy(k.Server));
+        Assert.Equal(old.Peer, record.OwnerSeenBy(next));
+        Assert.True(record.Position.X > 0);
     }
 }

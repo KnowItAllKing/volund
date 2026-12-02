@@ -17,12 +17,38 @@ namespace Volund.Testing
         private CreditSummary _summary = new CreditSummary();
         private byte[] _published;
         private double _realtime;
-        internal sealed class Record
+        internal abstract class Record
         {
-            internal float Hp { get; set; } = 100;
-            internal byte[] Published { get; set; }
-            internal LethalHit Lethal { get; set; }
-            internal byte[] Corpse { get; set; }
+            internal const string SummaryKey = CreditSummary.Key;
+            private const string CorpseKey = CreditLedger.Key, DeathKey = "volund.health.death.v1";
+            internal abstract double Elapsed { get; }
+            protected abstract byte[] Read(string key);
+            protected abstract void Write(string key, byte[] bytes);
+            internal float Hp
+            {
+                get => Read("health") is byte[] bytes && bytes.Length == 4 ? BitConverter.ToSingle(bytes,0) : 100;
+                set => Write("health",BitConverter.GetBytes(value));
+            }
+            internal byte[] Published
+            {
+                get => Read(SummaryKey);
+                set => Write(SummaryKey,value);
+            }
+            internal LethalHit Lethal
+            {
+                get
+                {
+                    var bytes = Read(DeathKey);
+                    return bytes != null && LethalHit.TryRead(System.Text.Encoding.UTF8.GetString(bytes),out var hit) ? hit : default;
+                }
+                set => Write(DeathKey,System.Text.Encoding.UTF8.GetBytes(FormattableString.Invariant(
+                    $"{value.HitId:N}|{value.Kind}|{value.AttackerId}|{value.ToolTier}|{value.Marker}")));
+            }
+            internal byte[] Corpse
+            {
+                get => Read(CorpseKey);
+                set => Write(CorpseKey,value);
+            }
         }
         private Record record;
         internal sealed class OwnerMemory
@@ -36,7 +62,7 @@ namespace Volund.Testing
         {
             OwnerRevision = revision;
             record = saved;
-            Health = saved.Hp;
+            _realtime = saved.Elapsed;
             _lethal = saved.Lethal;
             _published = saved.Published;
             if (memory != null && memory.Revision == revision)
@@ -77,11 +103,16 @@ namespace Volund.Testing
         /// <summary>Number of complete snapshots published by this owner.</summary>
         public int Writes { get; private set; }
 
-        /// <summary>Read the synchronous owner report.</summary>
-        public KillReport Kill => _ledger.Report(_lethal);
+        /// <summary>Read the synchronous owner report or this machine's frozen corpse copy.</summary>
+        public KillReport Kill => record?.Corpse is byte[] frozen ? CreditLedger.Decode(frozen).Report(record.Lethal)
+            : Owned ? _ledger.Report(_lethal) : null;
         /// <summary>Append contributions to the supplied list.</summary>
-        public int ReadContributions(List<Contribution> into) => Owned ? _ledger.Read(into) :
-            CreditSummary.Decode(record?.Published ?? _published,WorldTime).Read(into);
+        public int ReadContributions(List<Contribution> into)
+        {
+            if (record?.Corpse is byte[] frozen) return CreditLedger.Decode(frozen).Read(into);
+            if (Owned) return _ledger.Read(into);
+            return CreditSummary.Decode(record != null ? record.Published : _published,WorldTime).Read(into);
+        }
         internal byte[] Frozen() => Kill == null ? null : CreditLedger.EncodeFrozen(Kill);
         /// <summary>Register an owner health floor.</summary>
         public IDisposable Floor(Source source, Predicate<object> applies, float minimum) => _floors.Add(source, applies, minimum);
@@ -112,20 +143,24 @@ namespace Volund.Testing
         public void Advance(double seconds)
         {
             if (!(seconds >= 0) || double.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
-            _realtime += seconds;
+            _realtime = record?.Elapsed ?? _realtime + seconds;
             _floors.RetryPending();
             Flush();
         }
         private void Flush()
         {
-            if (!Owned) return;
-            _summary.Expire(WorldTime);
-            if (!_summary.Due(_realtime)) return;
-            var next = _summary.Encode(WorldTime);
-            if (!next.AsSpan().SequenceEqual(_published)) Writes++;
-            _published = next;
-            if (record != null) record.Published = _published;
-            _summary.Published(_realtime);
+            if (Owned && Publish(_summary,WorldTime,_realtime,record,ref _published)) Writes++;
+        }
+        internal static bool Publish(CreditSummary summary, double now, double elapsed, Record target, ref byte[] previous)
+        {
+            summary.Expire(now);
+            if (!summary.Due(elapsed)) return false;
+            var next = summary.Encode(now);
+            bool changed = !next.AsSpan().SequenceEqual(target != null ? target.Published : previous);
+            if (changed && target != null) target.Published = next;
+            previous = next;
+            summary.Published(elapsed);
+            return changed;
         }
         /// <summary>Replace the owner memory with the latest complete snapshot received by the successor.</summary>
         public void TransferToNewOwner()
@@ -141,7 +176,12 @@ namespace Volund.Testing
         /// <summary>Whether the target still exists during damage or healing.</summary>
         public bool Exists = true;
         /// <summary>Current simulated hit points.</summary>
-        public float Health { get; private set; }
+        public float Health
+        {
+            get => record?.Hp ?? localHealth;
+            private set { localHealth = value; if (record != null) record.Hp = value; }
+        }
+        private float localHealth;
         /// <summary>Maximum hit points of the simulated target.</summary>
         public float Maximum { get; }
         /// <summary>Source of the last accepted healing attempt.</summary>
@@ -206,7 +246,6 @@ namespace Volund.Testing
                 delivery.Applied = true;
                 float before = Health;
                 Health = Math.Max(minimum, before - amount);
-                if (record != null) record.Hp = Health;
                 if (before > 0 && Health == 0)
                 {
                     foreach (var registered in players.Values)
@@ -257,7 +296,6 @@ namespace Volund.Testing
             float admitted = HealAdmission.Admit(before, Maximum, HealAdmission.Amount(scaling, amount, remaining),
                 payment, cause, _guard, subject => Ready(subject) && Health == before, this, Warnings.Add);
             Health += admitted;
-            if (record != null) record.Hp = Health;
             return Math.Max(0, Health - before);
         }
     }

@@ -299,7 +299,7 @@ namespace Volund.Tests
         public void CoverageAcceptsTypeReferencesOnly()
         {
             var output = new StringWriter();
-            Assert.Equal(CheckReport.ExitOk, Program.Run(new[] { "coverage", "--volund", Fixture.FakeVolund(), "--client-baseline", OfflineCheckerTests.FixtureBaseline, "--server-baseline", OfflineCheckerTests.FixtureBaseline }, output, new StringWriter(), FixtureDependencies.Catalog()));
+            Assert.Equal(CheckReport.ExitOk, Program.Run(new[] { "coverage", "--assemblies", Fixture.CoverageGame, "--server-assemblies", Fixture.CoverageGame, "--volund", Fixture.FakeVolund(), "--client-baseline", OfflineCheckerTests.FixtureBaseline, "--server-baseline", OfflineCheckerTests.FixtureBaseline }, output, new StringWriter(), FixtureDependencies.Catalog()));
         }
 
         [Theory]
@@ -312,7 +312,7 @@ namespace Volund.Tests
             string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "baseline.json");
             incomplete.Save(path);
             var output = new StringWriter();
-            Assert.Equal(CheckReport.ExitBroken, Program.Run(new[] { "coverage", "--volund", Fixture.FakeVolund(),
+            Assert.Equal(CheckReport.ExitBroken, Program.Run(new[] { "coverage", "--assemblies", Fixture.CoverageGame, "--server-assemblies", Fixture.CoverageGame, "--volund", Fixture.FakeVolund(),
                 "--client-baseline", role == "client" ? path : OfflineCheckerTests.FixtureBaseline,
                 "--server-baseline", role == "server" ? path : OfflineCheckerTests.FixtureBaseline },
                 output, new StringWriter(), FixtureDependencies.Catalog()));
@@ -323,7 +323,7 @@ namespace Volund.Tests
         public void CoverageRejectsDirectGameAccessAndAttributePatches()
         {
             var output = new StringWriter();
-            int exit = Program.Run(new[] { "coverage", "--volund", Fixture.FakeVolund("VIOLATIONS") }, output, new StringWriter(), FixtureDependencies.Catalog());
+            int exit = Program.Run(new[] { "coverage", "--assemblies", Fixture.CoverageGame, "--server-assemblies", Fixture.CoverageGame, "--volund", Fixture.FakeVolund("VIOLATIONS") }, output, new StringWriter(), FixtureDependencies.Catalog());
             Assert.Equal(CheckReport.ExitBroken, exit);
             string text = output.ToString();
             Assert.Contains("calls Character.IsReady()", text);

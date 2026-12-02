@@ -8,6 +8,7 @@ namespace Volund.Control
     // without repeating their 64-bit ID. Player index zero means anonymous.
     internal sealed class CreditSummary
     {
+        internal const string Key = "volund.health.summary.v1";
         internal const int Maximum = 122, Lifetime = 60;
         private readonly List<(long Player, ContributionKind Kind, uint At, float Damage)> rows = new();
         private readonly List<(int Hash, long Player, uint At)> effects = new();

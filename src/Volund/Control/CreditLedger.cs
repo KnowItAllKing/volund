@@ -111,6 +111,7 @@ namespace Volund.Control
 {
     internal sealed class CreditLedger
     {
+        internal const string Key = "volund.health.credit.v1";
         internal const int LedgerBytes = 1024, MaxEntries = 16;
         // Death flag, GUID, victim facts, contribution table, and an empty effect table.
         internal const int MaxBytes = 61 + LedgerBytes + 1;

@@ -80,7 +80,7 @@ namespace Volund.Net
         private readonly Dictionary<PeerConnection, CallerBudget> callers = new();
         private readonly Dictionary<long, Queue<(double At, PeerConnection Caller)>> destinations = new();
         private readonly Queue<Action> submissions = new();
-        private readonly Dictionary<(PeerConnection, OwnerOp, Guid, Guid), (OwnerWire Message, double Until)> outbox = new();
+        private readonly Dictionary<(PeerConnection, OwnerOp, Guid, Guid), (OwnerWire Message, double Until, int Size)> outbox = new();
         private readonly Dictionary<PeerConnection, (PeerIdentity Who, long Revision, bool Ack, double Next)> identities = new();
         private PeerIdentity localIdentity;
         private long identityRevision;
@@ -169,14 +169,15 @@ namespace Volund.Net
                 }
                 ticket.Token = m.Token = world.NewId();
                 m.From = peers.IsServer ? world.Identity(peers.Local) : localIdentity;
-                InvokeWhenReady(m, ticket.Deadline, () => ticket.Pending, a => Finish(ticket, a.Kind, a));
+                InvokeWhenReady(m, ticket.Deadline, () => ticket.Pending, a => Finish(ticket, a.Kind, a.From(peers.Connection(peers.Local))));
             }
             else if (peers.IsServer) Start(m, default);
             else if (!Post(peers.Connection(peers.Server), m, ticket.Deadline)) Finish(ticket, OwnerAnswerKind.Unavailable);
         }
         private bool Post(PeerConnection to, OwnerWire m, double until)
         {
-            var result = channel.ToPeer(to, m.Encode());
+            var bytes = m.Encode();
+            var result = channel.ToPeer(to, bytes);
             if (result != SendResult.RateLimited) return Sent(result);
             // Coalesce duplicates and bound retained frames independently per destination.
             var key = (to, m.Op, m.Id, m.Token);
@@ -186,22 +187,28 @@ namespace Volund.Net
                     return true; // The requester will time out if this overload notice cannot be retained.
             }
             if (outbox.ContainsKey(key) || outbox.Keys.Count(k => k.Item1 == to) < OutboxCapacity)
-                outbox[key] = (m, until);
+                outbox[key] = (m, until, peers.FrameSize(channel, bytes.Length));
             // A live destination with exhausted capacity still has the original deadline.
             return true;
         }
         private void RetrySends()
         {
+            if (outbox.Count == 0) return;
+            var space = new Dictionary<PeerConnection, int>();
             foreach (var pair in outbox.ToArray())
             {
                 var (to, op, id, token) = pair.Key;
-                var (m, until) = pair.Value;
+                var (m, until, size) = pair.Value;
                 if (world.Now >= until || !peers.IsCurrent(to) ||
                     (op == OwnerOp.Offer || op == OwnerOp.Execute || op == OwnerOp.Probe) && !routes.ContainsKey(token))
                 { outbox.Remove(pair.Key); continue; }
+                if (!space.TryGetValue(to, out int room)) space[to] = room = peers.OutboundSpace(to.Peer);
+                if (size > room) continue;
                 if (op != OwnerOp.Final && op != OwnerOp.Verdict)
                     m.Remaining = Math.Min(m.Remaining, until - world.Now);
-                if (channel.ToPeer(to, m.Encode()) != SendResult.RateLimited) outbox.Remove(pair.Key);
+                var result = peers.Send(channel, to.Peer, m.Encode(), queueChecked: true);
+                if (result != SendResult.RateLimited) outbox.Remove(pair.Key);
+                if (Sent(result) && room != int.MaxValue) space[to] = Math.Max(0, room - size - PeerProtocol.SocketOverhead);
             }
         }
         private bool Current(long peer) => peers.IsCurrent(peers.Connection(peer));
@@ -215,7 +222,7 @@ namespace Volund.Net
                 if (error != null) world.Warn(error);
             });
         }
-        private OwnerRequestTicket Finish(OwnerRequestTicket ticket, OwnerAnswerKind kind, OwnerAnswer answer = default, long ownerGeneration = 0)
+        private OwnerRequestTicket Finish(OwnerRequestTicket ticket, OwnerAnswerKind kind, OwnerAnswer answer = default)
         {
             if (!ticket.Pending) return ticket;
             if (!world.Available || closed) kind = OwnerAnswerKind.Unavailable;
@@ -229,9 +236,7 @@ namespace Volund.Net
             {
                 ticket.Local = answer.OwnerSeen == peers.Local;
                 ticket.OwnerPeer = answer.OwnerSeen;
-                ticket.Owner = peers.Connection(answer.OwnerSeen);
-                if (ownerGeneration != 0 && !ticket.Local && answer.OwnerSeen != peers.Server &&
-                    !peers.MatchesMembership(answer.OwnerSeen, ownerGeneration)) ticket.Owner = default;
+                ticket.Owner = answer.Connection;
                 if (effects.Count >= ListenerCapacity)
                     StopListening(effects.Values.OrderBy(t => t.ListenerUntil).First(), "Untracked");
                 ticket.ListenerUntil = world.Now + ListenerSeconds;
@@ -244,7 +249,7 @@ namespace Volund.Net
             return ticket;
         }
         private void StopListening(OwnerRequestTicket t, string reason) =>
-            End(t, new OwnerAnswer(t.Id, OwnerAnswerKind.Ended, t.OwnerPeer, reason));
+            End(t, new OwnerAnswer(t.Id, OwnerAnswerKind.ListenerEnded, t.OwnerPeer, reason));
         private void End(OwnerRequestTicket t, OwnerAnswer answer)
         {
             if (!effects.Remove(t.Id)) return;
@@ -306,7 +311,7 @@ namespace Volund.Net
         }
         private void ReceiveEnd(OwnerWire m, PeerConnection sender)
         {
-            var answer = new OwnerAnswer(m.Id, OwnerAnswerKind.Ended, sender.Peer, m.Reason);
+            var answer = new OwnerAnswer(m.Id, OwnerAnswerKind.Ended, sender.Peer, m.Reason, connection: sender);
             if (effects.TryGetValue(m.Id, out var t) && m.Token == t.Token && sender == t.Owner && peers.IsCurrent(sender)) End(t, answer);
             else if (pending.TryGetValue(m.Id, out var waiting) && waiting.Ended != null && waiting.EarlyEnds.Count < 8)
                 waiting.EarlyEnds[(sender, m.Token)] = answer;
@@ -386,7 +391,7 @@ namespace Volund.Net
                 r.Request.Token = r.Token;
                 if (owner == 0) Final(r, new OwnerAnswer(r.Request.Id, OwnerAnswerKind.OwnerChanged));
                 else InvokeWhenReady(r.Request, r.Deadline, () => routes.ContainsKey(r.Token) &&
-                    (r.Caller.Peer == 0 || peers.IsCurrent(r.Caller)), a => Final(r, a));
+                    (r.Caller.Peer == 0 || peers.IsCurrent(r.Caller)), a => Final(r, a.From(peers.Connection(peers.Local))));
                 return;
             }
             routes.Remove(r.Token);
@@ -428,7 +433,7 @@ namespace Volund.Net
                 {
                     if (m.Kind == OwnerAnswerKind.OwnerChanged && r.Attempts < 3)
                         r.RetryAt = world.Now + Math.Min(.5, (r.Deadline - world.Now) / 3);
-                    else Final(r, new OwnerAnswer(m.Id, m.Kind, m.Kind == OwnerAnswerKind.OwnerChanged ? m.Seen : sender.Peer, m.Reason, m.Payload));
+                    else Final(r, new OwnerAnswer(m.Id, m.Kind, m.Kind == OwnerAnswerKind.OwnerChanged ? m.Seen : sender.Peer, m.Reason, m.Payload, sender));
                 }
             }
         }
@@ -448,7 +453,8 @@ namespace Volund.Net
                 return;
             }
             var final = Answer(r.Request.Id, r.Token, answer, OwnerOp.Final);
-            final.OwnerGeneration = r.Owner.Generation;
+            final.OwnerGeneration = answer.Connection.Generation;
+            final.AnsweringPeer = answer.Connection.Peer;
             Post(r.Caller, final, r.Deadline);
         }
         private static OwnerWire Answer(Guid id, Guid token, OwnerAnswer answer, OwnerOp op) => new OwnerWire
@@ -493,8 +499,13 @@ namespace Volund.Net
                     if (pending.TryGetValue(m.Id, out var ticket) && (AllowedVerdict(m.Kind) || m.Kind == OwnerAnswerKind.OwnerLeft || m.Kind == OwnerAnswerKind.RateLimited))
                     {
                         ticket.Token = m.Token;
-                        Finish(ticket, m.Kind,
-                            new OwnerAnswer(m.Id, m.Kind, m.Seen, m.Reason, m.Payload), m.OwnerGeneration);
+                        long peer = m.AnsweringPeer;
+                        // Older finals used only Seen and OwnerGeneration for a handler's verdict.
+                        if (peer == 0 && (m.Kind == OwnerAnswerKind.Admitted || m.Kind == OwnerAnswerKind.Refused)) peer = m.Seen;
+                        var connection = peers.Connection(peer);
+                        if (peer != peers.Local && peer != peers.Server && !peers.MatchesMembership(peer, m.OwnerGeneration))
+                            connection = default;
+                        Finish(ticket, m.Kind, new OwnerAnswer(m.Id, m.Kind, m.Seen, m.Reason, m.Payload, connection));
                     }
                     break;
             }

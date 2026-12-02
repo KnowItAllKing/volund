@@ -18,7 +18,7 @@ namespace Volund.Net
         internal double Remaining;
         internal PeerIdentity From;
         internal OwnerAnswerKind Kind;
-        internal long Seen, OwnerGeneration;
+        internal long Seen, OwnerGeneration, AnsweringPeer;
         internal string Reason = "";
         internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -52,7 +52,7 @@ namespace Volund.Net
             // Final does not carry a target. Its existing 64-bit slot binds admission to the server-side connection.
             w.Write(Op == OwnerOp.Final ? OwnerGeneration : Target.User); w.Write(Target.Id);
             Write(w, Key.PluginGuid); Write(w, Key.Name);
-            w.Write(From.Peer); Write(w, From.PlatformUser); Write(w, From.ReportedPlatformUser);
+            w.Write(Op == OwnerOp.Final ? AnsweringPeer : From.Peer); Write(w, From.PlatformUser); Write(w, From.ReportedPlatformUser);
             w.Write((byte)From.Backend); w.Write(From.ReportedPlayerId);
             w.Write(From.ReportedCharacter.User); w.Write(From.ReportedCharacter.Id);
             w.Write((ushort)Payload.Length); w.Write(Payload);
@@ -72,6 +72,7 @@ namespace Volund.Net
                 if (plugin.Length > 0 && name.Length > 0) m.Key = new Source(plugin, name);
                 m.From = new PeerIdentity(r.ReadInt64(), String(r, 2048), String(r, 2048), (PeerBackend)r.ReadByte(),
                     r.ReadInt64(), new ObjectKey(r.ReadInt64(), r.ReadUInt32()));
+                if (m.Op == OwnerOp.Final) m.AnsweringPeer = m.From.Peer;
                 int n = r.ReadUInt16();
                 if (n > 512 || m.Id == Guid.Empty || !(m.Remaining >= 0 && m.Remaining <= 10)) return null;
                 m.Payload = Read(r, n);

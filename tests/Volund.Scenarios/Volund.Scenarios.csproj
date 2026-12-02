@@ -45,6 +45,7 @@
     <Reference Include="$(LibDir)game/assembly_utils.dll" Private="false" />
     <Reference Include="$(LibDir)game/UnityEngine.dll" Private="false" />
     <Reference Include="$(LibDir)game/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(LibDir)game/UnityEngine.PhysicsModule.dll" Private="false" />
   </ItemGroup>
 
   <!-- Volund is deployed as its own plugin: referenced as a mod would, never copied into this plugin's folder. -->

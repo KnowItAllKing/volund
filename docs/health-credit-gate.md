@@ -2,6 +2,8 @@
 
 Run on the release candidate, on both builds. Inspect the client and dedicated-server self-checks. On both builds, check the three Volund fields on the victim or corpse. `volund.health.death.v1` holds the existing lethal hit, `volund.health.summary.v1` the expiring living summary and `volund.health.credit.v1` the corpse's frozen contributions. Record which peer owns each victim. The server may have the record without a scene instance.
 
+World time: `credit.write-limit`, `credit.sync-cost` and `credit.vanilla-server` move world time forward by 61 seconds to pass the summary's expiry, and do not move it back. A world's clock only moves forward in play, and moving it back would itself be a backward correction that the world clock reports as a jump to every later scenario. The test world keeps the later time; recovery between scenarios must accept it.
+
 | Scenario | Assertions |
 |---|---|
 | `credit.vanilla-unchanged`, single player and one client on dedicated | Run the same player weapon hit, creature hit on a player, poison sequence, fall and kill with credit available and unavailable, with no floor. After **each** hit compare the exact HP, last hit's type and attacker, attacker's name flags and count, modifiers and complete non-Volund key set. The flagged local player's profile registers the same kill directly. A flagged remote player receives the same number of routed registrations and the same statistic delta. |

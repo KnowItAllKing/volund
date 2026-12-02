@@ -39,6 +39,7 @@ namespace Volund.Game
             try
             {
                 ServiceStates.HandlerError = Warn;
+                ServiceStates.Warn = Warn;
                 _check = new SelfCheck(Catalog.Main, LogInfo, Warn)
                 {
                     ReportPath = Path.Combine(Paths.BepInExRootPath, ReportFileName),
@@ -128,8 +129,9 @@ namespace Volund.Game
                 if (!Api.IsUsable(ServiceNames.TraversalInput)) Hooks.Remove(ServiceCatalog.TraversalInput);
                 if (!Api.IsUsable(ServiceNames.OrientedPresentation)) Hooks.Remove(ServiceCatalog.OrientedPresentation);
             }
-            s_log?.LogInfo($"Volund services: growth {Api.GetState(ServiceNames.Growth)}, player-speed {Api.GetState(ServiceNames.PlayerSpeed)}, player-pose {Api.GetState(ServiceNames.PlayerPose)}, player-contacts {Api.GetState(ServiceNames.PlayerContacts)}, health {Api.GetState(ServiceNames.Health)}, motion {Api.GetState(ServiceNames.Motion)}, wind {Api.GetState(ServiceNames.Wind)}, " +
-                           $"test-input {Api.GetState(ServiceNames.TestInput)}; role {(headless ? "dedicated server (player hooks not installed)" : "client")}.");
+            // Every service, after installation: an install fault shows here, after the self-check line.
+            s_log?.LogInfo("Volund services: " + string.Join(", ", ServiceCatalog.All.Select(s => s.Id + " " + Api.GetState(s.Id))) +
+                           $"; role {(headless ? "dedicated server (player hooks not installed)" : "client")}.");
         }
 
         private void FixedUpdate() => LooseBodies.FixedStep(Time.fixedDeltaTime);

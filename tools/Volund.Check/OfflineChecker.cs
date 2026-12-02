@@ -47,7 +47,7 @@ namespace Volund.Check
                 }
                 report.Results.Add(r);
             }
-            report.Services = ServiceStatusRules.EvaluateAll(catalog.Services, report.Results);
+            report.Services = ServiceStatusRules.Follow(ServiceStatusRules.EvaluateAll(catalog.Services, report.Results), catalog.Links);
             return report;
         }
 

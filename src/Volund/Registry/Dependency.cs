@@ -46,6 +46,41 @@ namespace Volund.Registry
         internal static Need Optional(Service service) => new Need(service, NeedKind.Optional);
     }
 
+    /// <summary>
+    /// One service building on another: the dependent's status follows the dependency's. A required link disables the
+    /// dependent while the dependency is unusable; an optional one degrades it. Declared once, in
+    /// <see cref="ServiceCatalog.Links"/>, and followed by the start-up self-check, the offline checker and every
+    /// later fault alike (see <c>Volund.Checking.ServiceStatusRules.Follow</c>).
+    /// </summary>
+    internal sealed class ServiceLink
+    {
+        internal ServiceLink(Service dependent, Service dependency, NeedKind kind, string loses, string declaredAt)
+        {
+            Dependent = dependent;
+            Dependency = dependency;
+            Kind = kind;
+            Loses = loses;
+            DeclaredAt = declaredAt;
+        }
+
+        internal Service Dependent { get; }
+        internal Service Dependency { get; }
+        internal NeedKind Kind { get; }
+        /// <summary>What the dependent cannot do while the dependency is unusable, as a sentence fragment.</summary>
+        internal string Loses { get; }
+        internal string DeclaredAt { get; }
+
+        internal static ServiceLink Requires(Service dependent, Service dependency, string loses,
+            [System.Runtime.CompilerServices.CallerFilePath] string file = "", [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) =>
+            new ServiceLink(dependent, dependency, NeedKind.Required, loses, Declare.Where(file, line));
+
+        internal static ServiceLink Uses(Service dependent, Service dependency, string loses,
+            [System.Runtime.CompilerServices.CallerFilePath] string file = "", [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) =>
+            new ServiceLink(dependent, dependency, NeedKind.Optional, loses, Declare.Where(file, line));
+
+        public override string ToString() => $"{Dependent.Id} -> {Dependency.Id} ({Kind.ToString().ToLowerInvariant()})";
+    }
+
     /// <summary>What kind of thing a dependency points at. Shown in reports as the lower-case name.</summary>
     internal enum DependencyKind
     {

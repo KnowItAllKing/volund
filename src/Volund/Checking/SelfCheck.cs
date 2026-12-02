@@ -127,16 +127,18 @@ namespace Volund.Checking
             List<EntryResult> ordered = _catalog.Entries.Select(d => _results[d]).ToList();
             Report.Results = ordered;
             Report.ServiceDefinitions = _catalog.Services.ToList();
-            Report.Services = ServiceStatusRules.EvaluateAll(_catalog.Services, ordered);
+            List<ServiceStatus> own = ServiceStatusRules.EvaluateAll(_catalog.Services, ordered);
             if (fromProbe)
             {
-                for (int i = 0; i < Report.Services.Count; i++)
+                for (int i = 0; i < own.Count; i++)
                 {
-                    var live = ServiceStates.Get(Report.Services[i].Service);
-                    if (live.Failures.Any(f => f.Outcome == "faulted")) Report.Services[i] = live;
+                    var live = ServiceStates.GetOwn(own[i].Service);
+                    if (live.Failures.Any(f => f.Outcome == "faulted")) own[i] = live;
                 }
             }
-            ServiceStates.Publish(Report.Services, queue: fromProbe);
+            ServiceStates.Publish(own, queue: fromProbe);
+            // The report shows what consumers see: each service's own state followed through the services it builds on.
+            Report.Services = ServiceStatusRules.Follow(own, _catalog.Links);
             if (deferWrite) _writePending = true;
             else Write();
         }

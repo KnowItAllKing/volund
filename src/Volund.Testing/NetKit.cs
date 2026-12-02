@@ -79,7 +79,7 @@ namespace Volund.Testing
     }
 
     /// <summary>One endpoint running the production peer protocol.</summary>
-    public sealed class KitMachine
+    public sealed partial class KitMachine
     {
         private sealed class Adapter : IPeerTransport
         {
@@ -205,7 +205,7 @@ namespace Volund.Testing
     }
 
     /// <summary>One world server and a fixed set of client machines with deterministic link faults.</summary>
-    public sealed class NetKit
+    public sealed partial class NetKit
     {
         private sealed class Packet
         {
@@ -228,9 +228,17 @@ namespace Volund.Testing
         /// <summary>Restart the server protocol and reconnect the clients that were online.</summary>
         public void RestartServer()
         {
+            RestartFromSave();
+        }
+
+        private void RestartFromSave()
+        {
             var online = Clients.Where(c => c.Connected).ToArray();
             foreach (var c in online) Disconnect(c);
+            Server.CloseRecordScopes();
             Server.RestartProtocol();
+            Server.Peer = ++nextPeer;
+            LoadRecords();
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             ServerStarted?.Invoke(Server);
             foreach (var c in online) Connect(c);
@@ -257,6 +265,7 @@ namespace Volund.Testing
             random = unchecked((uint)seed);
             Server = new KitMachine(this, nextPeer, options.ServerVersion) { Connected = true };
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
+            LoadRecords();
             var machines = new List<KitMachine>();
             Clients = machines.AsReadOnly();
             for (int i = 0; i < clients; i++)
@@ -382,6 +391,8 @@ namespace Volund.Testing
             foreach (var old in retired.ToArray()) { retired.Remove(old); old.Update(); }
             Server.Protocol.Update();
             foreach (var client in Clients) client.Protocol.Update();
+            Server.TickRecords();
+            foreach (var client in Clients) client.TickRecords();
             if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
         }
 

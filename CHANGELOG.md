@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `server-records` saves character and world progress, grant history, account bindings and committed latches with the world. The server filters private record objects out of game replication and repairs their contents at save start. A scope can reserve world-key prefixes against client changes. NetKit can now save, crash, restore and tamper with the backing objects off-game.
+
 - Mods can send bounded messages to the server or another peer and ask the server whether a connection is an admin. The independent `admin-list-guard` service makes dedicated servers and hosts ignore admin lists sent by peers, even if the channel is unavailable. Clients continue to accept the server’s snapshots. Valheim registers the list receiver on both roles, and on the server that receiver could overwrite the live list in memory.
 - `Volund.Testing.NetKit` runs the same channel protocol off-game with a server, clients, a clock and seeded link faults.
 - The offline checker supports `--role server`. Both baselines now record `no-body` for methods without managed IL. Packaging checks both builds and includes their assembly identities in the release notes.

@@ -74,6 +74,17 @@ namespace Volund.Net
             ((links.TryGetValue(connection.Peer, out var link) && link.Version == version && link.Generation == connection.Generation) ||
              (indirect.TryGetValue(connection.Peer, out var remote) && remote.Generation == connection.Generation));
 
+        internal bool TryDirectConnection(long peer, out PeerConnection connection)
+        {
+            connection = default;
+            if (!links.TryGetValue(peer, out var link) || link.Version != version) return false;
+            connection = Handle(peer, link.Generation);
+            return true;
+        }
+
+        private long nextRecordQuery;
+        internal long NextRecordQuery() => ++nextRecordQuery;
+
         private void ForgetMembership()
         {
             foreach (var member in indirect.Values) changes.Enqueue((false, member));

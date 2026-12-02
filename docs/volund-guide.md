@@ -468,6 +468,50 @@ For off-game tests, construct a `Volund.Testing.NetKit`, register handlers with 
 
 Use `Relog(client, peerId)` to exercise ID reuse. `RestartServer()` discards server channel registrations and reconnects online clients. Subscribe to `ServerStarted` to register fresh handlers before those clients rejoin. The clock and account fixtures remain under the test's control.
 
+## Saving character progress in a world
+
+Register the same scope on the host or dedicated server and on each participating client. Use a stable plugin GUID and scope name. Changing either selects different records. The scope's priority has no effect on storage.
+
+```csharp
+var progress = ServerRecords.Register(new Source("example.progress", "completions"));
+
+// On the server, after it has admitted the achievement:
+RecordWrite Award(PeerConnection connection, Guid achievementEventId)
+{
+    return progress.TryApply(connection, achievementEventId, before =>
+    {
+        var count = before.Bytes.Length == 0 ? 0 : BitConverter.ToInt32(before.Bytes, 0);
+        return BitConverter.GetBytes(checked(count + 1));
+    });
+}
+```
+
+Give each achievement event an ID when you create it. Retry the same event with that ID. `AlreadyApplied` means the first grant succeeded and the callback did not run again. The server remembers the last 1024 successful grant IDs per record, including across saves. A retry after 1024 newer grants can run again. If your system must handle older retries, keep a sequence number or checkpoint in your payload. Put the whole progress change in the returned bytes. A thrown callback, an oversized payload or a refused binding leaves the previous revision and grant history intact. External effects inside the callback have their own lifetime.
+
+`TryRead` on the server sees an applied change immediately. Each scope holds up to 4096 subjects, including its world record, and each payload can be up to 16,384 bytes. Set `RecordOptions.MaxBytes` for a smaller limit. Use `RecordSubject.World` for progress shared by the world. The subject overload of `TryApply` requires a connected character with an unambiguous platform identity. The connection overload pins the grant to the observed connection generation.
+
+The next world save that starts after a grant includes it. A crash between saves returns progress, grant history, bindings and committed latches to the last completed world save. Restoring a world backup returns all four to the backup's state. Copying the world to another server carries them along. Single-player and listen hosts save through the same API. The server keeps the live records in memory, then repairs or recreates their persistent objects before Valheim takes its snapshot. A peer changing or deleting a backing object cannot change a server read.
+
+### Who can read a character
+
+The first successful character write binds that scope's record to the account on the connection reporting the player ID. Steam supplies its ID through the socket. Valheim starts a ticket check before admission and can admit the connection before final ticket confirmation. On crossplay the client supplies the platform ID that Valheim uses for its own lists. Volund uses this reported ID whenever a socket-bound ID is unavailable. The first claimant supplies the character ID in either case. On a local host, Volund reads the local player's ID and the local platform account directly.
+
+A different platform ID gets a refusal and the server logs the mismatch. Rebinding changes who may receive future snapshots. An earlier recipient keeps any bytes already delivered. An administrator can call `scope.Rebind(playerId, newPlatformUser)` on the server after verifying who owns the character. A backend change can also change the spelling of the account ID. Gate any admin command that calls `Rebind` on the server.
+
+A client calls `RequestOwn` for its current character. `OwnChanged` delivers the latest revision after a change, coalescing writes to a character in the same update. `RequestWorld` reads the world record if the server registered the scope with `WorldRecordPublic = true`. Clients receive a copy of the bytes, the subject, revision, world UID and server session. Discard cached views on leaving the world. Read callbacks receive null for a missing or refused record, a disconnect, or a five-second timeout. Re-request a snapshot if an update was lost.
+
+### World latches and protected keys
+
+Call `TryLatch(key, holderPlayerId)` on the server for an immediate decision. Only `Latched` grants the caller the event. `AlreadyLatched` returns the winning player ID. A client can call `RequestLatch(key, 0, answered)` for the same decision, or pass a finite positive duration in seconds to ask for a temporary claim. The key and request fields must fit in one channel message. `Claimed` reserves the key for that connection. Finish preparation, call `CommitLatch`, and act only on a `Latched` answer. Use `ReleaseLatch` to abandon preparation. Another claimant gets `Busy` until release, disconnect or expiry. Expiry uses server monotonic seconds and ignores world-clock jumps. Pending claims disappear on restart. A lost commit reply can leave a committed latch behind. Latching and an external effect, such as spawning an object, are separate operations.
+
+Use `WorldKeys.Protect(source, "example.")` on the server to reject client set and remove requests matching the prefix. Valheim normally accepts such requests. Server-originated changes and unrelated keys still work. Dispose the registration to release the prefix.
+
+### Replication and recovery after an update
+
+Volund registers an empty network prefab and saves its vehicles in zone (255,255). A load assigns fresh IDs and clears ownership. The server scans the sector for the prefab and primitive record keys and takes ownership again. Distance alone cannot protect these objects because peers report their own reference positions. On the server, Volund excludes the vehicles from near, distant and forced sends, including the initial sync and flushes. It filters sector invalidations, destroy notices, routed object targets, object requests and serialized object links. Joining a peer registers the receiver. Its first object data uses the same sync list as later sends. The server filters invalidation IDs separately, even when the data list is empty. It runs destruction locally for a queued record vehicle and forwards ordinary destroy notices. An indirect reference in an ordinary object's connection field is omitted without dropping that object. Ordinary objects in the same sector still replicate.
+
+Check `Api.GetStatus(ServiceNames.ServerRecords)` after a game update. If the replication filters cannot install, Volund logs a warning and creates no vehicles. Objects already in the save remain ordinary persistent objects and Valheim can replicate them while protection is unavailable. Clearing them in memory would let a later world save overwrite the only durable copy. Keep remote peers off that world until a compatible build restores protection. Keep a world backup before upgrading.
+
 ## Diagnosing service issues after a game update
 
 ### For mod authors and users

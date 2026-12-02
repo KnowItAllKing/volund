@@ -161,7 +161,7 @@ namespace Volund.Registry.Dependencies
         internal static readonly FieldDependency LocalPlayer = Declare.Field("player.local-player",
             "The local player: the only character this machine may control, push or feed test input to.",
             Game, "Player", "m_localPlayer", Scope.Static, "Player",
-            new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.TestInput), Need.Optional(Diagnostics), Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.PlayerContacts),
+            new[] { Need.Required(ServiceCatalog.ServerRecords), Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.TestInput), Need.Optional(Diagnostics), Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.PlayerContacts),
                 Need.Required(ServiceCatalog.PlayerSpeed), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput) });
 
         internal static readonly FieldDependency Body = Declare.Field("character.body",

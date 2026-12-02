@@ -13,11 +13,12 @@ namespace Volund.Check
     /// </summary>
     internal static class OfflineChecker
     {
-        internal static CheckReport Run(Catalog catalog, CecilView view, Baseline baseline, string baselinePath)
+        internal static CheckReport Run(Catalog catalog, CecilView view, Baseline baseline, string baselinePath, string role = "client")
         {
             var report = new CheckReport
             {
                 Mode = "offline",
+                Role = role,
                 ServiceDefinitions = catalog.Services.ToList(),
                 BaselinePath = baselinePath,
                 BaselineGame = baseline?.Game,
@@ -31,6 +32,18 @@ namespace Volund.Check
                     MethodFingerprint before = null;
                     bool recorded = baseline?.Methods.TryGetValue(d.Id, out before) == true;
                     r.Body = Fingerprint.Compare(before, Fingerprint.Of(md), recorded);
+                }
+                else if (d is FieldDependency { FingerprintConstant: true } && r.Native is FieldDefinition field)
+                {
+                    MethodFingerprint before = null;
+                    bool recorded = baseline?.Methods.TryGetValue(d.Id, out before) == true;
+                    string literal = field.HasConstant ? System.FormattableString.Invariant($"{field.FullName}={field.Constant}") : null;
+                    var current = literal == null ? null : new MethodFingerprint
+                    {
+                        Hash = System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(literal))).ToLowerInvariant(),
+                        References = new List<string> { literal }
+                    };
+                    r.Body = Fingerprint.Compare(before, current, recorded);
                 }
                 report.Results.Add(r);
             }

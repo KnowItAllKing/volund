@@ -2804,6 +2804,14 @@
         "field ZNetPeer.m_uid"
       ]
     },
+    "net.playfab-host": {
+      "hash": "383a953fad743684fbcc6ea530cfba8f952162cd5afafc5457f82121349a58d8",
+      "instructions": 5,
+      "references": [
+        "call object.ToString()",
+        "field ZPlayFabSocket.m_platformPlayerId"
+      ]
+    },
     "net.rpc-invoke": {
       "hash": "209ece74987a700f14e3835cc0909fb66bf10e46ed8bf98c5e863d17b5107576",
       "instructions": 29,
@@ -2832,6 +2840,25 @@
     },
     "net.socket-host": {
       "status": "no-body"
+    },
+    "net.socket-queue": {
+      "status": "no-body"
+    },
+    "net.steam-backend": {
+      "hash": "e5191660e508405c2dded69a76b65b69419338cd29c8c017a1f5b9f9bb9caced",
+      "instructions": 0,
+      "references": [
+        "OnlineBackendType OnlineBackendType::Steamworks=0"
+      ]
+    },
+    "net.steam-host": {
+      "hash": "a776463d0326c5d9afd2b96cec07d3c34dedb259dd271d28bee13d311806902a",
+      "instructions": 8,
+      "references": [
+        "call Steamworks.SteamNetworkingIdentity.GetSteamID()",
+        "call object.ToString()",
+        "field ZSteamSocket.m_peerID"
+      ]
     },
     "player.attach-start": {
       "hash": "f347ed97e198e3a50bc414698fce366a7d693fc29f463cc14a7fdb373eb25881",

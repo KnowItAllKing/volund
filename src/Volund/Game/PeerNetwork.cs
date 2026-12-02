@@ -21,6 +21,18 @@ namespace Volund
         public static long Local => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Local : 0;
         /// <summary>Direct connections that announced the matching channel protocol.</summary>
         public static IReadOnlyList<long> Ready => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Ready : Array.Empty<long>();
+        /// <summary>A connection became available for channels. Delivered during Volund Update.</summary>
+        public static event Action<PeerConnection> Joined
+        {
+            add => Game.PeerNetwork.Instance.Protocol.Listen(true, value, true);
+            remove => Game.PeerNetwork.Instance.Protocol.Listen(true, value, false);
+        }
+        /// <summary>A matching connection left.</summary>
+        public static event Action<PeerConnection> Left
+        {
+            add => Game.PeerNetwork.Instance.Protocol.Listen(false, value, true);
+            remove => Game.PeerNetwork.Instance.Protocol.Listen(false, value, false);
+        }
         /// <summary>Look up the socket identity and client reports for a live remote connection on the server.</summary>
         public static bool TryIdentify(long peer, out PeerIdentity who)
         {
@@ -29,6 +41,13 @@ namespace Volund
                 () => Game.PeerNetwork.Instance.Identify(peer, out value), false);
             who = value;
             return found;
+        }
+        /// <summary>Read identity only while this observed server-side connection still owns its route.</summary>
+        public static bool TryIdentify(PeerConnection connection, out PeerIdentity who)
+        {
+            who = default;
+            var network = Game.PeerNetwork.Instance;
+            return network.Protocol.IsCurrent(connection) && network.HasRoute(connection.Peer) && TryIdentify(connection.Peer, out who);
         }
         /// <summary>Use the game's admin check. On backends that take the list ID from the client, this answer has the same assurance as the game's own admin system.</summary>
         public static bool IsAdmin(long peer) => Game.PeerNetwork.Instance.Admin(peer);
@@ -60,6 +79,30 @@ namespace Volund
 
 namespace Volund.Game
 {
+    internal static class AdminListGuard
+    {
+        private static readonly GameMethod<Func<ZNet, bool>> Server = Bind.Method<Func<ZNet, bool>>(D.Server);
+        internal static void Install()
+        {
+            Hooks.Prefix(ServiceCatalog.AdminListGuard, D.AdminList, typeof(AdminListGuard).GetMethod(nameof(AllowList), BindingFlags.NonPublic | BindingFlags.Static));
+        }
+
+        private static bool AllowList(ZNet __instance) => ServiceGate.Run(ServiceNames.AdminListGuard,
+            "checking incoming admin list", () => !Server.Call(__instance), true);
+
+    }
+
+    // A hot unload can remove the plugin component before its next Update.
+    internal sealed class PeerQueryCancellation : UnityEngine.MonoBehaviour
+    {
+        internal PeerProtocol Protocol;
+        private void Update()
+        {
+            Protocol.ExpireQueries();
+            if (!Protocol.HasQueries) Destroy(gameObject);
+        }
+    }
+
     internal sealed class PeerNetwork : IPeerTransport
     {
         internal static PeerNetwork Instance { get; private set; } = new PeerNetwork();
@@ -76,9 +119,13 @@ namespace Volund.Game
         private readonly GameField<ZNetPeer, ZRpc> rpc = Bind.Field<ZNetPeer, ZRpc>(BodyDependencies.Connection);
         private readonly GameField<ZNetPeer, long> id = Bind.Field<ZNetPeer, long>(BodyDependencies.PeerId);
         private readonly GameStaticField<OnlineBackendType> backend = Bind.StaticField<OnlineBackendType>(D.Backend);
+        private readonly GameStaticField<OnlineBackendType> steamBackend = Bind.StaticField<OnlineBackendType>(D.SteamBackend);
+        private readonly GameMethod<Func<ZSteamSocket, string>> steamHost = Bind.Method<Func<ZSteamSocket, string>>(D.SteamHost);
         private readonly GameField<ZNetPeer, ISocket> socket = Bind.Field<ZNetPeer, ISocket>(D.Socket);
         private readonly GameField<ZNetPeer, long> player = Bind.Field<ZNetPeer, long>(D.Player);
         private readonly GameField<ZNetPeer, ZDOID> character = Bind.Field<ZNetPeer, ZDOID>(BodyDependencies.PeerCharacter);
+        private readonly GameMethod<Func<ISocket, int>> queueSize = Bind.Method<Func<ISocket, int>>(D.QueueSize);
+        private readonly GameMethod<Func<ZPlayFabSocket, string>> playFabHost = Bind.Method<Func<ZPlayFabSocket, string>>(D.PlayFabHost);
         private readonly GameMethod<Func<ISocket, string>> host = Bind.Method<Func<ISocket, string>>(D.Host);
         private readonly GameMethod<Func<ZNet, string, bool>> admin = Bind.Method<Func<ZNet, string, bool>>(D.Admin);
         private readonly GameMethod<Action<ZRpc, string, object[]>> invoke = Bind.Method<Action<ZRpc, string, object[]>>(D.Invoke);
@@ -102,18 +149,20 @@ namespace Volund.Game
         {
             Instance.register = Bind.GenericMethod<Action<ZRpc, string, Action<ZRpc, ZPackage>>, ZPackage>(D.RpcRegister).Call;
             Instance.package = Bind.Constructor<byte[], ZPackage>(D.Package);
-            Hooks.Prefix(ServiceCatalog.PeerChannel, D.AdminList, typeof(PeerNetwork).GetMethod(nameof(AllowList), BindingFlags.NonPublic | BindingFlags.Static));
         }
 
-        private static bool AllowList(ZNet __instance) => ServiceGate.Run(ServiceNames.PeerChannel,
-            "checking incoming admin list", () => !Instance.server.Call(__instance), true);
-
-        internal static void Stop()
+        internal static void Stop(bool quitting)
         {
             var old = Instance;
             Instance = new PeerNetwork();
             old.ReportDrops(force: true);
             old.Protocol.Shutdown();
+            if (!quitting && old.Protocol.HasQueries)
+            {
+                var pending = new UnityEngine.GameObject("Volund peer query cancellation");
+                UnityEngine.Object.DontDestroyOnLoad(pending);
+                pending.AddComponent<PeerQueryCancellation>().Protocol = old.Protocol;
+            }
         }
 
         internal void Tick()
@@ -160,11 +209,13 @@ namespace Volund.Game
         private void ReportDrops(bool force)
         {
             var check = VolundPlugin.Check;
-            if (check?.Report != null && check.Report.PeerRateDrops != Protocol.RateDrops && (force || Now >= reportAfter))
+            if (check?.Report != null && (check.Report.PeerRateDrops != Protocol.RateDrops || check.Report.RelayDrops != Protocol.RelayDrops || check.Report.SuppressedWarnings != Protocol.SuppressedWarnings) && (force || Now >= reportAfter))
             {
                 check.Report.PeerRateDrops = Protocol.RateDrops;
+                check.Report.RelayDrops = Protocol.RelayDrops;
+                check.Report.SuppressedWarnings = Protocol.SuppressedWarnings;
                 check.Write();
-                reportAfter = Now + 1;
+                reportAfter = Now + 10;
             }
         }
 
@@ -179,20 +230,17 @@ namespace Volund.Game
             }, false);
         }
 
-        internal bool SupportsClock(ZNet current, ZNetPeer peer) => Available && ReferenceEquals(world, current) &&
-            connected.TryGetValue(Protocol.Server, out var connection) && ReferenceEquals(connection, rpc.Get(peer)) &&
-            Protocol.Supports(Protocol.Server);
-
         internal bool Identify(long peer, out PeerIdentity identity)
         {
             identity = default;
             var p = FindReady(peer);
             if (p == null) return false;
             var transport = socket.Get(p);
-            string gameUser = host.Call(transport);
-            bool steam = transport is ZSteamSocket;
-            bool ticketAccepted = steam && backend.Get() == OnlineBackendType.Steamworks;
-            identity = new PeerIdentity(peer, steam ? gameUser : "", gameUser, ticketAccepted, player.Get(p), Key(character.Get(p)));
+            string gameUser = transport is ZPlayFabSocket crossplay ? playFabHost.Call(crossplay) : host.Call(transport);
+            var steam = transport as ZSteamSocket;
+            var kind = steam != null && backend.Get() == steamBackend.Get() ? PeerBackend.Steam :
+                transport is ZPlayFabSocket ? PeerBackend.PlayFab : PeerBackend.Other;
+            identity = new PeerIdentity(peer, steam == null ? "" : steamHost.Call(steam), gameUser, kind, player.Get(p), Key(character.Get(p)));
             return true;
         }
 
@@ -201,6 +249,15 @@ namespace Volund.Game
         private ZNetPeer FindReady(long number) => InServerWorld
             ? peers.Call(world).Find(candidate => id.Get(candidate) == number && ready.Call(candidate))
             : null;
+
+        internal bool HasRoute(long number) => ServiceGate.Run(ServiceNames.PeerChannel, "checking connection generation", () =>
+            world != null && connected.TryGetValue(number, out var actual) && ReferenceEquals(BodyPeers.Route(world, number), actual), false);
+
+        public int QueuedBytes(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking outbound socket queue", () =>
+        {
+            var connection = FindReady(peer);
+            return connection == null ? 0 : queueSize.Call(socket.Get(connection));
+        }, int.MaxValue);
 
         public bool Admin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>
         {

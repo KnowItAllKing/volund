@@ -102,7 +102,9 @@ namespace Volund.Checking
         internal GameIdentity BaselineGame;
         internal string Role;
         internal string ReportPath;
-        internal long PeerRateDrops;
+        internal long PeerRateDrops, RelayDrops, SuppressedWarnings;
+        internal List<string> VanishedDifferences = new List<string>();
+        internal List<string> ObsoleteDifferences = new List<string>();
         internal List<string> UnreviewedDifferences = new List<string>();
 
         internal int Count(EntryOutcome o) => Results.Count(r => r.Outcome == o);
@@ -178,7 +180,7 @@ namespace Volund.Checking
                 int noBaseline = Results.Count(r => r.Entry.Needs.Any(n => n.Service == svc) && r.Body?.Status == BodyStatus.NoBaseline);
                 int waiting = Results.Count(r => r.Entry.Needs.Any(n => n.Service == svc) && (r.Outcome == EntryOutcome.UnverifiableOffline || r.Outcome == EntryOutcome.Deferred || r.Outcome == EntryOutcome.AwaitingScenario));
                 sb.AppendLine($"  {quiet} ok" + (waiting > 0 ? $", {waiting} {(Mode == "offline" ? "only checkable in game" : "checked later in game")}" : "") +
-                              (noBaseline > 0 ? $"; {noBaseline} method bodies have no baseline fingerprint (see the JSON; bless with --update-baseline)" : ""));
+                              (noBaseline > 0 ? $"; {noBaseline} method bodies have no baseline fingerprint (see the JSON; bless with {UpdateCommand(Role)})" : ""));
             }
             List<Recheck> rechecks = Rechecks();
             if (rechecks.Count > 0)
@@ -196,7 +198,7 @@ namespace Volund.Checking
             return sb.ToString();
         }
 
-        private static void AppendEntry(StringBuilder sb, EntryResult r, Service svc)
+        private void AppendEntry(StringBuilder sb, EntryResult r, Service svc)
         {
             Need need = r.Entry.Needs.First(n => n.Service == svc);
             string label = r.IsFailure ? EntryOutcomes.Name(r.Outcome).ToUpperInvariant() : r.Body?.Status == BodyStatus.Changed ? "BODY CHANGED" : r.Body?.Status == BodyStatus.NoBaseline ? "NO BASELINE" : EntryOutcomes.Name(r.Outcome);
@@ -217,7 +219,11 @@ namespace Volund.Checking
         }
 
         /// <summary>What a maintainer should do about this result, or null when nothing.</summary>
-        internal static string FixHint(EntryResult r)
+        internal static string UpdateCommand(string role) => role == "server"
+            ? "scripts/volund-check.sh --role server --update-baseline"
+            : "scripts/volund-check.sh --update-baseline";
+
+        private string FixHint(EntryResult r)
         {
             Dependency d = r.Entry;
             if (r.IsFailure)
@@ -239,9 +245,9 @@ namespace Volund.Checking
             if (r.Body != null && r.Body.Status == BodyStatus.Changed)
                 return "Signature unchanged but the code differs. Read the new body around the added/removed references, " +
                        "re-run the scenarios listed for the assumptions that watch this entry, and if behaviour still matches, " +
-                       "bless it with 'scripts/volund-check.sh --update-baseline'.";
+                       $"bless it with '{UpdateCommand(Role)}'.";
             if (r.Body != null && r.Body.Status == BodyStatus.NoBaseline)
-                return "No baseline fingerprint yet: run 'scripts/volund-check.sh --update-baseline' once the entry is known good.";
+                return $"No baseline fingerprint yet: run '{UpdateCommand(Role)}' once the entry is known good.";
             return null;
         }
 
@@ -259,7 +265,7 @@ namespace Volund.Checking
             w.Name("volund").BeginObject().Prop("version", VolundVersion).Prop("pluginGuid", PluginGuid).EndObject();
             w.Name("game");
             WriteGame(w, Game);
-            if (Mode == "runtime") w.Prop("peerRateDrops", PeerRateDrops);
+            if (Mode == "runtime") w.Prop("peerRateDrops", PeerRateDrops).Prop("peerRelayDrops", RelayDrops).Prop("peerWarningsSuppressed", SuppressedWarnings);
             if (Mode == "offline")
             {
                 w.Name("baseline").BeginObject().Prop("path", BaselinePath).Prop("present", BaselineGame != null);
@@ -276,7 +282,12 @@ namespace Volund.Checking
             foreach (EntryOutcome o in new[] { EntryOutcome.Ok, EntryOutcome.Missing, EntryOutcome.Changed, EntryOutcome.Error, EntryOutcome.UnverifiableOffline, EntryOutcome.Deferred, EntryOutcome.NotApplicable, EntryOutcome.AwaitingScenario })
                 w.Prop(Camel(EntryOutcomes.Name(o)), Count(o));
             w.Prop("bodyChanged", BodyChangedCount);
-            if (Mode == "offline") w.Prop("unreviewedDifferences", UnreviewedDifferences);
+            if (Mode == "offline")
+            {
+                w.Prop("unreviewedDifferences", UnreviewedDifferences);
+                w.Prop("vanishedDifferences", VanishedDifferences);
+                w.Prop("obsoleteDifferences", ObsoleteDifferences);
+            }
             w.Prop("noBaseline", NoBaselineCount);
             w.Prop("disabledServices", Services.Where(s => s.State == ServiceState.Disabled).Select(s => s.Service));
             w.Prop("degradedServices", Services.Where(s => s.State == ServiceState.Degraded).Select(s => s.Service));
@@ -334,7 +345,7 @@ namespace Volund.Checking
             w.EndObject();
         }
 
-        private static void WriteEntry(JsonWriter w, EntryResult r)
+        private void WriteEntry(JsonWriter w, EntryResult r)
         {
             Dependency d = r.Entry;
             w.BeginObject();

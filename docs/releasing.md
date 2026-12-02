@@ -36,30 +36,23 @@ These are manual steps for the maintainer. For a newly verified game build that 
 - Run once with only BepInEx and Volund on a client and on a dedicated server. Load a world on the client and allow the server to start its world before anyone joins. Keep each process's `body.location-asset-holder resolved at` log line and the final JSON entry. A line naming `first world probe` or `first location inspection` confirms the deferred path ran. If it says `plugin start`, record that the deferred path is still unobserved on that process. Another plugin can cause the runtime to resolve the assembly before Volund starts. Check that the final entry reads `ok` and the report includes the assembly’s module ID.
 - A location type still missing at the first world probe or location inspection stays missing for the session. Revisit retries if the client or server gate shows the game loading the assembly later.
 - The compiler includes some internal self-check members in `Volund.xml`. Defer filtering the shipped XML until the release build can check that it preserves public and protected documentation and its cross-references.
-- Review any changed client/server method pair before updating its hashes, reason and date in `baseline.divergence.json`. Remove entries reported as vanished. Refresh each reviewed baseline with `scripts/volund-check.sh --role client --update-baseline` or `scripts/volund-check.sh --role server --update-baseline`. Exercise owner-routed damage on the dedicated server.
+- Review any changed client/server method pair before updating its hashes, reason and date in `baseline.divergence.json`. Verify the Managed directory and both build identities before removing a vanished pair. Refresh each reviewed baseline with `scripts/volund-check.sh --role client --update-baseline` or `scripts/volund-check.sh --role server --update-baseline`. Exercise owner-routed damage on the dedicated server.
 
 ### Client and server self-check gate
 
-Use two isolated Windows test installs containing BepInEx and the packaged Volund plugin. Set `VOLUND_GATE_SERVER` and `VOLUND_GATE_CLIENT` to their installation roots. Reserve port 2496 and use a fresh test character and local world. In a PowerShell window, start the dedicated server and wait for the first world probe before joining:
+Run the gate with only BepInEx and the packaged Volund plugin in each profile. The Valheim 1.0.32 client ignores `-savedir` and writes characters, worlds and PlayerPrefs to the active user's profile. Use a test launcher that isolates **both saves and settings**, or a disposable OS user with its own settings and save storage and cloud sync disabled. A second game installation alone still shares the active user's data. If the test environment cannot provide that isolation and a profile containing only BepInEx and Volund, leave this gate pending.
 
-```powershell
-Set-Location $env:VOLUND_GATE_SERVER
-$env:SteamAppId = '892970'
-.\valheim_server.exe -batchmode -nographics -name VolundGate -world VolundGate -public 0 -port 2496 -password gateonly -savedir "$env:TEMP\volund-gate-server-$([guid]::NewGuid())"
-```
+Use the launcher's assigned UDP port pair and a disposable world. The 1.0.32 dedicated server calls its argument parser at startup and applies `-savedir`. Confirm its log says `Setting -savedir to:` followed by the test directory.
 
-In a second PowerShell window, start the client and join with the test character:
+1. Start the server through the isolated launcher. Before anyone joins, wait for the game’s `Zonesystem Start` line in `BepInEx/LogOutput.log`. Check the latest `Volund self-check | role dedicated server` with `344 entries: ok 323, not-applicable 12, awaiting-scenario 9` and no deferred entries. In `BepInEx/volund-selfcheck.json` confirm `summary.deferred` is 0, `summary.notApplicable` is 12, all 12 entries are animator parameters with detail `not-applicable (dedicated server)`, and all 18 services are available.
+2. Join through the isolated client launcher with a test character. After spawn, expect `Volund self-check | role client`, 335 OK, 9 awaiting scenario and zero deferred. Keep each process's `body.location-asset-holder resolved at` log line, confirm that entry is `ok` in its JSON, and record whether it resolved at startup or at a later probe. Have a creature hit the client-owned test character once. Observe one HP loss and confirm the log has no health hook fault and the report lists `health` as available.
+3. In the Volund checkout, set `SERVER` and `CLIENT` to the absolute install paths as seen by the shell. While the client is in the world, compare both reports.
 
-```powershell
-Set-Location $env:VOLUND_GATE_CLIENT
-.\valheim.exe +connect 127.0.0.1:2496 -password gateonly -savedir "$env:TEMP\volund-gate-client-$([guid]::NewGuid())"
-```
+   ```sh
+   scripts/volund-check.sh compare-live --report "$SERVER/BepInEx/volund-selfcheck.json"
+   scripts/volund-check.sh compare-live --report "$CLIENT/BepInEx/volund-selfcheck.json"
+   ```
 
-From the Volund checkout in WSL, set `SERVER` and `CLIENT` to the two install roots as Linux paths. With the character in the world, run:
+   Expect exit 0 and `compare-live ok | role dedicated server | 5 module version IDs match` for the server, then the same line with `role client`. Each report's top-level `role` must agree with its log.
 
-```sh
-scripts/volund-check.sh compare-live --report "$SERVER/BepInEx/volund-selfcheck.json"
-scripts/volund-check.sh compare-live --report "$CLIENT/BepInEx/volund-selfcheck.json"
-```
-
-Expect exit 0 and `compare-live ok | role dedicated server | 5 module version IDs match` on the first command, then the same line with `role client`. For Valheim 1.0.32 the server summary should show 319 OK, 12 not applicable, 9 awaiting scenario and zero deferred. All 17 services should be available. In both logs record the resolution point for `body.location-asset-holder` and confirm its final JSON status is `ok`. Exercise an owner-routed hit and confirm health stays available. To cover the host role, leave the server, host a fresh local world on the client and rerun the client comparison while the character is in that world. Expect `role host` and five matching IDs.
+4. In the same isolated client profile, host a fresh local world with the test character. After spawn, expect `role host` in the log and JSON. Run the client comparison again while in that world and expect five matching IDs.

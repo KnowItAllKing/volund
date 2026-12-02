@@ -60,7 +60,7 @@ After a game update, run the offline checker (`scripts/volund-check.sh`) to comp
 You will need the **.NET 10 SDK**. Create a reference directory **outside this checkout** containing the following subdirectories (or symbolic links to them):
 
 - `game/` — the original DLLs from Valheim's `valheim_Data/Managed` directory.
-- `server/` — the dedicated server’s original Managed DLLs for server checks and packaging.
+- `server/` — the dedicated server’s original Managed DLLs for the full test suite, server checks and packaging.
 - `bepinex/` — the DLLs from your installed BepInEx pack's `BepInEx/core` directory.
 - `jotunn/` — `Jotunn.dll` from your Jötunn installation (only required to compile the Glider example in the full solution).
 
@@ -76,6 +76,8 @@ dotnet build Volund.slnx -c Release
 dotnet test Volund.slnx -c Release --no-build
 scripts/volund-check.sh coverage
 ```
+
+Projects that vendor the registry also need both role baselines (including explicit `no-body` records) for coverage and the divergence list for server checks.
 
 Alternatively, copy `Environment.props.example` to `Environment.props` and set the reference path there. To build just the Volund provider without the examples or tests, run:
 

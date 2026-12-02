@@ -61,7 +61,7 @@ namespace Volund.Testing
         internal void Observe()
         {
             bool admitted = machine.Version != 0 && machine.Connected &&
-                (machine == network.Server || machine.Protocol.Supports(network.Server.Peer));
+                (machine == network.Server || machine.HasPeerInfo);
             state.Observe(admitted ? machine.WorldTime : null, admitted ? network.Seed : null,
                 admitted ? network.WorldUid : null, day);
             state.Deliver();

@@ -78,27 +78,130 @@ namespace Volund.Tests
         [InlineData("reviewed", 0)]
         [InlineData("unknown", 3)]
         [InlineData("stale-hash", 3)]
+        [InlineData("stale-client-hash", 3)]
+        [InlineData("client-missing", 3)]
+        [InlineData("update-unreviewed", 3)]
+        [InlineData("blank-reason", 2)]
+        [InlineData("bad-date", 2)]
+        [InlineData("obsolete", 0)]
+        [InlineData("update-vanished", 2)]
         [InlineData("vanished", 0)]
         public void ServerChecksReviewedPairsEvenAgainstABlessedServer(string scenario, int expected)
         {
             var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())).FullName;
             File.Copy(FixtureBaseline, Path.Combine(dir, "baseline.json"));
             string server = Path.Combine(dir, "baseline.server.json");
-            string managed = scenario == "vanished" ? Fixture.GameDir() : Fixture.GameDir("BODY_CHANGED");
+            string managed = scenario is "vanished" or "update-vanished" or "obsolete" ? Fixture.GameDir() : Fixture.GameDir("BODY_CHANGED");
             using var view = new CecilView(managed);
             var catalog = FixtureDependencies.Catalog();
             var actual = OfflineChecker.MakeBaseline(OfflineChecker.Run(catalog, view, null, null));
             actual.Save(server);
             const string id = "character.update-walking";
-            var row = new { id, client = Baseline.Load(FixtureBaseline).Methods[id].Hash,
+            var client = Baseline.Load(FixtureBaseline);
+            string reviewedClient = client.Methods[id].Hash;
+            if (scenario == "client-missing")
+            {
+                client.Methods.Remove(id);
+                client.Save(Path.Combine(dir, "baseline.json"));
+                reviewedClient = "no-body"; // The value a missing record would otherwise compare as.
+            }
+            var row = new { id = scenario == "obsolete" ? "removed-entry" : id,
+                client = scenario == "stale-client-hash" ? new string('0', 64) : reviewedClient,
                 server = scenario is "stale-hash" or "vanished" ? new string('0', 64) : actual.Methods[id].Hash,
-                reason = "Fixture compile", reviewDate = "2026-12-01" };
+                reason = scenario == "blank-reason" ? "" : "Fixture compile", reviewDate = scenario == "bad-date" ? "yesterday" : "2026-12-01" };
             File.WriteAllText(Path.Combine(dir, "baseline.divergence.json"),
-                scenario == "unknown" ? "[]" : JsonSerializer.Serialize(new[] { row }));
+                scenario is "unknown" or "update-unreviewed" ? "[]" : JsonSerializer.Serialize(new[] { row }));
             var output = new StringWriter();
-            Assert.Equal(expected, Program.Run(new[] { "check", "--role", "server", "--baseline", server,
-                "--assemblies", managed }, output, new StringWriter(), catalog));
+            string json = Path.Combine(dir, "report.json");
+            var args = new List<string> { "check", "--role", "server", "--baseline", server, "--assemblies", managed, "--json", json };
+            if (scenario.StartsWith("update-"))
+            {
+                args.Add("--update-baseline");
+                File.AppendAllText(server, " "); // A rewrite changes the bytes even if the fingerprints match.
+            }
+            byte[] before = File.ReadAllBytes(server);
+            Assert.Equal(expected, Program.Run(args.ToArray(), output, new StringWriter(), catalog));
+            Assert.Equal(before, File.ReadAllBytes(server));
+            if (scenario == "obsolete") Assert.Contains("Review obsolete divergence removed-entry", output.ToString());
+            if (expected != 2)
+            {
+                var report = JsonDocument.Parse(File.ReadAllText(json)).RootElement;
+                Assert.Equal("server", report.GetProperty("role").GetString());
+                Assert.Contains("role server", output.ToString());
+            }
             if (scenario == "vanished") Assert.Contains("Remove vanished divergence " + id, output.ToString());
+        }
+
+        [Theory]
+        [InlineData("server", "baseline.json")]
+        [InlineData("client", "baseline.server.json")]
+        public void CannotUpdateTheOtherRolesBaseline(string role, string other)
+        {
+            string root = Directory.CreateTempSubdirectory("volund-role-").FullName;
+            string registry = Directory.CreateDirectory(Path.Combine(root, "src", "Volund", "Registry")).FullName;
+            foreach (string name in new[] { "baseline.json", "baseline.server.json" })
+                File.Copy(FixtureBaseline, Path.Combine(registry, name));
+            File.WriteAllText(Path.Combine(registry, "baseline.divergence.json"), "[]");
+            string path = Path.Combine(registry, other);
+            File.AppendAllText(path, " ");
+            byte[] before = File.ReadAllBytes(path);
+            string cwd = Directory.GetCurrentDirectory();
+            try
+            {
+                Directory.SetCurrentDirectory(root);
+                var error = new StringWriter();
+                Assert.Equal(2, Program.Run(new[] { "--role", role, "--assemblies", Fixture.GameDir(),
+                    "--baseline", path, "--update-baseline" }, new StringWriter(), error, FixtureDependencies.Catalog()));
+                Assert.Contains("other role", error.ToString());
+                Assert.Equal(before, File.ReadAllBytes(path));
+            }
+            finally { Directory.SetCurrentDirectory(cwd); }
+        }
+
+        [Fact]
+        public void ServerBodyChangeAndSuccessfulUpdateNameTheServerRole()
+        {
+            string dir = Directory.CreateTempSubdirectory("volund-role-").FullName;
+            string path = Path.Combine(dir, "baseline.server.json");
+            File.Copy(FixtureBaseline, Path.Combine(dir, "baseline.json"));
+            File.Copy(FixtureBaseline, path);
+            using var view = new CecilView(Fixture.GameDir("BODY_CHANGED"));
+            var catalog = FixtureDependencies.Catalog();
+            var report = OfflineChecker.Run(catalog, view, Baseline.Load(path), path, "server");
+            var entry = Assert.Single(report.Results, r => r.Body?.Status == BodyStatus.Changed);
+            var row = new { id = entry.Entry.Id, client = entry.Body.Baseline.Hash, server = entry.Body.Current.Hash,
+                reason = "Fixture compile", reviewDate = "2026-12-01" };
+            File.WriteAllText(Path.Combine(dir, "baseline.divergence.json"), JsonSerializer.Serialize(new[] { row }));
+            const string command = "scripts/volund-check.sh --role server --update-baseline";
+            Assert.Contains(command, report.ToText());
+            string json = Path.Combine(dir, "result.json");
+            Assert.Equal(0, Program.Run(new[] { "--role", "server", "--assemblies", view.Directory, "--update-baseline",
+                "--baseline", path, "--json", json }, new StringWriter(), new StringWriter(), catalog));
+            Assert.Equal("server", JsonDocument.Parse(File.ReadAllText(json)).RootElement.GetProperty("role").GetString());
+            Assert.Contains(command, JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("note").GetString());
+        }
+
+        [Fact]
+        public void RefusesClientModulesForServerUpdateEvenAfterDivergenceRemoval()
+        {
+            string dir = Directory.CreateTempSubdirectory("volund-role-").FullName;
+            File.Copy(Program.DefaultBaseline(), Path.Combine(dir, "baseline.json"));
+            File.WriteAllText(Path.Combine(dir, "baseline.divergence.json"), "[]");
+            string path = Path.Combine(dir, "baseline.server.json");
+            File.Copy(Program.DefaultBaseline("server"), path);
+            byte[] before = File.ReadAllBytes(path);
+            var error = new StringWriter();
+            Assert.Equal(2, Program.Run(new[] { "--role", "server", "--assemblies", RegistryTests.Managed,
+                "--baseline", path, "--update-baseline" }, new StringWriter(), error));
+            Assert.Contains("client MVID", error.ToString());
+            Assert.Equal(before, File.ReadAllBytes(path));
+        }
+
+        [Fact]
+        public void MalformedRoleCannotSilentlySelectClient()
+        {
+            Assert.Equal(2, Program.Run(new[] { "--assemblies", Fixture.GameDir(), "--role=server", "--quiet" },
+                new StringWriter(), new StringWriter(), FixtureDependencies.Catalog()));
         }
 
         [Fact]

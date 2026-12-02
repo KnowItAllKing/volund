@@ -108,14 +108,14 @@ public class WorldClockTests
     [Theory]
     [InlineData(0)]
     [InlineData(2)]
-    public void MissingOrMismatchedServerLeavesScheduleUnavailable(int version)
+    public void NativePeerInfoSuppliesClockRegardlessOfServerProtocol(int version)
     {
         var kit = new NetKit(1, options: new NetKitOptions { ServerVersion = version });
         var client = kit.Clients[0];
         client.Clock.SetEnvironment(1234);
-        Assert.False(kit.RunUntil(() => client.Clock.Ready, 1));
+        Assert.True(kit.RunUntil(() => client.Clock.Ready, 1));
         Assert.True(client.Connected);
-        Assert.Null(client.Clock.Now);
+        Assert.NotNull(client.Clock.Now);
         Assert.Equal(1234, client.Clock.DayLength);
     }
 

@@ -3,6 +3,15 @@ namespace Volund.Registry.Dependencies
     internal static class NetDependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.PeerChannel) };
+        private static readonly Need[] Guard = { Need.Required(ServiceCatalog.AdminListGuard) };
+        internal static readonly MethodDependency QueueSize = Declare.Method("net.socket-queue", "Leave room for world sync.",
+            Assemblies.Valheim, "ISocket", "GetSendQueueSize", Scope.Instance, "int", System.Array.Empty<string>(), Required);
+        internal static readonly MethodDependency SteamHost = Declare.Method("net.steam-host", "Read the socket-bound Steam ID.",
+            Assemblies.Valheim, "ZSteamSocket", "GetHostName", Scope.Instance, "string", System.Array.Empty<string>(), Required);
+        internal static readonly MethodDependency PlayFabHost = Declare.Method("net.playfab-host", "Track the reported crossplay list ID.",
+            Assemblies.Valheim, "ZPlayFabSocket", "GetHostName", Scope.Instance, "string", System.Array.Empty<string>(), Required);
+        internal static readonly FieldDependency SteamBackend = Declare.Constant("net.steam-backend", "Resolve the game's Steamworks discriminator.",
+            Assemblies.Valheim, "OnlineBackendType", "Steamworks", "OnlineBackendType", Required);
         internal static readonly MethodDependency RpcRegister = Declare.Method("net.rpc-register",
             "Register the receiver on this connection.", Assemblies.Valheim, "ZRpc", "Register", Scope.Instance, "void", new[] { "string", "System.Action<ZRpc,T>" }, Required);
 
@@ -19,10 +28,10 @@ namespace Volund.Registry.Dependencies
             "Consult the live server list.", Assemblies.Valheim, "ZNet", "IsAdmin", Scope.Instance, "bool", new[] { "string" }, Required);
 
         internal static readonly MethodDependency AdminList = Declare.Method("net.admin-list-rpc",
-            "Keep incoming list snapshots off the server.", Assemblies.Valheim, "ZNet", "RPC_AdminList", Scope.Instance, "void", new[] { "ZRpc", "ZPackage" }, Required);
+            "Keep incoming list snapshots off the server.", Assemblies.Valheim, "ZNet", "RPC_AdminList", Scope.Instance, "void", new[] { "ZRpc", "ZPackage" }, Guard);
 
         internal static readonly MethodDependency Server = Declare.Method("net.is-server",
-            "Determine this world's role.", Assemblies.Valheim, "ZNet", "IsServer", Scope.Instance, "bool", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.WorldClock) });
+            "Determine this world's role.", Assemblies.Valheim, "ZNet", "IsServer", Scope.Instance, "bool", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.AdminListGuard), Need.Required(ServiceCatalog.WorldClock) });
 
         internal static readonly MethodDependency Package = Declare.Method("net.package-create",
             "Wrap an encoded frame.", Assemblies.Valheim, "ZPackage", ".ctor", Scope.Instance, "void", new[] { "byte[]" }, Required);

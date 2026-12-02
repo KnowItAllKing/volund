@@ -51,7 +51,7 @@ namespace Volund.Check
             return b;
         }
 
-        internal void Save(string path)
+        internal void Save(string path, string role = "client")
         {
             var assemblies = new JsonArray();
             foreach (AssemblyIdentity a in Game.Assemblies)
@@ -68,7 +68,7 @@ namespace Volund.Check
             {
                 ["schema"] = Schema,
                 ["note"] = "Body fingerprints of Volund's method dependencies in the last blessed game build. " +
-                           "Refresh only with 'scripts/volund-check.sh --update-baseline' after reviewing body changes (docs/volund-update-runbook.md).",
+                           $"Refresh only with '{CheckReport.UpdateCommand(role)}' after reviewing body changes (docs/volund-update-runbook.md).",
                 ["game"] = new JsonObject { ["version"] = Game.Version, ["assemblies"] = assemblies },
                 ["methods"] = methods,
             };

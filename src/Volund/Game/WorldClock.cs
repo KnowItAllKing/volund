@@ -116,8 +116,7 @@ namespace Volund.Game
                 }
                 else
                 {
-                    var peer = Peer.Call(net);
-                    if (peer != null && PeerNetwork.Instance.SupportsClock(net, peer)) current = peer;
+                    current = Peer.Call(net);
                 }
             }
             if (!ReferenceEquals(session, current))

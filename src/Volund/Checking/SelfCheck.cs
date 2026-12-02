@@ -41,17 +41,20 @@ namespace Volund.Checking
         /// Runs the structural checks and publishes service states. On an unexpected exception every service is
         /// disabled with that reason and the report says so.
         /// </summary>
-        internal CheckReport Run(IMetadataView view, GameIdentity game)
+        internal CheckReport Run(IMetadataView view, GameIdentity game, bool dedicated = false)
         {
             try
             {
+                Report = new CheckReport { Mode = "runtime", Role = dedicated ? "dedicated server" : "client", Game = game ?? new GameIdentity() };
                 _results.Clear();
                 _warnedIds.Clear();
                 _pendingTypes.Clear();
                 foreach (Dependency d in _catalog.Entries)
                 {
                     EntryResult r;
-                    if (d is TypeDependency type && (type == LocationComponents.LodFade || type == LocationComponents.AssetHolder)
+                    if (dedicated && d.Kind == DependencyKind.AnimatorParameter)
+                        r = new EntryResult(d, EntryOutcome.NotApplicable, detail: "not-applicable (dedicated server)");
+                    else if (d is TypeDependency type && (type == LocationComponents.LodFade || type == LocationComponents.AssetHolder)
                         && !view.HasAssembly(type.Assembly))
                     {
                         _pendingTypes.Add(type);
@@ -61,7 +64,6 @@ namespace Volund.Checking
                     d.Resolved = r.Outcome == EntryOutcome.Ok ? r.Native : null;
                     _results[d] = r;
                 }
-                Report = new CheckReport { Mode = "runtime", Game = game ?? new GameIdentity() };
                 Republish();
             }
             catch (Exception e)
@@ -137,6 +139,15 @@ namespace Volund.Checking
             ServiceStates.Publish(Report.Services, queue: fromProbe);
             if (deferWrite) _writePending = true;
             else Write();
+        }
+
+        internal void ReportHost(bool host)
+        {
+            string role = host ? "host" : "client";
+            if (Report.Role == "dedicated server" || Report.Role == role) return;
+            Report.Role = role;
+            Write();
+            Log();
         }
 
         private void FailEverything(string reason)

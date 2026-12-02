@@ -100,6 +100,7 @@ namespace Volund.Checking
         internal List<Service> ServiceDefinitions = new List<Service>();
         internal string BaselinePath;
         internal GameIdentity BaselineGame;
+        internal string Role;
         internal string ReportPath;
         internal List<string> UnreviewedDifferences = new List<string>();
 
@@ -140,7 +141,7 @@ namespace Volund.Checking
             string game = Game.Version ?? "unknown";
             string services = string.Join(", ", Services.Select(s => $"{s.Service} {s.State.ToString().ToLowerInvariant()}"));
             var counts = new List<string> { $"ok {Count(EntryOutcome.Ok)}" };
-            foreach (EntryOutcome o in new[] { EntryOutcome.Missing, EntryOutcome.Changed, EntryOutcome.Error, EntryOutcome.Deferred, EntryOutcome.AwaitingScenario, EntryOutcome.UnverifiableOffline })
+            foreach (EntryOutcome o in new[] { EntryOutcome.Missing, EntryOutcome.Changed, EntryOutcome.Error, EntryOutcome.Deferred, EntryOutcome.NotApplicable, EntryOutcome.AwaitingScenario, EntryOutcome.UnverifiableOffline })
                 if (Count(o) > 0) counts.Add($"{EntryOutcomes.Name(o)} {Count(o)}");
             if (Mode == "offline")
             {
@@ -148,6 +149,7 @@ namespace Volund.Checking
                 if (NoBaselineCount > 0) counts.Add($"no-baseline {NoBaselineCount}");
             }
             string head = Mode == "offline" ? $"volund-check {Verdict}" : "Volund self-check";
+            if (Role != null) head += " | role " + Role;
             return $"{head} | Volund {VolundVersion} | game {game} | {Results.Count} entries: {string.Join(", ", counts)} | {services}";
         }
 
@@ -250,6 +252,7 @@ namespace Volund.Checking
             w.BeginObject();
             w.Prop("schema", SchemaVersion);
             w.Prop("mode", Mode);
+            if (Role != null) w.Prop("role", Role);
             w.Prop("verdict", Mode == "offline" ? Verdict : (AnyFailure ? "degraded" : "ok"));
             if (Mode == "offline") w.Prop("exitCode", ExitCode);
             w.Name("volund").BeginObject().Prop("version", VolundVersion).Prop("pluginGuid", PluginGuid).EndObject();
@@ -268,7 +271,7 @@ namespace Volund.Checking
             w.Name("summary").BeginObject();
             w.Prop("summaryLine", SummaryLine());
             w.Prop("entries", Results.Count);
-            foreach (EntryOutcome o in new[] { EntryOutcome.Ok, EntryOutcome.Missing, EntryOutcome.Changed, EntryOutcome.Error, EntryOutcome.UnverifiableOffline, EntryOutcome.Deferred, EntryOutcome.AwaitingScenario })
+            foreach (EntryOutcome o in new[] { EntryOutcome.Ok, EntryOutcome.Missing, EntryOutcome.Changed, EntryOutcome.Error, EntryOutcome.UnverifiableOffline, EntryOutcome.Deferred, EntryOutcome.NotApplicable, EntryOutcome.AwaitingScenario })
                 w.Prop(Camel(EntryOutcomes.Name(o)), Count(o));
             w.Prop("bodyChanged", BodyChangedCount);
             if (Mode == "offline") w.Prop("unreviewedDifferences", UnreviewedDifferences);

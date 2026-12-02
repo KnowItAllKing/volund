@@ -44,7 +44,10 @@ namespace Volund.Game
                     ReportPath = Path.Combine(Paths.BepInExRootPath, ReportFileName),
                 };
                 var loaded = ReflectionView.FromLoadedAssemblies();
-                _check.Run(loaded, Identity(loaded));
+                bool dedicated = Application.platform == RuntimePlatform.WindowsServer ||
+                    Application.platform == RuntimePlatform.LinuxServer || Application.platform == RuntimePlatform.OSXServer ||
+                    string.Equals(Paths.ProcessName, "valheim_server", StringComparison.OrdinalIgnoreCase);
+                _check.Run(loaded, Identity(loaded), dedicated);
                 Check = _check;
                 if (_check.Report != null && Api.IsUsable(ServiceNames.Diagnostics))
                 {

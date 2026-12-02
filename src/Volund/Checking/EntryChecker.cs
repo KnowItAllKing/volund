@@ -30,6 +30,7 @@ namespace Volund.Checking
         AwaitingScenario,
         /// <summary>The check itself failed (an exception while inspecting); treated as a failure.</summary>
         Error,
+        NotApplicable,
     }
 
     internal static class EntryOutcomes
@@ -42,6 +43,7 @@ namespace Volund.Checking
                 case EntryOutcome.Missing: return "missing";
                 case EntryOutcome.Changed: return "changed";
                 case EntryOutcome.UnverifiableOffline: return "unverifiable-offline";
+                case EntryOutcome.NotApplicable: return "not-applicable";
                 case EntryOutcome.Deferred: return "deferred";
                 case EntryOutcome.AwaitingScenario: return "awaiting-scenario";
                 default: return "error";

@@ -30,6 +30,32 @@ namespace Volund.Tests
             return (check, warnings, reportPath);
         }
 
+        [Theory]
+        [InlineData(true, false, "dedicated server")]
+        [InlineData(false, true, "host")]
+        [InlineData(false, false, "client")]
+        public void WorldProbeReportsRoleAndSkipsOnlyDedicatedAnimatorNeeds(bool dedicated, bool host, string role)
+        {
+            var catalog = FixtureDependencies.Catalog();
+            var lines = new List<string>();
+            var check = new SelfCheck(catalog, lines.Add, lines.Add);
+            check.Run(new ReflectionView(new[] { Fixture.LoadGame() }), new GameIdentity(), dedicated);
+            check.ReportHost(host);
+            check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.Rock, EntryOutcome.Ok) });
+            check.Log();
+            var json = JsonDocument.Parse(check.Report.ToJson()).RootElement;
+            Assert.Equal(role, json.GetProperty("role").GetString());
+            Assert.Contains("role " + role, lines.Last());
+            var animator = check.ResultFor(FixtureDependencies.Forward);
+            Assert.Equal(dedicated ? EntryOutcome.NotApplicable : EntryOutcome.Deferred, animator.Outcome);
+            if (dedicated)
+            {
+                Assert.Equal("not-applicable (dedicated server)", animator.Detail);
+                Assert.DoesNotContain("deferred", lines.Last());
+            }
+            Assert.All(catalog.Services, s => Assert.Equal(ServiceState.Available, Api.GetState(s.Id)));
+        }
+
         [Fact]
         public void BeforeTheCheckServicesArePending()
         {

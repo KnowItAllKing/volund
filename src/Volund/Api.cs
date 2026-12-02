@@ -445,6 +445,45 @@ namespace Volund
         }
 
         /// <summary>
+        /// A test outage (<see cref="TestOutages"/>): the same status change and delivery as <see cref="Fault"/>, with a
+        /// failure naming the injection. Returns the status it set and the own status it replaced.
+        /// </summary>
+        internal static (ServiceStatus Injected, ServiceStatus Before) Inject(string service, string reason)
+        {
+            lock (s_lock)
+            {
+                ServiceStatus before = GetOwn(service);
+                var failures = new List<DependencyFailure>(before.Failures)
+                {
+                    new DependencyFailure("test-outage", true, "no injected outage", "injected", $"injected test outage: {reason}", "faulted", null),
+                };
+                var injected = new ServiceStatus(service, ServiceState.Disabled, failures, $"{service}: disabled by an injected test outage ({reason}).");
+                try { Warn?.Invoke($"Volund: {service} disabled by an injected test outage ({reason})."); }
+                catch { /* Logging must never take anything down. */ }
+                Publish(new[] { injected }, queue: true);
+                return (injected, before);
+            }
+        }
+
+        /// <summary>Undoes <see cref="Inject"/> only while the service still carries the injected status.</summary>
+        internal static bool RestoreInjected(string service, string reason, ServiceStatus injected, ServiceStatus before)
+        {
+            // One check-and-set under the lock: a genuine fault cannot slip in between and be overwritten.
+            lock (s_lock)
+            {
+                bool ours = s_own.TryGetValue(service, out ServiceStatus own) && ReferenceEquals(own, injected);
+                try
+                {
+                    Warn?.Invoke($"Volund: the injected test outage of {service} ({reason}) ended; " +
+                        (ours ? "its earlier status returns." : "a later status stays."));
+                }
+                catch { /* Logging must never take anything down. */ }
+                if (ours) Publish(new[] { before }, queue: true);
+                return ours;
+            }
+        }
+
+        /// <summary>
         /// A part of a usable service faulted and was switched off on its own (for example health floors): the service
         /// stays usable, degraded, with the failure named <paramref name="part"/>. Logged once per part.
         /// </summary>

@@ -79,6 +79,7 @@ public class RequestedCreditTests
         var k = new NetKit(2); for (int i = 0; i < 5; i++) k.Step();
         var owner = k.Clients[0]; var caller = k.Clients[1];
         var victim = k.Spawn("victim",default,owner);
+        Assert.True(k.RunUntilServerHas(victim));
         Assert.True(k.RunUntil(() => victim.OwnerSeenBy(k.Server) == owner.Peer && victim.PositionSeenBy(caller).HasValue,2));
         int otherCalls = 0;
         using var catchAll = owner.Kills.AcceptCredit(new Source("other.plugin","everything"),_ => { otherCalls++; return null; });
@@ -145,6 +146,7 @@ public class RequestedCreditTests
         for (int i=0;i<20;i++) k.Step();
         var old = k.Clients[0]; var next = k.Clients[1]; var caller = k.Clients[2];
         var victim = k.Spawn("victim",default,old);
+        Assert.True(k.RunUntilServerHas(victim));
         Assert.True(k.RunUntil(()=>victim.PositionSeenBy(next).HasValue && victim.PositionSeenBy(caller).HasValue,2));
         k.Link(k.Server,old).Hold();
         k.Handoff(victim,next); k.Load(next,victim);
@@ -188,6 +190,7 @@ public class RequestedCreditTests
     {
         var k=new NetKit(2); var owner=k.Clients[0]; var temporary=k.Clients[1];
         var victim=k.Spawn("victim",default,owner);
+        Assert.True(k.RunUntilServerHas(victim));
         victim.Loaded(owner).Health.HitWithCredit("Hit",3,new CreditTag(5,Source,"private"));
         Assert.True(k.RunUntil(()=>victim.DataSeenBy(k.Server,CreditSummary.Key)!=null,2));
         k.OwnerSyncDelay=.2;

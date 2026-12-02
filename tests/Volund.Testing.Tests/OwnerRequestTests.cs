@@ -34,6 +34,7 @@ public class OwnerRequestTests
         var owner = k.Clients[0];
         var caller = server ? k.Server : k.Clients[1];
         var o = k.Spawn("body", Vector3.One, owner);
+        Assert.True(k.RunUntilServerHas(o));
         foreach (var c in k.Clients)
         foreach (var link in new[] { k.Link(c, k.Server), k.Link(k.Server, c) })
         { link.Duplicate = 1; link.Reorder = .025; link.Delay = .02; }
@@ -64,6 +65,7 @@ public class OwnerRequestTests
     {
         var k = World(); var c = k.Clients[0];
         var o = k.Spawn("body", Vector3.Zero, c);
+        Assert.True(k.RunUntilServerHas(o));
         int sent = k.Trace.Count;
         Assert.Equal("NoHandler", Send(k, c, o).Reason);
         using (c.Requests.Handle(Key, _ => throw new Exception("fixture")))
@@ -97,6 +99,7 @@ public class OwnerRequestTests
     public void BoundsArePerSenderAndUseATrailingSecond()
     {
         var k = World(); var c = k.Clients[0]; var o = k.Spawn("body", default, k.Clients[1]);
+        Assert.True(k.RunUntilServerHas(o));
         var answers = new List<OwnerAnswer>(); var tickets = new List<OwnerRequestTicket>();
         k.Link(c, k.Server).Hold();
         for (int i = 0; i < 8; i++) tickets.Add(c.Requests.Send(Key, o.Key, Bytes, 10, answers.Add));
@@ -104,6 +107,7 @@ public class OwnerRequestTests
         k.Step(.001f);
         Assert.Equal(OwnerAnswerKind.RateLimited, Assert.Single(answers).Kind);
         Assert.All(tickets, t => { Assert.True(t.Pending); t.Cancel(); Assert.False(t.Pending); });
+        // A body the caller owns takes the local path: the server need not know it.
         o = k.Spawn("body", default, c);
         for (int i = 8; i < 20; i++) Assert.Equal(OwnerAnswerKind.Refused, Send(k, c, o).Kind);
         Assert.Equal(OwnerAnswerKind.RateLimited, Send(k, c, o).Kind);
@@ -122,6 +126,7 @@ public class OwnerRequestTests
     {
         var k = World(); var old = k.Clients[0]; var next = k.Clients[1];
         var o = k.Spawn("body", default, old);
+        Assert.True(k.RunUntilServerHas(o));
         int calls = 0;
         int formerCalls = 0;
         using var one = old.Requests.Handle(Key, _ => { formerCalls++; return OwnerVerdict.Admit(); });
@@ -156,6 +161,7 @@ public class OwnerRequestTests
         var k = World();
         var owner = k.Clients[0];
         var o = k.Spawn("body", default, owner, persistent);
+        Assert.True(k.RunUntilServerHas(o));
         k.Unload(owner, o);
         using var h = owner.Requests.Handle(Key, _ => OwnerVerdict.Admit());
         var a = Send(k, k.Clients[1], o);
@@ -170,6 +176,7 @@ public class OwnerRequestTests
     {
         var k = World(1); var owner = k.Clients[0];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         int handled = 0;
         using var h = owner.Requests.Handle(Key, _ => { handled++; return OwnerVerdict.Admit(); });
         var answers = new List<OwnerAnswer>();
@@ -193,6 +200,7 @@ public class OwnerRequestTests
         var k = new NetKit(1, options: new NetKitOptions { ServerVersion = version });
         k.Step(); k.Step(); k.Step();
         var c = k.Clients[0]; var o = k.Spawn("body", default, c);
+        Assert.True(k.RunUntilServerHas(o));
         Assert.Equal(OwnerAnswerKind.Unavailable, Send(k, c, o).Kind);
     }
 
@@ -201,6 +209,7 @@ public class OwnerRequestTests
     {
         var k = World(); var c = k.Clients[0]; var owner = k.Clients[1];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         var answers = new List<OwnerAnswer>();
         var t = c.Requests.Send(Key, o.Key, Bytes, 2, answers.Add);
         k.Step(); k.Relog(c, c.Peer); k.Step();

@@ -20,7 +20,9 @@ public class OwnerLifecycleTests
     {
         var k = World(); var caller = k.Clients[0];
         var mine = k.Spawn("mine", default, caller);
+        Assert.True(k.RunUntilServerHas(mine));
         var remote = k.Spawn("other", default, k.Clients[1]);
+        Assert.True(k.RunUntilServerHas(remote));
         var events = new List<string>();
         caller.Requests.Handle(Key, _ => { events.Add("handler"); return OwnerVerdict.Admit(); });
         caller.Requests.Send(Key, remote.Key, Payload, .1f, a => events.Add(a.Kind.ToString()));
@@ -51,6 +53,7 @@ public class OwnerLifecycleTests
     {
         var k = World(); var c = k.Clients[0]; var owner = k.Clients[1];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         int runs = 0;
         owner.Requests.Handle(Key, _ => { runs++; return OwnerVerdict.Admit(); });
         var busy = k.Link(k.Server, toCaller ? c : owner);
@@ -74,6 +77,7 @@ public class OwnerLifecycleTests
     {
         var k = World(); var c = k.Clients[0]; var owner = k.Clients[1];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         OwnerRequest got = null;
         owner.Requests.Handle(Key, r => { got = r; return OwnerVerdict.Admit(); });
         var ends = new List<OwnerAnswer>(); var answers = new List<OwnerAnswer>();
@@ -98,6 +102,7 @@ public class OwnerLifecycleTests
     public void LocalAndRoutedIdentityComeFromSameConnectionSnapshot()
     {
         var k = World(); var c = k.Clients[0]; var o = k.Spawn("body", default, c);
+        Assert.True(k.RunUntilServerHas(o));
         k.Server.TryIdentify(c.Peer, out var who);
         PeerIdentity received = default;
         c.Requests.Handle(Key, r => { received = r.From; return OwnerVerdict.Admit(); });
@@ -126,6 +131,7 @@ public class OwnerLifecycleTests
     {
         var k = World(); var c = k.Clients[0]; var owner = k.Clients[1];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         bool ran = false;
         owner.Requests.Handle(Key, _ => { ran = true; return OwnerVerdict.Admit(); });
         var answers = new List<OwnerAnswer>();
@@ -142,6 +148,7 @@ public class OwnerLifecycleTests
     {
         var k = World(); var c = k.Clients[0]; var owner = k.Clients[1];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         OwnerAnswer Send()
         {
             var a = new List<OwnerAnswer>();
@@ -160,6 +167,7 @@ public class OwnerLifecycleTests
     public void LoadedReplicaCannotDriveAndDisconnectRetiresIncarnation()
     {
         var k = World(); var a = k.Clients[0]; var b = k.Clients[1]; var o = k.Spawn("body", default, a);
+        Assert.True(k.RunUntilServerHas(o));
         k.Load(b, o);
         Assert.Throws<InvalidOperationException>(() => b.Drive(o.Loaded(b)));
         k.Disconnect(a); Assert.Null(o.Loaded(a));
@@ -186,6 +194,7 @@ public class OwnerLifecycleTests
     {
         var k = World(); var owner = k.Clients[0];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         int calls = 0; owner.Requests.Handle(Key, _ => { calls++; return OwnerVerdict.Admit(); });
         k.Link(k.Server, owner).QueuedBytes = 9000;
         var answers = new List<OwnerAnswer>();

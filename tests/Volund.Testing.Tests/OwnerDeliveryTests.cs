@@ -21,6 +21,7 @@ public class OwnerDeliveryTests
     {
         var k = World(); var c = k.Clients[0]; var owner = k.Clients[1];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         int calls = 0;
         owner.Requests.Handle(Key, _ =>
         {
@@ -42,6 +43,7 @@ public class OwnerDeliveryTests
     {
         var k = World(); var caller = k.Clients[0]; var old = k.Clients[1];
         var o = k.Spawn("body", default, old);
+        Assert.True(k.RunUntilServerHas(o));
         k.Step(.11f);
         OwnerRequest request = null;
         caller.Requests.Handle(Key, r => { request = r; return OwnerVerdict.Admit(); });
@@ -63,6 +65,7 @@ public class OwnerDeliveryTests
     {
         var k = World(); var c = k.Clients[0]; var owner = k.Clients[1];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         OwnerRequest request = null;
         owner.Requests.Handle(Key, r => { request = r; return OwnerVerdict.Admit(); });
         var events = new List<OwnerAnswerKind>();
@@ -87,6 +90,7 @@ public class OwnerDeliveryTests
     public void MissingKeyOrInvalidSourceReturnsUnavailable(int invalid)
     {
         var k = World(); var c = k.Clients[0]; var o = k.Spawn("body", default, c);
+        Assert.True(k.RunUntilServerHas(o));
         var key = invalid == 1 ? default : invalid == 2 ? new Source("x", new string('é', 257)) : Key;
         var answers = new List<OwnerAnswer>();
         c.Requests.Send(key, invalid == 0 ? default : o.Key, Array.Empty<byte>(), 3, answers.Add);
@@ -132,6 +136,7 @@ public class OwnerDeliveryTests
     {
         var k = World(); var owner = k.Clients[0];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         var keyWithPriority = new Source(Key.PluginGuid, Key.Name, 12);
         owner.Requests.Handle(keyWithPriority, _ => OwnerVerdict.Admit(new byte[length]));
         var answers = new List<OwnerAnswer>();
@@ -146,6 +151,7 @@ public class OwnerDeliveryTests
     public void ReplacingOwnerConnectionBeforeExecutionCompletesAsOwnerLeft()
     {
         var k = World(); var owner = k.Clients[0]; var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         var answers = new List<OwnerAnswer>();
         var t = k.Server.Requests.Send(Key, o.Key, Array.Empty<byte>(), 2, answers.Add);
         k.Step();

@@ -66,6 +66,7 @@ public class NetWorldTests
     {
         var k = new NetKit(1); var c = k.Clients[0];
         var p = k.Spawn("body", new Vector3(2, 3, 4), c);
+        Assert.True(k.RunUntilServerHas(p));
         var key = p.Key;
         p.Data["v"] = new byte[] { 7 };
         var first = p.Loaded(c);
@@ -77,6 +78,7 @@ public class NetWorldTests
         k.Load(c, p);
         Assert.NotSame(first, p.Loaded(c)); Assert.Equal(first.Generation + 1, p.Loaded(c).Generation);
         var temp = k.Spawn("temp", default, c, false);
+        Assert.True(k.RunUntilServerHas(temp));
         k.Load(k.Server, temp); k.Unload(k.Server, temp);
         Assert.Same(temp, k.Find(temp.Key));
         k.Unload(c, temp); Assert.Null(k.Find(temp.Key));
@@ -111,6 +113,7 @@ public class NetWorldTests
     {
         var k = new NetKit(2); var a = k.Clients[0]; var b = k.Clients[1];
         var o = k.Spawn("body", default, a); var first = o.Loaded(a);
+        Assert.True(k.RunUntilServerHas(o));
         k.Step(.11f);
         a.Drive(first);
         if (rebuild)
@@ -131,6 +134,7 @@ public class NetWorldTests
         var k = new NetKit(2);
         var a = k.Clients[0]; var b = k.Clients[1];
         var record = k.Spawn("body", default, a);
+        Assert.True(k.RunUntilServerHas(record));
         k.Step(.11f);
         var key = new Source("fixture", "drive");
         Assert.True(record.Loaded(a).Motion.Claim(key, (_, _) => Vector3.One, _ => { }).Activate());
@@ -147,6 +151,7 @@ public class NetWorldTests
     {
         var k = new NetKit(2); var a = k.Clients[0]; var b = k.Clients[1];
         var o = k.Spawn("body", default, a);
+        Assert.True(k.RunUntilServerHas(o));
         k.Step(.11f);
         k.Link(b, k.Server).Loss = 1;
         k.Handoff(o, b);
@@ -177,6 +182,7 @@ public class NetWorldTests
         var k = new NetKit(3) { OwnerSyncDelay = 0 };
         var a = k.Clients[0]; var b = k.Clients[1]; var c = k.Clients[2];
         var record = k.Spawn("body", default, a);
+        Assert.True(k.RunUntilServerHas(record));
         k.Step();
         var upstream = k.Link(b, k.Server);
         upstream.Reorder = 100;
@@ -194,6 +200,7 @@ public class NetWorldTests
         var k = new NetKit(2);
         var a = k.Clients[0]; var b = k.Clients[1];
         var record = k.Spawn("body", Vector3.Zero, a);
+        Assert.True(k.RunUntilServerHas(record));
         k.RestartServer();
         var recurringKey = record.Key;
         k.Handoff(record, a, k.Server);
@@ -233,6 +240,7 @@ public class NetWorldTests
         var k = new NetKit(3) { OwnerSyncDelay = 0 };
         var old = k.Clients[0]; var next = k.Clients[1]; var observer = k.Clients[2];
         var o = k.Spawn("body", default, old);
+        Assert.True(k.RunUntilServerHas(o));
         k.Step();
         k.Link(k.Server, old).Hold();
         k.Handoff(o, next, k.Server);
@@ -263,6 +271,7 @@ public class NetWorldTests
         var k = new NetKit(2) { OwnerSyncDelay = 0 };
         var a = k.Clients[0]; var b = k.Clients[1];
         var o = k.Spawn("body", default, a);
+        Assert.True(k.RunUntilServerHas(o));
         k.Step();
         k.Link(a, k.Server).Hold();
         k.SetPosition(o, a, Vector3.UnitX);
@@ -282,6 +291,7 @@ public class NetWorldTests
         var far = new Vector3(1024, 0, 0);
         b.ReferencePosition = far;
         var o = k.Spawn("body", default, a);
+        Assert.True(k.RunUntilServerHas(o));
         k.Step(.2f);
         Assert.Null(o.PositionSeenBy(b));
         Assert.Throws<InvalidOperationException>(() => k.Handoff(o, b));
@@ -332,10 +342,12 @@ public class NetWorldTests
     {
         var k = new NetKit(2);
         var a = k.Clients[0]; var b = k.Clients[1];
-        var o = k.Spawn("body", default, a);
-        var far = k.Spawn("far", new Vector3(512, 0, 0), a);
         var link = k.Link(k.Server, b);
         link.QueuedBytes = 8193;
+        var o = k.Spawn("body", default, a);
+        Assert.True(k.RunUntilServerHas(o));
+        var far = k.Spawn("far", new Vector3(512, 0, 0), a);
+        Assert.True(k.RunUntilServerHas(far));
         k.Step(.11f);
         Assert.Null(o.PositionSeenBy(b));
         link.QueuedBytes = 8192; k.Step(.06f);
@@ -368,6 +380,7 @@ public class NetWorldTests
         var k = new NetKit(2) { OwnerSyncDelay = 0 };
         var owner = k.Clients[0]; var observer = k.Clients[1];
         var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
         k.SetData(o, owner, "note", new byte[] { 4 });
         k.Step(); k.Step();
         Assert.Equal(new byte[] { 4 }, o.DataSeenBy(observer, "note"));
@@ -392,6 +405,7 @@ public class NetWorldTests
         var k = new NetKit(2) { OwnerSyncDelay = 0, SweepOwnership = true };
         var old = k.Clients[0]; var next = k.Clients[1];
         var record = k.Spawn("body", default, old);
+        Assert.True(k.RunUntilServerHas(record));
         k.Step();
         old.ReferencePosition = new Vector3(1024, 0, 0);
         var motion = record.Loaded(old).Motion;

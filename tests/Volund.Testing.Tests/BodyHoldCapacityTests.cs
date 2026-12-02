@@ -32,6 +32,7 @@ public partial class BodyHoldTests
             {
                 int index = i;
                 var body = Kit.Spawn("body", default, distributed ? Kit.Clients[i / 4] : Destination);
+                Assert.True(Kit.RunUntilServerHas(body));
                 Bodies.Add(body);
                 (i % 2 == 0 ? scopes : other)[i / 4].Request(body.Key, Array.Empty<byte>(), 30 + .1 * i, () => { Charges++; return true; },
                     _ => Refunds++, h => Outcomes.Add((index, h)));

@@ -27,6 +27,7 @@ public class RecordHardeningTests
     private static KitObject Forge(NetKit kit, KitMachine by, long player, string latch, byte[] payload)
     {
         var forged = kit.Spawn(Vehicle, Storage, by);
+        Assert.True(kit.RunUntilServerHas(forged));
         kit.SetData(forged, by, "scope", Encoding.UTF8.GetBytes(Scope));
         kit.SetData(forged, by, "player", BitConverter.GetBytes(player));
         kit.SetData(forged, by, "latch", Encoding.UTF8.GetBytes(latch));
@@ -103,6 +104,7 @@ public class RecordHardeningTests
         var disguised = Forge(kit, c, c.ReportedPlayerId, "", Image(c.PlatformUser, 1, 1, 6));
         disguised.Prefab = "Rock";
         var ordinary = kit.Spawn("Rock", new Vector3(100, 0, 100), c);
+        Assert.True(kit.RunUntilServerHas(ordinary));
         kit.SaveWorld();
         Assert.Null(kit.Find(away.Key));
         Assert.Null(kit.Find(disguised.Key));
@@ -675,7 +677,9 @@ public class RecordHardeningTests
         var c = kit.Clients[0];
         kit.Server.Records(Source);
         var edge = kit.Spawn("Rock", new Vector3(16288f, 0, 16288f), c);
+        Assert.True(kit.RunUntilServerHas(edge));
         var outside = kit.Spawn("Rock", new Vector3(16287.998f, 0, 16288f), c);
+        Assert.True(kit.RunUntilServerHas(outside));
         kit.SaveWorld();
         Assert.Null(kit.Find(edge.Key));
         Assert.Same(outside, kit.Find(outside.Key));

@@ -266,6 +266,10 @@ public partial class BodyHoldTests
     public void DispatchOrdersUrgentRenewalFirstStartRetryOrdinaryRenewalAndClear()
     {
         var s = new Setup(stationary: true);
+        // Both later bodies reach the server first, so the clear below is still queued when they start.
+        var retryBody = s.Kit.Spawn("retry", default, s.Owner);
+        var firstBody = s.Kit.Spawn("first", default, s.Owner);
+        Assert.True(s.Kit.RunUntilServerHas(retryBody) && s.Kit.RunUntilServerHas(firstBody));
         var ended = s.Start();
         var owner = s.Kit.Server.Protocol.Connection(s.Owner.Peer);
         var service = s.Kit.Server.Holds.Service;
@@ -275,13 +279,13 @@ public partial class BodyHoldTests
         // The first attempt to send a clear is lost, leaving the real clear in the dispatch queue.
         s.Kit.Step();
         s.Kit.Link(s.Kit.Server, s.Owner).Loss = 0;
-        var retry = s.Kit.Spawn("retry", default, s.Owner).Key;
+        var retry = retryBody.Key;
         s.PayerScope.Request(retry, Array.Empty<byte>(), 10, () => true, _ => {}, _ => {});
         bool LiveSent(ObjectKey key) => s.Kit.Trace.Any(t => t.Kind == "send" && Message(t) is { Op: HoldOp.Live } f && f.Target.Equals(key));
         Assert.True(s.Kit.RunUntil(() => LiveSent(retry), .5f));
         // Keep the first start receipt outstanding while the next body starts.
         s.Kit.Unload(s.Owner, s.Kit.Find(retry));
-        var first = s.Kit.Spawn("first", default, s.Owner).Key;
+        var first = firstBody.Key;
         s.PayerScope.Request(first, Array.Empty<byte>(), 10, () => true, _ => {}, _ => {});
         Assert.True(s.Kit.RunUntil(() => LiveSent(first), .5f));
         // All candidates are due together, in reverse priority order except the two real starts.

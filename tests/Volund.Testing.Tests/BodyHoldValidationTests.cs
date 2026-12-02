@@ -37,6 +37,7 @@ public partial class BodyHoldTests
         {
             var i = n % clients;
             var body = kit.Spawn("body", default, kit.Clients[i]);
+            Assert.True(kit.RunUntilServerHas(body));
             scopes[i].Request(body.Key, Array.Empty<byte>(), 15, () => { paid++; return true; }, _ => { },
                 o => { if (o.Kind == HoldOutcomeKind.Aborted) aborted++; });
         }
@@ -58,6 +59,7 @@ public partial class BodyHoldTests
         {
             var ix = i % 2;
             var b = kit.Spawn("body", default, kit.Clients[ix]);
+            Assert.True(kit.RunUntilServerHas(b));
             scopes[ix].Request(b.Key, Array.Empty<byte>(), 8, () => { paid++; return true; }, _ => { },
                 h => { if (h.Kind == HoldOutcomeKind.Aborted) refused++; });
         }

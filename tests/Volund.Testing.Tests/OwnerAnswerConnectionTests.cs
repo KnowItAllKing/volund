@@ -21,6 +21,7 @@ public class OwnerAnswerConnectionTests
     private static (OwnerAnswer Answer, OwnerRequest Request) Ask(NetKit k, KitMachine owner, KitMachine caller, Verdict verdict)
     {
         var o = k.Spawn("body", Vector3.One, owner);
+        Assert.True(k.RunUntilServerHas(o));
         Assert.True(k.RunUntil(() => o.OwnerSeenBy(k.Server) == owner.Peer && o.OwnerSeenBy(caller) == owner.Peer, 2));
         if (verdict == Verdict.Unloaded) k.Unload(owner, o);
         OwnerRequest seen = null;
@@ -106,6 +107,7 @@ public class OwnerAnswerConnectionTests
         var k = World(dedicated: true);
         var caller = k.Clients[0];
         var body = k.Spawn("body", default, k.Clients[1]);
+        Assert.True(k.RunUntilServerHas(body));
         var router = k.Server.Requests.Router;
         var to = k.Server.Protocol.Connection(caller.Peer);
         var socket = k.Link(k.Server, caller);
@@ -129,6 +131,7 @@ public class OwnerAnswerConnectionTests
         var k = World(dedicated: true);
         var caller = k.Clients[0];
         var body = k.Spawn("body", default, k.Clients[1]);
+        Assert.True(k.RunUntilServerHas(body));
         var router = k.Server.Requests.Router;
         var to = k.Server.Protocol.Connection(caller.Peer);
         k.Link(k.Server, caller).QueuedBytes = 10240;

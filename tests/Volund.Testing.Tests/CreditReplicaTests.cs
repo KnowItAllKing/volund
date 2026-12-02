@@ -18,6 +18,7 @@ public class CreditReplicaTests
         var owner = kit.Clients[0];
         var reader = kit.Clients[1];
         var body = kit.Spawn("victim", default, owner);
+        Assert.True(kit.RunUntilServerHas(body));
         var hp = body.Loaded(owner).Health;
         hp.HitWithCredit("Hit", 4, Tag);
         kit.SetData(body,owner,"other",new byte[] { 42 });
@@ -50,6 +51,7 @@ public class CreditReplicaTests
         var owner = kit.Clients[0];
         var next = kit.Clients[1];
         var body = kit.Spawn("victim", default, owner);
+        Assert.True(kit.RunUntilServerHas(body));
         var hp = body.Loaded(owner).Health;
         hp.HitWithCredit("Hit", 10.25f, Tag);
         Assert.True(kit.RunUntil(() => body.DataSeenBy(next,Summary) != null, 2));
@@ -87,6 +89,7 @@ public class CreditReplicaTests
         var former = kit.Clients[0];
         var successor = kit.Clients[1];
         var body = kit.Spawn("victim",default,former);
+        Assert.True(kit.RunUntilServerHas(body));
         var formerHealth = body.Loaded(former).Health;
         formerHealth.HitWithCredit("Hit",4,Tag);
         Assert.True(kit.RunUntil(() => body.DataSeenBy(successor,Summary) != null,3));
@@ -131,6 +134,7 @@ public class CreditReplicaTests
         var first = kit.Clients[0];
         var second = kit.Clients[1];
         var body = kit.Spawn("victim",default,first);
+        Assert.True(kit.RunUntilServerHas(body));
         body.Loaded(first).Health.HitWithCredit("Hit",4,Tag);
         Assert.True(kit.RunUntil(() => body.DataSeenBy(second,Summary) != null,3));
         var inherited = body.DataSeenBy(second,Summary);
@@ -157,6 +161,7 @@ public class CreditReplicaTests
         var kit = new NetKit(1,options:new NetKitOptions { ServerVersion = installed ? PeerProtocol.Version : 0 });
         var owner = kit.Clients[0];
         var body = kit.Spawn("victim", default, owner);
+        Assert.True(kit.RunUntilServerHas(body));
         body.Loaded(owner).Health.HitWithCredit("Hit",5,Tag);
         Assert.True(kit.RunUntil(() => body.DataSeenBy(kit.Server,Summary) != null, 2));
         byte[] sent = body.DataSeenBy(kit.Server,Summary);
@@ -176,7 +181,9 @@ public class CreditReplicaTests
         var owner = kit.Clients[0];
         var reader = kit.Clients[1];
         var body = kit.Spawn("victim",default,owner);
+        Assert.True(kit.RunUntilServerHas(body));
         var corpse = kit.Spawn("corpse",default,owner);
+        Assert.True(kit.RunUntilServerHas(corpse));
         Assert.True(kit.RunUntil(() => corpse.PositionSeenBy(reader).HasValue, 3));
         kit.Load(reader,corpse);
         var copy = corpse.Loaded(reader).Health;
@@ -204,6 +211,7 @@ public class CreditReplicaTests
         var owner = kit.Clients[0];
         var reader = kit.Clients[1];
         var body = kit.Spawn("victim",default,owner);
+        Assert.True(kit.RunUntilServerHas(body));
         var hp = body.Loaded(owner).Health;
         hp.HitWithCredit("Hit",7,Tag);
         Assert.True(kit.RunUntil(() => body.DataSeenBy(reader,Summary) != null, 3));
@@ -228,6 +236,7 @@ public class CreditReplicaTests
         var kit = new NetKit(1);
         var owner = kit.Clients[0];
         var body = kit.Spawn("victim", default, owner);
+        Assert.True(kit.RunUntilServerHas(body));
         var hp = body.Loaded(owner).Health;
         hp.HitWithCredit("Hit",4,Tag);
         Assert.True(kit.RunUntil(() => body.DataSeenBy(kit.Server,Summary) != null, 2));

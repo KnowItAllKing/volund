@@ -31,6 +31,13 @@ namespace Volund.Net
         void Warn(string message);
     }
 
+    internal static class WeakSpots
+    {
+        // The owner instance's weak spot at the index the requester resolved, or null when this instance has none there.
+        internal static T At<T>(T[] spots, short index) where T : class =>
+            spots != null && index >= 0 && index < spots.Length ? spots[index] : null;
+    }
+
     internal sealed class CreditRequests : IOwnerOperation
     {
         internal static readonly Source Key = new Source("volund", "requested-hit.v1");

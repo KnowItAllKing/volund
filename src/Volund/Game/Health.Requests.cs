@@ -19,7 +19,26 @@ namespace Volund
             private readonly GameMethod<Func<ZPackage,byte[]>> bytes = Bind.Method<Func<ZPackage,byte[]>>(NetDependencies.Bytes);
             private readonly Func<byte[],ZPackage> package = Bind.Constructor<byte[],ZPackage>(NetDependencies.Package);
             private readonly Func<float,HitData> makeHit = Bind.Constructor<float,HitData>(D.MakeHit);
-            internal byte[] Encode(HitData hit, CreditTag tag, out string refusal)
+            private readonly GameMethod<Func<Character,UnityEngine.Collider,short>> findWeakSpot =
+                Bind.Method<Func<Character,UnityEngine.Collider,short>>(D.FindWeakSpot);
+            private readonly GameField<Character,WeakSpot[]> weakSpots = Bind.Field<Character,WeakSpot[]>(D.WeakSpots);
+            private readonly GameField<WeakSpot,UnityEngine.Collider> spotCollider = Bind.Field<WeakSpot,UnityEngine.Collider>(D.WeakSpotCollider);
+            private readonly GameField<HitData,UnityEngine.Collider> hitCollider = Bind.Field<HitData,UnityEngine.Collider>(D.HitCollider);
+            private readonly GameField<HitData,short> weakSpot = Bind.Field<HitData,short>(D.HitWeakSpot);
+
+            // The index Character.Damage would resolve on the requester's own instance; -1 without one.
+            private short Resolve(Character target, HitData hit) =>
+                target != null && Ready(target) ? findWeakSpot.Call(target, hitCollider.Get(hit)) : (short)-1;
+
+            // Give the decoded hit the owner instance's collider for the carried index, so the owner's Character.Damage
+            // resolves the same weak spot; no collider when this instance has none there.
+            private void Restore(Character body, HitData hit)
+            {
+                var spot = WeakSpots.At(weakSpots.Get(body), weakSpot.Get(hit));
+                hitCollider.Set(hit, spot != null ? spotCollider.Get(spot) : null);
+            }
+
+            internal byte[] Encode(Character target, HitData hit, CreditTag tag, out string refusal)
             {
                 refusal = "Invalid hit or credit source";
                 if (hit == null || !tag.Source.IsValid) return null;
@@ -29,8 +48,11 @@ namespace Volund
                     return null;
                 }
                 var pkg = package(Array.Empty<byte>());
+                short own = weakSpot.Get(hit);
+                weakSpot.Set(hit, Resolve(target, hit));
                 try { write.Call(hit, ref pkg); }
                 catch (System.Text.EncoderFallbackException) { return null; }
+                finally { weakSpot.Set(hit, own); }
                 return CreditRequests.Encode(tag, bytes.Call(pkg));
             }
 
@@ -54,7 +76,10 @@ namespace Volund
             {
                 var hit = Decode(data, attacker) as HitData;
                 if (hit == null || !Live(request)) return false;
-                TryHit((Character)request.Body, hit, credit, out var status);
+                var body = (Character)request.Body;
+                if (!ServiceGate.Run(CreditService, "restoring a requested hit's weak spot", () => { Restore(body, hit); return true; }, false))
+                    return false;
+                TryHit(body, hit, credit, out var status);
                 return status == HealthSubmission.Submitted;
             }
             public void Warn(string message) => VolundPlugin.Warn(message);
@@ -127,7 +152,7 @@ namespace Volund
         public static OwnerRequestTicket RequestHit(Character target, HitData hit, CreditTag credit, Action<OwnerAnswer> answered)
         {
             string refusal = null;
-            var payload = ServiceGate.Run(CreditService, "encoding a requested hit", () => requestedHits?.Encode(hit, credit, out refusal), null);
+            var payload = ServiceGate.Run(CreditService, "encoding a requested hit", () => requestedHits?.Encode(target, hit, credit, out refusal), null);
             if (payload == null && refusal != null && Api.IsUsable(CreditService) && OwnerNetwork.Router != null)
                 return OwnerNetwork.Router.Refuse(refusal, answered);
             var key = ServiceGate.Run(CreditService, "identifying the requested victim", () => PeerNetwork.KeyOf(target), default);

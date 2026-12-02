@@ -44,6 +44,7 @@
 
 - `volund-check coverage` also derives from the built library which registry entries each service reaches and fails when a service reaches one that neither it nor a service it requires lists, or, for the services added in this release, lists one its code never reaches. `volund-check reach` prints the derived reach with a call path per entry. Three reviewed places where shared code hides which side runs are listed in the checker with their reasons.
 - Coverage allows exactly one ownership-taking caller, the record store's bindings that create, clear and re-own its own record objects, and flags each of their delegates read anywhere but its one method.
+- In `NetKit` a crash or a restored backup steps world time back to the clock saved with that save, as the game does; `RestartServer` saves first and continues.
 - In `NetKit` a record a client spawns reaches the server through object sync, after any frame that client already sent, as in the game, instead of at once; `RunUntilServerHas(record)` waits for it. A hold requested in the frame its body was spawned is refused before payment, in the kit as in the game.
 - `Volund.Testing.NetKit` runs the same channel protocol off-game with a server, clients, a clock and seeded link faults.
 - The offline checker refuses a client-role `--update-baseline` against the dedicated server's build, as it refuses the mirror case. A server-role check whose reviewed divergences no longer differ exits 3 (`review`), and CI fails on it. An unexpected checker error prints its stack trace.

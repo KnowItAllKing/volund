@@ -331,7 +331,8 @@ namespace Volund.Testing
         internal void Retire(PeerProtocol protocol) => retired.Add(protocol);
         /// <summary>Register fresh server services here after a restart, before connections rejoin.</summary>
         public event Action<KitMachine> ServerStarted;
-        /// <summary>Restart the server protocol and reconnect the clients that were online.</summary>
+        /// <summary>Save, then restart the server protocol and reconnect the clients that were online. World time continues
+        /// from the save.</summary>
         public void RestartServer()
         {
             SaveWorld();
@@ -345,6 +346,7 @@ namespace Volund.Testing
             Server.CloseRecordScopes();
             Skipping = false;
             skipNumber++;
+            LoadClock();
             Server.Clock.Restart();
             nextClockSend = Elapsed + 2;
             Server.RestartProtocol();

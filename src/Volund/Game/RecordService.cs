@@ -89,6 +89,8 @@ namespace Volund.Game
         private static readonly GameMethod<Action<ZDO, long>> Owner = Bind.Method<Action<ZDO, long>>(D.Reown);
         private static readonly GameMethod<Action<ZDO, Vector3>> Move = Bind.Method<Action<ZDO, Vector3>>(D.Position);
         private static readonly GameAccessor<ZDO, bool> Persistent = Bind.Accessor<ZDO, bool>(D.Persistent);
+        private static readonly GameAccessor<ZDO, uint> DataRevision = Bind.Accessor<ZDO, uint>(D.DataRevision);
+        private static readonly GameAccessor<ZDO, ushort> OwnerRevision = Bind.Accessor<ZDO, ushort>(D.OwnerRevision);
         private static readonly GameMethod<Action<ZDOMan, ZDO>> Dirty = Bind.Method<Action<ZDOMan, ZDO>>(D.Dirty);
         private static readonly GameMethod<Action<ZDOMan, ZDOID>> Remove = Bind.Method<Action<ZDOMan, ZDOID>>(D.Remove);
         private static readonly GameMethod<Func<ZDO, string, string, string>> Text = Bind.Method<Func<ZDO, string, string, string>>(D.GetText);
@@ -103,6 +105,7 @@ namespace Volund.Game
         public double Now => PeerNetwork.Instance.Now;
         private static readonly GameStaticGetter<World> WorldData = Bind.StaticGetter<World>(D.World);
         public long World => Peers.Server == 0 || Net.Get() == null || WorldData.Get() == null ? 0 : Uid.Call(Net.Get());
+        public IEnumerable<RecordScope> Scopes => scopes;
         public RecordBook Book => installed && Api.IsUsable(ServiceNames.ServerRecords) && loaded != null && ReferenceEquals(loaded, Net.Get()) ? book : null;
         public void Warn(string message) => VolundPlugin.Warn(message);
         public bool Identify(long peer, out PeerIdentity who)
@@ -139,6 +142,7 @@ namespace Volund.Game
             s.requestHash = Hash.Call("RequestZDO");
             if (Hooks.Postfix(service, D.NetworkFields, Patch(nameof(FilterConnection))) == null ||
                 Hooks.Prefix(service, D.Invalidate, Patch(nameof(AllowDeserialize))) == null ||
+                Hooks.Finalizer(service, D.Send, Patch(nameof(EndSend))) == null ||
                 Hooks.Postfix(service, D.Sync, Patch(nameof(FilterSync)), Priority.Last) == null ||
                 Hooks.Prefix(service, D.SendDestroyed, Patch(nameof(FilterDestroyed))) == null ||
                 Hooks.Prefix(service, D.Route, Patch(nameof(FilterRoute))) == null ||
@@ -156,10 +160,11 @@ namespace Volund.Game
             s.installed = true;
         }
 
+        // Also after a fault: a dedicated server destroys an unregistered prefab that enters its own active area.
         private static void RegisterPrefab(ZNetScene __instance)
         {
             if (!Current.installed) return;
-            ServiceGate.TryRun(ServiceNames.ServerRecords, "registering the record prefab", () =>
+            try
             {
                 var holder = new GameObject("Volund record prefabs");
                 holder.SetActive(false);
@@ -169,29 +174,51 @@ namespace Volund.Game
                 prefab.AddComponent<ZNetView>();
                 Prefabs.Get(__instance).Add(Current.vehicleHash, prefab);
                 Current.prefab = prefab;
-            });
+            }
+            catch (Exception e) { ServiceStates.Fault(ServiceNames.ServerRecords, "registering the record prefab", e); }
         }
 
-        private static void WorldLoaded(ZNet __instance) => ServiceGate.TryRun(ServiceNames.ServerRecords, "loading world records", () =>
+        private static void WorldLoaded(ZNet __instance)
         {
             var s = Current;
-            if (!s.installed || s.prefab == null) throw new InvalidOperationException("The record vehicle is unavailable.");
-            foreach (var scope in s.scopes.ToArray()) scope.Reset();
-            s.book?.Dispose();
-            s.book = null;
-            s.privateIds.Clear();
-            s.privateWireIds.Clear();
-            s.loaded = __instance;
-            s.manager = Manager.Get();
-            s.book = RecordBook.Open(s.installed, s, Uid.Call(__instance), BodyPeers.Local, s.Warn);
-        });
+            if (!s.installed) return;
+            try
+            {
+                foreach (var scope in s.scopes.ToArray()) scope.Reset();
+                s.book?.Dispose();
+                s.book = null;
+                s.saveFaulted = false;
+                s.privateIds.Clear();
+                s.privateWireIds.Clear();
+                s.loaded = __instance;
+                s.manager = Manager.Get();
+                if (Api.IsUsable(ServiceNames.ServerRecords))
+                {
+                    if (s.prefab == null) throw new InvalidOperationException("The record vehicle is unavailable.");
+                    s.book = RecordBook.Open(s.installed, s, Uid.Call(__instance), BodyPeers.Local, s.Warn);
+                }
+                // After a fault the installed filters still hide this world's vehicles. Nothing repairs them.
+                else foreach (var _ in s.Scan()) { }
+            }
+            catch (Exception e) { ServiceStates.Fault(ServiceNames.ServerRecords, "loading world records", e); }
+        }
 
-        private static void Save() => ServiceGate.TryRun(ServiceNames.ServerRecords, "saving world records", () =>
+        private bool saveFaulted;
+        private static void Save()
         {
             var s = Current;
-            if (s.Book == null) return;
-            s.SaveStarted?.Invoke();
-        });
+            if (s.book == null || s.saveFaulted) return;
+            try
+            {
+                // A filter fault disables the public API. An already-open book still owns this world's save repair.
+                if (ReferenceEquals(s.loaded, Net.Get()) && ReferenceEquals(s.manager, Manager.Get())) s.SaveStarted?.Invoke();
+            }
+            catch (Exception e)
+            {
+                s.saveFaulted = true;
+                ServiceStates.Fault(ServiceNames.ServerRecords, "saving world records", e);
+            }
+        }
 
         public void Sweep(HashSet<object> owned, HashSet<object> quarantine)
         {
@@ -249,6 +276,15 @@ namespace Volund.Game
 
         public void Reown(object handle) => Owner.Call(Lookup.Call(manager, (ZDOID)handle), BodyPeers.Local);
 
+        // Peer data and owner changes raise a revision. A sector invalidation and the persistent flag do not, so they
+        // are compared directly. The book compares the payload's contents for an in-place edit.
+        public object Stamp(object handle)
+        {
+            var zdo = Lookup.Call(manager, (ZDOID)handle);
+            return (DataRevision.Get(zdo), OwnerRevision.Get(zdo), PrefabHash.Call(zdo), GetPosition.Call(zdo),
+                Persistent.Get(zdo), Outside.Get(zdo), Bytes.Call(zdo, PayloadKey, null));
+        }
+
         public void Write(object handle, string scope, long player, string latch, byte[] data)
         {
             var zdo = Lookup.Call(manager, (ZDOID)handle);
@@ -278,7 +314,7 @@ namespace Volund.Game
                 s.loaded = null;
                 s.privateIds.Clear();
                 s.privateWireIds.Clear();
-                    foreach (var scope in s.scopes.ToArray()) scope.Reset();
+                foreach (var scope in s.scopes.ToArray()) scope.Reset();
             }
             Current.scopes.RemoveAll(scope => scope.Closed);
             foreach (var scope in Current.scopes.ToArray()) scope.Tick();

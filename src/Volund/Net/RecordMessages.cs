@@ -63,8 +63,7 @@ namespace Volund
         private void AskLatch(Op op, string key, double ttl, Action<LatchAnswer> answered)
         {
             var query = new Query { Op = op, Key = key, Latch = new ConsumerAction<LatchAnswer>(answered) };
-            // Request header (25), BinaryWriter string length (up to 2), token and duration (16).
-            if (!ValidKey(key) || System.Text.Encoding.UTF8.GetByteCount(key) > Net.PeerProtocol.MaxPayload - 43) { Notify(query.Latch, new LatchAnswer(LatchState.Refused)); return; }
+            if (!ValidKey(key)) { Notify(query.Latch, new LatchAnswer(LatchState.Refused)); return; }
             tokens.TryGetValue(key, out query.Token);
             Ask(query, ttl);
         }
@@ -113,9 +112,9 @@ namespace Volund
             else Notify(query.Latch, new LatchAnswer(LatchState.NoAnswer));
         }
 
-        private void Receive(ChannelMessage message)
+        internal void Receive(ChannelMessage message)
         {
-            if (closed || message.Payload.Length < 25) return;
+            if (closed || !endpoint.Peers.IsCurrent(message.Connection) || message.Payload.Length < 25) return;
             using var reader = new BinaryReader(new MemoryStream(message.Payload, false));
             var op = (Op)reader.ReadByte();
             var id = reader.ReadInt64();
@@ -296,6 +295,7 @@ namespace Volund
             replies.Clear();
             outbox.Clear();
             claims.Clear();
+            serverWaiting.Clear();
             dirty.Clear();
             tokens.Clear();
             pushes.Clear();

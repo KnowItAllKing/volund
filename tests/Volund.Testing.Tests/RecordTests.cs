@@ -258,7 +258,7 @@ public class RecordTests
     public void RacingClaimsCommitOnlyOnceReleaseAndExpiryUseServerMonotonicTime()
     {
         var kit = Network(2);
-        var server = kit.Server.Records(Source);
+        var server = kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = new[] { "gate" } });
         var a = kit.Clients[0].Records(Source); var b = kit.Clients[1].Records(Source);
         LatchAnswer? x = null, y = null;
         a.RequestLatch("gate", 2, v => x = v);
@@ -351,7 +351,7 @@ public class RecordTests
     {
         var kit = Network();
         var client = kit.Clients[0];
-        var s = kit.Server.Records(Source);
+        var s = kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = new[] { "gate" } });
         var c = client.Records(Source);
         foreach (float duration in new[] { -1f, float.NaN, float.PositiveInfinity })
         {
@@ -368,7 +368,7 @@ public class RecordTests
         s.Dispose();
         kit.SaveWorld();
         kit.RestartServer();
-        Assert.Equal(7, kit.Server.Records(Source).TryLatch("gate", 9).Holder);
+        Assert.Equal(7, kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = new[] { "gate" } }).TryLatch("gate", 9).Holder);
     }
 
     [Fact]
@@ -446,7 +446,7 @@ public class RecordTests
     {
         var kit = Network();
         var c = kit.Clients[0];
-        kit.Server.Records(Source);
+        kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = new[] { "gate" } });
         var scope = c.Records(Source);
         var answers = new List<LatchAnswer>();
         kit.Link(c, kit.Server).Duplicate = 1;
@@ -471,7 +471,7 @@ public class RecordTests
         var kit = Network(2);
         var a = kit.Clients[0];
         var b = kit.Clients[1];
-        var server = kit.Server.Records(Source);
+        var server = kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = new[] { "door" } });
         var first = a.Records(Source);
         var second = b.Records(Source);
         LatchAnswer x = default, y = default;

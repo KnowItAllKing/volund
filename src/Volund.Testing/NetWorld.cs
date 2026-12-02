@@ -71,7 +71,7 @@ namespace Volund.Testing
 
     public sealed partial class NetKit
     {
-        private readonly Dictionary<ObjectKey, KitObject> objects = new Dictionary<ObjectKey, KitObject>();
+        private readonly Dictionary<(long User, uint Id), KitObject> objects = new();
         private readonly Dictionary<KitObject, KitMachine> drivers = new Dictionary<KitObject, KitMachine>();
         private sealed class OwnerUpdate
         {
@@ -101,7 +101,7 @@ namespace Volund.Testing
             if (string.IsNullOrEmpty(prefab)) throw new ArgumentException(nameof(prefab));
             CheckMachine(owner, true);
             var record = new KitObject(new ObjectKey(owner?.Peer ?? Server.Peer, ++nextObject), prefab, at, persistent, owner);
-            objects.Add(record.Key, record);
+            objects.Add((record.Key.User, record.Key.Id), record);
             foreach (var machine in Clients.Append(Server)) record.Views[machine] = (1, record.Owner);
             if (owner != null && (owner != Server || !DedicatedServer)) Load(owner, record);
             return record;
@@ -116,7 +116,7 @@ namespace Volund.Testing
             if (record == null || Find(record.Key) != record) throw new ArgumentException("Unknown object.");
         }
         /// <summary>Find a current world record.</summary>
-        public KitObject Find(ObjectKey key) => objects.TryGetValue(key, out var record) ? record : null;
+        public KitObject Find(ObjectKey key) => objects.TryGetValue((key.User, key.Id), out var record) ? record : null;
         /// <summary>Fixture-driven ownership transfer. Does not load a body.</summary>
         public void Handoff(KitObject record, KitMachine to)
             => Handoff(record, to, to ?? Server);
@@ -152,6 +152,7 @@ namespace Volund.Testing
 
         private void QueueOwner(KitObject record, KitMachine from, KitMachine to)
         {
+            if (bookVehicles.Contains(record)) return;
             var view = record.Views[from];
             if (record.Views.TryGetValue(to, out var other) && other.Revision >= view.Revision) return;
             updates.Add(new OwnerUpdate { Record = record, From = from, To = to, Owner = view.Owner,
@@ -207,7 +208,7 @@ namespace Volund.Testing
             {
                 foreach (var replica in record.Instances.Values) Retire(replica);
                 record.Instances.Clear();
-                objects.Remove(record.Key);
+                objects.Remove((record.Key.User, record.Key.Id));
             }
         }
         private static void Retire(KitInstance body)
@@ -273,7 +274,7 @@ namespace Volund.Testing
                 record.Owner = 0;
                 record.Views[Server] = (1, 0);
                 record.Key = new ObjectKey(1, ++nextObject);
-                objects.Add(record.Key, record);
+                objects.Add((record.Key.User, record.Key.Id), record);
             }
         }
         private void StepObjects(float seconds)

@@ -79,8 +79,14 @@ namespace Volund.Registry.Dependencies
             Assemblies.Valheim, "ZDO", "Set", Scope.Instance, "void", new[] { "string", "long" }, Required);
         internal static readonly PropertyDependency Persistent = Declare.Property("records.persistent", "Include vehicles in world saves.",
             Assemblies.Valheim, "ZDO", "Persistent", Scope.Instance, "bool", true, true, Required);
+        internal static readonly PropertyDependency DataRevision = Declare.Property("records.data-revision", "Skip a save rewrite only while nothing changed the vehicle.",
+            Assemblies.Valheim, "ZDO", "DataRevision", Scope.Instance, "uint", true, false, Required);
+        internal static readonly PropertyDependency OwnerRevision = Declare.Property("records.owner-revision", "Take a vehicle back after an ownership change.",
+            Assemblies.Valheim, "ZDO", "OwnerRevision", Scope.Instance, "ushort", true, false, Required);
         internal static readonly MethodDependency Dirty = Declare.Method("records.dirty", "Include the repaired sector in the next snapshot.",
             Assemblies.Valheim, "ZDOMan", "SetDirtySector", Scope.Instance, "void", new[] { "ZDO" }, Required);
+        internal static readonly MethodDependency Send = Declare.Method("records.send", "Abort an individual packet when filtering its candidates fails.",
+            Assemblies.Valheim, "ZDOMan", "SendZDOs", Scope.Instance, "bool", new[] { "ZDOMan+ZDOPeer", "bool" }, Required);
         internal static readonly MethodDependency Sync = Declare.Method("records.sync", "Filter all candidates after forced sends are added.",
             Assemblies.Valheim, "ZDOMan", "CreateSyncList", Scope.Instance, "void", new[] { "ZDOMan+ZDOPeer", "System.Collections.Generic.List<ZDO>" }, Required);
         internal static readonly FieldDependency Invalid = Declare.Field("records.invalid", "Filter outgoing sector invalidations.",

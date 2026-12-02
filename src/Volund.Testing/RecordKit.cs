@@ -29,6 +29,7 @@ namespace Volund.Testing
             internal Endpoint(KitMachine machine) => this.machine = machine;
             public PeerProtocol Peers => machine.Protocol;
             public RecordBook Book => machine == machine.kit.Server && machine.Version != 0 ? machine.kit.Book : null;
+            public IEnumerable<RecordScope> Scopes => machine.scopes;
             public CallbackGuard Guard => machine.guard;
             public long World => machine.kit.WorldUid;
             public double Now => machine.kit.Elapsed;
@@ -122,8 +123,8 @@ namespace Volund.Testing
                 var v = (KitObject)handle;
                 if (!Exists(v) || v.Prefab != VehicleName && !kit.bookVehicles.Contains(v))
                     kit.FailObjectInvariant("Record ownership requires a live store vehicle.");
-                kit.SetOwner(v, kit.Server, kit.Server.Peer);
                 kit.bookVehicles.Add(v);
+                kit.SetOwner(v, kit.Server, kit.Server.Peer);
             }
             public void ClearFields(object handle)
             {
@@ -132,6 +133,19 @@ namespace Volund.Testing
                 kit.SetOwner(v, kit.Server, 0);
             }
             public bool Exists(object handle) => handle is KitObject v && kit.Find(v.Key) == v;
+            // The kit has no revisions: compare every durable field. The payload array is compared by reference, as
+            // the game's revision does not change for an in-place edit.
+            public object Stamp(object handle)
+            {
+                var v = (KitObject)handle;
+                var fields = new StringBuilder();
+                fields.Append(v.Prefab).Append('|').Append(v.Position).Append('|').Append(v.IndexedPosition).Append('|')
+                    .Append(v.Persistent).Append('|').Append(v.Distant).Append('|').Append(v.OwnerSeenBy(kit.Server));
+                foreach (var pair in v.Data.OrderBy(p => p.Key, StringComparer.Ordinal))
+                    fields.Append('|').Append(pair.Key).Append('=').Append(pair.Key == "payload" ? "" : Convert.ToBase64String(pair.Value));
+                v.Data.TryGetValue("payload", out var payload);
+                return (fields.ToString(), payload);
+            }
             public object Create() => kit.Spawn(VehicleName, RecordPosition, null);
             public void Write(object handle, string scope, long player, string latch, byte[] data)
             {
@@ -154,7 +168,7 @@ namespace Volund.Testing
         {
             foreach (var body in v.Instances.Values) Retire(body);
             v.Instances.Clear();
-            objects.Remove(v.Key);
+            objects.Remove((v.Key.User, v.Key.Id));
             bookVehicles.Remove(v);
         }
         internal readonly HashSet<string> WorldKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

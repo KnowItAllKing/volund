@@ -12,6 +12,8 @@ namespace Volund.Net
     {
         PeerProtocol Peers { get; }
         RecordBook Book { get; }
+        // Every scope registered on this machine. Claims count against one shared limit per connection.
+        IEnumerable<RecordScope> Scopes { get; }
         CallbackGuard Guard { get; }
         long World { get; }
         double Now { get; }
@@ -34,6 +36,10 @@ namespace Volund
         internal bool Closed => closed;
         private readonly HashSet<long> dirty = new HashSet<long>();
         private readonly Dictionary<string, Claim> claims = new Dictionary<string, Claim>();
+        private readonly HashSet<string> clientLatchKeys;
+        private readonly string[] clientLatchPrefixes;
+        private readonly Dictionary<string, double> serverWaiting = new Dictionary<string, double>();
+        private double nextBindingWarning;
         private sealed class Claim
         {
             internal long Peer, Player, Token;
@@ -46,6 +52,10 @@ namespace Volund
             if (!source.IsValid) throw new ArgumentException("Expected a valid record scope.", nameof(source));
             options ??= new RecordOptions();
             if (options.MaxBytes < 0 || options.MaxBytes > 16384) throw new ArgumentOutOfRangeException(nameof(options));
+            clientLatchKeys = new HashSet<string>(options.ClientLatchKeys ?? Array.Empty<string>(), StringComparer.Ordinal);
+            clientLatchPrefixes = (options.ClientLatchPrefixes ?? Array.Empty<string>()).ToArray();
+            if (clientLatchKeys.Concat(clientLatchPrefixes).Any(key => !ValidKey(key)))
+                throw new ArgumentException("Expected client latch keys and prefixes of 1 to 64 UTF-8 bytes.", nameof(options));
             this.endpoint = endpoint;
             publicWorld = options.WorldRecordPublic;
             maxBytes = options.MaxBytes;
@@ -81,7 +91,11 @@ namespace Volund
         private bool Bound(string bound, string platform)
         {
             if (!string.IsNullOrEmpty(platform) && (bound == "" || platform == bound)) return true;
-            endpoint.Warn("server-records: refused character access because the platform binding differs or is unavailable.");
+            if (endpoint.Now >= nextBindingWarning)
+            {
+                nextBindingWarning = endpoint.Now + 10;
+                endpoint.Warn("server-records: refused character access because the platform binding differs or is unavailable.");
+            }
             return false;
         }
 
@@ -132,6 +146,7 @@ namespace Volund
             }
             if (!subject.IsWorld && !Bound(row.Platform, platform)) return RecordWrite.Refused;
             if (row.Grants.Contains(grantId)) return RecordWrite.AlreadyApplied;
+            if (row.Revision == long.MaxValue) return RecordWrite.Refused;
             changing = true;
             try
             {
@@ -142,7 +157,6 @@ namespace Volund
                     if (error != null) endpoint.Warn(error);
                     return RecordWrite.Refused;
                 }
-                row.Encoded = null;
                 row.Bytes = (byte[])bytes.Clone();
                 row.Platform = platform;
                 row.Revision++;
@@ -159,13 +173,15 @@ namespace Volund
         public bool Rebind(long playerId, string platformUser)
         {
             if (changing || playerId == 0 || string.IsNullOrEmpty(platformUser) || Ledger == null || !Ledger.Rows.TryGetValue(playerId, out var row)) return false;
-            row.Encoded = null;
             row.Platform = platformUser;
             dirty.Add(playerId);
             return true;
         }
 
-        internal const int MaxLatches = 4096;
+        internal const int MaxLatches = 4096, MaxClaimsPerConnection = 16;
+        private int LiveClaims(long peer, double now) => claims.Values.Count(c => c.Peer == peer && now < c.Until);
+        private bool ClientMayLatch(string key) =>
+            clientLatchKeys.Contains(key) || clientLatchPrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal));
         internal static bool ValidKey(string key) => !string.IsNullOrEmpty(key) && key.Length <= 64 && Encoding.UTF8.GetByteCount(key) <= 64;
         /// <summary>Commit a world latch unless another caller already holds or has claimed it.</summary>
         public LatchAnswer TryLatch(string key, long holderPlayerId) => Latch(Op.Take, key, holderPlayerId, 0, "", 0, 0);
@@ -174,18 +190,32 @@ namespace Volund
         {
             var ledger = Ledger;
             if (ledger == null || player == 0 || !ValidKey(key)) return new LatchAnswer(LatchState.Refused);
+            if (peer != 0 && !ClientMayLatch(key)) return new LatchAnswer(LatchState.Refused);
             if (ledger.Latches.TryGetValue(key, out var latched)) return new LatchAnswer(LatchState.AlreadyLatched, latched.Holder);
+            if (ledger.Latches.Count >= MaxLatches) return new LatchAnswer(LatchState.Refused);
             if (claims.TryGetValue(key, out var claim) && endpoint.Now >= claim.Until)
             {
                 claims.Remove(key);
                 claim = null;
+            }
+            if (peer == 0 && claim != null)
+            {
+                // A fresh client claim cannot extend the deadline already given to a waiting server caller.
+                if (!serverWaiting.TryGetValue(key, out var deadline)) serverWaiting.Add(key, claim.Until);
+                else if (endpoint.Now >= deadline) { claims.Remove(key); claim = null; }
             }
             if (claim != null && (op == Op.Take || claim.Peer != peer || claim.Player != player || claim.Platform != platform))
                 return new LatchAnswer(LatchState.Busy, claim.Player, claim.Until);
             if (op == Op.Claim)
             {
                 if (!(ttl > 0) || double.IsInfinity(ttl)) return new LatchAnswer(LatchState.Refused);
-                if (claim == null) claims[key] = claim = new Claim { Peer = peer, Player = player, Platform = platform, Token = token, Until = endpoint.Now + ttl };
+                if (claim == null)
+                {
+                    // Expired claims stop counting at once, before any scope removes them.
+                    if (endpoint.Scopes.Sum(scope => scope.LiveClaims(peer, endpoint.Now)) >= MaxClaimsPerConnection)
+                        return new LatchAnswer(LatchState.Refused);
+                    claims.Add(key, claim = new Claim { Peer = peer, Player = player, Platform = platform, Token = token, Until = endpoint.Now + Math.Min(ttl, 60) });
+                }
                 if (claim.Token != token) return new LatchAnswer(LatchState.Busy, player, claim.Until);
                 return new LatchAnswer(LatchState.Claimed, player, claim.Until);
             }

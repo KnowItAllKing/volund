@@ -76,6 +76,30 @@ public class RecordPersistenceTests
     }
 
     [Fact]
+    public void ConflictingSavedLatchHoldersAreQuarantinedTogether()
+    {
+        var kit = new NetKit(0);
+        var scope = kit.Server.Records(Source);
+        Assert.Equal(LatchState.Latched, scope.TryLatch("k", 5).State);
+        kit.SaveWorld();
+        kit.RecordProtectionAvailable = false;
+        kit.CrashServer();
+        var extra = CopyObject(kit, kit.RecordVehicle(0));
+        extra.Data["player"] = BitConverter.GetBytes(11L);
+        kit.SaveWorld();
+        kit.RecordProtectionAvailable = true;
+        kit.CrashServer();
+        scope = kit.Server.Records(Source);
+        Assert.True(scope.Ready);
+        Assert.Equal(LatchState.Latched, scope.TryLatch("k", 99).State);
+        kit.RestartServer();
+        Assert.Equal(1, kit.RecordVehicleCount);
+        var answer = kit.Server.Records(Source).TryLatch("k", 7);
+        Assert.Equal(LatchState.AlreadyLatched, answer.State);
+        Assert.Equal(99, answer.Holder);
+    }
+
+    [Fact]
     public void UnchangedPayloadIsReusedAndExternalArrayEditsAreRepaired()
     {
         var kit = new NetKit(0);

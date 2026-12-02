@@ -8,7 +8,7 @@ namespace Volund.Game
 {
     internal sealed partial class RecordService
     {
-        private static readonly GameProperty<bool> Outside = Bind.Property<bool>(D.Outside);
+        private static readonly GameAccessor<ZDO, bool> Outside = Bind.Accessor<ZDO, bool>(D.Outside);
         private static readonly GameField<ZDOMan.ZDOPeer, HashSet<ZDOID>> Invalid = Bind.Field<ZDOMan.ZDOPeer, HashSet<ZDOID>>(D.Invalid);
         private static readonly GameField<ZDOMan.ZDOPeer, HashSet<ZDOID>> Forced = Bind.Field<ZDOMan.ZDOPeer, HashSet<ZDOID>>(D.Forced);
         private static readonly GameField<ZDOMan, List<ZDOID>> DestroyQueue = Bind.Field<ZDOMan, List<ZDOID>>(D.DestroyQueue);
@@ -32,7 +32,11 @@ namespace Volund.Game
         private static readonly GameField<ZDOConnection, ZDOID> LinkedId = Bind.Field<ZDOConnection, ZDOID>(D.LinkedId);
         private static void FilterConnection(ref ZDOConnection __8)
         {
-            if (__8 != null && Current.Live && Current.privateIds.Contains(LinkedId.Get(__8))) __8 = null;
+            try
+            {
+                if (__8 != null && Current.Live && Current.privateIds.Contains(LinkedId.Get(__8))) __8 = null;
+            }
+            catch (Exception e) { __8 = null; Current.FilterFault(e); }
         }
         private static void ResolveFilters()
         {
@@ -52,24 +56,55 @@ namespace Volund.Game
         private static void EnterRoute(out bool __state) => __state = Current.Keys.Enter(true);
         private static void EnterLocalRoute(out bool __state) => __state = Current.Keys.Enter(false);
         private static void ExitRoute(bool __state) => Current.Keys.Restore(__state);
-        private static bool AllowKey(string __1) => Current.Keys.Allows(__1, Current.Keys.Incoming);
+        private static bool AllowKey(string __1)
+        {
+            try { return Current.Keys.Allows(__1, Current.Keys.Incoming); }
+            catch (Exception e) { Current.FilterFault(e); return false; }
+        }
+        private bool filterFaulted;
+        private void FilterFault(Exception e)
+        {
+            if (filterFaulted) return;
+            filterFaulted = true;
+            ServiceStates.Fault(ServiceNames.ServerRecords, "filtering replication", e);
+            Warn("server-records: replication filter fault. The affected send was suppressed. " + e.Message);
+        }
         private bool Live => privateIds.Count != 0 && ReferenceEquals(Manager.Get(), manager);
-        private static bool AllowDeserialize(ZDO __instance) =>
-            !Current.Live || !Current.privateIds.Contains(Id.Get(__instance));
+        private static bool AllowDeserialize(ZDO __instance)
+        {
+            try { return !Current.Live || !Current.privateIds.Contains(Id.Get(__instance)); }
+            catch (Exception e) { Current.FilterFault(e); return false; }
+        }
 
         private static void FilterSync(ZDOMan __instance, ZDOMan.ZDOPeer __0, List<ZDO> __1)
         {
             var s = Current;
             if (!ReferenceEquals(__instance, s.manager) || s.privateIds.Count == 0) return;
-            s.visibility.Filter(__1, Invalid.Get(__0), Forced.Get(__0));
+            try { s.visibility.Filter(__1, Invalid.Get(__0), Forced.Get(__0)); }
+            catch (Exception e) { s.FilterFault(e); throw new AbortRecordSend(); }
         }
 
-        private static void FilterDestroyed(ZDOMan __instance)
+        // CreateSyncList has one caller. Abort that peer's packet before SendZDOs serializes either the
+        // candidates or the invalid-sector list. Preserve any exception originating in the game.
+        private sealed class AbortRecordSend : Exception { }
+        private static Exception EndSend(Exception __exception, ref bool __result)
+        {
+            if (!(__exception is AbortRecordSend)) return __exception;
+            __result = false;
+            return null;
+        }
+
+        private static bool FilterDestroyed(ZDOMan __instance)
         {
             var s = Current;
-            if (!ReferenceEquals(__instance, s.manager) || s.privateIds.Count == 0) return;
-            var ids = DestroyQueue.Get(__instance);
-            if (ids.Count != 0) s.visibility.ConsumePrivateDestroys(ids, s.DestroyLocally);
+            if (!ReferenceEquals(__instance, s.manager) || s.privateIds.Count == 0) return true;
+            try
+            {
+                var ids = DestroyQueue.Get(__instance);
+                if (ids.Count != 0) s.visibility.ConsumePrivateDestroys(ids, s.DestroyLocally);
+                return true;
+            }
+            catch (Exception e) { s.FilterFault(e); return false; }
         }
 
         private void DestroyLocally(ZDOID id)
@@ -77,9 +112,14 @@ namespace Volund.Game
             Remove.Call(manager, id);
         }
 
-        // Server-generated notices were filtered before packaging. Peer-originated broadcasts may also pass
-        // through RouteRPC. Replace private IDs with None in the forwarded copy, preserving unrelated notices.
+        private static readonly Func<ZRoutedRpc.RoutedRPCData, bool> checkLocalRoute = FilterLocalRoute;
         private static bool FilterRoute(ZRoutedRpc.RoutedRPCData __0)
+        {
+            try { return Current.Keys.AllowRoute(__0, checkLocalRoute); }
+            catch (Exception e) { Current.FilterFault(e); return false; }
+        }
+
+        private static bool FilterLocalRoute(ZRoutedRpc.RoutedRPCData __0)
         {
             var s = Current;
             if (!s.Live) return true;

@@ -45,6 +45,10 @@ namespace Volund
         public int MaxBytes { get; set; } = 16384;
         /// <summary>Allow clients to request this scope's world record.</summary>
         public bool WorldRecordPublic { get; set; }
+        /// <summary>Exact, case-sensitive latch keys that clients may request. Copied on registration. Default is empty.</summary>
+        public IReadOnlyList<string> ClientLatchKeys { get; set; } = Array.Empty<string>();
+        /// <summary>Case-sensitive key prefixes that clients may request, each 1 to 64 UTF-8 bytes. Copied on registration. Default is empty.</summary>
+        public IReadOnlyList<string> ClientLatchPrefixes { get; set; } = Array.Empty<string>();
     }
 
     /// <summary>Outcome of a server-side grant.</summary>
@@ -104,6 +108,9 @@ namespace Volund.Net
         void Write(object handle, string scope, long player, string latch, byte[] data);
         void ClearFields(object handle);
         void Reown(object handle);
+        // An equatable value that changes whenever the game, a peer or another mod changes the vehicle through the
+        // game's object API, including its payload array reference. In-place edits of that array are checked separately.
+        object Stamp(object handle);
     }
 
     internal sealed class RecordBook : IDisposable
@@ -115,27 +122,46 @@ namespace Volund.Net
             internal long Revision;
             internal byte[] Bytes = Array.Empty<byte>();
             internal readonly Queue<Guid> Grants = new Queue<Guid>();
-            internal byte[] Encoded;
-            private byte[] published;
-            internal byte[] VehicleBytes()
+            // The array last handed to or loaded from the vehicle. A save encodes again when it no longer matches the fields.
+            internal byte[] Image;
+
+            private byte[] Header()
             {
-                var encoded = Encoded ?? Encode();
-                // A world object exposes its byte arrays to other mods. Keep the authoritative image private.
-                if (published == null || !encoded.AsSpan().SequenceEqual(published))
-                    published = (byte[])encoded.Clone();
-                return published;
-            }
-            internal byte[] Encode()
-            {
-                using var stream = new MemoryStream();
+                using var stream = new MemoryStream(32);
                 using var writer = new BinaryWriter(stream);
                 writer.Write((byte)1);
                 writer.Write(Platform);
                 writer.Write(Revision);
                 writer.Write(Grants.Count);
-                foreach (var grant in Grants) writer.Write(grant.ToByteArray());
-                writer.Write(Bytes);
-                return Encoded = stream.ToArray();
+                return stream.ToArray();
+            }
+
+            internal byte[] Encode()
+            {
+                var header = Header();
+                var image = new byte[header.Length + Grants.Count * 16 + Bytes.Length];
+                header.CopyTo(image, 0);
+                int at = header.Length;
+                foreach (var grant in Grants)
+                {
+                    grant.TryWriteBytes(image.AsSpan(at, 16));
+                    at += 16;
+                }
+                Bytes.CopyTo(image, at);
+                return Image = image;
+            }
+
+            // A world object exposes its arrays to other mods. Compare the saved image with the fields without encoding.
+            internal bool Matches(byte[] image, Scratch scratch)
+            {
+                var header = Header();
+                int grants = Grants.Count * 16;
+                if (image == null || image.Length != header.Length + grants + Bytes.Length ||
+                    !image.AsSpan(0, header.Length).SequenceEqual(header)) return false;
+                Grants.CopyTo(scratch.Ids, 0);
+                for (int i = 0; i < Grants.Count; i++) scratch.Ids[i].TryWriteBytes(scratch.Bytes.AsSpan(i * 16, 16));
+                return image.AsSpan(header.Length, grants).SequenceEqual(scratch.Bytes.AsSpan(0, grants)) &&
+                    image.AsSpan(header.Length + grants).SequenceEqual(Bytes);
             }
 
             internal static Row Decode(object handle, byte[] data)
@@ -152,9 +178,16 @@ namespace Volund.Net
                 long length = stream.Length - stream.Position;
                 if (length > 16384) throw new InvalidDataException("Invalid record size.");
                 row.Bytes = reader.ReadBytes((int)length);
-                row.Encoded = (byte[])data.Clone();
+                row.Image = data;
                 return row;
             }
+        }
+
+        // Reused by every comparison at save start.
+        internal sealed class Scratch
+        {
+            internal readonly Guid[] Ids = new Guid[1024];
+            internal readonly byte[] Bytes = new byte[1024 * 16];
         }
 
         internal sealed class Ledger
@@ -229,6 +262,7 @@ namespace Volund.Net
                 quarantine.Remove(winner);
                 owned.Add(winner);
                 vehicles.Reown(winner);
+                stamps[winner] = vehicles.Stamp(winner);
             }
             if (quarantine.Count != 0) warn?.Invoke($"server-records: set aside {quarantine.Count} invalid or conflicting vehicles for removal at the next save.");
             vehicles.SaveStarted += Save;
@@ -242,11 +276,21 @@ namespace Volund.Net
 
         public void Dispose() => vehicles.SaveStarted -= Save;
 
+        // What each owned vehicle looked like right after the store last wrote or indexed it.
+        private readonly Dictionary<object, object> stamps = new Dictionary<object, object>();
+        private readonly Scratch scratch = new Scratch();
+        private bool Intact(object handle) => handle != null && vehicles.Exists(handle) &&
+            stamps.TryGetValue(handle, out var stamp) && Equals(stamp, vehicles.Stamp(handle));
+
         private object Rewrite(object handle, string scope, long player, string latch, byte[] data)
         {
             if (handle == null || !vehicles.Exists(handle))
             {
-                if (handle != null) owned.Remove(handle);
+                if (handle != null)
+                {
+                    owned.Remove(handle);
+                    stamps.Remove(handle);
+                }
                 handle = vehicles.Create();
                 owned.Add(handle);
             }
@@ -254,6 +298,7 @@ namespace Volund.Net
             // The game keeps owner information with the other extra data.
             vehicles.Reown(handle);
             vehicles.Write(handle, scope, player, latch, data);
+            stamps[handle] = vehicles.Stamp(handle);
             return handle;
         }
 
@@ -266,11 +311,18 @@ namespace Volund.Net
                 foreach (var pair in scope.Value.Rows)
                 {
                     var row = pair.Value;
-                    row.Vehicle = Rewrite(row.Vehicle, scope.Key, pair.Key, "", row.VehicleBytes());
+                    // An unchanged row whose vehicle nobody touched is already in the last snapshot of its chunk.
+                    bool current = row.Matches(row.Image, scratch);
+                    if (current && Intact(row.Vehicle)) continue;
+                    if (!current) row.Encode();
+                    row.Vehicle = Rewrite(row.Vehicle, scope.Key, pair.Key, "", row.Image);
                 }
                 foreach (var latch in scope.Value.Latches.ToArray())
+                {
+                    if (Intact(latch.Value.Vehicle)) continue;
                     scope.Value.Latches[latch.Key] = (latch.Value.Holder, Rewrite(latch.Value.Vehicle,
                         scope.Key, latch.Value.Holder, latch.Key, Array.Empty<byte>()));
+                }
             }
         }
     }

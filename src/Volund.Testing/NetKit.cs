@@ -50,6 +50,7 @@ namespace Volund.Testing
         internal KitLink(Action<KitLink> discard) => this.discard = discard;
         /// <summary>Bytes of simulated background traffic already queued on this outbound socket.</summary>
         public int QueuedBytes { get; set; }
+        internal int QueueReads { get; set; }
         /// <summary>Base transit time.</summary>
         public double Delay { get; set; }
         /// <summary>Maximum random additional delay, preserving FIFO.</summary>
@@ -99,7 +100,10 @@ namespace Volund.Testing
             public int QueuedBytes(long peer)
             {
                 var client = machine.kit.Clients.FirstOrDefault(c => c.Connected && c.Peer == peer);
-                return client == null ? 0 : machine.kit.Link(machine, client).QueuedBytes;
+                if (client == null) return 0;
+                var link = machine.kit.Link(machine, client);
+                link.QueueReads++;
+                return link.QueuedBytes;
             }
             public bool Admin(long peer) => machine.IsAdmin(peer);
             public void Warn(string message) => machine.kit.Record("warning " + message);

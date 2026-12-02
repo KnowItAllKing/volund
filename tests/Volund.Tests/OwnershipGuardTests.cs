@@ -17,7 +17,7 @@ public class OwnershipGuardTests
         File.WriteAllBytes(dll, Fixture.CompileSource("Volund",
             "class Caller { public long Run(ZDO o, ZNetView v) { o.SetOwner(2); o.SetOwnerInternal(2); v.ClaimOwnership(); return o.GetOwner(); } }",
             Array.Empty<string>(), game));
-        var violations = Coverage.Scan(dll, FixtureDependencies.Catalog()).Where(v => v.Rule == "ownership-taking member").ToList();
+        var violations = Coverage.Scan(dll, FixtureDependencies.Catalog(), Fixture.CoverageGame, Fixture.CoverageGame).Where(v => v.Rule == "ownership-taking member").ToList();
         Assert.Equal(3, violations.Count);
         Assert.All(violations, v => Assert.Equal("Caller::Run", v.Where));
         Assert.Contains(violations, v => v.What.Contains("::SetOwner("));
@@ -40,13 +40,15 @@ public class OwnershipGuardTests
         File.WriteAllBytes(dll, Fixture.CompileSource("Volund",
             "class OwnershipFixture { internal static readonly object Write = new object(); }" +
             "class Adapter { public object Bind() => OwnershipFixture.Write; }", Array.Empty<string>()));
-        var violation = Assert.Single(Coverage.Scan(dll, catalog));
+        var violation = Assert.Single(Coverage.Scan(dll, catalog, Fixture.CoverageGame, Fixture.CoverageGame));
         Assert.Equal("Adapter::Bind", violation.Where);
         Assert.Equal("ownership-taking member", violation.Rule);
     }
     private static class SetterFixtures
     {
         private static Need[] Required => new[] { Need.Required(FixtureServices.Walk) };
+        internal static readonly MethodDependency RequestOwn = Declare.Method("fixture.request", "Claim helper.",
+            "assembly_valheim", "ItemDrop", "RequestOwn", Scope.Instance, "void", Array.Empty<string>(), Required);
         internal static readonly MethodDependency Storage = Declare.Method("fixture.storage", "Storage mutation.",
             "assembly_valheim", "ZDOExtraData", "ReleaseOwner", Scope.Static, "void", Array.Empty<string>(), Required);
         internal static readonly PropertyDependency Flag = Declare.Property("fixture.flag", "Writable property.",
@@ -70,8 +72,60 @@ public class OwnershipGuardTests
         File.WriteAllBytes(dll, Fixture.CompileSource("Volund",
             "class Reader { public object Find(string name) => typeof(ZDO).GetProperty(name); }", Array.Empty<string>(), game));
         var violations = Coverage.Scan(dll, Catalog.Build(FixtureServices.All, typeof(SetterFixtures)), client, server);
-        Assert.Equal(new[] { "fixture.flag", "fixture.helper", "fixture.storage" },
+        Assert.Equal(new[] { "fixture.flag", "fixture.helper", "fixture.request", "fixture.storage" },
             violations.Where(v => v.Rule == "ownership-taking declaration").Select(v => v.Declared).Order());
         Assert.Contains(violations, v => v.Where == "Reader::Find" && v.Rule.Contains("named lookup"));
+    }
+    [Fact]
+    public void NamedHarmonyAndExpressionLookupsAreInspectedWithoutInvokingTheMember()
+    {
+        string dir = Directory.CreateTempSubdirectory("volund-named-lookups-").FullName;
+        string game = Path.Combine(dir, "assembly_valheim.dll");
+        File.WriteAllBytes(game, Fixture.CompileSource("assembly_valheim", "public class ZDO {}", Array.Empty<string>()));
+        string dll = Path.Combine(dir, "Volund.dll");
+        File.WriteAllBytes(dll, Fixture.CompileSource("Volund", """
+            using System;
+            using System.Linq.Expressions;
+            namespace HarmonyLib {
+                public class AccessTools { public static object DeclaredMethod(Type t, string name) => null; }
+                public class Traverse { public object Method(string name) => null; }
+            }
+            class Reader {
+                public object Typed() => HarmonyLib.AccessTools.DeclaredMethod(typeof(ZDO), "SetOwner");
+                public object Instance(HarmonyLib.Traverse target) => target.Method("ClaimOwnership");
+                public object ExpressionOnly() => Expression.Property(Expression.Parameter(typeof(ZDO)), "Owner");
+                public object Other(HarmonyLib.Traverse target) => target.Method("GetCount");
+            }
+            """, Array.Empty<string>(), game));
+        var locations = Coverage.Scan(dll, FixtureDependencies.Catalog(), dir, dir).Select(v => v.Where).Order().ToArray();
+        Assert.Equal(new[] { "Reader::ExpressionOnly", "Reader::Instance", "Reader::Typed" }, locations);
+    }
+
+    [Fact]
+    public void PassingAnOwnershipBindingToAnOrdinaryMethodIsStillAUse()
+    {
+        string dll = Path.Combine(Directory.CreateTempSubdirectory("volund-binding-call-").FullName, "Volund.dll");
+        File.WriteAllBytes(dll, Fixture.CompileSource("Volund", """
+            class OwnershipFixture { internal static readonly object Write = new object(); }
+            class Adapter { static object Hook(object item) => item; public object Bind() => Hook(OwnershipFixture.Write); }
+            """, Array.Empty<string>()));
+        var found = Coverage.Scan(dll, Catalog.Build(FixtureServices.All, typeof(OwnershipFixture)), Fixture.CoverageGame, Fixture.CoverageGame);
+        Assert.Equal("ownership-taking member", Assert.Single(found).Rule);
+    }
+
+    [Theory]
+    [InlineData("--assemblies")]
+    [InlineData("--server-assemblies")]
+    public void CoverageRequiresEachRoleAndItsGameAssembly(string missing)
+    {
+        var args = new List<string> { "coverage", "--volund", Fixture.FakeVolund(),
+            missing == "--assemblies" ? "--server-assemblies" : "--assemblies", Fixture.CoverageGame };
+        var error = new StringWriter();
+        Assert.NotEqual(0, Program.Run(args.ToArray(), new StringWriter(), error, FixtureDependencies.Catalog()));
+        Assert.Contains(missing + " <Managed dir> is required", error.ToString());
+        args.Add(missing); args.Add(Directory.CreateTempSubdirectory("volund-empty-game-").FullName);
+        error = new StringWriter();
+        Assert.NotEqual(0, Program.Run(args.ToArray(), new StringWriter(), error, FixtureDependencies.Catalog()));
+        Assert.Contains(missing + " needs assembly_valheim.dll", error.ToString());
     }
 }

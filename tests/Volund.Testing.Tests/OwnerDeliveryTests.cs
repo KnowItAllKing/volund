@@ -42,6 +42,7 @@ public class OwnerDeliveryTests
     {
         var k = World(); var caller = k.Clients[0]; var old = k.Clients[1];
         var o = k.Spawn("body", default, old);
+        k.Step(.11f);
         OwnerRequest request = null;
         caller.Requests.Handle(Key, r => { request = r; return OwnerVerdict.Admit(); });
         var answers = new List<OwnerAnswer>(); var ends = new List<OwnerAnswer>();

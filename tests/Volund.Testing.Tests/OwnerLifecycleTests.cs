@@ -86,7 +86,12 @@ public class OwnerLifecycleTests
         else { t.Cancel(); owner.Requests.NotifyEnded(got, "released"); }
         k.Step(); k.Step(); k.Step();
         if (cause == "Canceled") Assert.Empty(ends);
-        else Assert.Equal(cause, Assert.Single(ends).Reason);
+        else
+        {
+            Assert.Equal(cause, Assert.Single(ends).Reason);
+            Assert.Equal(OwnerAnswerKind.ListenerEnded, ends[0].Kind);
+            Assert.Equal(default, ends[0].Connection);
+        }
     }
 
     [Fact]

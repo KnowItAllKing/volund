@@ -31,7 +31,7 @@ Usage:
       --quiet            print only the summary line
   volund-check compare-live --report <volund-selfcheck.json>
       Compare the live role and module version IDs with the reviewed build.
-  volund-check coverage --volund <Volund.dll> [--assemblies <client Managed dir>] [--server-assemblies <server Managed dir>] [--client-baseline <file>] [--server-baseline <file>] [--json <file>]
+  volund-check coverage --volund <Volund.dll> --assemblies <client Managed dir> --server-assemblies <server Managed dir> [--client-baseline <file>] [--server-baseline <file>] [--json <file>]
       Fail if the built Volund.dll touches game members or installs patches outside the registry.
   volund-check release-guard --volund <Volund.dll> [--testing <Volund.Testing.dll>] [--scan <staging-root> [--json <scanned.json>]]
       Check the plugin GUID and release DLLs. With --scan, also check every staged DLL recursively.
@@ -209,8 +209,13 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
         {
             if (!opts.TryGetValue("--volund", out string dll)) return Fail(error, "--volund <Volund.dll> is required.");
             if (!File.Exists(dll)) return Fail(error, $"'{dll}' does not exist.", usage: false);
-            List<Coverage.Violation> violations = Coverage.Scan(dll, catalog, new[] { "--assemblies", "--server-assemblies" }
-                .Where(opts.ContainsKey).Select(k => opts[k]).ToArray());
+            foreach (string flag in new[] { "--assemblies", "--server-assemblies" })
+            {
+                if (!opts.TryGetValue(flag, out string directory)) return Fail(error, flag + " <Managed dir> is required for the ownership scan.");
+                if (!File.Exists(Path.Combine(directory, "assembly_valheim.dll")))
+                    return Fail(error, flag + " needs assembly_valheim.dll in " + directory, usage: false);
+            }
+            var violations = Coverage.Scan(dll, catalog, opts["--assemblies"], opts["--server-assemblies"]);
             foreach (string role in new[] { "client", "server" })
             {
                 string path = opts.GetValueOrDefault("--" + role + "-baseline", DefaultBaseline(role));

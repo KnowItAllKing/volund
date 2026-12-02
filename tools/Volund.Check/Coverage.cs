@@ -65,10 +65,12 @@ namespace Volund.Check
             return result;
         }
 
-        internal static List<Violation> Scan(string volundDll, Catalog catalog, params string[] gameDirectories)
+        internal static List<Violation> Scan(string volundDll, Catalog catalog, string clientDirectory, string serverDirectory)
         {
             var found = new List<Violation>();
-            var helpers = Helpers(gameDirectories);
+            var helpers = Helpers(new[] { clientDirectory, serverDirectory });
+            var ownershipNames = helpers.Select(h => h.Substring(h.LastIndexOf('.') + 1)).ToHashSet();
+            ownershipNames.UnionWith(new[] { "SetOwner", "SetOwnerInternal", "ReleaseOwner", "ClaimOwnership", "RequestOwn", "Owner", "set_Owner" });
             var ownershipBindings = catalog.Entries.OfType<MemberDependency>()
                 .Where(d => TakesOwnership(d.DeclaringType, d.Name) || helpers.Contains(d.DeclaringType + "." + d.Name) ||
                     d is PropertyDependency { NeedsSetter: true } && TakesOwnership(d.DeclaringType, "set_" + d.Name)).ToDictionary(d => d.Handle);
@@ -83,6 +85,8 @@ namespace Volund.Check
                     CheckAttributes(m.CustomAttributes, where, found);
                     if (!m.HasBody) continue;
                     bool gameType = m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldtoken && i.Operand is TypeReference type && IsGame(type));
+                    bool ownershipName = m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && i.Operand is string literal &&
+                        ownershipNames.Contains(literal.Substring(literal.LastIndexOf(':') + 1)));
                     foreach (Instruction i in m.Body.Instructions)
                     {
                         bool ownership = i.Operand is MethodReference target && IsGame(target.DeclaringType) &&
@@ -95,6 +99,9 @@ namespace Volund.Check
                             found.Add(new Violation { Where = where, What = i.Operand.ToString(), Rule = "ownership-taking member" });
                         if (i.Operand is MethodReference mr)
                         {
+                            if ((ownershipName || gameType) && mr.DeclaringType.FullName is "HarmonyLib.AccessTools" or "HarmonyLib.Traverse" &&
+                                mr.Parameters.Any(p => p.ParameterType.MetadataType == MetadataType.String))
+                                found.Add(new Violation { Where = where, What = mr.FullName, Rule = "named Harmony lookup of a game or ownership member" });
                             if (gameType && (mr.DeclaringType.FullName == "System.Type" && mr.Name is "GetMethod" or "GetField" or "GetProperty" or "GetMember" ||
                                 mr.DeclaringType.FullName == "System.Linq.Expressions.Expression" && mr.Parameters.Any(p => p.ParameterType.MetadataType == MetadataType.String)))
                                 found.Add(new Violation { Where = where, What = mr.FullName, Rule = "named lookup in a method obtaining a game type; use a registry binding" });

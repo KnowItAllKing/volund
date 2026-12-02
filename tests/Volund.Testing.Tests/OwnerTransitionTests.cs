@@ -93,7 +93,10 @@ public class OwnerTransitionTests
         Assert.Equal(8, Table(k.Server, "routes").Count);
         Input(k.Server, k.Clients[2], Request());
         Assert.Equal(9, Table(k.Server, "routes").Count);
+        var handle = k.Server.Protocol.Connection(Caller.Peer);
+        Assert.True(Table(k.Server, "callers").Contains(handle));
         k.Disconnect(Caller); k.Step();
+        Assert.False(Table(k.Server, "callers").Contains(handle));
         Assert.Single(Table(k.Server, "routes"));
     }
 
@@ -130,6 +133,7 @@ public class OwnerTransitionTests
         m.Kind = OwnerAnswerKind.Admitted; m.Seen = Caller.Peer;
         Input(k.Server, Owner, m);
         Assert.Equal(Owner.Peer, Assert.Single(answers).OwnerSeen);
+        Assert.Equal(k.Server.Protocol.Connection(Owner.Peer), answers[0].Connection);
     }
 
     [Fact]
@@ -186,6 +190,7 @@ public class OwnerTransitionTests
     [Fact]
     public void SweepUsesServerCopyEvenAfterAnotherMachineHasClaimed()
     {
+        k.Step(.11f);
         k.OwnerSyncDelay = double.PositiveInfinity;
         k.Handoff(body, Caller); Owner.ReferencePosition = new(200, 0, 0);
         k.SweepOwnership = true; k.Step(2.01f);
@@ -218,10 +223,12 @@ public class OwnerTransitionTests
     public void ServerSharesEightActiveAndTwentyStartsPerDestination()
     {
         k.Link(k.Server, Owner).Hold();
+        var arrivals = new List<Guid>();
         foreach (var caller in k.Clients)
         for (int i = 0; i < 8; i++)
         {
             var m = Request(); Input(k.Server, caller, m); Permit(caller, m.Id);
+            arrivals.Add(m.Id);
         }
         int grants = 0;
         int[] perRound = { 8, 8, 4, 0, 4 };
@@ -235,6 +242,8 @@ public class OwnerTransitionTests
             {
                 var shares = active.GroupBy(r => (PeerConnection)Field(r, "Caller")).Select(g => g.Count()).Order().ToArray();
                 Assert.Equal(new[] { 2, 3, 3 }, shares);
+                var first = active.Select(r => ((OwnerWire)Field(r, "Request")).Id).ToHashSet();
+                Assert.True(first.SetEquals(new[] { 0, 1, 2, 8, 9, 10, 16, 17 }.Select(i => arrivals[i])));
             }
             foreach (var r in active)
             {
@@ -275,7 +284,8 @@ public class OwnerTransitionTests
             Assert.False(t.Pending);
         }
         Assert.Equal(64, Table(Caller, "effects").Count);
-        Assert.Equal(ids[0], Assert.Single(ends).RequestId); Assert.Equal("Untracked", ends[0].Reason);
+        Assert.Equal(OwnerAnswerKind.ListenerEnded, Assert.Single(ends).Kind);
+        Assert.Equal(ids[0], ends[0].RequestId); Assert.Equal("Untracked", ends[0].Reason);
     }
 
     [Fact]
@@ -374,7 +384,219 @@ public class OwnerTransitionTests
         socket.QueuedBytes = 0;
         Assert.True(k.RunUntil(() => ends.Count > 0, 1));
         Assert.Equal(OwnerAnswerKind.Admitted, Assert.Single(answers).Kind);
+        Assert.Equal(default, answers[0].Connection);
         Assert.Equal("OwnerLeft", Assert.Single(ends).Reason);
+        Assert.Equal(OwnerAnswerKind.ListenerEnded, ends[0].Kind);
         Assert.Equal(Owner.Peer, ends[0].OwnerSeen);
+    }
+
+    private void Post(KitMachine destination, OwnerWire m, double until)
+    {
+        var method = typeof(OwnerRouter).GetMethod("Post", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.True((bool)method.Invoke(k.Server.Requests.Router,
+            new object[] { k.Server.Protocol.Connection(destination.Peer), m, until }));
+    }
+
+    [Fact]
+    public void BusyOutboxReservesCapacityPerConnectionAndReadsItsQueueOncePerUpdate()
+    {
+        var first = k.Link(k.Server, Owner); var second = k.Link(k.Server, Caller);
+        first.QueuedBytes = second.QueuedBytes = 10240;
+        double until = new KitMachine.OwnerWorld(k.Server).Now + 2;
+        var notices = new List<OwnerWire>();
+        for (int i = 0; i < 9; i++)
+        {
+            var m = Request(); m.Op = OwnerOp.Final; m.Kind = OwnerAnswerKind.RateLimited;
+            Post(Owner, m, until); notices.Add(m);
+        }
+        Assert.Equal(8, Table(k.Server, "outbox").Count);
+        for (int i = 0; i < 256; i++)
+        {
+            var m = Request(); m.Op = OwnerOp.Final; Post(Owner, m, until);
+        }
+        Assert.Equal(256, Table(k.Server, "outbox").Count);
+        var other = Request(); other.Op = OwnerOp.Final; Post(Caller, other, until);
+        Assert.Equal(257, Table(k.Server, "outbox").Count);
+        int reads1 = first.QueueReads, reads2 = second.QueueReads;
+        // An unencodable sentinel proves a full queue never serializes even the first retained frame.
+        notices[0].Reason = new string((char)0xd800, 1);
+        k.Server.Requests.Router.Update();
+        Assert.Equal(reads1 + 1, first.QueueReads);
+        Assert.Equal(reads2 + 1, second.QueueReads);
+        notices[0].Reason = "";
+        second.QueuedBytes = 0;
+        k.Server.Requests.Router.Update();
+        Assert.Equal(256, Table(k.Server, "outbox").Count);
+        Assert.Equal(reads2 + 2, second.QueueReads);
+    }
+
+    [Theory]
+    [InlineData("Probe")]
+    [InlineData("Offer")]
+    [InlineData("Execute")]
+    public void RetriedControlFramesCarryOnlyTimeStillAvailableAtTransmission(string op)
+    {
+        var socket = k.Link(k.Server, Caller); socket.QueuedBytes = 10240;
+        var start = Request(); Input(k.Server, Caller, start);
+        var m = Request(start.Id); m.Token = OnlyToken(k.Server); m.Op = Enum.Parse<OwnerOp>(op);
+        double until = new KitMachine.OwnerWorld(k.Server).Now + 2;
+        Post(Caller, m, until);
+        k.Step(1.5f);
+        Assert.Equal(2, m.Remaining);
+        socket.QueuedBytes = 0;
+        k.Server.Requests.Router.Update();
+        Assert.Equal(.5, m.Remaining, 6);
+        Assert.Empty(Table(k.Server, "outbox"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShortDeadlineRetriesAtOneThirdAndAnObservedHandoffWakesTheRouteSooner(bool handoff)
+    {
+        var m = Request(); m.Remaining = .3;
+        Input(k.Server, Caller, m); Permit(Caller, m.Id);
+        k.Server.Requests.Router.Update();
+        var route = Table(k.Server, "routes")[OnlyToken(k.Server)];
+        var changed = Request(m.Id); changed.Op = OwnerOp.Verdict; changed.Token = OnlyToken(k.Server);
+        changed.Kind = OwnerAnswerKind.OwnerChanged; Input(k.Server, Owner, changed);
+        var next = k.Clients[2];
+        k.Elapsed += .09;
+        if (handoff) k.Handoff(body, next, k.Server);
+        k.Server.Requests.Router.Update();
+        Assert.Equal(handoff ? 2 : 1, Field(route, "Attempts"));
+        k.Elapsed += .02;
+        k.Server.Requests.Router.Update();
+        Assert.Equal(2, Field(route, "Attempts"));
+        Assert.Equal((handoff ? next : Owner).Peer, ((PeerConnection)Field(route, "Owner")).Peer);
+    }
+
+    [Fact]
+    public void OwnerAlreadyAbsentFromServerLinksAnswersOwnerLeft()
+    {
+        k.Disconnect(Owner);
+        var answers = new List<OwnerAnswer>();
+        var t = k.Server.Requests.Send(Key, body.Key, Array.Empty<byte>(), 2, answers.Add);
+        Assert.True(k.RunUntil(() => !t.Pending, .3f));
+        Assert.Equal(OwnerAnswerKind.OwnerLeft, Assert.Single(answers).Kind);
+        Assert.Equal(Owner.Peer, answers[0].OwnerSeen);
+        Assert.Equal(default, answers[0].Connection);
+    }
+
+    [Fact]
+    public void ServerRefusalReachesThePendingCallerWhenArrivalsFillItsBudget()
+    {
+        for (int i = 0; i < 8; i++) Input(k.Server, Caller, Request());
+        var answers = new List<OwnerAnswer>();
+        var t = Pending(answers);
+        Assert.True(k.RunUntil(() => !t.Pending, .5f));
+        Assert.Equal(OwnerAnswerKind.RateLimited, Assert.Single(answers).Kind);
+        Assert.Equal(default, answers[0].Connection);
+    }
+
+    [Fact]
+    public void InvalidSubmissionDefersEvenItsOwnRefusal()
+    {
+        var answers = new List<OwnerAnswer>();
+        var t = Caller.Requests.Send(Key, default, Array.Empty<byte>(), 2, answers.Add);
+        Assert.True(t.Pending); Assert.Empty(answers);
+        k.Step();
+        Assert.False(t.Pending); Assert.Equal(OwnerAnswerKind.Unavailable, Assert.Single(answers).Kind);
+    }
+
+    [Fact]
+    public void LocalDispatchWaitsForFirstUsableSnapshot()
+    {
+        var fresh = new NetKit(1); var c = fresh.Clients[0];
+        c.PlatformUser = new string('a', 2049);
+        for (int i = 0; i < 10; i++) fresh.Step();
+        var o = fresh.Spawn("owned", default, c);
+        var identities = new List<PeerIdentity>();
+        c.Requests.Handle(Key, r => { identities.Add(r.From); return OwnerVerdict.Admit(); });
+        var t = c.Requests.Send(Key, o.Key, Array.Empty<byte>(), 3, _ => { });
+        fresh.Step(.2f);
+        Assert.True(t.Pending); Assert.Empty(identities);
+        c.PlatformUser = "account";
+        Assert.True(fresh.RunUntil(() => !t.Pending, 2));
+        Assert.Equal("account", Assert.Single(identities).PlatformUser);
+    }
+
+    [Fact]
+    public void LocalDispatchKeepsNewestSnapshotAndAcknowledgedCharactersCanChange()
+    {
+        var local = k.Spawn("owned", default, Caller);
+        var identities = new List<PeerIdentity>();
+        Caller.Requests.Handle(Key, r => { identities.Add(r.From); return OwnerVerdict.Admit(); });
+        long first = Caller.ReportedPlayerId;
+        void Submit()
+        {
+            var t = Caller.Requests.Send(Key, local.Key, Array.Empty<byte>(), 2, _ => { });
+            Assert.True(k.RunUntil(() => !t.Pending, .2f));
+        }
+        Submit();
+        Assert.Equal(first, identities[0].ReportedPlayerId);
+        Caller.ReportedPlayerId = first + 1;
+        k.Step(1); k.Step(); k.Step();
+        Submit();
+        Assert.Equal(first + 1, identities[1].ReportedPlayerId);
+        var older = Request(); older.Op = OwnerOp.Identity; older.From = identities[0]; older.Seen = 1;
+        Input(Caller, k.Server, older);
+        Submit();
+        Assert.Equal(identities[1], identities[2]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LocalHostIdentityAndEffectEndingCarryTheAnsweringHandle(bool remote)
+    {
+        k.DedicatedServer = false;
+        var target = remote ? Owner : k.Server;
+        if (!remote) { k.Handoff(body, k.Server, k.Server); k.Load(k.Server, body); }
+        OwnerRequest received = null;
+        target.Requests.Handle(Key, r => { received = r; return OwnerVerdict.Admit(); });
+        var finals = new List<OwnerAnswer>(); var ends = new List<OwnerAnswer>();
+        var t = k.Server.Requests.Send(Key, body.Key, Array.Empty<byte>(), 2, finals.Add, ends.Add);
+        Assert.True(k.RunUntil(() => !t.Pending, 1));
+        Assert.Equal(k.Server.ReportedPlayerId, received.From.ReportedPlayerId);
+        Assert.Equal(k.Server.ReportedCharacter, received.From.ReportedCharacter);
+        var connection = k.Server.Protocol.Connection(target.Peer);
+        Assert.Equal(connection, Assert.Single(finals).Connection);
+        target.Requests.NotifyEnded(received, "OwnerLeft");
+        Assert.True(k.RunUntil(() => ends.Count == 1, .5f));
+        Assert.Equal(OwnerAnswerKind.Ended, ends[0].Kind);
+        Assert.Equal(connection, ends[0].Connection);
+        Assert.Equal("OwnerLeft", ends[0].Reason);
+    }
+
+    [Fact]
+    public void ClientSeesTheConnectionThatCheckedTheBodyEvenWhenItReportsAnotherOwner()
+    {
+        var answers = new List<OwnerAnswer>(); var t = Pending(answers);
+        Assert.True(k.RunUntil(() => Table(k.Server, "routes").Values.Cast<object>()
+            .Any(r => ((PeerConnection)Field(r, "Owner")).Peer == Owner.Peer), 1));
+        for (int i = 0; i < 3; i++)
+        {
+            var verdict = Request(t.Id); verdict.Op = OwnerOp.Verdict; verdict.Token = OnlyToken(k.Server);
+            verdict.Kind = OwnerAnswerKind.OwnerChanged; verdict.Seen = Caller.Peer;
+            Input(k.Server, Owner, verdict);
+            if (i < 2) { k.Elapsed += .51; k.Server.Requests.Router.Update(); }
+        }
+        Assert.True(k.RunUntil(() => !t.Pending, .5f));
+        Assert.Equal(OwnerAnswerKind.OwnerChanged, Assert.Single(answers).Kind);
+        Assert.Equal(Caller.Peer, answers[0].OwnerSeen);
+        Assert.Equal(Caller.Protocol.Connection(Owner.Peer), answers[0].Connection);
+    }
+
+    [Fact]
+    public void ServerFindingNoOwnerReturnsAnEmptyAnsweringConnection()
+    {
+        k.Handoff(body, null, k.Server);
+        var answers = new List<OwnerAnswer>();
+        var t = Pending(answers);
+        Assert.True(k.RunUntil(() => !t.Pending, .5f));
+        Assert.Equal(OwnerAnswerKind.OwnerChanged, Assert.Single(answers).Kind);
+        Assert.Equal(0, answers[0].OwnerSeen);
+        Assert.Equal(default, answers[0].Connection);
     }
 }

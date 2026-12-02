@@ -13,7 +13,7 @@ namespace Volund.Net
     internal sealed class HoldFrame
     {
         internal HoldOp Op;
-        internal Guid Id, Receipt;
+        internal Guid Id, Receipt, ProbeEpoch;
         internal ObjectKey Target;
         internal long WorldUid, Session, Player, Requester, Revision, Sequence;
         internal double Seconds, Start, Deadline, Probe, ConfirmFor;
@@ -29,7 +29,13 @@ namespace Volund.Net
         {
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
-            w.Write((byte)1); w.Write((byte)Op); w.Write(Id.ToByteArray()); w.Write(Receipt.ToByteArray());
+            w.Write((byte)1); w.Write((byte)Op);
+            if (Op == HoldOp.Probe)
+            {
+                w.Write(WorldUid); w.Write(Session); w.Write(ProbeEpoch.ToByteArray()); w.Write(Probe);
+                return stream.ToArray();
+            }
+            w.Write(Id.ToByteArray()); w.Write(Receipt.ToByteArray()); w.Write(ProbeEpoch.ToByteArray());
             w.Write(Target.User); w.Write(Target.Id); w.Write(WorldUid); w.Write(Session); w.Write(Player); w.Write(Requester);
             w.Write(Sequence); w.Write(Revision); w.Write(Seconds); w.Write(Start); w.Write(Deadline); w.Write(Probe); w.Write(ConfirmFor);
             Write(w, Payload); Write(w, Data);
@@ -50,7 +56,14 @@ namespace Volund.Net
                 using var stream = new MemoryStream(bytes, false);
                 using var r = new BinaryReader(stream);
                 if (r.ReadByte() != 1) return null;
-                var f = new HoldFrame { Op = (HoldOp)r.ReadByte(), Id = new Guid(r.ReadBytes(16)), Receipt = new Guid(r.ReadBytes(16)),
+                var op = (HoldOp)r.ReadByte();
+                if (op == HoldOp.Probe)
+                {
+                    var probe = new HoldFrame { Op = op, WorldUid = r.ReadInt64(), Session = r.ReadInt64(),
+                        ProbeEpoch = new Guid(r.ReadBytes(16)), Probe = r.ReadDouble() };
+                    return stream.Position == stream.Length && double.IsFinite(probe.Probe) ? probe : null;
+                }
+                var f = new HoldFrame { Op = op, Id = new Guid(r.ReadBytes(16)), Receipt = new Guid(r.ReadBytes(16)), ProbeEpoch = new Guid(r.ReadBytes(16)),
                     Target = new ObjectKey(r.ReadInt64(), r.ReadUInt32()), WorldUid = r.ReadInt64(), Session = r.ReadInt64(), Player = r.ReadInt64(),
                     Requester = r.ReadInt64(), Sequence = r.ReadInt64(), Revision = r.ReadInt64(), Seconds = r.ReadDouble(), Start = r.ReadDouble(),
                     Deadline = r.ReadDouble(), Probe = r.ReadDouble(), ConfirmFor = r.ReadDouble(), Payload = Read(r, 1024), Data = Read(r, 1024),

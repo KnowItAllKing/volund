@@ -45,8 +45,9 @@ public class BodyHoldTests
         public readonly KitObject Body;
         public readonly List<HoldOutcomeKind> Outcomes = new();
         public int Debits, Refunds;
-        public Setup()
+        public Setup(double ownerConfirm = 2)
         {
+            O.ConfirmSeconds = ownerConfirm;
             ServerScope = Kit.Server.Holds.Register(Source, S);
             OwnerScope = Owner.Holds.Register(Source, O);
             PayerScope = Payer.Holds.Register(Source, P);
@@ -103,13 +104,14 @@ public class BodyHoldTests
         var s = new Setup();
         var t = s.Start();
         s.Kit.Load(s.Payer, s.Body);
-        var read = new List<HoldSnapshot>();
+        var read = new List<HoldObservation>();
         Assert.Equal(1, s.PayerScope.Read(s.Body.Key, read));
         Assert.Equal(t.Id, Assert.Single(read).HoldId);
         var old = s.Body.Loaded(s.Owner);
-        int writes = old.Motion.Writes;
         s.Kit.Handoff(s.Body, s.Payer);
         Assert.True(s.Kit.RunUntil(() => s.Body.Loaded(s.Payer).Motion.Writes > 0, .3f));
+        int writes = old.Motion.Writes;
+        s.Kit.RunUntil(() => false, .1f);
         Assert.Equal(writes, old.Motion.Writes);
         Assert.Equal(1, s.P.Restorations);
         Assert.Equal(s.O.Last.Deadline, s.P.Last.Deadline);
@@ -393,5 +395,216 @@ public class BodyHoldTests
         s.Kit.RunUntil(() => false, .15f);
         Assert.Equal(before, LiveSends(s, s.Payer));
         Assert.False(s.OwnerScope.Refresh(s.Body.Key));
+    }
+
+    private static void TransferLeavingFormerViewStale(Setup s)
+    {
+        s.Kit.Load(s.Payer, s.Body);
+        s.Kit.OwnerSyncDelay = 0;
+        s.Kit.Handoff(s.Body, s.Payer);
+        s.Kit.OwnerSyncDelay = 20;
+        s.Kit.Step();
+        Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Kit.Server));
+        Assert.Equal(s.Owner.Peer, s.Body.OwnerSeenBy(s.Owner));
+        Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Payer));
+    }
+
+    [Fact]
+    public void AcknowledgedRevocationFencesDelayedLiveCopiesWhileBothMachinesSeeOwnership()
+    {
+        var s = new Setup(); s.Start();
+        var packet = s.Kit.Trace.Last(t => t.Kind == "send" && t.To == s.Owner.Peer &&
+            t.From == s.Kit.Server.Peer && IsLive(Convert.FromBase64String(t.Data)));
+        var oldBody = s.Body.Loaded(s.Owner);
+        s.Kit.Link(s.Owner, s.Kit.Server).Hold();
+        TransferLeavingFormerViewStale(s);
+        s.Kit.RunUntil(() => false, .1f);
+        int stopped = oldBody.Motion.Writes;
+        s.Kit.RunUntil(() => false, .1f);
+        Assert.Equal(stopped, oldBody.Motion.Writes);
+        Assert.Equal(0, s.Body.Loaded(s.Payer).Motion.Writes);
+        s.Kit.Link(s.Owner, s.Kit.Server).Release();
+        Assert.True(s.Kit.RunUntil(() => s.Body.Loaded(s.Payer).Motion.Writes > 0, .25f));
+        var link = s.Kit.Link(s.Kit.Server, s.Owner);
+        link.Duplicate = 1; link.Reorder = .03;
+        s.Kit.Transmit(s.Kit.Server, s.Owner.Peer, Convert.FromBase64String(packet.Data));
+        s.Kit.RunUntil(() => false, .2f);
+        Assert.Equal(s.Owner.Peer, s.Body.OwnerSeenBy(s.Owner));
+        Assert.Equal(stopped, oldBody.Motion.Writes);
+    }
+
+    private static bool IsLive(byte[] frame)
+    {
+        if (frame.Length < 11 || frame[0] != 2) return false;
+        int size = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(9));
+        return Volund.Net.HoldFrame.Decode(frame[(11 + size)..])?.Op == Volund.Net.HoldOp.Live;
+    }
+
+    [Fact]
+    public void SilentConnectedFormerOwnerCannotOverlapItsSuccessor()
+    {
+        var s = new Setup(ownerConfirm: 8); s.Start();
+        var lastSend = s.Kit.Trace.Last(t => t.Kind == "send" && t.To == s.Owner.Peer &&
+            t.From == s.Kit.Server.Peer && IsLive(Convert.FromBase64String(t.Data))).Time;
+        var old = s.Body.Loaded(s.Owner);
+        int before = old.Motion.Writes;
+        s.Kit.Link(s.Kit.Server, s.Owner).Hold();
+        TransferLeavingFormerViewStale(s);
+        s.Kit.RunUntil(() => false, 1);
+        Assert.True(old.Motion.Writes > before);
+        Assert.Equal(0, s.Body.Loaded(s.Payer).Motion.Writes);
+        Assert.True(s.Kit.RunUntil(() => s.Body.Loaded(s.Payer).Motion.Writes > 0, 1.1f));
+        var nextSend = s.Kit.Trace.First(t => t.Kind == "send" && t.To == s.Payer.Peer &&
+            t.From == s.Kit.Server.Peer && IsLive(Convert.FromBase64String(t.Data))).Time;
+        Assert.InRange(nextSend - lastSend, 2, 2.05);
+        Assert.Equal(s.Owner.Peer, s.Body.OwnerSeenBy(s.Owner));
+        int stopped = old.Motion.Writes;
+        s.Kit.Link(s.Kit.Server, s.Owner).Release();
+        s.Kit.RunUntil(() => false, .4f);
+        Assert.Equal(stopped, old.Motion.Writes);
+    }
+
+    [Fact]
+    public void ConnectionDepartureOpensFenceWithoutWaitingForItsTimeout()
+    {
+        var s = new Setup(); s.Start();
+        s.Kit.Link(s.Kit.Server, s.Owner).Hold();
+        TransferLeavingFormerViewStale(s);
+        s.Kit.RunUntil(() => false, .15f);
+        Assert.Equal(0, s.Body.Loaded(s.Payer).Motion.Writes);
+        s.Kit.Disconnect(s.Owner);
+        Assert.True(s.Kit.RunUntil(() => s.Body.Loaded(s.Payer).Motion.Writes > 0, .15f));
+        Assert.Equal(1, s.Debits);
+    }
+
+    [Theory]
+    [InlineData("ack")]
+    [InlineData("timeout")]
+    [InlineData("leave")]
+    public void ReplacementInAnotherScopeWaitsForEarlierAuthority(string opens)
+    {
+        var s = new Setup(); var t = s.Start();
+        var oldLive = s.Kit.Trace.Last(e => e.Kind == "send" && e.From == s.Kit.Server.Peer &&
+            e.To == s.Owner.Peer && IsLive(Convert.FromBase64String(e.Data)));
+        var oldBody = s.Body.Loaded(s.Owner);
+        var replacement = new Source("example", "replacement");
+        s.Kit.Server.Holds.Register(replacement, new Rules());
+        var scope = s.Payer.Holds.Register(replacement, new Rules());
+        s.Kit.Link(s.Kit.Server, s.Owner).Hold();
+        TransferLeavingFormerViewStale(s);
+        Assert.True(s.ServerScope.Release(t.Id));
+        int paid = 0;
+        var next = scope.Request(s.Body.Key, Array.Empty<byte>(), 10, () => { paid++; return true; }, _ => {}, _ => {});
+        s.Kit.RunUntil(() => false, .2f);
+        Assert.Equal(0, paid);
+        if (opens == "ack") s.Kit.Link(s.Kit.Server, s.Owner).Release();
+        else if (opens == "leave") s.Kit.Disconnect(s.Owner);
+        else
+        {
+            s.Kit.RunUntil(() => false, 1);
+            Assert.Equal(0, s.Body.Loaded(s.Payer).Motion.Writes);
+            Assert.Equal(0, paid);
+        }
+        Assert.True(s.Kit.RunUntil(() => !next.Pending, opens == "timeout" ? 1.3f : .6f));
+        Assert.Equal(1, paid);
+        if (opens != "leave")
+        {
+            var link = s.Kit.Link(s.Kit.Server, s.Owner);
+            link.Release(); link.Duplicate = 1; link.Reorder = .02;
+            int stopped = oldBody.Motion.Writes;
+            s.Kit.Transmit(s.Kit.Server, s.Owner.Peer, Convert.FromBase64String(oldLive.Data));
+            s.Kit.RunUntil(() => false, .2f);
+            Assert.Equal(s.Owner.Peer, s.Body.OwnerSeenBy(s.Owner));
+            Assert.Equal(stopped, oldBody.Motion.Writes);
+        }
+        Assert.True(s.Body.Loaded(s.Payer).Motion.Writes > 0);
+        Assert.Equal(1, s.Debits); Assert.Equal(0, s.Refunds);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReadRejectsCopiedRecordsFromAnotherWorldOrServer(bool differentWorld)
+    {
+        var s = new Setup(); s.Start();
+        s.Kit.Load(s.Payer, s.Body);
+        var pair = Assert.Single(s.Body.Data);
+        Assert.Equal(72, pair.Value.Length);
+        pair.Value[differentWorld ? 24 : 32] ^= 1;
+        Assert.Equal(0, s.PayerScope.Read(s.Body.Key, new()));
+        Assert.False(s.OwnerScope.Refresh(s.Body.Key));
+    }
+
+    [Theory]
+    [InlineData(.199, false)]
+    [InlineData(.2, true)]
+    [InlineData(2, true)]
+    [InlineData(2.001, false)]
+    public void RegistrationChecksResendInterval(double interval, bool allowed)
+    {
+        var k = new NetKit(0);
+        var rules = new Rules { ResendSeconds = interval };
+        if (allowed) k.Server.Holds.Register(Source, rules).Dispose();
+        else Assert.Throws<ArgumentException>(() => k.Server.Holds.Register(Source, rules));
+    }
+
+    [Fact]
+    public void ScopeCanLowerLiveAndPayerLimits()
+    {
+        var k = new NetKit(2);
+        k.Server.Holds.Register(Source, new Rules { MaxLiveHolds = 2, MaxPerPayer = 1 });
+        var scopes = k.Clients.Select(c => c.Holds.Register(Source, new Rules())).ToArray();
+        Assert.True(k.RunUntil(() => k.Server.Ready.Count == 2 && k.Clients.All(c => c.Ready.Count > 0), 1));
+        int charged = 0, aborts = 0;
+        foreach (var i in new[] { 0, 0, 1, 1 })
+        {
+            var body = k.Spawn("body", default, k.Clients[i]);
+            var t = scopes[i].Request(body.Key, Array.Empty<byte>(), 10, () => { charged++; return true; }, _ => {},
+                h => { if (h.Kind == HoldOutcomeKind.Aborted) aborts++; });
+            Assert.True(k.RunUntil(() => !t.Pending, 2));
+        }
+        Assert.Equal(2, charged); Assert.Equal(2, aborts);
+    }
+
+    [Fact]
+    public void ObserverNoteHasFixedCostAndNoPrivateTermsAndIsDeletedWithoutItsWriter()
+    {
+        var s = new Setup(); s.O.DataSize = 1024;
+        var payload = Enumerable.Repeat((byte)0xc3, 1024).ToArray();
+        var t = s.Request(10, payload);
+        Assert.True(s.Kit.RunUntil(() => !t.Pending, 2));
+        var pair = Assert.Single(s.Body.Data);
+        Assert.Equal(72, pair.Value.Length);
+        Assert.True(s.ServerScope.MatchesNote(s.Body.Key, pair.Value));
+        s.Kit.Load(s.Payer, s.Body);
+        var notes = new List<HoldObservation>();
+        Assert.Equal(1, s.PayerScope.Read(s.Body.Key, notes));
+        var note = Assert.Single(notes);
+        Assert.Equal(s.O.Last.Deadline, note.Deadline);
+        Assert.Equal(s.O.Last.Revision, note.Revision);
+        Assert.Equal(s.Payer.ReportedPlayerId, note.PayerPlayerId);
+        var other = s.Payer.Holds.Register(new Source("other", "scope"), new Rules());
+        Assert.Equal(0, other.Read(s.Body.Key, new()));
+        s.Kit.Disconnect(s.Owner);
+        Assert.True(s.ServerScope.Release(t.Id));
+        Assert.Empty(s.Body.Data);
+        Assert.False(s.ServerScope.MatchesNote(s.Body.Key, pair.Value));
+        Assert.True(s.Kit.RunUntil(() => s.Outcomes.Contains(HoldOutcomeKind.Ended), 2));
+        Assert.Equal(0, s.Refunds);
+    }
+
+    [Fact]
+    public void ClientClockCrossingDeadlineStopsWithoutServerExpiryOrRevivalOnCorrection()
+    {
+        var s = new Setup(); s.Start();
+        var body = s.Body.Loaded(s.Owner);
+        int before = body.Motion.Writes;
+        s.Owner.ClockOffset = 60;
+        s.Kit.Step();
+        s.Owner.ClockOffset = 0;
+        s.Kit.RunUntil(() => false, 1.2f);
+        Assert.Equal(before, body.Motion.Writes);
+        Assert.True(s.Kit.WorldTime < s.O.Last.Deadline);
+        Assert.Empty(s.Body.Data);
     }
 }

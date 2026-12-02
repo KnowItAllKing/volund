@@ -16,7 +16,7 @@ namespace Volund
         private IHoldWorld World => service.World;
         private PeerProtocol Peers => service.Peers;
         private readonly Source source;
-        private readonly string record;
+        private readonly ulong scopeId;
         private readonly BodyHoldRules rules;
         private readonly Channel channel;
         private readonly double resend, confirm, max, prepare;
@@ -38,7 +38,8 @@ namespace Volund
             admit = ConsumerFunc<HoldRequest, object, string>.Narrowed<HoldRequest>(rules.ServerAdmit);
             reserve = new ConsumerFunc<HoldRequest, object, HoldPrepare>(rules.OwnerPrepare);
             restore = new ConsumerFunc<HoldSnapshot, object, bool>(rules.OwnerRestore);
-            record = "holds.1." + source.PluginGuid.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + source.PluginGuid + source.Name;
+            string record = "holds.1." + source.PluginGuid.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + source.PluginGuid + source.Name;
+            scopeId = HoldNote.Scope(record);
             channel = Peers.Open(new Source("volund", record), 4096, message => inbox.Enqueue(message));
         }
 
@@ -81,28 +82,28 @@ namespace Volund
         }
 
         /// <summary>Append this scope's unexpired replicated snapshot and return the number appended.</summary>
-        public int Read(ObjectKey target, List<HoldSnapshot> into)
+        public int Read(ObjectKey target, List<HoldObservation> into)
         {
             if (into == null) throw new ArgumentNullException(nameof(into));
-            if (closing || disposed || !target.IsValid || World.Loaded(target) == null) return 0;
-            var bytes = World.Read(target, record);
-            var f = bytes == null ? null : HoldFrame.Decode(bytes);
-            if (f == null || f.Op != HoldOp.Live || !f.Target.Equals(target) || f.Session != Peers.Server || Peers.Connection(Peers.Server).Peer == 0 || f.WorldUid != World.WorldUid ||
-                World.WorldTime >= f.Deadline) return 0;
-            into.Add(new HoldSnapshot(f));
+            if (!ReadNote(target, out var note)) return 0;
+            into.Add(note);
             return 1;
         }
 
-        /// <summary>Ask for an early authoritative snapshot when a locally owned body carries a live record.</summary>
+        private bool ReadNote(ObjectKey target, out HoldObservation note)
+        {
+            note = default;
+            return !closing && !disposed && target.IsValid && Peers.Connection(Peers.Server).Peer != 0 &&
+                World.Loaded(target) != null && HoldNote.Read(World.Read(target, HoldNote.Name), target, scopeId,
+                    World.WorldUid, Peers.Server, World.WorldTime, out note);
+        }
+
+        /// <summary>Ask for an early authoritative snapshot when a locally owned body carries a live note.</summary>
         public bool Refresh(ObjectKey target)
         {
-            if (disposed || closing || World.Owner(target) != Peers.Local || World.Loaded(target) == null) return false;
-            var data = World.Read(target, record);
-            var f = data == null ? null : HoldFrame.Decode(data);
-            if (f == null || f.Op != HoldOp.Live || !target.Equals(f.Target) || f.Session != Peers.Server || Peers.Connection(Peers.Server).Peer == 0 || f.WorldUid != World.WorldUid ||
-                !(World.WorldTime < f.Deadline)) return false;
-            var refresh = f.Copy(HoldOp.Refresh);
-            refresh.Payload = refresh.Data = Array.Empty<byte>();
+            if (!ReadNote(target, out var note) || World.Owner(target) != Peers.Local) return false;
+            var refresh = new HoldFrame { Op = HoldOp.Refresh, Id = note.HoldId, Target = target,
+                WorldUid = World.WorldUid, Session = Peers.Server, Revision = note.Revision };
             return Sent(channel.ToServer(refresh.Encode()));
         }
 
@@ -188,9 +189,11 @@ namespace Volund
                     continue;
                 }
                 if (World.Now < t.Next) continue;
-                t.Next = World.Now + .25;
+                t.Next = World.Now + (t.Committed ? 1 : .25);
                 var op = t.Releasing ? HoldOp.Release : t.Attempted || t.Committed ? HoldOp.Query : HoldOp.Request;
-                channel.ToServer(t.Frame.Copy(op).Encode());
+                var request = t.Frame.Copy(op);
+                if (op != HoldOp.Request) request.Payload = Array.Empty<byte>();
+                channel.ToServer(request.Encode());
             }
             TickOwner();
             if (Peers.IsServer) TickServer();
@@ -201,7 +204,7 @@ namespace Volund
         {
             foreach (var driver in drivers.Values) driver.Lease.Dispose();
             drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); probes.Clear(); emptyRecords.Clear(); requests.Clear();
-            lastProbe = -1; nextProbe = 0;
+            probeEpoch = Guid.Empty; lastProbe = -1; nextProbe = 0;
             operations.Clear(); receipts.Clear(); inbox.Clear();
         }
         /// <summary>Close this scope and release its local claims.</summary>
@@ -211,7 +214,11 @@ namespace Volund
             closing = true;
             foreach (var op in operations.Values.ToArray()) End(op, "Scope closed");
             foreach (var t in tickets.Values) t.Releasing = true;
-            foreach (var d in drivers.Values) d.Lease.Dispose();
+            foreach (var d in drivers.Values)
+            {
+                if (d.Live != null && World.Owner(d.Key) == Peers.Local) World.Remove(d.Key, d.Live.Id);
+                d.Lease.Dispose();
+            }
             drivers.Clear();
             if (tickets.Count == 0 && emptyRecords.Count == 0) Close();
         }
@@ -225,6 +232,9 @@ namespace Volund
                 service.Targets.Remove(op.Frame.Target);
                 service.Dispatch.Forget(op.Frame.Target, source);
             }
+            foreach (var op in operations.Values) World.Remove(op.Frame.Target, op.Frame.Id);
+            foreach (var driver in drivers.Values)
+                if (driver.Live != null && World.Owner(driver.Key) == Peers.Local) World.Remove(driver.Key, driver.Live.Id);
             tickets.Clear();
             Reset();
             channel.Dispose();

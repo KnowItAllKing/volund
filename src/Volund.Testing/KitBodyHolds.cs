@@ -32,8 +32,13 @@ namespace Volund.Testing
             public void Write(object body, string name, byte[] bytes)
             {
                 var instance = (KitInstance)body;
-                if (instance.Record.Owner == machine.Peer && instance.Record.Loaded(machine) == instance)
+                if (instance.Record.OwnerSeenBy(machine) == machine.Peer && instance.Record.Loaded(machine) == instance)
                     instance.Record.Data[name] = (byte[])bytes.Clone();
+            }
+            public void Remove(ObjectKey key, Guid id)
+            {
+                var obj = machine.kit.Find(key);
+                if (obj != null && HoldNote.Id(Read(key, HoldNote.Name)) == id) obj.Data.Remove(HoldNote.Name);
             }
             public void Paid(Guid id) => machine.kit.MonitorPayment(id);
             public void Observed(Guid id, double deadline) => machine.kit.MonitorDeadline(id, deadline);

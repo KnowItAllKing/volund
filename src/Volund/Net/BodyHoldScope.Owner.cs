@@ -27,6 +27,7 @@ namespace Volund
             new Dictionary<ObjectKey, (long, Guid, double)>();
         private readonly Dictionary<ObjectKey, (long Revision, string Reason)> refused = new Dictionary<ObjectKey, (long, string)>();
         private readonly Dictionary<ObjectKey, long> revoked = new Dictionary<ObjectKey, long>();
+        private Guid probeEpoch;
         private double lastProbe = -1, nextProbe;
         private void Owner(HoldFrame f)
         {
@@ -47,7 +48,6 @@ namespace Volund
             if (f.Op != HoldOp.Offer && f.Op != HoldOp.Live && f.Op != HoldOp.Empty) return;
             if (!f.Target.IsValid || f.Id == Guid.Empty || World.Owner(f.Target) != Peers.Local) return;
             var body = World.Loaded(f.Target);
-            if (body == null) return;
             versions.TryGetValue(f.Target, out var last);
             drivers.TryGetValue(f.Target, out var d);
             if (f.Op == HoldOp.Empty)
@@ -56,12 +56,13 @@ namespace Volund
                 refused.Remove(f.Target);
                 versions[f.Target] = (f.Revision, f.Id, World.Now + confirm);
                 Drop(f.Target);
-                World.Write(body, record, Array.Empty<byte>());
+                World.Remove(f.Target, f.Id);
                 channel.ToServer(f.Copy(HoldOp.Seen).Encode());
                 return;
             }
+            if (body == null) return;
             if (revoked.TryGetValue(f.Target, out var floor) && f.Revision <= floor) return;
-            if (f.Revision < last.Revision || last.Closed == f.Id || f.Probe < 0 ||
+            if (f.Revision < last.Revision || last.Closed == f.Id || f.ProbeEpoch != probeEpoch || f.Probe < 0 ||
                 lastProbe < f.Probe || World.Now >= f.Probe + confirm) return;
             double until = f.Probe + Math.Min(confirm, f.ConfirmFor);
             if (f.Op == HoldOp.Live && (!(World.WorldTime < f.Deadline) || World.Now >= until)) return;
@@ -115,7 +116,7 @@ namespace Volund
             d.Live = f;
             d.Steps = Array.AsReadOnly(new[] { snapshot });
             d.Until = until;
-            World.Write(body, record, f.Encode());
+            World.Write(body, HoldNote.Name, HoldNote.Encode(f, scopeId));
             AnswerLive(f, d);
         }
         private void AnswerLive(HoldFrame f, Driver d)
@@ -158,9 +159,10 @@ namespace Volund
         {
             if (Peers.Connection(Peers.Server).Peer != 0 && World.Now >= nextProbe)
             {
+                if (probeEpoch == Guid.Empty) probeEpoch = World.NewId();
                 lastProbe = World.Now;
                 nextProbe = World.Now + Math.Min(.25, confirm / 4);
-                channel.ToServer(new HoldFrame { Op = HoldOp.Probe, Session = Peers.Server, WorldUid = World.WorldUid, Probe = lastProbe }.Encode());
+                channel.ToServer(new HoldFrame { Op = HoldOp.Probe, Session = Peers.Server, WorldUid = World.WorldUid, ProbeEpoch = probeEpoch, Probe = lastProbe }.Encode());
             }
             foreach (var pair in versions.ToArray())
                 if (!drivers.ContainsKey(pair.Key) && World.Now >= pair.Value.Until)
@@ -175,7 +177,7 @@ namespace Volund
                 if (d.Live != null && World.WorldTime >= d.Live.Deadline)
                 {
                     versions[pair.Key] = (d.Live.Revision, d.Live.Id, double.PositiveInfinity);
-                    if (CurrentDriver(d)) World.Write(d.Body, record, Array.Empty<byte>());
+                    if (CurrentDriver(d)) World.Remove(pair.Key, d.Live.Id);
                     Drop(pair.Key);
                     continue;
                 }

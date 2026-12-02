@@ -22,7 +22,7 @@ namespace Volund
 
 namespace Volund.Game
 {
-    internal sealed class HoldNetwork : IHoldWorld
+    internal sealed partial class HoldNetwork : IHoldWorld
     {
         private readonly OwnerNetwork objects = new OwnerNetwork();
         private readonly GameStaticGetter<ZNet> net = Bind.StaticGetter<ZNet>(PresentationDependencies.Net);
@@ -33,7 +33,9 @@ namespace Volund.Game
         internal static void Install()
         {
             Api.Require(ServiceNames.PeerChannel);
-            Service = new HoldService(new HoldNetwork(), PeerNetwork.Instance.Protocol, Callbacks.Guard);
+            var world = new HoldNetwork();
+            world.InstallNotes();
+            Service = new HoldService(world, PeerNetwork.Instance.Protocol, Callbacks.Guard);
         }
         internal static void Update()
         {
@@ -58,7 +60,8 @@ namespace Volund.Game
         }
         public BodyLease Claim(object body, Source source, Func<BodyFrame, float, Vector3> step)
         {
-            if (body is Character creature) return CreatureBodies.Claim(creature, source, step, null);
+            if (body is Character creature) return CreatureBodies.HandoffReady(creature, out _)
+                ? CreatureBodies.Claim(creature, source, step, null) : null;
             return body is ItemDrop item ? LooseBodies.Claim(item, source, step, null) : null;
         }
         public void Observed(Guid id, double deadline) { }

@@ -126,11 +126,11 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency SyncedOwner = Declare.Field("body.synced-owner",
             "Wait for the vanilla transform handoff before resuming control.", Assemblies.Valheim,
-            "ZSyncTransform", "m_wasOwner", Scope.Instance, "bool", Both);
+            "ZSyncTransform", "m_wasOwner", Scope.Instance, "bool", HoldRecord);
 
         internal static readonly FieldDependency SyncVelocity = Declare.Field("body.sync-velocity",
             "Detect a prefab that lacks velocity replication during transfer.", Assemblies.Valheim,
-            "ZSyncTransform", "m_syncBodyVelocity", Scope.Instance, "bool", Both);
+            "ZSyncTransform", "m_syncBodyVelocity", Scope.Instance, "bool", HoldRecord);
 
         internal static readonly MethodDependency Peer = Declare.Method("body.peer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetPeer",

@@ -259,6 +259,7 @@ namespace Volund.Testing
                 foreach (var replica in record.Instances.Values) Retire(replica);
                 record.Instances.Clear();
                 record.Owner = 0;
+                record.Data.Remove(Volund.Net.HoldNote.Name);
                 record.Views.Clear();
                 record.Views[Server] = (1, 0);
                 if (!record.Persistent) continue;

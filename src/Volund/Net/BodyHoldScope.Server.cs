@@ -45,7 +45,7 @@ namespace Volund
         private readonly Dictionary<Guid, Operation> operations = new Dictionary<Guid, Operation>();
         private readonly Dictionary<Guid, Receipt> receipts = new Dictionary<Guid, Receipt>();
         private readonly Dictionary<ObjectKey, (HoldFrame Frame, double Until)> emptyRecords = new Dictionary<ObjectKey, (HoldFrame, double)>();
-        private readonly Dictionary<PeerConnection, double> probes = new Dictionary<PeerConnection, double>();
+        private readonly Dictionary<PeerConnection, (Guid Epoch, double Stamp)> probes = new Dictionary<PeerConnection, (Guid, double)>();
         internal int Count((bool Player, long Id) payer) => operations.Values.Count(op => op.Identity == payer);
 
         private void Server(PeerConnection from, HoldFrame f)
@@ -57,7 +57,7 @@ namespace Volund
             }
             if (f.Op == HoldOp.Probe)
             {
-                if (f.Probe >= 0 && (!probes.TryGetValue(from, out var prior) || f.Probe > prior)) probes[from] = f.Probe;
+                if (f.Probe >= 0 && (!probes.TryGetValue(from, out var prior) || f.Probe >= prior.Stamp)) probes[from] = (f.ProbeEpoch, f.Probe);
                 return;
             }
             if (f.Id == Guid.Empty) return;
@@ -142,6 +142,7 @@ namespace Volund
         {
             var f = op.Frame.Copy(HoldOp.Confirm);
             f.Receipt = op.Secret;
+            f.Data = f.Payload = Array.Empty<byte>();
             return f;
         }
         private void Reply(PeerConnection to, HoldFrame frame, HoldOp kind, string reason, double deadline)
@@ -224,7 +225,7 @@ namespace Volund
                 if (op.Phase == Phase.Offering)
                 {
                     var offer = f.Copy(HoldOp.Offer);
-                    offer.Probe = probes.TryGetValue(current, out var stamp) ? stamp : -1;
+                    Stamp(offer, current);
                     channel.ToPeer(current.Peer, offer.Encode());
                 }
                 else channel.ToPeer(op.Payer.Peer, ForPayer(op).Encode());
@@ -237,14 +238,30 @@ namespace Volund
             var op = operations.Values.FirstOrDefault(o => o.Frame.Target.Equals(key));
             if (op == null || Current(op) != to || !service.Authority.Allows(this, op.Frame, to, World.Now)) return false;
             var f = op.Frame.Copy(HoldOp.Live);
-            f.Probe = probes.TryGetValue(to, out var probe) ? probe : -1;
+            Stamp(f, to);
             f.ConfirmFor = confirm;
             if (!Sent(channel.ToPeer(to.Peer, f.Encode()))) return false;
             service.Authority.Confirm(this, f, to, World.Now);
             return true;
         }
 
+        private void Stamp(HoldFrame f, PeerConnection to)
+        {
+            if (probes.TryGetValue(to, out var probe))
+            {
+                f.ProbeEpoch = probe.Epoch;
+                f.Probe = probe.Stamp;
+            }
+            else f.Probe = -1;
+        }
+
         internal void SendRevocation(PeerConnection to, HoldFrame revoke) => channel.ToPeer(to.Peer, revoke.Encode());
+        internal bool MatchesNote(ObjectKey target, byte[] bytes) =>
+            HoldNote.Read(bytes, target, scopeId, World.WorldUid, Peers.Server, World.WorldTime, out var note) &&
+            operations.TryGetValue(note.HoldId, out var op) && op.Phase >= Phase.Starting &&
+            op.Frame.Target.Equals(target) && note.Revision == op.Frame.Revision && note.Start == op.Frame.Start &&
+            note.Deadline == op.Frame.Deadline && note.PayerPlayerId == op.Frame.Player;
+
         private static bool Sent(SendResult status) => status == SendResult.Sent || status == SendResult.Queued;
 
         private void End(Operation op, string reason)
@@ -252,6 +269,7 @@ namespace Volund
             var f = op.Frame;
             if (!operations.Remove(f.Id)) return;
             service.Authority.Withdraw(this, f);
+            World.Remove(f.Target, f.Id);
             service.Targets.Remove(f.Target);
             service.Dispatch.Forget(f.Target, source);
             var finished = op.Phase == Phase.Running;

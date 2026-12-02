@@ -15,6 +15,7 @@ namespace Volund.Net
         BodyLease Claim(object body, Source source, Func<BodyFrame, float, Vector3> step);
         byte[] Read(ObjectKey key, string name);
         void Write(object body, string name, byte[] bytes);
+        void Remove(ObjectKey target, Guid id);
         void Paid(Guid id);
         void Observed(Guid id, double deadline);
     }

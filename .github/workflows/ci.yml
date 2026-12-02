@@ -85,8 +85,11 @@ jobs:
           echo 'regex:(?i)^valheim_server_Data/Managed/[^/]+\.dll$' > filelist.txt
           depotdownloader/DepotDownloader -app "$VALHEIM_APP" -depot "$VALHEIM_DEPOT" -manifest "$VALHEIM_MANIFEST" \
             -filelist filelist.txt -dir valheim-server
-          managed=$(find valheim-server -type d -iname Managed -path '*valheim_server_Data*' | head -n1)
-          [ -n "$managed" ] || { echo "::error::Managed folder not found in the depot download"; exit 1; }
+          # DepotDownloader keeps an emptied copy of the tree under .DepotDownloader/staging: take the folder that holds the DLLs.
+          dll=$(find valheim-server -path '*/.DepotDownloader' -prune -o -type f -iname assembly_valheim.dll \
+            -ipath '*/valheim_server_Data/Managed/*' -print | head -n1)
+          [ -n "$dll" ] || { echo "::error::assembly_valheim.dll not found in the depot download"; exit 1; }
+          managed=$(dirname "$dll")
           # The server build fills server/ and stands in for the client build in game/.
           for refs in server game; do
             cp "$managed"/*.dll "$VolundRefs/$refs/"

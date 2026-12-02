@@ -16,6 +16,10 @@ concurrency:
 # Every external input is pinned. To move to a new game build, update the manifest and hashes here together with the
 # compatibility table in README.md. A depot manifest id is listed under "InstalledDepots" in the server install's
 # steamapps/appmanifest_896660.acf.
+#
+# CI can download only the dedicated server, so the server build fills both $VolundRefs/server and $VolundRefs/game.
+# Tests that need the genuine client build skip, and only the listed ones may. The client build and its baseline are
+# checked on a developer's machine before a release (docs/releasing.md).
 env:
   DOTNET_NOLOGO: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -52,7 +56,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/valheim-refs
-          key: valheim-refs-${{ env.VALHEIM_MANIFEST }}-bepinex-${{ env.BEPINEX_PACK_VERSION }}-jotunn-${{ env.JOTUNN_VERSION }}
+          key: valheim-refs-server-and-game-${{ env.VALHEIM_MANIFEST }}-bepinex-${{ env.BEPINEX_PACK_VERSION }}-jotunn-${{ env.JOTUNN_VERSION }}
 
       - name: Download game references
         if: steps.refs-cache.outputs.cache-hit != 'true'
@@ -70,7 +74,7 @@ jobs:
           sys.exit(0 if n else "no members matched " + sys.argv[2])
           ' "$@"
           }
-          mkdir -p depotdownloader valheim-server "$VolundRefs/game" "$VolundRefs/bepinex" "$VolundRefs/jotunn"
+          mkdir -p depotdownloader valheim-server "$VolundRefs/game" "$VolundRefs/server" "$VolundRefs/bepinex" "$VolundRefs/jotunn"
 
           # Game: only the Managed DLLs from the pinned server manifest (a few MB instead of the 2 GB server).
           fetch depotdownloader.zip \
@@ -83,8 +87,11 @@ jobs:
             -filelist filelist.txt -dir valheim-server
           managed=$(find valheim-server -type d -iname Managed -path '*valheim_server_Data*' | head -n1)
           [ -n "$managed" ] || { echo "::error::Managed folder not found in the depot download"; exit 1; }
-          cp "$managed"/*.dll "$VolundRefs/game/"
-          echo "$VALHEIM_ASSEMBLY_SHA256  $VolundRefs/game/assembly_valheim.dll" | sha256sum -c -
+          # The server build fills server/ and stands in for the client build in game/.
+          for refs in server game; do
+            cp "$managed"/*.dll "$VolundRefs/$refs/"
+            echo "$VALHEIM_ASSEMBLY_SHA256  $VolundRefs/$refs/assembly_valheim.dll" | sha256sum -c -
+          done
 
           fetch bepinex.zip \
             "https://thunderstore.io/package/download/denikson/BepInExPack_Valheim/${BEPINEX_PACK_VERSION}/" \
@@ -107,29 +114,48 @@ jobs:
       - name: Test
         run: dotnet test Volund.slnx -c Release --no-build --logger trx --results-directory TestResults
 
-      - name: Registry coverage
-        run: scripts/volund-check.sh coverage
-
-      # The baseline tracks client builds. Against the server build, the runbook's known compile difference
-      # (health.rpcdamage) reports body-changed and exit code 3; anything beyond that fails.
-      - name: Offline registry check
+      # With the server build in game/, exactly these tests skip, because they need the genuine client build. A new
+      # skip, or a listed test that runs, fails the job. With the client build in game/, nothing skips.
+      - name: Check skipped tests
         run: |
-          set +e
-          scripts/volund-check.sh --quiet --json "$RUNNER_TEMP/check.json"
-          code=$?
-          set -e
-          [ "$code" -eq 0 ] && exit 0
-          [ "$code" -eq 3 ] || exit "$code"
-          python3 -I - "$RUNNER_TEMP/check.json" <<'PY'
-          import json, sys
-          known = {"health.rpcdamage"}
-          entries = json.load(open(sys.argv[1]))["entries"]
-          bad = [f'{e["id"]}: status {e["status"]}' for e in entries if e["status"] not in ("ok", "unverifiable-offline")]
-          bad += [f'{e["id"]}: body changed' for e in entries
-                  if (e.get("body") or {}).get("status") == "changed" and e["id"] not in known]
+          python3 -I - TestResults <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          from pathlib import Path
+          expected = {
+              'Volund.Tests.CreditAnchorTests.CreditObservationsFitTheNativeStackOnBothBuilds(role: "game")',
+              'Volund.Tests.HealthAnchorTests.MissingApplyCallInDamageTranspilerFaultsOnlyHealth(build: "game")',
+              'Volund.Tests.OfflineCheckerTests.RefusesClientModulesForServerUpdateEvenAfterDivergenceRemoval',
+          }
+          ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+          outcomes = {r.get("testName"): r for f in sorted(Path(sys.argv[1]).glob("*.trx"))
+                      for r in ET.parse(f).getroot().iterfind(".//t:UnitTestResult", ns)}
+          skipped = {name for name, r in outcomes.items() if r.get("outcome") == "NotExecuted"}
+          for name in sorted(skipped):
+              print(f"::notice title=Skipped test::{name}: {outcomes[name].findtext('.//t:ErrorInfo/t:Message', '', ns)}")
+          bad = [f"Unexpected skip: {name}" for name in sorted(skipped - expected)]
+          bad += [f"Expected skip {'ran' if name in outcomes else 'not found'}: {name}" for name in sorted(expected - skipped)]
           for line in bad:
               print(f"::error::{line}")
           sys.exit(1 if bad else 0)
+          PY
+
+      - name: Registry coverage
+        run: scripts/volund-check.sh coverage
+
+      # Strict: every entry resolves in the server build, every fingerprint matches baseline.server.json, and every
+      # difference from the client baseline is a reviewed divergence. The build must also be the one the server
+      # baseline records, as scripts/package.sh requires before packaging.
+      - name: Offline registry check (server role)
+        run: |
+          scripts/volund-check.sh --role server --quiet --json "$RUNNER_TEMP/check.json"
+          python3 -I - "$RUNNER_TEMP/check.json" src/Volund/Registry/baseline.server.json <<'PY'
+          import json, sys
+          game = json.load(open(sys.argv[1]))["game"]
+          baseline = json.load(open(sys.argv[2]))["game"]
+          if (not game["version"] or game["version"] != baseline["version"]
+                  or game["assemblies"] != [{k: v for k, v in a.items() if v is not None} for a in baseline["assemblies"]]):
+              print("::error::The server build differs from the identity recorded in baseline.server.json")
+              sys.exit(1)
           PY
 
       - name: Upload test results

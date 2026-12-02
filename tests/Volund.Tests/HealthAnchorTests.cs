@@ -11,7 +11,7 @@ namespace Volund.Tests;
 public class HealthAnchorTests
 {
     [Theory]
-    [InlineData("game")]
+    [ClientBuildData("game")]
     [InlineData("server")]
     public void MissingApplyCallInDamageTranspilerFaultsOnlyHealth(string build)
     {

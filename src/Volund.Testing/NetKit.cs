@@ -281,7 +281,11 @@ namespace Volund.Testing
             }
         }
 
-        private void Discard(KitLink link) => pending.RemoveAll(packet => packet.Link == link);
+        private void Discard(KitLink link)
+        {
+            pending.RemoveAll(packet => packet.Link == link);
+            foreach (var update in updates.Where(u => Link(u.From, u.To) == link)) update.InTransit = false;
+        }
 
         internal void CheckGuard(CallbackGuard guard) { if (!guard.InCallback) guardViolation = true; }
         internal void Record(string detail) => trace.Add(new KitTrace(Elapsed, "warning", 0, 0, detail));
@@ -297,6 +301,8 @@ namespace Volund.Testing
             if (!client.Connected) return;
             client.Connected = false;
             foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
+            updates.RemoveAll(u => u.From == client || u.To == client);
+            foreach (var record in objects.Values) record.Views.Remove(client);
             joining.Remove(client);
             registered.Remove((Server, client));
             registered.Remove((client, Server));
@@ -313,6 +319,7 @@ namespace Volund.Testing
             if (client.Connected) return;
             if (client.Peer == Server.Peer || Clients.Any(c => c.Connected && c.Peer == client.Peer))
                 throw new ArgumentException("Peer ID already connected.");
+            foreach (var record in objects.Values) QueueOwner(record, Server, client);
             client.Login++;
             client.Connected = true;
             client.Protocol.Local = client.Peer;

@@ -8,7 +8,7 @@ public class NetWorldTests
     [Fact]
     public void SweepVisitsServerThenConnectedPeersAndKeepsAnActiveOwner()
     {
-        var k = new NetKit(2) { SweepOwnership = true };
+        var k = new NetKit(2) { SweepOwnership = true, DedicatedServer = false };
         var a = k.Clients[0]; var b = k.Clients[1];
         k.Server.ReferencePosition = Vector3.Zero;
         var o = k.Spawn("drop", Vector3.Zero, null);
@@ -71,7 +71,7 @@ public class NetWorldTests
         {
             starts++;
             Assert.NotEqual(oldServer, server.Peer);
-            Assert.Equal(server.Peer, p.Key.User);
+            Assert.Equal(1, p.Key.User);
             Assert.Null(k.Find(key));
             Assert.Same(p, k.Find(p.Key));
             Assert.Null(p.Loaded(server));
@@ -84,6 +84,9 @@ public class NetWorldTests
         Assert.Equal(0, p.Owner); Assert.Equal(7, p.Data["v"][0]);
         Assert.Equal("body", p.Prefab); Assert.True(p.Persistent);
         Assert.Equal(new Vector3(2, 3, 4), p.Position);
+        var loadedKey = p.Key;
+        k.RestartServer();
+        Assert.Equal(loadedKey, p.Key);
     }
 
     [Theory]
@@ -104,6 +107,41 @@ public class NetWorldTests
             k.Handoff(o, b); k.Load(b, o);
             Assert.Throws<InvalidOperationException>(() => b.Drive(o.Loaded(b)));
         }
+    }
+
+    [Fact]
+    public void TwoActiveClaimsDriveUntilTheOldOwnerReceivesTheRevision()
+    {
+        var k = new NetKit(2);
+        var a = k.Clients[0]; var b = k.Clients[1];
+        var record = k.Spawn("body", default, a);
+        var key = new Source("fixture", "drive");
+        Assert.True(record.Loaded(a).Motion.Claim(key, (_, _) => Vector3.One, _ => { }).Activate());
+        k.Handoff(record, b);
+        k.Load(b, record);
+        Assert.Equal(a.Peer, record.OwnerSeenBy(a));
+        Assert.Equal(b.Peer, record.OwnerSeenBy(b));
+        Assert.True(record.Loaded(b).Motion.Claim(key, (_, _) => Vector3.One, _ => { }).Activate());
+        Assert.Throws<InvalidOperationException>(() => k.Step());
+    }
+
+    [Fact]
+    public void LossOnEachHopDelaysOwnerKnowledgeUntilResend()
+    {
+        var k = new NetKit(2); var a = k.Clients[0]; var b = k.Clients[1];
+        var o = k.Spawn("body", default, a);
+        k.Link(b, k.Server).Loss = 1;
+        k.Handoff(o, b);
+        k.Step(1);
+        Assert.Equal(a.Peer, o.OwnerSeenBy(k.Server));
+        k.Link(b, k.Server).Loss = 0;
+        k.Link(k.Server, a).Hold();
+        k.Step(1); k.Step(1);
+        Assert.Equal(b.Peer, o.OwnerSeenBy(k.Server));
+        Assert.Equal(a.Peer, o.OwnerSeenBy(a));
+        k.Link(k.Server, a).Release();
+        k.Step();
+        Assert.Equal(b.Peer, o.OwnerSeenBy(a));
     }
 
     [Fact]

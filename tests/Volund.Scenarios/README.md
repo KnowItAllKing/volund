@@ -63,6 +63,10 @@ Rules the registrar enforces:
   server check (it runs only on a client joined to the dedicated test server), and a server check's name starts so.
 - A row that needs something the harness does not offer is registered with `Explicit(name, missing, body)`: it runs
   only when named, and logs what it needs.
+- A row that joins a server with a different plugin set (a server without Volund: `server.clock.vanilla`,
+  `credit.vanilla-server`) is written in full and registered with `Explicit`, its missing part given as
+  `"mixed flavours"`: the harness will pair such a client and server later. That server runs neither Volund nor this
+  plugin, so such a scenario asks it none of this plugin's queries.
 - A server query's name starts with `volund-` and is not one of the harness's own.
 - `Register` only registers: no game state is touched, because the plugin also loads on a server with no player,
   camera or graphics device.

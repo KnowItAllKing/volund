@@ -19,24 +19,24 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <MSBuildWarningsAsMessages>MSB3277;MSB3243</MSBuildWarningsAsMessages>
     <!-- The one place that names the harness's files; the bench's own layout is a change here only. -->
-    <BenchHarnessAssembly>$([MSBuild]::EnsureTrailingSlash('$(BenchHarnessDir)'))Bench.Harness.dll</BenchHarnessAssembly>
-    <BenchVolundHooks>$([MSBuild]::EnsureTrailingSlash('$(BenchHooksDir)'))VolundHooks.cs</BenchVolundHooks>
+    <HarnessAssemblyFile>$([MSBuild]::EnsureTrailingSlash('$(BenchHarnessDir)'))Bench.Harness.dll</HarnessAssemblyFile>
+    <HooksSourceFile>$([MSBuild]::EnsureTrailingSlash('$(BenchHooksDir)'))VolundHooks.cs</HooksSourceFile>
   </PropertyGroup>
 
   <Target Name="RequireBenchHarness" BeforeTargets="ResolveAssemblyReferences;CoreCompile">
     <Error Condition="'$(BenchHarnessDir)' == '' or '$(BenchHooksDir)' == ''"
            Text="Volund.Scenarios needs the test harness: set BenchHarnessDir (folder of Bench.Harness.dll) and BenchHooksDir (folder of VolundHooks.cs)." />
-    <Error Condition="!Exists('$(BenchHarnessAssembly)') or !Exists('$(BenchVolundHooks)')"
+    <Error Condition="!Exists('$(HarnessAssemblyFile)') or !Exists('$(HooksSourceFile)')"
            Text="Volund.Scenarios needs the test harness: no Bench.Harness.dll in BenchHarnessDir or no VolundHooks.cs in BenchHooksDir." />
   </Target>
 
   <ItemGroup>
-    <Compile Include="$(BenchVolundHooks)" Link="Bench/VolundHooks.cs" Condition="'$(BenchHooksDir)' != ''" />
+    <Compile Include="$(HooksSourceFile)" Link="Bench/VolundHooks.cs" Condition="'$(BenchHooksDir)' != ''" />
   </ItemGroup>
 
   <ItemGroup>
     <Reference Include="Bench.Harness" Condition="'$(BenchHarnessDir)' != ''">
-      <HintPath>$(BenchHarnessAssembly)</HintPath>
+      <HintPath>$(HarnessAssemblyFile)</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="$(LibDir)bepinex/BepInEx.dll" Private="false" />

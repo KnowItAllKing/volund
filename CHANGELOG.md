@@ -16,6 +16,8 @@
 - Registry descriptions no longer name a consumer's tests. This wording change does not affect behavior.
 - `owner-requests` routes bounded requests to a loaded body owner and reports claim endings. Coverage checks ownership-taking calls and bindings. NetKit can hand off, unload and rebuild bodies, delay the server’s ownership view, and run the ordered ownership sweep.
 
+- `body-holds` reserves a creature or loose item on its owner before charging the requester. Live offers restore a rebuilt incarnation or a new owner using the original deadline. The guide covers the two refund windows and host restarts.
+
 ## 0.6.0 (Valheim 1.0.32)
 
 First public release, verified offline against Valheim 1.0.32.

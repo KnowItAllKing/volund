@@ -4,7 +4,7 @@ namespace Volund.Registry.Dependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.Bodies) };
 
-        private static readonly Need[] LookupNeeds = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.OwnerRequests) };
+        private static readonly Need[] LookupNeeds = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.BodyHolds) };
         private static readonly Need[] Both = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) };
         private static readonly Need[] Network = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel) };
         private static readonly Need[] NaturalContacts = { Need.Optional(ServiceCatalog.Bodies), Need.Optional(ServiceCatalog.LooseBodies) };
@@ -93,11 +93,13 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency Find = Declare.Method("body.find",
             "Find only the local incarnation.", Assemblies.Valheim, "ZNetScene", "FindInstance", Scope.Instance, "UnityEngine.GameObject", new[] { "ZDOID" }, LookupNeeds);
 
+        private static readonly Need[] HoldRecord = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.BodyHolds) };
+
         internal static readonly MethodDependency Record = Declare.Method("body.record",
-            "Read the complete owner record.", Assemblies.Valheim, "ZDO", "GetByteArray", Scope.Instance, "byte[]", new[] { "string", "byte[]" }, Both);
+            "Read the complete owner record.", Assemblies.Valheim, "ZDO", "GetByteArray", Scope.Instance, "byte[]", new[] { "string", "byte[]" }, HoldRecord);
 
         internal static readonly MethodDependency Publish = Declare.Method("body.publish",
-            "Write a complete record on the current owner.", Assemblies.Valheim, "ZDO", "Set", Scope.Instance, "void", new[] { "string", "byte[]" }, Both);
+            "Write a complete record on the current owner.", Assemblies.Valheim, "ZDO", "Set", Scope.Instance, "void", new[] { "string", "byte[]" }, HoldRecord);
 
         internal static readonly MethodDependency Eye = Declare.Method("body.eye",
             "Measure nearest reachable contact from the caster.", Assemblies.Valheim, "Character", "GetEyePoint", Scope.Instance, "UnityEngine.Vector3", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints) });

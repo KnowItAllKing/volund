@@ -1745,6 +1745,14 @@
         "call ZDO.Set(int, string)"
       ]
     },
+    "holds.world-uid": {
+      "hash": "139101e87fa6878672601c36b923d3a804bcd15bb61018c0ebdd18c37b2a9515",
+      "instructions": 3,
+      "references": [
+        "field World.m_uid",
+        "field ZNet.m_world"
+      ]
+    },
     "humanoid.block-attack": {
       "hash": "808434bf4ce4b82010773c33366c28cef686af4b0378f09d6f29cd87967c12cc",
       "instructions": 428,

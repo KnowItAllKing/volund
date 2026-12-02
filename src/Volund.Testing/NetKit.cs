@@ -117,6 +117,7 @@ namespace Volund.Testing
             guard = new CallbackGuard(kit.Record);
             Protocol = new PeerProtocol(new Adapter(this), guard, version);
             Requests = new KitOwnerRequests(this);
+            Holds = new KitBodyHolds(this);
         }
         internal void RestartProtocol()
         {
@@ -125,6 +126,7 @@ namespace Volund.Testing
             kit.Retire(Protocol);
             Protocol = new PeerProtocol(new Adapter(this), guard, Version);
             Requests = new KitOwnerRequests(this);
+            Holds = new KitBodyHolds(this);
         }
         /// <summary>Matching direct connections joining on this machine's update.</summary>
         public event Action<PeerConnection> Joined
@@ -395,6 +397,8 @@ namespace Volund.Testing
             foreach (var client in Clients) client.Protocol.Update();
             Server.Requests.Router.Update();
             foreach (var client in Clients) client.Requests.Router.Update();
+            Server.Holds.Service.Update();
+            foreach (var client in Clients) client.Holds.Service.Update();
             TickBodies(seconds);
             if (objectViolation != null) throw new InvalidOperationException(objectViolation);
             if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");

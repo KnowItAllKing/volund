@@ -1,0 +1,397 @@
+using System.Numerics;
+using Volund.Bodies;
+using Volund.Contracts;
+using Volund.Testing;
+
+namespace Volund.Tests;
+
+public class BodyHoldTests
+{
+    private static readonly Source Source = new("example", "hold");
+    private sealed class Rules : BodyHoldRules
+    {
+        public int Admissions, Reservations, Restorations, Steps;
+        public bool Allow = true;
+        public int DataSize = 1;
+        public object Restored;
+        public HoldSnapshot Last;
+        public override string ServerAdmit(HoldRequest r) { Admissions++; return Allow ? null : "Ineligible"; }
+        public override HoldPrepare OwnerPrepare(HoldRequest r, object body)
+        {
+            Reservations++;
+            var bytes = new byte[DataSize]; bytes[0] = 93;
+            return Allow ? HoldPrepare.Ready(bytes) : HoldPrepare.Refuse("Unavailable");
+        }
+        public override bool OwnerRestore(HoldSnapshot hold, object body)
+        {
+            Restorations++; Restored = body; Last = hold;
+            return Allow;
+        }
+        public override Vector3 Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds)
+        {
+            Last = Assert.Single(holds);
+            Steps++;
+            return Vector3.UnitX;
+        }
+    }
+
+    private sealed class Setup
+    {
+        public readonly NetKit Kit = new(2);
+        public KitMachine Owner => Kit.Clients[0];
+        public KitMachine Payer => Kit.Clients[1];
+        public readonly Rules S = new(), O = new(), P = new();
+        public readonly BodyHoldScope ServerScope, OwnerScope, PayerScope;
+        public readonly KitObject Body;
+        public readonly List<HoldOutcomeKind> Outcomes = new();
+        public int Debits, Refunds;
+        public Setup()
+        {
+            ServerScope = Kit.Server.Holds.Register(Source, S);
+            OwnerScope = Owner.Holds.Register(Source, O);
+            PayerScope = Payer.Holds.Register(Source, P);
+            Body = Kit.Spawn("body", default, Owner);
+            Assert.True(Kit.RunUntil(() => Kit.Server.Ready.Count == 2 && Owner.Ready.Count > 0 && Payer.Ready.Count > 0, 2));
+        }
+        public HoldTicket Request(double duration = 10, byte[] bytes = null) =>
+            PayerScope.Request(Body.Key, bytes ?? new byte[] { 77 }, duration,
+                () => { Debits++; return true; }, _ => Refunds++, h => Outcomes.Add(h.Kind));
+        public HoldTicket Start()
+        {
+            var ticket = Request();
+            Assert.True(Kit.RunUntil(() => !ticket.Pending, 3));
+            Assert.Equal(new[] { HoldOutcomeKind.Committed }, Outcomes);
+            Assert.Equal(1, Debits);
+            return ticket;
+        }
+    }
+
+    [Fact]
+    public void AcknowledgedHoldRestoresOnRebuiltInstanceAtOriginalDeadlineAndPrice()
+    {
+        var s = new Setup();
+        s.Kit.Link(s.Owner, s.Kit.Server).Duplicate = 1;
+        s.Kit.Link(s.Kit.Server, s.Owner).Duplicate = 1;
+        s.Kit.Link(s.Kit.Server, s.Payer).Duplicate = 1;
+        var t = s.Start();
+        var original = s.O.Last;
+        var old = s.Body.Loaded(s.Owner);
+        s.Kit.Unload(s.Owner, s.Body);
+        s.Kit.Load(s.Owner, s.Body);
+        var rebuilt = s.Body.Loaded(s.Owner);
+        Assert.NotSame(old, rebuilt);
+        Assert.True(s.Kit.RunUntil(() => rebuilt.Motion.Writes > 0, .52f));
+        Assert.Same(rebuilt, s.O.Restored);
+        Assert.Equal(original.HoldId, s.O.Last.HoldId);
+        Assert.Equal(original.Start, s.O.Last.Start);
+        Assert.Equal(original.Deadline, s.O.Last.Deadline);
+        Assert.Equal(new byte[] { 77 }, s.O.Last.Payload);
+        Assert.Equal(new byte[] { 93 }, s.O.Last.OwnerData);
+        s.Kit.RunUntil(() => false, 1.2f);
+        Assert.Equal(1, s.O.Restorations);
+        Assert.True(s.PayerScope.Release(t.Id));
+        Assert.True(s.Kit.RunUntil(() => s.Outcomes.Contains(HoldOutcomeKind.Ended), 1));
+        int writes = rebuilt.Motion.Writes;
+        s.Kit.RunUntil(() => false, 1.2f);
+        Assert.Equal(writes, rebuilt.Motion.Writes);
+        Assert.Equal(1, s.Debits); Assert.Equal(0, s.Refunds);
+    }
+
+    [Fact]
+    public void OwnerChangeDispatchesBeforeNextIntervalAndObserverReads()
+    {
+        var s = new Setup();
+        var t = s.Start();
+        s.Kit.Load(s.Payer, s.Body);
+        var read = new List<HoldSnapshot>();
+        Assert.Equal(1, s.PayerScope.Read(s.Body.Key, read));
+        Assert.Equal(t.Id, Assert.Single(read).HoldId);
+        var old = s.Body.Loaded(s.Owner);
+        int writes = old.Motion.Writes;
+        s.Kit.Handoff(s.Body, s.Payer);
+        Assert.True(s.Kit.RunUntil(() => s.Body.Loaded(s.Payer).Motion.Writes > 0, .3f));
+        Assert.Equal(writes, old.Motion.Writes);
+        Assert.Equal(1, s.P.Restorations);
+        Assert.Equal(s.O.Last.Deadline, s.P.Last.Deadline);
+        Assert.Equal(1, s.Debits);
+    }
+
+    [Fact]
+    public void RestorationRefusedEndsAndClearsTheRecord()
+    {
+        var s = new Setup();
+        s.Start();
+        s.O.Allow = false;
+        s.Kit.Unload(s.Owner, s.Body); s.Kit.Load(s.Owner, s.Body);
+        Assert.True(s.Kit.RunUntil(() => s.Outcomes.Contains(HoldOutcomeKind.Ended), 1));
+        Assert.Equal(1, s.O.Restorations);
+        Assert.Equal(0, s.Body.Loaded(s.Owner).Motion.Writes);
+        Assert.Equal(0, s.OwnerScope.Read(s.Body.Key, new()));
+        Assert.Equal(0, s.Refunds);
+    }
+
+    [Fact]
+    public void JumpPastDeadlineStopsAtNextStepAndRewindCannotReviveIt()
+    {
+        var s = new Setup(); s.Start();
+        int before = s.Body.Loaded(s.Owner).Motion.Writes;
+        s.Kit.JumpWorldTime(20); s.Kit.Step(); s.Kit.JumpWorldTime(-20);
+        s.Kit.RunUntil(() => false, 1);
+        Assert.Equal(before, s.Body.Loaded(s.Owner).Motion.Writes);
+        Assert.Equal(0, s.OwnerScope.Read(s.Body.Key, new()));
+        Assert.Equal(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended }, s.Outcomes);
+    }
+
+    [Fact]
+    public void LostRevocationStopsOwnerAndDelayedSnapshotsCannotRenewLease()
+    {
+        var s = new Setup(); var t = s.Start();
+        s.Kit.Link(s.Kit.Server, s.Owner).Hold();
+        s.Kit.RunUntil(() => false, .6f);
+        s.PayerScope.Release(t.Id);
+        s.Kit.RunUntil(() => false, 2.1f);
+        int before = s.Body.Loaded(s.Owner).Motion.Writes;
+        s.Kit.Link(s.Kit.Server, s.Owner).Release();
+        s.Kit.RunUntil(() => false, .7f);
+        Assert.Equal(before, s.Body.Loaded(s.Owner).Motion.Writes);
+        Assert.Equal(0, s.Refunds);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PaymentAfterReservationRefundsOnceWithoutAcceptedStart(bool loseStarted)
+    {
+        var s = new Setup();
+        var t = s.Request();
+        Assert.True(s.Kit.RunUntil(() => s.Debits > 0, 1));
+        Assert.Equal(1, s.O.Reservations);
+        Assert.Equal(1, s.S.Admissions);
+        if (loseStarted) s.Kit.Link(s.Owner, s.Kit.Server).Disconnected = true;
+        else s.Kit.Unload(s.Owner, s.Body);
+        Assert.True(s.Kit.RunUntil(() => !t.Pending, 3));
+        Assert.Equal(new[] { HoldOutcomeKind.Aborted }, s.Outcomes);
+        Assert.Equal(loseStarted, s.O.Steps > 0);
+        Assert.Equal(1, s.Debits); Assert.Equal(1, s.Refunds);
+    }
+
+    [Fact]
+    public void RestartAbortsSurvivingRequesterWithLostReceiptAndRenumbersBody()
+    {
+        var s = new Setup(); var t = s.Request();
+        Assert.True(s.Kit.RunUntil(() => s.Debits > 0, 1));
+        s.Kit.Link(s.Kit.Server, s.Payer).Hold();
+        Assert.True(s.Kit.RunUntil(() => s.O.Steps > 0, 1));
+        s.Kit.RunUntil(() => false, .2f);
+        var old = s.Body.Key;
+        s.Kit.RestartServer();
+        s.Kit.Link(s.Kit.Server, s.Payer).Release();
+        Assert.True(s.Kit.RunUntil(() => !t.Pending, 2));
+        Assert.NotEqual(old, s.Body.Key);
+        Assert.Equal(new[] { HoldOutcomeKind.Aborted }, s.Outcomes);
+        Assert.Equal(1, s.Refunds);
+    }
+
+    [Fact]
+    public void HostCrashLosesPayerMemoryAndStaleRecordCannotBlockNewOperation()
+    {
+        var k = new NetKit(0);
+        var r = new Rules();
+        var scope = k.Server.Holds.Register(Source, r);
+        var body = k.Spawn("body", default, k.Server);
+        int debits = 0, callbacks = 0;
+        scope.Request(body.Key, new byte[] { 1 }, 12, () => { debits++; return true; }, _ => callbacks++, _ => callbacks++);
+        Assert.True(k.RunUntil(() => body.Loaded(k.Server).Motion.Writes > 0, 1));
+        Assert.Equal(0, callbacks);
+        k.RestartServer();
+        var fresh = k.Server.Holds.Register(Source, new Rules());
+        k.Handoff(body, k.Server); k.Load(k.Server, body);
+        k.RunUntil(() => false, .4f);
+        Assert.Equal(0, callbacks); Assert.Equal(1, debits);
+        Assert.Equal(0, fresh.Read(body.Key, new()));
+        Assert.Equal(0, body.Loaded(k.Server).Motion.Writes);
+        var next = fresh.Request(body.Key, Array.Empty<byte>(), 1, () => true, _ => {}, _ => {});
+        Assert.True(k.RunUntil(() => !next.Pending, 2));
+        Assert.True(body.Loaded(k.Server).Motion.Writes > 0);
+    }
+
+    [Theory]
+    [InlineData(1024, 60, true)]
+    [InlineData(1025, 60, false)]
+    [InlineData(1, 60.01, false)]
+    [InlineData(1, 0, false)]
+    public void TermsHaveHardBounds(int size, double seconds, bool accepted)
+    {
+        var s = new Setup(); s.O.DataSize = 1024;
+        var t = s.Request(seconds, new byte[size]);
+        Assert.True(s.Kit.RunUntil(() => !t.Pending, 2));
+        Assert.Equal(accepted ? HoldOutcomeKind.Committed : HoldOutcomeKind.Aborted, Assert.Single(s.Outcomes));
+        Assert.Equal(accepted ? 1 : 0, s.Debits);
+    }
+
+    [Fact]
+    public void OversizeOwnerDataAndAdmissionRefusalsLeavePayerUntouched()
+    {
+        var s = new Setup(); s.S.Allow = false;
+        var t = s.Request();
+        Assert.True(s.Kit.RunUntil(() => !t.Pending, 2));
+        Assert.Equal(0, s.O.Reservations);
+        s.S.Allow = true; s.O.DataSize = 1025;
+        t = s.Request();
+        Assert.True(s.Kit.RunUntil(() => !t.Pending, 2));
+        Assert.Equal(1, s.O.Reservations);
+        Assert.Equal(0, s.Debits); Assert.Equal(0, s.Refunds);
+    }
+
+    [Theory]
+    [InlineData(25, .53f)]
+    [InlineData(26, 1.05f)]
+    public void EveryRebuiltTargetReceivesAFirstCommandUnderTheOwnerBudget(int count, float bound)
+    {
+        var k = new NetKit(8);
+        k.Server.Holds.Register(Source, new Rules());
+        var scopes = k.Clients.Select(c => c.Holds.Register(Source, new Rules())).ToArray();
+        var owner = k.Clients[0];
+        Assert.True(k.RunUntil(() => k.Server.Ready.Count == 8 && k.Clients.All(c => c.Ready.Count > 0), 2));
+        var records = new List<KitObject>();
+        int debits = 0, commits = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var body = k.Spawn("body", default, owner);
+            records.Add(body);
+            scopes[1 + i / 4].Request(body.Key, Array.Empty<byte>(), 12, () => { debits++; return true; }, _ => {},
+                outcome => { if (outcome.Kind == HoldOutcomeKind.Committed) commits++; });
+        }
+        Assert.True(k.RunUntil(() => commits == count, 3));
+        foreach (var body in records) { k.Unload(owner, body); k.Load(owner, body); }
+        Assert.True(k.RunUntil(() => records.All(b => b.Loaded(owner).Motion.Writes > 0), bound));
+        Assert.Equal(count, debits);
+        Assert.Equal(count, commits);
+    }
+
+    [Fact]
+    public void ServerRejectsThe513thReservationFromASeparateConnectedPayer()
+    {
+        var k = new NetKit(129);
+        var server = new Rules { PrepareSeconds = 8 };
+        k.Server.Holds.Register(Source, server);
+        var scopes = k.Clients.Select(c => c.Holds.Register(Source, new Rules { PrepareSeconds = 8 })).ToArray();
+        Assert.True(k.RunUntil(() => k.Server.Ready.Count == 129 && k.Clients.All(c => c.Ready.Count > 0), 2));
+        int commits = 0, debits = 0, aborts = 0;
+        for (int i = 0; i < 513; i++)
+        {
+            var index = i / 4;
+            var body = k.Spawn("body", default, k.Clients[index]);
+            scopes[index].Request(body.Key, Array.Empty<byte>(), 60, () => { debits++; return true; }, _ => {},
+                outcome =>
+                {
+                    if (outcome.Kind == HoldOutcomeKind.Committed) commits++;
+                    if (outcome.Kind == HoldOutcomeKind.Aborted) aborts++;
+                });
+        }
+        Assert.True(k.RunUntil(() => commits + aborts == 513, 5));
+        Assert.Equal(512, server.Admissions);
+        Assert.Equal(512, commits);
+        Assert.Equal(512, debits);
+        Assert.Equal(1, aborts);
+    }
+
+    [Fact]
+    public void CrossScopeReservationsCountAgainstOnePayerAndOneTarget()
+    {
+        var s = new Setup();
+        var second = new Source("example", "second");
+        s.Kit.Server.Holds.Register(second, new Rules());
+        s.Owner.Holds.Register(second, new Rules());
+        var other = s.Payer.Holds.Register(second, new Rules());
+        int yes = 0, no = 0;
+        void Submit(BodyHoldScope scope, ObjectKey key)
+        {
+            scope.Request(key, Array.Empty<byte>(), 10, () => true, _ => {}, h =>
+            {
+                if (h.Kind == HoldOutcomeKind.Aborted) no++;
+                if (h.Kind == HoldOutcomeKind.Committed) yes++;
+            });
+        }
+        Submit(s.PayerScope, s.Body.Key);
+        Submit(other, s.Body.Key);
+        for (int i = 0; i < 4; i++) Submit(other, s.Kit.Spawn("body", default, s.Owner).Key);
+        Assert.True(s.Kit.RunUntil(() => yes + no == 6, 3));
+        Assert.Equal(4, yes);
+        Assert.Equal(2, no);
+    }
+
+    [Fact]
+    public void OwnerDeclineAndUnpaidConfirmationHaveNoRefundOrCommand()
+    {
+        var s = new Setup(); s.O.Allow = false;
+        var refused = s.Request();
+        Assert.True(s.Kit.RunUntil(() => !refused.Pending, 2));
+        Assert.Equal(0, s.Debits);
+        s.O.Allow = true;
+        int attempts = 0;
+        var unpaid = s.PayerScope.Request(s.Body.Key, Array.Empty<byte>(), 1,
+            () => { attempts++; return false; }, _ => s.Refunds++, h => s.Outcomes.Add(h.Kind));
+        Assert.True(s.Kit.RunUntil(() => !unpaid.Pending, 2));
+        Assert.Equal(1, attempts); Assert.Equal(0, s.Refunds); Assert.Equal(0, s.O.Steps);
+        Assert.All(s.Outcomes, h => Assert.Equal(HoldOutcomeKind.Aborted, h));
+    }
+
+    [Fact]
+    public void AbsentServerRegistrationTimesOutFree()
+    {
+        var s = new Setup();
+        var missing = s.Payer.Holds.Register(new Source("example", "missing"), new Rules());
+        var t = missing.Request(s.Body.Key, Array.Empty<byte>(), 1, () => { s.Debits++; return true; },
+            _ => s.Refunds++, h => s.Outcomes.Add(h.Kind));
+        Assert.True(s.Kit.RunUntil(() => !t.Pending, 5.1f));
+        Assert.Equal(HoldOutcomeKind.Aborted, Assert.Single(s.Outcomes));
+        Assert.Equal(0, s.Debits); Assert.Equal(0, s.Refunds);
+    }
+
+    private static int LiveSends(Setup s, KitMachine owner)
+    {
+        return s.Kit.Trace.Count(trace =>
+        {
+            if (trace.Kind != "send" || trace.From != s.Kit.Server.Peer || trace.To != owner.Peer) return false;
+            var bytes = Convert.FromBase64String(trace.Data);
+            if (bytes.Length < 11 || bytes[0] != 2) return false;
+            int nameLength = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(9));
+            var frame = Volund.Net.HoldFrame.Decode(bytes[(11 + nameLength)..]);
+            return frame?.Op == Volund.Net.HoldOp.Live;
+        });
+    }
+
+    [Fact]
+    public void RefreshRestoresBeforeNextResendAndCanNeverPayAgain()
+    {
+        var s = new Setup(); var t = s.Start();
+        var original = s.O.Last;
+        s.Kit.Unload(s.Owner, s.Body); s.Kit.Load(s.Owner, s.Body);
+        Assert.True(s.OwnerScope.Refresh(s.Body.Key));
+        Assert.True(s.Kit.RunUntil(() => s.Body.Loaded(s.Owner).Motion.Writes > 0, .15f));
+        Assert.True(s.OwnerScope.Refresh(s.Body.Key));
+        s.Kit.RunUntil(() => false, .7f);
+        Assert.Equal(1, s.O.Restorations);
+        Assert.Equal(original.Deadline, s.O.Last.Deadline);
+        Assert.Equal(t.Id, s.O.Last.HoldId);
+        Assert.Equal(1, s.Debits);
+        Assert.Equal(HoldOutcomeKind.Committed, Assert.Single(s.Outcomes));
+    }
+
+    [Fact]
+    public void DelayedFormerOwnerRefreshCannotAdvanceNewOwnersSchedule()
+    {
+        var s = new Setup(); s.Start();
+        s.Kit.Link(s.Owner, s.Kit.Server).Hold();
+        Assert.True(s.OwnerScope.Refresh(s.Body.Key));
+        s.Kit.Load(s.Payer, s.Body); s.Kit.Handoff(s.Body, s.Payer);
+        Assert.True(s.Kit.RunUntil(() => s.P.Steps > 0, 2.5f));
+        var before = LiveSends(s, s.Payer);
+        Assert.True(before > 0);
+        s.Kit.Link(s.Owner, s.Kit.Server).Release();
+        s.Kit.RunUntil(() => false, .15f);
+        Assert.Equal(before, LiveSends(s, s.Payer));
+        Assert.False(s.OwnerScope.Refresh(s.Body.Key));
+    }
+}

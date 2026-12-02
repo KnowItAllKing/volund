@@ -1,0 +1,234 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using System.Numerics;
+using Volund.Bodies;
+using Volund.Contracts;
+using Volund.Control;
+using Volund.Net;
+
+namespace Volund
+{
+    /// <summary>Server, requester and owner endpoints for one registered mechanic.</summary>
+    public sealed partial class BodyHoldScope : IDisposable
+    {
+        private readonly HoldService service;
+        private IHoldWorld World => service.World;
+        private PeerProtocol Peers => service.Peers;
+        private readonly Source source;
+        private readonly string record;
+        private readonly BodyHoldRules rules;
+        private readonly Channel channel;
+        private readonly double resend, confirm, max, prepare;
+        private readonly int perPayer, maxLive;
+        private readonly ConsumerFunc<HoldRequest, object, string> admit;
+        private readonly ConsumerFunc<HoldRequest, object, HoldPrepare> reserve;
+        private readonly ConsumerFunc<HoldSnapshot, object, bool> restore;
+        private readonly Dictionary<Guid, HoldTicket> tickets = new Dictionary<Guid, HoldTicket>();
+        private readonly Queue<ChannelMessage> inbox = new Queue<ChannelMessage>();
+        private bool disposed, closing;
+        internal BodyHoldScope(HoldService service, Source source, BodyHoldRules rules)
+        {
+            this.service = service; this.source = source; this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
+            resend = rules.ResendSeconds; confirm = rules.ConfirmSeconds; max = rules.MaxSeconds;
+            prepare = rules.PrepareSeconds; perPayer = rules.MaxPerPayer; maxLive = rules.MaxLiveHolds;
+            if (!source.IsValid || !(resend >= .2 && resend <= 2) || !(confirm > 0 && double.IsFinite(confirm)) ||
+                !(max > 0 && max <= 60) || !(prepare > 0 && double.IsFinite(prepare)) || perPayer < 1 || perPayer > 4 || maxLive < 1 || maxLive > 512)
+                throw new ArgumentException("Invalid body hold configuration.");
+            admit = ConsumerFunc<HoldRequest, object, string>.Narrowed<HoldRequest>(rules.ServerAdmit);
+            reserve = new ConsumerFunc<HoldRequest, object, HoldPrepare>(rules.OwnerPrepare);
+            restore = new ConsumerFunc<HoldSnapshot, object, bool>(rules.OwnerRestore);
+            record = "holds.1." + source.PluginGuid.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + source.PluginGuid + source.Name;
+            channel = Peers.Open(new Source("volund", record), 4096, message => inbox.Enqueue(message));
+        }
+
+        /// <summary>Request a hold. The payer supplies an atomic debit and its matching refund.</summary>
+        public HoldTicket Request(ObjectKey target, byte[] payload, double seconds, Func<bool> tryPay,
+            Action<HoldOutcome> refund, Action<HoldOutcome> outcome)
+        {
+            if (refund == null || outcome == null) throw new ArgumentNullException();
+            var frame = new HoldFrame { Op = HoldOp.Request, Id = World.NewId(), Receipt = World.NewId(), Target = target,
+                Seconds = seconds, Session = Peers.Server, Sequence = ++service.NextRequest };
+            var t = new HoldTicket(frame, tryPay, refund, outcome);
+            if (closing || disposed || !World.Available || !target.IsValid || payload == null || payload.Length > 1024 ||
+                !(seconds > 0 && seconds <= max) || Peers.Connection(Peers.Server).Peer == 0)
+            {
+                Finish(t, frame, HoldOutcomeKind.Aborted);
+                return t;
+            }
+            frame.WorldUid = World.WorldUid;
+            frame.Payload = (byte[])payload.Clone();
+            tickets.Add(t.Id, t);
+            t.Next = World.Now + .25;
+            t.ConfirmBy = World.Now + 3 * prepare + confirm;
+            channel.ToServer(frame.Encode());
+            return t;
+        }
+
+        /// <summary>Release the requester's own operation, or any local server operation.</summary>
+        public bool Release(Guid holdId)
+        {
+            if (closing || disposed) return false;
+            if (Peers.IsServer && operations.TryGetValue(holdId, out var op))
+            {
+                End(op, "Released");
+                return true;
+            }
+            if (!tickets.TryGetValue(holdId, out var t)) return false;
+            t.Releasing = true;
+            channel.ToServer(t.Frame.Copy(HoldOp.Release).Encode());
+            return true;
+        }
+
+        /// <summary>Append this scope's unexpired replicated snapshot and return the number appended.</summary>
+        public int Read(ObjectKey target, List<HoldSnapshot> into)
+        {
+            if (into == null) throw new ArgumentNullException(nameof(into));
+            if (closing || disposed || !target.IsValid || World.Loaded(target) == null) return 0;
+            var bytes = World.Read(target, record);
+            var f = bytes == null ? null : HoldFrame.Decode(bytes);
+            if (f == null || f.Op != HoldOp.Live || !f.Target.Equals(target) || f.Session != Peers.Server || Peers.Connection(Peers.Server).Peer == 0 || f.WorldUid != World.WorldUid ||
+                World.WorldTime >= f.Deadline) return 0;
+            into.Add(new HoldSnapshot(f));
+            return 1;
+        }
+
+        /// <summary>Ask for an early authoritative snapshot when a locally owned body carries a live record.</summary>
+        public bool Refresh(ObjectKey target)
+        {
+            if (disposed || closing || World.Owner(target) != Peers.Local || World.Loaded(target) == null) return false;
+            var data = World.Read(target, record);
+            var f = data == null ? null : HoldFrame.Decode(data);
+            if (f == null || f.Op != HoldOp.Live || !target.Equals(f.Target) || f.Session != Peers.Server || Peers.Connection(Peers.Server).Peer == 0 || f.WorldUid != World.WorldUid ||
+                !(World.WorldTime < f.Deadline)) return false;
+            var refresh = f.Copy(HoldOp.Refresh);
+            refresh.Payload = refresh.Data = Array.Empty<byte>();
+            return Sent(channel.ToServer(refresh.Encode()));
+        }
+
+        private void Finish(HoldTicket t, HoldFrame frame, HoldOutcomeKind kind)
+        {
+            if (kind == HoldOutcomeKind.Ended ? !t.Committed : !t.Pending) return;
+            t.Pending = false;
+            t.Committed = kind == HoldOutcomeKind.Committed;
+            if (!t.Committed) tickets.Remove(t.Id);
+            var outcome = new HoldOutcome(frame, kind);
+            if (kind == HoldOutcomeKind.Aborted && t.Paid)
+            {
+                t.Paid = false;
+                t.Refund.Notify(service.Guard, outcome, out var error);
+                if (error != null) World.Warn(error);
+            }
+            t.Outcome.Notify(service.Guard, outcome, out var fault);
+            if (fault != null) World.Warn(fault);
+        }
+
+        private void Payer(HoldFrame f)
+        {
+            if (f.Op == HoldOp.Ended || f.Op == HoldOp.Committed)
+                channel.ToServer(f.Copy(HoldOp.Settled).Encode());
+            if (!tickets.TryGetValue(f.Id, out var t) || t.Frame.Receipt != f.Receipt) return;
+            switch (f.Op)
+            {
+                case HoldOp.Confirm:
+                    if (!t.Pending || t.Releasing || !t.Attempted && World.Now >= t.ConfirmBy) return;
+                    if (!t.Attempted)
+                    {
+                        t.Attempted = true;
+                        bool valid = t.Pay.Call(service.Guard, _ => !closing && !disposed, this, out var paid, out var error);
+                        t.Paid = paid;
+                        if (paid) World.Paid(t.Id);
+                        if (error != null) World.Warn(error);
+                        if (!valid) return;
+                    }
+                    channel.ToServer(t.Frame.Copy(t.Paid ? HoldOp.Paid : HoldOp.Unpaid).Encode());
+                    break;
+                case HoldOp.Missing:
+                    f.Deadline = t.Frame.Deadline;
+                    Finish(t, f, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
+                    break;
+                case HoldOp.Committed:
+                    t.Frame.Deadline = f.Deadline;
+                    Finish(t, f, HoldOutcomeKind.Committed);
+                    break;
+                case HoldOp.Aborted: Finish(t, f, HoldOutcomeKind.Aborted); break;
+                case HoldOp.Ended:
+                    if (t.Pending) Finish(t, f, HoldOutcomeKind.Committed);
+                    Finish(t, f, HoldOutcomeKind.Ended);
+                    break;
+            }
+        }
+
+        internal void Update()
+        {
+            while (!disposed && inbox.Count > 0)
+            {
+                var msg = inbox.Dequeue();
+                if (!Peers.IsCurrent(msg.Connection)) continue;
+                var f = HoldFrame.Decode(msg.Payload);
+                if (f == null || f.Session != Peers.Server || f.WorldUid != World.WorldUid) continue;
+                if (msg.FromServer) { Payer(f); if (!closing || f.Op == HoldOp.Empty || f.Op == HoldOp.Revoke) Owner(f); }
+                if (Peers.IsServer) Server(msg.Connection, f);
+            }
+            if (disposed) return;
+            foreach (var t in tickets.Values.ToArray())
+            {
+                if (t.Pending && !t.Attempted && World.Now >= t.ConfirmBy)
+                {
+                    var expired = t.Frame.Copy(HoldOp.Release);
+                    expired.Reason = "No payment confirmation";
+                    channel.ToServer(expired.Encode());
+                    Finish(t, expired, HoldOutcomeKind.Aborted);
+                    continue;
+                }
+                if (Peers.Server == 0 || Peers.Connection(Peers.Server).Peer == 0) continue;
+                if (t.Frame.Session != Peers.Server)
+                {
+                    Finish(t, t.Frame, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
+                    continue;
+                }
+                if (World.Now < t.Next) continue;
+                t.Next = World.Now + .25;
+                var op = t.Releasing ? HoldOp.Release : t.Attempted || t.Committed ? HoldOp.Query : HoldOp.Request;
+                channel.ToServer(t.Frame.Copy(op).Encode());
+            }
+            TickOwner();
+            if (Peers.IsServer) TickServer();
+            if (closing && tickets.Count == 0 && operations.Count == 0 && emptyRecords.Count == 0) Close();
+        }
+
+        internal void Reset()
+        {
+            foreach (var driver in drivers.Values) driver.Lease.Dispose();
+            drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); probes.Clear(); emptyRecords.Clear(); requests.Clear();
+            lastProbe = -1; nextProbe = 0;
+            operations.Clear(); receipts.Clear(); inbox.Clear();
+        }
+        /// <summary>Close this scope and release its local claims.</summary>
+        public void Dispose()
+        {
+            if (closing || disposed) return;
+            closing = true;
+            foreach (var op in operations.Values.ToArray()) End(op, "Scope closed");
+            foreach (var t in tickets.Values) t.Releasing = true;
+            foreach (var d in drivers.Values) d.Lease.Dispose();
+            drivers.Clear();
+            if (tickets.Count == 0 && emptyRecords.Count == 0) Close();
+        }
+
+        internal void Close()
+        {
+            disposed = true;
+            foreach (var target in emptyRecords.Keys) service.Dispatch.Forget(target, source);
+            foreach (var op in operations.Values)
+            {
+                service.Targets.Remove(op.Frame.Target);
+                service.Dispatch.Forget(op.Frame.Target, source);
+            }
+            tickets.Clear();
+            Reset();
+            channel.Dispose();
+            service.Remove(source);
+        }
+    }
+}

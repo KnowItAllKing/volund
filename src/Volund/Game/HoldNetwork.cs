@@ -1,0 +1,67 @@
+using System;
+using Volund.Bodies;
+using Volund.Contracts;
+using Volund.Control;
+using Volund.Net;
+using Volund.Registry.Dependencies;
+using Vector3 = System.Numerics.Vector3;
+
+namespace Volund
+{
+    /// <summary>Timed effects driven by the machine simulating the target.</summary>
+    public static class BodyHolds
+    {
+        /// <summary>Register on the server and on each client.</summary>
+        public static BodyHoldScope Register(Source scope, BodyHoldRules rules)
+        {
+            Api.Require(ServiceNames.BodyHolds);
+            return Game.HoldNetwork.Service.Register(scope, rules);
+        }
+    }
+}
+
+namespace Volund.Game
+{
+    internal sealed class HoldNetwork : IHoldWorld
+    {
+        private readonly OwnerNetwork objects = new OwnerNetwork();
+        private readonly GameStaticGetter<ZNet> net = Bind.StaticGetter<ZNet>(PresentationDependencies.Net);
+        private readonly GameMethod<Func<ZNet, double>> clock = Bind.Method<Func<ZNet, double>>(PresentationDependencies.Time);
+        private readonly GameMethod<Func<ZNet, long>> worldUid = Bind.Method<Func<ZNet, long>>(HoldDependencies.WorldUid);
+        public long WorldUid => worldUid.Call(net.Get());
+        internal static HoldService Service { get; private set; }
+        internal static void Install()
+        {
+            Api.Require(ServiceNames.PeerChannel);
+            Service = new HoldService(new HoldNetwork(), PeerNetwork.Instance.Protocol, Callbacks.Guard);
+        }
+        internal static void Update()
+        {
+            if (Service == null) return;
+            if (!ServiceGate.TryRun(ServiceNames.BodyHolds, "updating body holds", Service.Update)) Stop();
+        }
+        internal static void Stop() { var old = Service; Service = null; old?.Close(); }
+        public Guid NewId() => Guid.NewGuid();
+        public bool Available => PeerNetwork.Instance.Available && Api.IsUsable(ServiceNames.BodyHolds);
+        public double Now => PeerNetwork.Instance.Now;
+        public double WorldTime => net.Get() is ZNet z ? clock.Call(z) : double.NaN;
+        public long Owner(ObjectKey key) => objects.TryKey(key, out var id) ? BodyWorld.CurrentOwner(id) : 0;
+        public object Loaded(ObjectKey key) => !UnityEngine.Application.isBatchMode && BodyWorld.Scene.Get() != null &&
+            objects.TryKey(key, out var id) ? BodyWorld.LoadedBody(id) : null;
+        public PeerIdentity Identity(long peer) => objects.Identity(peer);
+        public void Warn(string text) => VolundPlugin.Warn("body-holds: " + text);
+        public byte[] Read(ObjectKey key, string name) => objects.TryKey(key, out var id) ? BodyWorld.ReadRecord(id, name) : null;
+        public void Write(object body, string name, byte[] bytes)
+        {
+            if (body is Character creature) BodyWorld.WriteRecord(creature, name, bytes);
+            if (body is ItemDrop item) BodyWorld.WriteRecord(item, name, bytes);
+        }
+        public BodyLease Claim(object body, Source source, Func<BodyFrame, float, Vector3> step)
+        {
+            if (body is Character creature) return CreatureBodies.Claim(creature, source, step, null);
+            return body is ItemDrop item ? LooseBodies.Claim(item, source, step, null) : null;
+        }
+        public void Observed(Guid id, double deadline) { }
+        public void Paid(Guid id) { }
+    }
+}

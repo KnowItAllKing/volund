@@ -61,7 +61,7 @@ namespace Volund.Game
         public double Now => PeerNetwork.Instance.Now;
         public bool Available => PeerNetwork.Instance.Available && Api.IsUsable(ServiceNames.OwnerRequests) && !Callbacks.Guard.ShutdownPending;
         public void Warn(string text) => VolundPlugin.Warn("owner-requests: " + text);
-        private bool TryKey(ObjectKey target, out ZDOID id)
+        internal bool TryKey(ObjectKey target, out ZDOID id)
         {
             id = default;
             if (!users.Get().Contains(target.User)) return false;

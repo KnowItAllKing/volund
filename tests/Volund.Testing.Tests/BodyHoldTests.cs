@@ -458,8 +458,8 @@ public partial class BodyHoldTests
         s.Kit.OwnerSyncDelay = 0;
         s.Kit.Handoff(s.Body, s.Payer);
         s.Kit.OwnerSyncDelay = 20;
-        s.Kit.Step();
-        Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Kit.Server));
+        // The claim reaches the server after the link's delay, whatever it is.
+        Assert.True(s.Kit.RunUntil(() => s.Body.OwnerSeenBy(s.Kit.Server) == s.Payer.Peer, 1));
         Assert.Equal(s.Owner.Peer, s.Body.OwnerSeenBy(s.Owner));
         Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Payer));
     }

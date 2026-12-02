@@ -154,8 +154,9 @@ harness's files are named as in its own source tree.
   does (`ZNet.UpdateNetTime`, `ZNet.cs:1283-1296`). The server sends `NetTime` to ready peers every two seconds
   (`ZNet.SendPeriodicData`, `ZNet.cs:1553-1563`, `1595-1604`) and the client overwrites its time with it (`RPC_NetTime`, `ZNet.cs:1606-1609`).
 - `EnvMan.IsNight` and `IsAfternoon` come from the smoothed day fraction (`EnvMan.cs:390-395`, `1107-1125`), which
-  follows world time slowly (`EnvMan.cs:353-361`) unless the time of day is locked. With the harness's lock at noon,
-  neither is ever true, so no bed sleep starts until a scenario unlocks it.
+  follows world time slowly (`EnvMan.cs:353-361`) unless the time of day is locked. At the harness's noon lock the day
+  fraction is 0.5, which `CalculateAfternoon` counts as afternoon (`EnvMan.cs:1107-1115`): the lock alone does not keep a
+  bed sleep from starting, so a scenario that must not start one keeps every character out of bed.
 - The host or server checks for sleep every two seconds (`Game.cs:295`). It starts a skip when not skipping, in the
   afternoon or at night, with every character's object `inBed`, and ten seconds after the last sleep; it calls
   `EnvMan.SkipToMorning` and broadcasts `SleepStart`, and broadcasts `SleepStop` once the skip ends

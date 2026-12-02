@@ -69,6 +69,11 @@ namespace Volund.Control
             Dirty = true;
             urgent |= changed;
         }
+        internal void ForgetMissingAppliers(CreditLedger ledger)
+        {
+            if (effects.RemoveAll(e => ledger.Applier(e.Hash) == 0) == 0) return;
+            Dirty = urgent = true;
+        }
         internal void Expire(double now)
         {
             uint t = Second(now);

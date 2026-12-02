@@ -16,11 +16,11 @@
 - Registry descriptions no longer name a consumer's tests. This wording change does not affect behavior.
 - `owner-requests` routes bounded requests to a loaded body owner and reports claim endings. Coverage checks ownership-taking calls and bindings. NetKit can hand off, unload and rebuild bodies, delay the server’s ownership view, and run the ordered ownership sweep.
 
-- The victim owner records hit contributions, accepted status appliers and zero-damage displacement. Mods can supply player credit on an owned hit and read the frozen kill report on a victim, ragdoll or tombstone.
+- The victim owner records exact hit contributions, accepted status appliers and zero-damage displacement in memory. Living creatures replicate a session-only summary of up to 122 bytes. It expires after 60 quiet world seconds. Inherited contributions carry the `SummaryOnly` flag. Mods can supply player credit on an owned hit and read the frozen kill report on a victim, ragdoll or tombstone.
 - `Health.Floor` limits damage to selected owned creatures. `HealthKit` exposes the same credit ledger and floor selection for off-game tests.
-
 - Victim owners send bounded kill reports to the server. The server raises `Kills.Reported` with the reporting connection once per kill ID in 30 minutes. Each connected contributor receives `Kills.Credited` and remembers the last 2,048 IDs. An oversized legacy lethal marker stays on the victim and corpse.
 - `Health.RequestHit` submits to the loaded owner through credit gates registered with `Health.AcceptCredit`. Owners refuse requests by default. The server can read contributions and kill reports by object key in unloaded zones.
+- Tagged hits can return the new `HealthSubmission.CreditTooLarge` value. `DamageCause` gains `Skill`, `CreditPlayerId` and a constructor overload. Volund observes fresh effects in a postfix on `SEMan.AddStatusEffect(StatusEffect, bool, int, float, short)`. Floor selection uses `Character.Awake`. Live summary replication uses `ZDO.Deserialize` and restores its session-only key on `ZDOExtraData.Init`.
 
 ## 0.6.0 (Valheim 1.0.32)
 

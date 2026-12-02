@@ -1220,6 +1220,17 @@
         "field SEMan.m_statusEffectsHashSet"
       ]
     },
+    "credit.fire-dose": {
+      "hash": "935c5fa6518d5e745a31c3a0233732b313d5ed9262e3571044e7ccf498c3eb8c",
+      "instructions": 36,
+      "references": [
+        "call StatusEffect.ResetTime()",
+        "field SE_Burning.m_damageInterval",
+        "field SE_Burning.m_fireDamageLeft",
+        "field SE_Burning.m_fireDamagePerHit",
+        "field StatusEffect.m_ttl"
+      ]
+    },
     "credit.key-hash": {
       "hash": "98b21aa0a674c4c911b7cc4bbf90856c539dd73484cc7e384f1c5980ed1e26f7",
       "instructions": 59,
@@ -1249,6 +1260,28 @@
         "field SEMan.m_statusEffects",
         "field SEMan.m_statusEffectsHashSet",
         "field StatusEffect.m_hitVariant"
+      ]
+    },
+    "credit.poison-dose": {
+      "hash": "c03550d526cf827001949cdfd3312bf29184d0f6c0a0eb76ded750e9693dc15b",
+      "instructions": 89,
+      "references": [
+        "call Character.IsPlayer()",
+        "call StatusEffect.ResetTime()",
+        "call UnityEngine.Mathf.Pow(float, float)",
+        "call ZLog.Log(object)",
+        "call float.ToString()",
+        "call int.ToString()",
+        "call string.Concat(string[])",
+        "field SE_Poison.m_TTLPerDamage",
+        "field SE_Poison.m_TTLPerDamagePlayer",
+        "field SE_Poison.m_TTLPower",
+        "field SE_Poison.m_baseTTL",
+        "field SE_Poison.m_damageInterval",
+        "field SE_Poison.m_damageLeft",
+        "field SE_Poison.m_damagePerHit",
+        "field StatusEffect.m_character",
+        "field StatusEffect.m_ttl"
       ]
     },
     "credit.prefab": {
@@ -1331,6 +1364,17 @@
       "references": [
         "call System.Collections.Generic.HashSet<int>.Add(!0)",
         "field ZDOExtraData.s_sessionOnly"
+      ]
+    },
+    "credit.spirit-dose": {
+      "hash": "07222ad21014e3bc0cddeafb8a5f8ea6b9d5c39f3dfd50709d69403b0eae5f45",
+      "instructions": 36,
+      "references": [
+        "call StatusEffect.ResetTime()",
+        "field SE_Burning.m_damageInterval",
+        "field SE_Burning.m_spiritDamageLeft",
+        "field SE_Burning.m_spiritDamagePerHit",
+        "field StatusEffect.m_ttl"
       ]
     },
     "credit.split-fire": {
@@ -1634,6 +1678,112 @@
         "call Humanoid.SetupVisEquipment(VisEquipment, bool)",
         "call UnityEngine.Component.GetComponent<VisEquipment>()",
         "call UnityEngine.Object.op_Implicit(UnityEngine.Object)"
+      ]
+    },
+    "health.loaded-character": {
+      "hash": "dfbccde5b96d7d76cbf9f007ab4af9dc967a806d1c57faa1c348f0084dc471c0",
+      "instructions": 360,
+      "references": [
+        "call Character.GetHealth()",
+        "call Character.GetMaxHealth()",
+        "call Character.InInterior()",
+        "call Character.IsPlayer()",
+        "call Character.RPC_AddAdrenaline(long, float)",
+        "call Character.RPC_AddNoise(long, float)",
+        "call Character.RPC_Damage(long, HitData)",
+        "call Character.RPC_FreezeFrame(long, float)",
+        "call Character.RPC_Heal(long, float, bool)",
+        "call Character.RPC_ResetCloth(long)",
+        "call Character.RPC_SetTamed(long, bool)",
+        "call Character.RPC_Stagger(long, UnityEngine.Vector3)",
+        "call Character.RPC_TeleportTo(long, UnityEngine.Vector3, UnityEngine.Quaternion, bool)",
+        "call Character.SetupMaxHealth()",
+        "call Game.get_instance()",
+        "call SEMan..ctor(Character, ZNetView)",
+        "call System.Action<long,HitData>..ctor(object, nint)",
+        "call System.Action<long,UnityEngine.Vector3,UnityEngine.Quaternion,bool>..ctor(object, nint)",
+        "call System.Action<long,UnityEngine.Vector3>..ctor(object, nint)",
+        "call System.Action<long,bool>..ctor(object, nint)",
+        "call System.Action<long,float,bool>..ctor(object, nint)",
+        "call System.Action<long,float>..ctor(object, nint)",
+        "call System.Action<long>..ctor(object, nint)",
+        "call System.Collections.Generic.List<Character>.Add(!0)",
+        "call UnityEngine.Animator.set_logWarnings(bool)",
+        "call UnityEngine.Component.GetComponent<BaseAI>()",
+        "call UnityEngine.Component.GetComponent<CharacterAnimEvent>()",
+        "call UnityEngine.Component.GetComponent<UnityEngine.CapsuleCollider>()",
+        "call UnityEngine.Component.GetComponent<UnityEngine.Rigidbody>()",
+        "call UnityEngine.Component.GetComponent<ZNetView>()",
+        "call UnityEngine.Component.GetComponent<ZSyncAnimation>()",
+        "call UnityEngine.Component.GetComponentInChildren<UnityEngine.Animator>()",
+        "call UnityEngine.Component.get_gameObject()",
+        "call UnityEngine.Component.get_transform()",
+        "call UnityEngine.GameObject.GetComponent<UnityEngine.LODGroup>()",
+        "call UnityEngine.LODGroup.get_localReferencePoint()",
+        "call UnityEngine.LayerMask.GetMask(string[])",
+        "call UnityEngine.LayerMask.NameToLayer(string)",
+        "call UnityEngine.Object.op_Implicit(UnityEngine.Object)",
+        "call UnityEngine.Object.op_Inequality(UnityEngine.Object, UnityEngine.Object)",
+        "call UnityEngine.Rigidbody.get_mass()",
+        "call UnityEngine.Rigidbody.set_maxDepenetrationVelocity(float)",
+        "call UnityEngine.Transform.Find(string)",
+        "call UnityEngine.Transform.get_localScale()",
+        "call UnityEngine.Transform.set_localScale(UnityEngine.Vector3)",
+        "call UnityEngine.Vector3.op_Multiply(UnityEngine.Vector3, float)",
+        "call Utils.GetBoneTransform(UnityEngine.Animator, UnityEngine.HumanBodyBones)",
+        "call ZDO.GetBool(int, bool)",
+        "call ZDO.GetInt(int, int)",
+        "call ZDO.RemoveFloat(int)",
+        "call ZNetView.GetZDO()",
+        "call ZNetView.IsOwner()",
+        "call ZNetView.Register(string, System.Action<long>)",
+        "call ZNetView.Register<HitData>(string, System.Action<long,T>)",
+        "call ZNetView.Register<UnityEngine.Vector#,UnityEngine.Quaternion,bool>(string, System.Action<long,T,U,V>)",
+        "call ZNetView.Register<UnityEngine.Vector#>(string, System.Action<long,T>)",
+        "call ZNetView.Register<bool>(string, System.Action<long,T>)",
+        "call ZNetView.Register<float,bool>(string, System.Action<long,T,U>)",
+        "call ZNetView.Register<float>(string, System.Action<long,T>)",
+        "call float.Equals(float)",
+        "field Character.m_animEvent",
+        "field Character.m_animator",
+        "field Character.m_baseAI",
+        "field Character.m_body",
+        "field Character.m_collider",
+        "field Character.m_head",
+        "field Character.m_lastHealth",
+        "field Character.m_level",
+        "field Character.m_lodGroup",
+        "field Character.m_nViewOverride",
+        "field Character.m_nview",
+        "field Character.m_originalLocalRef",
+        "field Character.m_originalMass",
+        "field Character.m_seman",
+        "field Character.m_snowPieceRayMask",
+        "field Character.m_tamed",
+        "field Character.m_visual",
+        "field Character.m_zanim",
+        "field Character.s_blockedRayMask",
+        "field Character.s_characterGhostLayer",
+        "field Character.s_characterLayer",
+        "field Character.s_characterLayerMask",
+        "field Character.s_characterNetLayer",
+        "field Character.s_characters",
+        "field Character.s_groundRayMask",
+        "field Character.s_slipperyStuffMask",
+        "field Character.s_smokeRayMask",
+        "field Game.m_enemySpeedSize",
+        "field Game.m_worldLevel",
+        "field Game.m_worldLevelEnemyMoveSpeedMultiplier",
+        "field ZDOVars.s_health",
+        "field ZDOVars.s_level",
+        "field ZDOVars.s_tamed"
+      ]
+    },
+    "health.loaded-characters": {
+      "hash": "257ca79bb9a31d961a5e29efbd4fa15850180694898e10eb7d4435d5cda7d709",
+      "instructions": 2,
+      "references": [
+        "field Character.s_characters"
       ]
     },
     "health.maximum": {

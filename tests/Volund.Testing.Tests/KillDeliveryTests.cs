@@ -149,6 +149,47 @@ public class KillDeliveryTests
         new LethalHit(id,"Fall","",0,""),Array.Empty<Contribution>());
 
     [Fact]
+    public void HandoffPreservesInheritedAndLocalRowsAcrossCorpseAndBothDeliveryEvents()
+    {
+        var k = World(2);
+        var first = k.Clients[0];
+        var next = k.Clients[1];
+        var tag = new CreditTag(first.ReportedPlayerId,Source,"sword strike");
+        var target = k.Spawn("victim",Vector3.One,first);
+        var previous = target.Loaded(first).Health;
+        previous.HitWithCredit("PlayerHit",12.25f,tag,skill:"Swords");
+        k.Unload(first,target);
+        k.Load(first,target);
+        var rows = new List<Contribution>();
+        target.Loaded(first).Health.ReadContributions(rows);
+        Assert.Equal(("sword strike",12.25f,false),(rows[0].Marker,rows[0].Damage,rows[0].SummaryOnly));
+        k.Handoff(target,next);
+        k.Load(next,target);
+        var current = target.Loaded(next).Health;
+        var reports = new List<KillReport>();
+        var notices = new List<KillReport>();
+        k.Server.Kills.Reported += reports.Add;
+        first.Kills.Credited += notices.Add;
+        k.Link(next,k.Server).Duplicate = 1;
+        k.Link(k.Server,first).Duplicate = 1;
+        current.HitWithCredit("PlayerHit",100,new CreditTag(first.ReportedPlayerId,Source,"lethal hit"),skill:"Clubs");
+        var frozen = current.Kill;
+        var corpse = k.Spawn("corpse",default,next);
+        k.CopyKillTo(next,target,corpse);
+        Assert.True(k.Server.TryReadKill(corpse.Key,out var saved));
+        Assert.True(k.RunUntil(() => notices.Count != 0,3));
+        k.Step(1);
+        foreach (var r in new[] {frozen,saved,Assert.Single(reports),Assert.Single(notices)})
+        {
+            Assert.Equal(frozen.KillId,r.KillId);
+            Assert.Equal(target.Key,r.Victim);
+            Assert.Collection(r.Contributions,
+                old => Assert.Equal((first.ReportedPlayerId,true,0,12f,"",""),(old.PlayerId,old.SummaryOnly,old.Count,old.Damage,old.Marker,old.Skill)),
+                last => Assert.Equal((first.ReportedPlayerId,false,1,87.75f,"lethal hit","Clubs"),(last.PlayerId,last.SummaryOnly,last.Count,last.Damage,last.Marker,last.Skill)));
+        }
+    }
+
+    [Fact]
     public void ServerReadsPublishedDataWithoutLoadingTheBodyAndReceivesClaimsAfterRemoval()
     {
         var k = World(1); var owner = k.Clients[0];

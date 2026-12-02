@@ -86,10 +86,15 @@ namespace Volund.Testing
 
         /// <summary>Supply the observed result of an effect application. Rejection preserves existing credit.</summary>
         public void ApplyEffect(int hash, long playerId, bool accepted)
+            => ObserveEffect(hash,playerId,CreditEffectChange.HitAdd,accepted);
+
+        /// <summary>Attribute the observed native result. Poison compares its dose and remaining damage after application.</summary>
+        public void ObserveEffect(int hash,long playerId,CreditEffectChange change,bool present,float dose=0,float remaining=0)
         {
-            if (!accepted || !CreditEnabled || !Ready(this)) return;
-            _ledger.AppliedEffect(hash, playerId, WorldTime);
-            _summary.Effect(hash,playerId,WorldTime);
+            var applier = StatusCredit.Applier(change,present,playerId,dose,remaining);
+            if (!applier.HasValue || !CreditEnabled || !Ready(this)) return;
+            _ledger.AppliedEffect(hash, applier.Value, WorldTime);
+            _summary.Effect(hash,applier.Value,WorldTime);
             Flush();
         }
         /// <summary>Record zero-damage movement with an optional contributing object.</summary>
@@ -106,6 +111,7 @@ namespace Volund.Testing
         {
             if (!(seconds >= 0) || double.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
             _realtime += seconds;
+            _floors.RetryPending();
             Flush();
         }
         private void Flush()
@@ -113,10 +119,11 @@ namespace Volund.Testing
             if (!Owned) return;
             _summary.Expire(WorldTime);
             if (!_summary.Due(_realtime)) return;
-            _published = _summary.Encode(WorldTime);
+            var next = _summary.Encode(WorldTime);
+            if (!next.AsSpan().SequenceEqual(_published)) Writes++;
+            _published = next;
             if (record != null) record.Published = _published;
             _summary.Published(_realtime);
-            Writes++;
         }
         /// <summary>Replace the owner memory with the latest complete snapshot received by the successor.</summary>
         public void TransferToNewOwner()
@@ -150,6 +157,7 @@ namespace Volund.Testing
             _guard = guard ?? new CallbackGuard(Warnings.Add);
             _rules = new DamageRules(_guard, Warnings.Add);
             _floors = new HealthFloors(_guard, Warnings.Add);
+            _floors.Remember(this, s => ReferenceEquals(this,s) && Exists);
         }
 
         /// <summary>Register a damage rule for one stage and return its removal handle.</summary>
@@ -208,8 +216,7 @@ namespace Volund.Testing
                 }
                 if (CreditEnabled && Health < before)
                 {
-                    var path = statusTick ? ContributionKind.StatusTick : cause.IsFall ? ContributionKind.Fall :
-                        attacker != null || credit.HasValue ? ContributionKind.Hit : ContributionKind.Environment;
+                    var path = StatusCredit.Kind(statusTick,cause.IsFall,attacker != null,credit.HasValue);
                     _ledger.Add(player, contributor, path, credit?.Key ?? "", credit?.Marker ?? "", skill, WorldTime, before - Health);
                     _summary.Add(player,path,WorldTime,before-Health);
                     if (Health == 0)

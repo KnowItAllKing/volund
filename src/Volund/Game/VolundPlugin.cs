@@ -139,6 +139,7 @@ namespace Volund.Game
             ServiceGate.TryRun(ServiceNames.DamageCredit, "delivering kill reports", () => Kills.Delivery?.Update());
             ServiceStates.Deliver();
             ServiceGate.TryRun(ServiceNames.Items, "observing local inventory", Items.Observe);
+            ServiceGate.TryRun(ServiceNames.Health, "retrying health floor predicates", Health.RetryFloorSelections);
             ServiceGate.TryRun(ServiceNames.DamageCredit, "publishing credit records", Health.FlushCredit);
             PlayerContacts.Observe();
             PlayerHoldsDriver.Observe();

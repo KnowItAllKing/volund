@@ -112,11 +112,8 @@ namespace Volund.Control
     internal sealed class CreditLedger
     {
         internal const int LedgerBytes = 1024, MaxEntries = 16;
-        // One row count plus 16 hash/int64 player/double time triples.
-        internal const int ApplierBytes = 321;
-        // A frozen record has a 61-byte report header and an empty applier table.
-        // The largest combination is a live ledger plus all appliers and the one-byte live flag.
-        internal const int MaxBytes = LedgerBytes + ApplierBytes + 1;
+        // Death flag, GUID, victim facts, contribution table, and an empty effect table.
+        internal const int MaxBytes = 61 + LedgerBytes + 1;
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly List<Contribution> entries = new List<Contribution>();
         private readonly List<(int Hash, long Player, double At)> effects = new List<(int, long, double)>();
@@ -126,8 +123,6 @@ namespace Volund.Control
         internal long VictimPlayer;
         internal double At;
         internal Vector3 Position;
-        internal bool Dirty { get; private set; }
-        private double nextWrite = double.NegativeInfinity;
 
         internal static bool Fits(string value, int limit)
         {
@@ -143,7 +138,7 @@ namespace Volund.Control
         internal bool AppliersFull => effects.Count == MaxEntries;
         internal void ForgetInactive(Predicate<int> active)
         {
-            if (effects.RemoveAll(e => !active(e.Hash)) != 0) Dirty = true;
+            effects.RemoveAll(e => !active(e.Hash));
         }
 
         internal void AppliedEffect(int hash, long player, double at)
@@ -158,7 +153,6 @@ namespace Volund.Control
                 if (effects.Count == MaxEntries) effects.RemoveAt(0);
                 effects.Add((hash, player, at));
             }
-            Dirty = true;
         }
         private static int Size(Contribution e) => 48 + Utf8.GetByteCount(e.SourceKey) + Utf8.GetByteCount(e.Marker) + Utf8.GetByteCount(e.Skill);
         internal void Inherit(Contribution row) => entries.Add(row);
@@ -178,14 +172,12 @@ namespace Volund.Control
                 bytes -= Size(entries[0]);
                 entries.RemoveAt(0);
             }
-            Dirty = true;
         }
         internal void Freeze(Guid id, ObjectKey victim, int prefab, long player, double now, Vector3 position)
         {
             if (DeathId != Guid.Empty) return;
             DeathId = id; Victim = victim; Prefab = prefab; VictimPlayer = player; At = now; Position = position;
             effects.Clear();
-            Dirty = true;
         }
         internal void Recover()
         {
@@ -193,7 +185,6 @@ namespace Volund.Control
             DeathId = Guid.Empty;
             entries.Clear();
             effects.Clear();
-            Dirty = true;
         }
         internal static byte[] EncodeFrozen(KillReport report)
         {
@@ -205,19 +196,14 @@ namespace Volund.Control
         internal KillReport Report(LethalHit lethal, bool complete = true, PeerConnection reporter = default) => lethal.HitId != Guid.Empty && DeathId == lethal.HitId
             ? new KillReport(Victim, Prefab, VictimPlayer, At, Position, lethal, entries.ToArray(), complete, reporter) : null;
         internal int Read(List<Contribution> into) { into.AddRange(entries); return entries.Count; }
-        internal bool Due(double realtime) => Dirty && realtime >= nextWrite;
-        internal void Published(double realtime) { nextWrite = realtime + 0.2; Dirty = false; }
-
         internal byte[] Encode()
         {
             using var buffer = new MemoryStream();
             using var w = new BinaryWriter(buffer, Utf8, true);
-            w.Write((byte)(DeathId == Guid.Empty ? 0 : 1));
-            if (DeathId != Guid.Empty)
-            {
-                w.Write(DeathId.ToByteArray()); w.Write(Victim.User); w.Write(Victim.Id); w.Write(Prefab);
-                w.Write(VictimPlayer); w.Write(At); w.Write(Position.X); w.Write(Position.Y); w.Write(Position.Z);
-            }
+            if (DeathId == Guid.Empty) throw new InvalidOperationException("Only a frozen ledger can be encoded.");
+            w.Write((byte)1);
+            w.Write(DeathId.ToByteArray()); w.Write(Victim.User); w.Write(Victim.Id); w.Write(Prefab);
+            w.Write(VictimPlayer); w.Write(At); w.Write(Position.X); w.Write(Position.Y); w.Write(Position.Z);
             w.Write((byte)entries.Count);
             foreach (var e in entries)
             {
@@ -225,8 +211,7 @@ namespace Volund.Control
                 w.Write(e.SourceKey); w.Write(e.Marker); w.Write(e.Skill); w.Write(e.FirstAt); w.Write(e.LastAt);
                 w.Write(e.Damage); w.Write(e.Count);
             }
-            w.Write((byte)effects.Count);
-            foreach (var e in effects) { w.Write(e.Hash); w.Write(e.Player); w.Write(e.At); }
+            w.Write((byte)0);
             return buffer.ToArray();
         }
 
@@ -249,17 +234,13 @@ namespace Volund.Control
                 using var stream = new MemoryStream(data, false);
                 using var r = new BinaryReader(stream, Utf8);
                 var result = new CreditLedger();
-                byte frozen = r.ReadByte();
-                if (frozen > 1) return empty;
-                if (frozen == 1)
-                {
-                    result.DeathId = new Guid(r.ReadBytes(16));
-                    if (result.DeathId == Guid.Empty) return empty;
-                    result.Victim = new ObjectKey(r.ReadInt64(), r.ReadUInt32()); result.Prefab = r.ReadInt32();
-                    result.VictimPlayer = r.ReadInt64(); result.At = r.ReadDouble();
-                    result.Position = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-                }
-                long start = stream.Position;
+                if (r.ReadByte() != 1) return empty;
+                result.DeathId = new Guid(r.ReadBytes(16));
+                result.Victim = new ObjectKey(r.ReadInt64(), r.ReadUInt32()); result.Prefab = r.ReadInt32();
+                result.VictimPlayer = r.ReadInt64(); result.At = r.ReadDouble();
+                result.Position = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                if (result.DeathId == Guid.Empty || !result.Victim.IsValid || !Finite(result.At) ||
+                    !Finite(result.Position.X) || !Finite(result.Position.Y) || !Finite(result.Position.Z)) return empty;
                 int count = r.ReadByte();
                 if (count > MaxEntries) return empty;
                 for (int i = 0; i < count; i++)
@@ -276,15 +257,7 @@ namespace Volund.Control
                             p.Kind == e.Kind && p.SourceKey == e.SourceKey)) return empty;
                     result.entries.Add(e);
                 }
-                if (stream.Position - start > LedgerBytes) return empty;
-                int effects = r.ReadByte();
-                if (effects > MaxEntries || frozen == 1 && effects != 0) return empty;
-                for (int i = 0; i < effects; i++)
-                {
-                    int hash = r.ReadInt32(); long player = r.ReadInt64(); double at = r.ReadDouble();
-                    if (player == 0 || !Finite(at) || result.effects.Exists(e => e.Hash == hash)) return empty;
-                    result.effects.Add((hash,player,at));
-                }
+                if (r.ReadByte() != 0) return empty;
                 return stream.Position == stream.Length ? result : empty;
             }
             catch (IOException) { return empty; }

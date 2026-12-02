@@ -65,11 +65,12 @@ public class CreditTests
         var ledger = new CreditLedger();
         for (int i = 0; i < 5; i++)
             ledger.Add(i, default, ContributionKind.Hit, new string('s',64), new string('m',64), new string('k',32), i, 1);
+        ledger.Freeze(Guid.NewGuid(),new ObjectKey(2,3),10,0,5,default);
         var bytes = ledger.Encode();
         var restored = new List<Contribution>();
         Assert.Equal(4, CreditLedger.Decode(bytes).Read(restored));
         Assert.Equal(new long[] {1,2,3,4}, restored.Select(e => e.PlayerId));
-        Assert.Equal(1 + 1 + 4 * 208 + 1, bytes.Length);
+        Assert.Equal(61 + 1 + 4 * 208 + 1, bytes.Length);
         Assert.True(bytes.Length <= CreditLedger.MaxBytes);
         foreach (int cut in new[] { 0, 3, bytes.Length - 1 })
             Assert.Equal(0, CreditLedger.Decode(bytes[..cut]).Read(new()));
@@ -215,17 +216,17 @@ public class CreditTests
         var nested = new ConsumerFunc<bool>(() =>
         {
             Assert.Equal(8, floors.Minimum(selected, _ => true));
-            Assert.Equal(0, floors.Minimum(other, _ => true));
+            Assert.Equal(11, floors.Minimum(other, _ => true));
             Assert.Equal(11, floors.Minimum(unknown, _ => true));
             return true;
         });
         Assert.True(nested.Call(guard, _ => true, selected, out bool completed, out string error));
         Assert.Null(error);
         Assert.True(completed);
-        Assert.Equal(2, calls);
+        Assert.Equal(4, calls);
         Assert.Equal(11, floors.Minimum(other, _ => true));
         Assert.Equal(11, floors.Minimum(other, _ => true));
-        Assert.Equal(3, calls);
+        Assert.Equal(4, calls);
         first.Dispose();
         Assert.Equal(0, floors.Minimum(selected, _ => true));
     }
@@ -239,31 +240,28 @@ public class CreditTests
             ledger.Add(i, default, ContributionKind.Hit, "", "", new string('x', i == 16 ? 30 : 15), i, 1);
             ledger.AppliedEffect(i, 100 + i, i);
         }
-        var bytes = ledger.Encode();
-        Assert.Equal(1346, bytes.Length);
-        var restored = CreditLedger.Decode(bytes);
-        Assert.Equal(16, restored.Read(new()));
-        for (int i = 1; i <= 16; i++) Assert.Equal(100 + i, restored.Applier(i));
-        Assert.Equal(bytes, restored.Encode());
-
+        for (int i = 1; i <= 16; i++) Assert.Equal(100 + i, ledger.Applier(i));
         var death = Guid.NewGuid();
-        restored.Freeze(death, new ObjectKey(10, 4), 100, 0, 55, default);
-        Assert.Equal(1086, restored.Encode().Length);
-        Assert.Equal(death, CreditLedger.Decode(restored.Encode()).DeathId);
-        restored.Add(42, default, ContributionKind.Hit, "", "", "", 57, 1);
-        Assert.Equal(16, restored.Read(new()));
+        ledger.Freeze(death, new ObjectKey(10, 4), 100, 0, 55, default);
+        var bytes = ledger.Encode();
+        Assert.Equal(1086,bytes.Length);
+        var restored = CreditLedger.Decode(bytes);
+        Assert.Equal(death,restored.DeathId);
+        Assert.Equal(bytes,restored.Encode());
+        restored.Add(42,default,ContributionKind.Hit,"","","",57,1);
+        Assert.Equal(bytes,restored.Encode());
     }
 
     [Fact]
     public void IdenticalApplierDoesNotDirtyTheSnapshot()
     {
-        var ledger = new CreditLedger();
-        ledger.AppliedEffect(5, 77, 3);
-        ledger.Published(0);
-        ledger.AppliedEffect(5, 77, 3);
-        Assert.False(ledger.Due(1));
-        ledger.AppliedEffect(5, 0, 4);
-        Assert.True(ledger.Due(1));
-        Assert.Equal(0, ledger.Applier(5));
+        var summary = new CreditSummary();
+        summary.Effect(5,77,3);
+        summary.Published(0);
+        summary.Effect(5,77,3);
+        Assert.False(summary.Due(.5));
+        summary.Effect(5,0,4);
+        Assert.True(summary.Due(.5));
+        Assert.Null(summary.Encode(4));
     }
 }

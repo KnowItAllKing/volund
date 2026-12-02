@@ -89,7 +89,27 @@ namespace Volund
         }
 
         /// <summary>Limit damage on selected owned subjects. Overlapping floors keep the highest minimum.</summary>
-        public static IDisposable Floor(Source owner, Predicate<object> applies, float minimum) => Floors.Add(owner, applies, minimum);
+        public static IDisposable Floor(Source owner, Predicate<object> applies, float minimum)
+        {
+            Api.Require(ServiceNames.Health);
+            if (!Installed || Callbacks.Guard.ShutdownPending) throw new InvalidOperationException("Owner health hooks are unavailable.");
+            var registration = Floors.Add(owner,applies,minimum,RememberLoadedCharacters);
+            Api.Require(ServiceNames.Health);
+            return registration;
+        }
+        private static bool RememberLoadedCharacters(HealthFloors floors) =>
+            ServiceGate.TryRun(ServiceNames.Health,"selecting floors for loaded characters",() =>
+            {
+                foreach (var c in LoadedCharacters.Call().ToArray()) if (c) floors.Remember(c,LoadedCharacter);
+            });
+        private static readonly GameMethod<Func<List<Character>>> LoadedCharacters =
+            Bind.Method<Func<List<Character>>>(HealthDependencies.LoadedCharacters);
+        private static bool LoadedCharacter(object subject) => subject is Character c && c;
+        private static void CharacterLoaded(Character __instance)
+        {
+            if (Floors.Tracking) ServiceGate.TryRun(ServiceNames.Health,"selecting floors on a loaded character",() => Floors.Observe(__instance,LoadedCharacter));
+        }
+        internal static void RetryFloorSelections() => Floors.RetryPending();
 
         private static void ObserveFloors(Character c)
         {
@@ -229,7 +249,11 @@ namespace Volund
             if (state.Summary.Due(elapsed))
             {
                 byte[] bytes = state.Summary.Encode(now);
-                if (bytes != null) WriteBytes.Call(state.Data,SummaryKey,bytes);
+                if (bytes != null)
+                {
+                    if (!bytes.AsSpan().SequenceEqual(ReadBytes.Call(state.Data,SummaryKey,null)))
+                        WriteBytes.Call(state.Data,SummaryKey,bytes);
+                }
                 else if (RemoveSummary.Call(state.Data,summaryHash)) DataChanged.Call(state.Data);
                 state.Summary.Published(elapsed);
             }
@@ -244,7 +268,7 @@ namespace Volund
             if (elapsed < nextSweep) return;
             nextSweep = elapsed + .2;
             var world = Net.Get();
-            if (!ReferenceEquals(creditWorld, world)) { ResetCredit(); return; }
+            if (!world || !ReferenceEquals(creditWorld, world)) { ResetCredit(); return; }
             double now = Now;
             foreach (var pair in received.ToArray())
             {
@@ -289,8 +313,7 @@ namespace Volund
                 if (!(after < before)) return;
                 var delivery = Delivery(c, hit);
                 var tag = delivery.Credit;
-                var kind = delivery.StatusTick ? ContributionKind.StatusTick : Kind.Get(hit) == HitData.HitType.Fall ? ContributionKind.Fall :
-                    HaveAttacker.Call(hit) || tag.HasValue ? ContributionKind.Hit : ContributionKind.Environment;
+                var kind = StatusCredit.Kind(delivery.StatusTick,Kind.Get(hit) == HitData.HitType.Fall,HaveAttacker.Call(hit),tag.HasValue);
                 var state = State(c);
                 double at = Now;
                 long player = CreditPlayer(hit,delivery);
@@ -310,7 +333,10 @@ namespace Volund
         private static void CopyCredit(Character c, ZNetView corpse) => ServiceGate.TryRun(CreditService, "copying the kill report", () =>
         {
             var ledger = State(c).Ledger;
-            if (ledger.DeathId != Guid.Empty) WriteBytes.Call(Zdo.Call(corpse), CreditKey, ledger.Encode());
+            if (ledger.DeathId == Guid.Empty) return;
+            var data = Zdo.Call(corpse);
+            var bytes = ledger.Encode();
+            if (!bytes.AsSpan().SequenceEqual(ReadBytes.Call(data,CreditKey,null))) WriteBytes.Call(data,CreditKey,bytes);
         });
         private static void MarkTick(Character c, HitData hit, StatusEffect effect)
         {
@@ -346,6 +372,7 @@ namespace Volund
             var bytes = ReadBytes.Call(__instance,SummaryKey,null);
             if (bytes == null) return;
             var world = Net.Get();
+            if (!world) return;
             if (!ReferenceEquals(world,creditWorld)) { ResetCredit(); creditWorld = world; }
             var summary = CreditSummary.Decode(bytes,Now);
             if (summary.Empty) RemoveSummary.Call(__instance,summaryHash);
@@ -361,28 +388,36 @@ namespace Volund
             ServiceGate.TryRun(CreditService, "forgetting a previous effect instance", () =>
             {
                 var c = Subject.Get(__result);
-                if (Owned(c)) SetApplier(c, NameHash.Call(__result), 0);
+                if (Owned(c)) ObserveEffect(c,NameHash.Call(__result),CreditEffectChange.FreshInstance,true,0);
             });
         }
 
         private static void SetApplier(Character c, int hash, long player)
         {
-            var ledger = State(c).Ledger;
+            var state = State(c);
+            var ledger = state.Ledger;
             if (player != 0 && ledger.AppliersFull)
             {
                 var manager = Effects.Get(c);
                 ledger.ForgetInactive(active => Lookup.Call(manager, active));
+                state.Summary.ForgetMissingAppliers(ledger);
             }
-            ledger.AppliedEffect(hash, player, Now);
-            State(c).Summary.Effect(hash,player,Now);
-            Publish(c);
+            double now = Now;
+            ledger.AppliedEffect(hash,player,now);
+            state.Summary.Effect(hash,player,now);
+            Publish(state);
         }
 
-        private static void ExplicitEffect(StatusEffect effect, Character c, HitData hit)
+        private static void ObserveEffect(Character c,int hash,CreditEffectChange change,bool present,long player,float dose=0,float remaining=0)
+        {
+            var applier = StatusCredit.Applier(change,present,player,dose,remaining);
+            if (applier.HasValue) SetApplier(c,hash,applier.Value);
+        }
+        private static void ExplicitEffect(StatusEffect effect, Character c, HitData hit, CreditEffectChange change)
         {
             if (HasTick(effect)) ServiceGate.TryRun(CreditService, "attributing an explicit effect", () =>
             {
-                if (Owned(c)) SetApplier(c, NameHash.Call(effect), CreditPlayer(hit, Delivery(c, hit)));
+                if (Owned(c)) ObserveEffect(c,NameHash.Call(effect),change,true,CreditPlayer(hit, Delivery(c, hit)));
             });
         }
 
@@ -394,11 +429,9 @@ namespace Volund
                 if (!Owned(c)) return;
                 int hash = SplitHashes[channel].Get();
                 var effect = Lookup.Call(Effects.Get(c), hash);
-                if (!effect) return;
-                // AddDamage leaves exactly the incoming dose when it resets poison time (including equality).
-                // A rejected dose leaves a strictly larger remainder. Rejected fire or spirit removes the effect.
-                if (channel == 2 && (!(effect is SE_Poison poison) || Remaining.Get(poison) != amount)) return;
-                SetApplier(c, hash, CreditPlayer(hit, Delivery(c, hit)));
+                var change = channel == 0 ? CreditEffectChange.Fire : channel == 1 ? CreditEffectChange.Spirit : CreditEffectChange.Poison;
+                ObserveEffect(c,hash,change,effect && (channel != 2 || effect is SE_Poison),CreditPlayer(hit,Delivery(c,hit)),
+                    amount,effect is SE_Poison poison ? Remaining.Get(poison) : 0);
             });
         }
 
@@ -410,11 +443,11 @@ namespace Volund
                 var code = original.Select(i => new CodeInstruction(i)).ToList();
                 int add = Anchor(code, D.Add);
                 code.InsertRange(add + 1, new[] { new CodeInstruction(OpCodes.Dup), new CodeInstruction(OpCodes.Ldarg_0),
-                    new CodeInstruction(OpCodes.Ldarg_2), new CodeInstruction(OpCodes.Call, Patch(nameof(ExplicitEffect))) });
+                    new CodeInstruction(OpCodes.Ldarg_2), new CodeInstruction(OpCodes.Ldc_I4,(int)CreditEffectChange.HitAdd), new CodeInstruction(OpCodes.Call, Patch(nameof(ExplicitEffect))) });
                 int reset = Anchor(code, D.Reset);
                 code.Insert(reset, new CodeInstruction(OpCodes.Dup).MoveLabelsFrom(code[reset]));
                 code.InsertRange(reset + 2, new[] { new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldarg_2),
-                    new CodeInstruction(OpCodes.Call, Patch(nameof(ExplicitEffect))) });
+                    new CodeInstruction(OpCodes.Ldc_I4,(int)CreditEffectChange.HitReset), new CodeInstruction(OpCodes.Call, Patch(nameof(ExplicitEffect))) });
                 var variant = generator.DeclareLocal(typeof(short));
                 var amount = generator.DeclareLocal(typeof(float));
                 var methods = new[] { D.Fire, D.Spirit, D.Poison };

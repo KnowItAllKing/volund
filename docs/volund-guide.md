@@ -428,7 +428,7 @@ Both `traversal-input` and `oriented-presentation` include dedicated off-game te
 
 ## Owner damage credit and health floors
 
-On the victim's owner, `Health.ReadContributions(victim, into)` appends the current entries to your list. Each damage entry measures the HP removed by the game's health write. Overkill contributes only the HP the victim had left. A hit absorbed in full contributes zero entries. Mods that write health directly bypass this observation.
+Valheim normally assigns a creature to a nearby client for simulation. On the victim's owner, `Health.ReadContributions(victim, into)` appends the current entries to your list. Each damage entry measures the HP removed by the game's health write. Overkill contributes only the HP the victim had left. A hit absorbed in full contributes zero entries. Mods that write health directly bypass this observation.
 
 For native player hits, `PlayerId` comes from the attacker's own network record, looked up by the hit's object ID even if the character has unloaded. Zero means no player identity was available. `Contributor` is the object's session key from the hit, including when the attacker has since unloaded. The skill is the hit's skill enum name, empty for `None`. Rules receive these facts in `DamageCause.Skill` and `DamageCause.CreditPlayerId`. A native hit has an empty source key and marker.
 
@@ -449,9 +449,9 @@ The ledger merges entries with the same player ID, object key, kind and source k
 | Split fire and spirit | The post-resistance channel is positive and its burning or spirit effect survives application. The game removes an effect when it rejects its first tick as too small. |
 | Split poison | The game leaves the incoming dose as the remaining poison. It accepts an equal or stronger dose and resets the timer. A smaller dose leaves the previous applier in place. |
 
-The five tick sites use the active effect's name hash to look up its credited player. Fire and spirit use separate hashes. A fresh effect instance starts without the previous instance's applier. A tick with no credited hit, including one from an environmental effect, has kind `StatusTick` and player ID zero. An accepted hit from an anonymous source clears the previous player. The table retains the 16 most recently applied or refreshed credited effects. The oldest loses credit when the table needs room for another active effect.
+Environmental smoke, lava and wetness can refresh an existing effect without a hit. That refresh keeps its previous applier. The five tick sites use the active effect's name hash to look up its credited player. Fire and spirit use separate hashes. A fresh effect instance starts without the previous instance's applier. A tick with no credited hit, including one from an environmental effect, has kind `StatusTick` and player ID zero. An accepted hit from an anonymous source clears the previous player. The table retains the 16 most recently applied or refreshed credited effects. The oldest loses credit when the table needs room for another active effect.
 
-The owner's memory holds up to 16 contribution rows in a 1,024-byte encoding and 16 effect appliers. Four maximum-size contribution rows always fit. The least recently observed row goes first, even when the world clock moves backwards. A newly observed lethal hit therefore keeps its row. A freeze on the owner preserves the exact rows it witnessed and the inherited summary rows still in its ledger. A ragdoll or tombstone receives that frozen value once, up to 1,086 bytes, alongside the original lethal hit and marker.
+The owner's memory holds up to 16 contribution rows in a 1,024-byte encoding and 16 effect appliers. Each applier holds 20 bytes of field data for the player ID, effect hash and time. Together the two tables hold at most 1,344 bytes of encoded data, excluding runtime collection and string overhead. Four maximum-size contribution rows always fit. The least recently observed row goes first, even when the world clock moves backwards. A newly observed lethal hit therefore keeps its row. A freeze on the owner preserves the exact rows it witnessed and the inherited summary rows still in its ledger. A ragdoll or tombstone receives that frozen value once, up to 1,086 bytes, alongside the original lethal hit and marker.
 
 The living body's replicated summary carries five (player ID, kind) totals and four credited effect hashes. Among contribution rows, a distinct player takes priority over a second row for another player. Anonymous hits of the same kind share one total. Each row gives the last whole world second and damage rounded to the nearest HP, capped at 65,535. An inherited row has `SummaryOnly == true`, unknown count zero, an empty contributor key, source, skill and marker, and both timestamps equal to that last second. Subsequent owner-witnessed hits produce separate exact rows.
 
@@ -483,6 +483,27 @@ The server suppresses each kill ID for 30 minutes of elapsed server time. A dupl
 
 The owner queues up to 64 reports, paced at 20 sends per second. Each endpoint stages up to 256 incoming messages for update. Forwarding needs at most 16 destinations per kill. A full transport queue can defer a notice for five seconds, with up to 1,024 pending notices on the server. Reports and notices have one transport submission per destination once accepted. Departure, packet loss or exhausted budgets can prevent delivery. The owner never stalls native damage or death to wait for the network.
 
+### Awarding experience on a trusted server
+
+Subscribe to `Kills.Reported` on the server after `damage-credit` and `peer-channel` are available. For example, this policy awards ten experience points to each named player whose retained rows show positive damage. A victim owner can also read its report synchronously during `Character.m_onDeath`, before Valheim destroys a creature.
+
+```csharp
+void OnReported(KillReport report)
+{
+    var players = new HashSet<long>();
+    foreach (var row in report.Contributions)
+        if (row.PlayerId != 0 && row.Damage > 0)
+            players.Add(row.PlayerId);
+
+    foreach (long player in players)
+        experience.GrantOnce(report.KillId, player, 10);
+}
+```
+
+`experience.GrantOnce` belongs to the mod. Store the kill ID and player ID alongside the experience increment in one transaction. This lets the mod pay disconnected contributors and prevents a late replay or server restart from paying twice. An inherited `SummaryOnly` row has rounded damage and no source, marker or hit count. A policy that requires an exact amount or a particular tag should use owner-witnessed rows only. To count a push, explicitly include `Displacement` in the policy.
+
+Attach the handler with `Kills.Reported += OnReported` and detach it on unload. On each client, `Kills.Credited` can show participation for the signed-in player. Use the mod's own confirmed balance for an award notification. The notice carries the owner's report and says nothing about whether the experience transaction succeeded. For a remotely owned victim, register `Health.AcceptCredit` on its prospective owners and inspect the final answer from `Health.RequestHit` as described below.
+
 ### Asking the victim's owner to apply a hit
 
 `Health.RequestHit(target, hit, credit, answered)` uses the owner-request router with a five-second deadline. The caller receives the router's single final answer. `Admitted` means the owner submitted the hit to the ordinary damage path. Vanilla admission, shields, resistances and registered health rules determine the HP change.
@@ -493,9 +514,11 @@ The request carries the game's serialized hit fields. A Unity collider is local 
 
 ### Keeping an owned creature alive
 
-Register `Health.Floor(source, applies, minimum)` on every peer that can own the creature. Dispose the returned handle to remove it. Give it a positive finite HP minimum. An incoming hit can leave a creature already below the requested floor at its current HP. The floor never heals. After ordinary fall or final rules have run, the owner limits the remaining damage to preserve the highest matching minimum. Contributions measure the resulting HP loss. Direct health writes by mods bypass the floor.
+Register `Health.Floor(source, applies, minimum)` on every peer that can own the creature. Dispose the returned handle to remove it. Give it a positive finite HP minimum. An incoming hit can leave a creature already below the requested floor at its current HP. The floor never heals. After ordinary fall or final rules have run, the owner limits the remaining damage to preserve the highest matching minimum. Contributions measure the resulting HP loss. Direct health writes by mods, changes to maximum health and the game spending HP through `Character.UseHealth` bypass the floor and the ledger.
 
-Use a stable property of the creature for the predicate. The owner remembers its answer for each loaded creature and reevaluates on ordinary contact after registrations change. Native damage triggered inside a consumer callback uses the remembered selection and ignores disposed floors. A creature first encountered inside such a callback has no answer yet. For that hit the owner conservatively uses the highest registered floor. The next ordinary contact evaluates its predicates. The selection expires with its creature.
+Use a stable property of the creature for the predicate. Volund selects already loaded creatures before activating a floor and selects new creatures as they load, including replicas that may later gain ownership. Registration changes refresh the remembered answers. Inside a callback, damage uses the remembered selection. A creature created and hit inside that callback uses the highest active floor until the callback returns. A predicate exception protects the creature, logs the error once and allows up to three attempts per creature and registration. Volund retries on the next ordinary contact or plugin update. Three consecutive failures keep that floor selected. `Health.Floor` requires the `health` service. A game binding fault in a floor hook disables the health service for the session. Watch `Api.StatusChanged` for that change after registration.
+
+The [in-game gate](health-credit-gate.md) gives the assertions for native damage parity, floor selection, ownership changes and delivery.
 
 ## Sending messages between peers
 

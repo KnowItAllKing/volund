@@ -237,6 +237,7 @@ namespace Volund
             _ = Apply.Call;
             if (!Application.isBatchMode) _ = TombSetup.Call;
             var s = ServiceCatalog.Health;
+            Hooks.Postfix(s,D.CharacterAwake,Patch(nameof(CharacterLoaded)));
             foreach (var tick in new[] { D.Stats, D.Wet }) Hooks.Transpiler(s, tick, Patch(nameof(RoutedStatusIL)));
             foreach (var tick in new[] { D.Poison, D.Burning, D.Smoke }) Hooks.Transpiler(s, tick, Patch(nameof(DirectStatusIL)));
             Hooks.Prefix(s, D.RpcDamage, Patch(nameof(DecodeStatus)), Priority.First);
@@ -283,7 +284,7 @@ namespace Volund
             ServiceGate.Run(ServiceNames.Health, "applying fall protection before shields", () =>
             {
                 if (hit == null || Kind.Get(hit) != HitData.HitType.Fall) return true;
-                if (!Ready(__instance)) return false;
+                if (!Ready(__instance)) return !Rules.HasFallRules;
                 if (DebugFlying.Call(__instance) || Teleporting.Call(__instance) || Cutscene.Call(__instance) || Cinematic.Call()) return true;
                 var delivery = Delivery(__instance, hit);
                 ref var channels = ref Channels.Ref(hit);

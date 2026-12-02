@@ -1,96 +1,147 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace Volund.Control
 {
     internal sealed class HealthFloors
     {
+        private sealed class Answer
+        {
+            internal bool Selected;
+            internal int Failures;
+            internal bool Warned;
+            internal bool RetryQueued;
+        }
+        private sealed class Subject
+        {
+            internal Func<object,bool> Live;
+        }
         private sealed class Floor : IDisposable
         {
             internal HealthFloors Owner;
-            internal ConsumerFunc<object, float, bool> Applies;
+            internal Source Source;
+            internal ConsumerFunc<object,float,bool> Applies;
             internal float Minimum;
-            internal long Registration;
+            internal bool Disposed;
+            internal readonly ConditionalWeakTable<object,Answer> Answers = new();
             public void Dispose() => Owner.guard.Defer(() =>
             {
-                if (Owner.entries.Remove(this)) Owner.generation++;
+                Disposed = true;
+                if (Owner.entries.Remove(this)) Owner.guard.WhenIdle(Owner.Refresh);
             });
         }
 
-        private sealed class Selection
-        {
-            internal long Generation;
-            internal HashSet<long> Matching;
-            internal float Minimum;
-        }
-
-        private readonly RankedSet<Floor> entries = new RankedSet<Floor>();
+        private readonly RankedSet<Floor> entries = new();
         private readonly CallbackGuard guard;
         private readonly Action<string> warn;
-        private ConditionalWeakTable<object,Selection> selections = new ConditionalWeakTable<object,Selection>();
-        private long generation;
-        private long nextRegistration;
+        private readonly Queue<(Floor Floor, WeakReference<object> Victim)> retries = new();
+        private ConditionalWeakTable<object,Subject> subjects = new();
+        private bool selecting;
+        internal bool Tracking => Any || selecting;
         internal HealthFloors(CallbackGuard guard, Action<string> warn) { this.guard = guard; this.warn = warn; }
-        internal IDisposable Add(Source owner, Predicate<object> applies, float minimum)
+        internal IDisposable Add(Source owner, Predicate<object> applies, float minimum, Func<HealthFloors,bool> rememberLoaded = null)
         {
             if (!owner.IsValid) throw new ArgumentException("A floor needs a source.", nameof(owner));
             if (!(minimum > 0) || float.IsInfinity(minimum)) throw new ArgumentOutOfRangeException(nameof(minimum));
-            var floor = new Floor { Owner = this, Applies = ConsumerFunc<object,float,bool>.ForFloor(applies),
-                Minimum = minimum, Registration = ++nextRegistration };
-            guard.DeferRegistration(() =>
+            var floor = new Floor { Owner = this, Source = owner, Applies = ConsumerFunc<object,float,bool>.ForFloor(applies), Minimum = minimum };
+            guard.WhenIdle(() =>
             {
-                if (entries.Add(owner, floor)) generation++;
-                else warn("Duplicate health floor " + owner);
+                if (floor.Disposed) return;
+                if (entries.Snapshot.Any(e => e.Source.SameKey(owner))) { warn("Duplicate health floor " + owner); return; }
+                // A predicate can itself deal damage. Publish this registration only when the
+                // existing subjects have answers; such damage still uses the previous set.
+                selecting = true;
+                try
+                {
+                    if (rememberLoaded != null && !rememberLoaded(this)) return;
+                    Refresh();
+                    foreach (var subject in subjects.ToArray()) Evaluate(floor,subject.Key,subject.Value.Live,true);
+                    if (!floor.Disposed && !guard.ShutdownPending) entries.Add(owner,floor);
+                }
+                finally { selecting = false; }
             });
             return floor;
         }
 
-        internal float Minimum(object victim, Func<object,bool> owned)
+        private void Refresh()
         {
-            if (!Any || guard.ShutdownPending) return 0;
-            selections.TryGetValue(victim, out var remembered);
-            if (remembered != null && remembered.Generation == generation) return remembered.Minimum;
-            var snapshot = entries.Snapshot;
-            if (guard.InCallback)
+            foreach (var subject in subjects.ToArray())
+                foreach (var entry in entries.Snapshot) Evaluate(entry.Value,subject.Key,subject.Value.Live,true);
+        }
+        internal void Observe(object victim, Func<object,bool> live)
+        {
+            Remember(victim,live);
+            guard.WhenIdle(() => { if (live(victim)) Minimum(victim,live); });
+        }
+        internal void Remember(object victim, Func<object,bool> live) => subjects.GetOrCreateValue(victim).Live = live;
+        private bool Evaluate(Floor floor, object victim, Func<object,bool> live, bool refresh)
+        {
+            if (floor.Disposed || !live(victim)) return false;
+            bool known = floor.Answers.TryGetValue(victim,out var answer);
+            if (guard.InCallback) return !known || answer.Selected;
+            if (known && (answer.Failures >= 3 || answer.Failures == 0 && !refresh)) return answer.Selected;
+            if (!known) answer = floor.Answers.GetOrCreateValue(victim);
+            bool previous = answer.Selected;
+            if (!known) answer.Selected = true;
+            if (!floor.Applies.Call(guard,victim,0,live,victim,out bool selected,out string error))
             {
-                // Keep the previous selection until the next ordinary contact. Ignore removed registrations.
-                // Only a subject with no completed evaluation needs protection from every registered floor.
-                float known = 0;
-                foreach (var entry in snapshot)
-                    if (remembered == null || remembered.Matching.Contains(entry.Value.Registration))
-                        known = Math.Max(known, entry.Value.Minimum);
-                return known;
+                answer.Selected = previous;
+                return false;
             }
-
-            var selection = new Selection { Generation = generation, Matching = new HashSet<long>() };
-            foreach (var entry in snapshot)
+            if (error == null) { answer.Selected = selected; answer.Failures = 0; }
+            else
             {
-                var floor = entry.Value;
-                if (!floor.Applies.Call(guard, victim, 0, owned, victim, out bool selected, out string error)) return 0;
-                if (error != null) warn(entry.Source + ": " + error);
-                else if (selected)
+                answer.Failures++;
+                answer.Selected = true;
+                if (!answer.Warned) { answer.Warned = true; warn(floor.Source + ": " + error); }
+                if (answer.Failures < 3 && !answer.RetryQueued)
                 {
-                    selection.Matching.Add(floor.Registration);
-                    selection.Minimum = Math.Max(selection.Minimum, floor.Minimum);
+                    answer.RetryQueued = true;
+                    retries.Enqueue((floor,new WeakReference<object>(victim)));
                 }
             }
-            selections.Remove(victim);
-            selections.Add(victim, selection);
-            if (selection.Generation == generation) return selection.Minimum;
-            // Registration changes deferred by the callback apply to the next contact. Disposal takes effect now.
-            float active = 0;
-            foreach (var entry in entries.Snapshot)
-                if (selection.Matching.Contains(entry.Value.Registration)) active = Math.Max(active, entry.Value.Minimum);
-            return active;
+            return !floor.Disposed && answer.Selected;
         }
-
-        internal bool Any => entries.Count > 0;
+        internal float Minimum(object victim, Func<object,bool> live)
+        {
+            if (!Any || guard.ShutdownPending) return 0;
+            if (!guard.InCallback && !subjects.TryGetValue(victim,out _)) subjects.GetOrCreateValue(victim).Live = live;
+            float minimum = 0;
+            var snapshot = entries.Snapshot;
+            foreach (var entry in snapshot)
+                if (Evaluate(entry.Value,victim,live,false)) minimum = Math.Max(minimum,entry.Value.Minimum);
+            if (guard.ShutdownPending || !live(victim)) return 0;
+            if (!ReferenceEquals(snapshot,entries.Snapshot))
+            {
+                minimum = 0;
+                foreach (var entry in entries.Snapshot)
+                    if (entry.Value.Answers.TryGetValue(victim,out var answer) && answer.Selected)
+                        minimum = Math.Max(minimum,entry.Value.Minimum);
+            }
+            return minimum;
+        }
+        internal bool Any => entries.Count != 0;
+        internal void RetryPending()
+        {
+            if (guard.InCallback || guard.ShutdownPending) return;
+            // An attempt that fails again waits for a later update.
+            for (int count = retries.Count; count > 0 && retries.Count > 0; count--)
+            {
+                var item = retries.Dequeue();
+                if (item.Floor.Disposed || !item.Victim.TryGetTarget(out var victim) ||
+                    !item.Floor.Answers.TryGetValue(victim,out var answer)) continue;
+                answer.RetryQueued = false;
+                if (answer.Failures > 0 && subjects.TryGetValue(victim,out var subject))
+                    Evaluate(item.Floor,victim,subject.Live,false);
+            }
+        }
         internal void Clear()
         {
             entries.Clear();
-            selections = new ConditionalWeakTable<object,Selection>();
-            generation++;
+            retries.Clear();
+            subjects = new ConditionalWeakTable<object,Subject>();
         }
     }
 }

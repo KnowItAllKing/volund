@@ -18,6 +18,11 @@ namespace Volund.Check
                 return CheckReport.ExitBroken;
             }
             string baselinePath = Program.DefaultBaseline(role == "dedicated server" ? "server" : "client");
+            if (baselinePath == null)
+            {
+                output.WriteLine("compare-live: run from the Volund checkout or use scripts/volund-check.sh.");
+                return CheckReport.ExitUsage;
+            }
             var baseline = Baseline.Load(baselinePath) ?? throw new FileNotFoundException("Missing baseline", baselinePath);
             var expected = new Dictionary<string, Guid>(StringComparer.Ordinal);
             foreach (var assembly in baseline.Game.Assemblies) expected.Add(assembly.Name, Guid.Parse(assembly.Mvid));

@@ -27,9 +27,9 @@ The script builds the checker, prints a human-readable summary, and writes a JSO
 | Exit code | Meaning | Next step |
 |---|---|---|
 | `0` | Every offline-verifiable entry matches, and all existing method fingerprints match. Missing fingerprints are reported separately as `no-baseline`; packaging rejects them. | If the game version in the summary differs from `game.version` in `src/Volund/Registry/baseline.json`, follow [Section 1a](#1a-a-new-game-build-with-no-detected-changes-exit-0). Otherwise, nothing to fix—build and test the solution. |
-| `1` | At least one entry is `missing` or `changed`. Affected services would be disabled or degraded in game. | Follow [Section 3](#3-fix-a-missing-or-changed-entry-exit-1). |
-| `2` | Usage or tool error (bad argument, missing folder, unreadable baseline, or invalid registry). | Check the error message and fix the invocation or file. |
-| `3` | All signatures still match, but at least one hooked method body changed since the baseline. | Follow [Section 4](#4-review-a-changed-method-body-exit-3). |
+| `1` | A registry check failed, coverage found a violation (including a missing method record in either baseline), a release DLL failed inspection, or `compare-live` found a role or module mismatch. | Follow [Section 3](#3-fix-a-missing-or-changed-entry-exit-1). |
+| `2` | Invalid input or a refused baseline update, including client modules supplied for a server update or a vanished divergence awaiting review. | Check the error message and fix the invocation or file. |
+| `3` | A registered method body changed, appeared or disappeared, or a server check found an unreviewed client/server pair or a stale hash in a reviewed pair. | Follow [Section 4](#4-review-a-changed-method-body-exit-3). |
 | `4` | (`release-guard` only) The plugin ID is still set to the placeholder value. | Follow [Section 7](#7-other-commands). |
 
 ## 1a. A new game build with no detected changes (exit 0)
@@ -41,9 +41,10 @@ Some Valheim updates only bump the version number or modify assets, leaving ever
 
    ```sh
    scripts/volund-check.sh --update-baseline
+   scripts/volund-check.sh --role server --update-baseline
    ```
 
-   Method fingerprints stay identical. The offline baseline records the new `game.version` and the `mvid` and `sha256` of each updated assembly. Confirm this with `git diff src/Volund/Registry/baseline.json`, then commit the change with the game version in the commit message.
+   Review both roles and refresh both identities for packaging. Method fingerprints stay identical. Each baseline records the new `game.version` and the `mvid` and `sha256` of each updated assembly. Confirm this with `git diff -- src/Volund/Registry/baseline.json src/Volund/Registry/baseline.server.json`, then commit the change with the game version in the commit message.
 3. Run the test suite and coverage check:
 
    ```sh
@@ -51,7 +52,7 @@ Some Valheim updates only bump the version number or modify assets, leaving ever
    scripts/volund-check.sh coverage
    ```
 
-4. Run `scripts/volund-check.sh --role server` against the new dedicated server build. Review the server report against its own baseline and inspect each client/server difference. The checker requires the exact pair in `baseline.divergence.json`. For Valheim 1.0.32 the list contains only `health.rpcdamage`. After review, refresh the server identity with `scripts/volund-check.sh --role server --update-baseline`.
+4. Run `scripts/volund-check.sh --role server` against the new dedicated server build. Review the server report against its own baseline and inspect each client/server difference. The checker requires the exact pair in `baseline.divergence.json`. For Valheim 1.0.32 the list contains only `health.rpcdamage`. Check the server assembly identity before removing a vanished pair. A server update refuses the reviewed client module or an unresolved vanished pair.
 5. The offline check looks for animator parameter names in game code. The live check verifies the parameters on the player’s controller, which updated asset bundles can change. On your next test run in single player and on a dedicated server, inspect the self-check log line and `volund-selfcheck.json` (see [Section 6](#6-the-in-game-self-check)). Confirm that it reports the new game version and zero failed entries.
 
 ## 2. Read the report
@@ -95,7 +96,7 @@ For every entry marked `missing` or `changed`:
 
 ## 4. Review a changed method body (exit 3)
 
-Exit `3` means every signature still matches, but the implementation of at least one method Volund hooks or calls has changed. Volund isn't necessarily broken, but behavior it relies on may have shifted.
+Exit `3` calls for review of a changed method body, a change in whether IL exists, or a server difference whose exact client/server pair has not been reviewed. Inspect `summary.unreviewedDifferences` for the IDs of those pairs.
 
 1. For each entry listed under `servicesToReview`, open the updated assembly in a local decompiler and inspect the code around `referencesAdded` and `referencesRemoved`.
 2. Re-run every scenario listed under `rechecks[]`. Each scenario verifies a behavioral assumption—such as call ordering, a threshold, or timing—that signatures alone cannot guarantee. Test these in game with a consumer mod; the off-game testing kit cannot verify live engine behavior.
@@ -105,7 +106,7 @@ Exit `3` means every signature still matches, but the implementation of at least
    scripts/volund-check.sh --update-baseline
    ```
 
-   This rewrites `src/Volund/Registry/baseline.json` with the new fingerprints and game identity, then re-runs the report (which should now exit `0`). Commit the updated baseline with a message naming the game version and the scenarios that passed.
+   For the server use `scripts/volund-check.sh --role server --update-baseline`. Each command rewrites its role’s baseline with the new fingerprints and game identity, then re-runs the report (which should now exit `0`). Commit the updated baseline with a message naming the game version and the scenarios that passed.
 4. If the behavior did change, update Volund's code (or the assumption's description) first, then bless the baseline.
 
 Note that compiler-generated names (such as lambdas and closures) are masked out during fingerprinting, so benign recompilations of unchanged game code will not trigger false positives.
@@ -140,6 +141,8 @@ If an optional location type's assembly is absent at startup, its entry stays `d
 The live check verifies animator parameters when a local player first spawns. On a dedicated server, no local player spawns, so animator entries report `not-applicable` with the detail `not-applicable (dedicated server)`. The session role appears in the summary and at the top of the report. A client hosting a world reports `host` once its local player spawns.
 
 Consumer mods inspect service availability through `Volund.Api.GetStatus(name)` and `Api.StatusChanged`. Operations that require a usable service throw `ServiceUnavailableException`; Boolean checks such as `PlayerMotion.TryStart` return `false`. Some operations use other fallbacks: `Wind.Register` may return an inactive handle, and `Health.TryHeal` returns the numeric HP gain (zero when unavailable). Volund never throws a `NullReferenceException` from a broken binding, and it never prevents other services or the game from running.
+
+Reports produced before the role field was added fail `compare-live` with exit 1. Run comparisons through the script or from the Volund checkout. The script resolves relative report paths from the checkout root.
 
 If something misbehaves in game even though the offline check passed, check `BepInEx/volund-selfcheck.json` to see what the live runtime actually saw. After world load, run `scripts/volund-check.sh compare-live --report /path/to/BepInEx/volund-selfcheck.json`. The checker matches the complete set of assembly names and MVIDs with the baseline for the reported role. Hosts use the client build. An MVID match means the modules report the same build identifier. It cannot establish byte-for-byte equality or rule out edits that preserved the MVID. Schema 1 makes `sha256` optional. Only the offline checker opens the DLL files to hash their bytes.
 

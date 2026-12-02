@@ -1,6 +1,7 @@
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Volund.Control;
+using Volund.Check;
 using Volund.Checking;
 using Volund.Registry.Dependencies;
 
@@ -15,10 +16,13 @@ public class HealthAnchorTests
     public void MissingApplyCallInDamageTranspilerFaultsOnlyHealth(string build)
     {
         string file = Path.Combine(Path.GetDirectoryName(RegistryTests.Managed), build, "assembly_valheim.dll");
-        if (!File.Exists(file) && build == "server") return;
-        using var module = ModuleDefinition.ReadModule(file);
-        var code = module.GetType("Character").Methods.Single(m => m.Name == "RPC_Damage").Body.Instructions.ToList();
-        bool CallsApply(Instruction i) => i.Operand is MethodReference m && m.Name == "ApplyDamage";
+        Assert.True(File.Exists(file), $"Required {build} references missing: {file}. Configure VolundRefs for both builds.");
+        using var view = new CecilView(Path.GetDirectoryName(file));
+        var target = Assert.IsType<MethodDefinition>(EntryChecker.Check(HealthDependencies.RpcDamage, view, CheckMode.Offline).Native);
+        var apply = Assert.IsType<MethodDefinition>(EntryChecker.Check(HealthDependencies.Apply, view, CheckMode.Offline).Native);
+        var code = target.Body.Instructions.ToList();
+        bool CallsApply(Instruction i) => (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt)
+            && i.Operand is MethodReference m && m.FullName == apply.FullName && m.Resolve() == apply;
         int anchor = HealthRewrite.CallIndex(code, CallsApply, HealthDependencies.Apply, 1);
         code.RemoveAt(anchor);
         ServiceStates.Publish(new[] { new ServiceStatus(ServiceNames.Health, ServiceState.Available, null, ""),
@@ -36,6 +40,30 @@ public class HealthAnchorTests
             Assert.Equal(ServiceState.Available, Api.GetState(ServiceNames.Motion));
         }
         finally { ServiceStates.Reset(Registry.Catalog.Main.Services.Select(s => s.Id)); }
+    }
+
+    [Fact]
+    public void InstalledHealthTranspilersUseTheFaultBoundary()
+    {
+        string path = Path.Combine(RegistryTests.RepoRoot(), "src/Volund/bin", RegistryTests.Configuration, "Volund.dll");
+        using var module = ModuleDefinition.ReadModule(path);
+        var health = module.GetType("Volund.Health");
+        var installs = health.Methods.Single(m => m.Name == "Install").Body.Instructions
+            .Where(i => i.Operand is MethodReference m && m.DeclaringType.FullName == "Volund.Game.Hooks" && m.Name == "Transpiler").ToList();
+        Assert.NotEmpty(installs);
+        foreach (var install in installs)
+        {
+            Assert.Equal("Patch", Assert.IsAssignableFrom<MethodReference>(install.Previous.Operand).Name);
+            string name = Assert.IsType<string>(install.Previous.Previous.Operand);
+            var method = health.Methods.Single(m => m.Name == name);
+            if (Calls(method, health.FullName, "ReplaceCall"))
+                method = health.Methods.Single(m => m.Name == "ReplaceCall");
+            Assert.True(Calls(method, health.FullName, "Rewrite"), $"{name} bypasses Health.Rewrite");
+        }
+        Assert.True(Calls(health.Methods.Single(m => m.Name == "Rewrite"), "Volund.Checking.HealthRewrite", "Apply"));
+
+        static bool Calls(MethodDefinition caller, string type, string name) => caller.Body.Instructions.Any(i =>
+            i.OpCode == OpCodes.Call && i.Operand is MethodReference m && m.DeclaringType.FullName == type && m.Name == name);
     }
 
     [Fact]

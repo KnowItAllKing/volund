@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Body fingerprints of Volund's method dependencies in the last blessed game build. Refresh only with 'scripts/volund-check.sh --update-baseline' after reviewing body changes (docs/volund-update-runbook.md).",
+  "note": "Body fingerprints of Volund's method dependencies in the last blessed game build. Refresh only with 'scripts/volund-check.sh --role server --update-baseline' after reviewing body changes (docs/volund-update-runbook.md).",
   "game": {
     "version": "1.0.32",
     "assemblies": [

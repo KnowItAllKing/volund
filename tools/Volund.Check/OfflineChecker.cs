@@ -13,11 +13,12 @@ namespace Volund.Check
     /// </summary>
     internal static class OfflineChecker
     {
-        internal static CheckReport Run(Catalog catalog, CecilView view, Baseline baseline, string baselinePath)
+        internal static CheckReport Run(Catalog catalog, CecilView view, Baseline baseline, string baselinePath, string role = "client")
         {
             var report = new CheckReport
             {
                 Mode = "offline",
+                Role = role,
                 ServiceDefinitions = catalog.Services.ToList(),
                 BaselinePath = baselinePath,
                 BaselineGame = baseline?.Game,

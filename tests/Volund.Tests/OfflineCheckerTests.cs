@@ -46,6 +46,61 @@ namespace Volund.Tests
             return new Outcome { Exit = exit, Text = output.ToString(), Error = error.ToString(), Json = JsonDocument.Parse(File.ReadAllText(json)).RootElement };
         }
 
+        internal static string FixtureBaseline => s_baseline.Value;
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BodyPresenceChangesRequireReview(bool previouslyNative)
+        {
+            string path = s_baseline.Value;
+            if (previouslyNative)
+            {
+                path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "baseline.json");
+                Assert.Equal(0, Program.Run(new[] { "check", "--assemblies", Fixture.GameDir("NO_BODY"),
+                    "--baseline", path, "--update-baseline" }, new StringWriter(), new StringWriter(), FixtureDependencies.Catalog()));
+                Assert.Null(Baseline.Load(path).Methods["character.update-walking"]);
+            }
+            var check = CheckWith(path, previouslyNative ? Array.Empty<string>() : new[] { "NO_BODY" });
+            Assert.Equal(CheckReport.ExitBodyChanged, check.Exit);
+            Assert.Equal("changed", check.Entry("character.update-walking").GetProperty("body").GetProperty("status").GetString());
+        }
+
+        [Fact]
+        public void RoleSelectsItsOwnBaseline()
+        {
+            Assert.EndsWith("/baseline.json", Program.DefaultBaseline());
+            Assert.EndsWith("/baseline.server.json", Program.DefaultBaseline("server"));
+            Assert.Equal(Program.DefaultBaseline(), Program.DefaultBaseline("client"));
+        }
+
+        [Theory]
+        [InlineData("reviewed", 0)]
+        [InlineData("unknown", 3)]
+        [InlineData("stale-hash", 3)]
+        [InlineData("vanished", 0)]
+        public void ServerChecksReviewedPairsEvenAgainstABlessedServer(string scenario, int expected)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())).FullName;
+            File.Copy(FixtureBaseline, Path.Combine(dir, "baseline.json"));
+            string server = Path.Combine(dir, "baseline.server.json");
+            string managed = scenario == "vanished" ? Fixture.GameDir() : Fixture.GameDir("BODY_CHANGED");
+            using var view = new CecilView(managed);
+            var catalog = FixtureDependencies.Catalog();
+            var actual = OfflineChecker.MakeBaseline(OfflineChecker.Run(catalog, view, null, null));
+            actual.Save(server);
+            const string id = "character.update-walking";
+            var row = new { id, client = Baseline.Load(FixtureBaseline).Methods[id].Hash,
+                server = scenario is "stale-hash" or "vanished" ? new string('0', 64) : actual.Methods[id].Hash,
+                reason = "Fixture compile", reviewDate = "2026-12-01" };
+            File.WriteAllText(Path.Combine(dir, "baseline.divergence.json"),
+                scenario == "unknown" ? "[]" : JsonSerializer.Serialize(new[] { row }));
+            var output = new StringWriter();
+            Assert.Equal(expected, Program.Run(new[] { "check", "--role", "server", "--baseline", server,
+                "--assemblies", managed }, output, new StringWriter(), catalog));
+            if (scenario == "vanished") Assert.Contains("Remove vanished divergence " + id, output.ToString());
+        }
+
         [Fact]
         public void MatchingGameIsOkWithExitZero()
         {

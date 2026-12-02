@@ -1,0 +1,9 @@
+[
+  {
+    "id": "health.rpcdamage",
+    "client": "48aac8420b26d83c4d178fc7268267d2f46b1a9b92bc7f1fe8c53784063a1abc",
+    "server": "1033fb4664b74a96ab43b84756671d66f1c1a64a2a915d2696080b52cab9c96a",
+    "reason": "The dedicated server compiler inlines one local in Character.RPC_Damage.",
+    "reviewDate": "2026-12-01"
+  }
+]

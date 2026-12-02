@@ -34,6 +34,13 @@ namespace Volund.Check
             }
             foreach (KeyValuePair<string, JsonNode> kv in root["methods"]?.AsObject() ?? new JsonObject())
             {
+                if ((string)kv.Value["status"] == "no-body")
+                {
+                    b.Methods.Add(kv.Key, null);
+                    continue;
+                }
+                if (!System.Text.RegularExpressions.Regex.IsMatch((string)kv.Value["hash"] ?? "", "^[0-9a-f]{64}$"))
+                    throw new InvalidDataException("Invalid method fingerprint for " + kv.Key);
                 b.Methods[kv.Key] = new MethodFingerprint
                 {
                     Hash = (string)kv.Value["hash"],
@@ -51,7 +58,7 @@ namespace Volund.Check
                 assemblies.Add(new JsonObject { ["name"] = a.Name, ["mvid"] = a.Mvid, ["sha256"] = a.Sha256, ["fileVersion"] = a.FileVersion });
             var methods = new JsonObject();
             foreach (KeyValuePair<string, MethodFingerprint> kv in Methods)
-                methods[kv.Key] = new JsonObject
+                methods[kv.Key] = kv.Value == null ? new JsonObject { ["status"] = "no-body" } : new JsonObject
                 {
                     ["hash"] = kv.Value.Hash,
                     ["instructions"] = kv.Value.Instructions,

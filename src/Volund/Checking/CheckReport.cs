@@ -101,6 +101,7 @@ namespace Volund.Checking
         internal string BaselinePath;
         internal GameIdentity BaselineGame;
         internal string ReportPath;
+        internal List<string> UnreviewedDifferences = new List<string>();
 
         internal int Count(EntryOutcome o) => Results.Count(r => r.Outcome == o);
         internal int BodyChangedCount => Results.Count(r => r.Body != null && r.Body.Status == BodyStatus.Changed);
@@ -108,9 +109,9 @@ namespace Volund.Checking
         internal bool AnyFailure => Results.Any(r => r.IsFailure);
 
         /// <summary>0 all verifiable entries ok; 1 something missing/changed; 3 only method bodies changed.</summary>
-        internal int ExitCode => AnyFailure ? ExitBroken : BodyChangedCount > 0 ? ExitBodyChanged : ExitOk;
+        internal int ExitCode => AnyFailure ? ExitBroken : BodyChangedCount > 0 || UnreviewedDifferences.Count > 0 ? ExitBodyChanged : ExitOk;
 
-        internal string Verdict => AnyFailure ? "broken" : BodyChangedCount > 0 ? "review" : "ok";
+        internal string Verdict => AnyFailure ? "broken" : BodyChangedCount > 0 || UnreviewedDifferences.Count > 0 ? "review" : "ok";
 
         /// <summary>Assumptions to re-verify because an entry they watch failed or its body changed.</summary>
         internal List<Recheck> Rechecks()
@@ -202,7 +203,7 @@ namespace Volund.Checking
             if (r.Detail != null && r.IsFailure) sb.AppendLine($"      detail:   {r.Detail}");
             if (r.Body != null && r.Body.Status == BodyStatus.Changed)
             {
-                sb.AppendLine($"      body:     {r.Body.Baseline.Instructions} -> {r.Body.Current.Instructions} instructions");
+                sb.AppendLine($"      body:     {r.Body.Baseline?.Instructions.ToString() ?? "no body"} -> {r.Body.Current?.Instructions.ToString() ?? "no body"} instructions");
                 foreach (string a in r.Body.ReferencesAdded) sb.AppendLine($"        + {a}");
                 foreach (string a in r.Body.ReferencesRemoved) sb.AppendLine($"        - {a}");
             }
@@ -270,6 +271,7 @@ namespace Volund.Checking
             foreach (EntryOutcome o in new[] { EntryOutcome.Ok, EntryOutcome.Missing, EntryOutcome.Changed, EntryOutcome.Error, EntryOutcome.UnverifiableOffline, EntryOutcome.Deferred, EntryOutcome.AwaitingScenario })
                 w.Prop(Camel(EntryOutcomes.Name(o)), Count(o));
             w.Prop("bodyChanged", BodyChangedCount);
+            if (Mode == "offline") w.Prop("unreviewedDifferences", UnreviewedDifferences);
             w.Prop("noBaseline", NoBaselineCount);
             w.Prop("disabledServices", Services.Where(s => s.State == ServiceState.Disabled).Select(s => s.Service));
             w.Prop("degradedServices", Services.Where(s => s.State == ServiceState.Degraded).Select(s => s.Service));

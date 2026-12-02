@@ -60,6 +60,7 @@ After a game update, run the offline checker (`scripts/volund-check.sh`) to comp
 You will need the **.NET 10 SDK**. Create a reference directory **outside this checkout** containing the following subdirectories (or symbolic links to them):
 
 - `game/` — the original DLLs from Valheim's `valheim_Data/Managed` directory.
+- `server/` — the dedicated server’s original Managed DLLs for server checks and packaging.
 - `bepinex/` — the DLLs from your installed BepInEx pack's `BepInEx/core` directory.
 - `jotunn/` — `Jotunn.dll` from your Jötunn installation (only required to compile the Glider example in the full solution).
 

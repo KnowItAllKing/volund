@@ -29,8 +29,8 @@ namespace Volund.Check
                 if (d is MethodDependency && r.Outcome == EntryOutcome.Ok && r.Native is MethodDefinition md)
                 {
                     MethodFingerprint before = null;
-                    baseline?.Methods.TryGetValue(d.Id, out before);
-                    r.Body = Fingerprint.Compare(before, Fingerprint.Of(md));
+                    bool recorded = baseline?.Methods.TryGetValue(d.Id, out before) == true;
+                    r.Body = Fingerprint.Compare(before, Fingerprint.Of(md), recorded);
                 }
                 report.Results.Add(r);
             }
@@ -59,7 +59,7 @@ namespace Volund.Check
         {
             var b = new Baseline { Game = new GameIdentity { Version = report.Game.Version, Assemblies = report.Game.Assemblies } };
             foreach (EntryResult r in report.Results)
-                if (r.Body?.Current != null) b.Methods[r.Entry.Id] = r.Body.Current;
+                if (r.Body != null) b.Methods[r.Entry.Id] = r.Body.Current;
             return b;
         }
     }

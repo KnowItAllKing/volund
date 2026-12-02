@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The offline checker supports `--role server`. Both baselines now record `no-body` for methods without managed IL. Packaging checks both builds and includes their assembly identities in the release notes.
+
 - The startup self-check no longer loads an assembly by name to look for optional location components. It checks the two types at plugin start if their assemblies are present. Otherwise, it checks at the first world probe or location inspection.
 - The live report records module version IDs without reading game files. Full-assembly type rename hints are available in the offline checker.
 - Probe results now reach `Api.StatusChanged` subscribers, including Volund’s player-hold handler, on the next Volund `Update`. In 0.6.0 subscribers heard during the probe. `Api.GetStatus` still reflects the result immediately.

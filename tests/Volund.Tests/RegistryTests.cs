@@ -255,7 +255,24 @@ namespace Volund.Tests
         public void CoverageAcceptsTypeReferencesOnly()
         {
             var output = new StringWriter();
-            Assert.Equal(CheckReport.ExitOk, Program.Run(new[] { "coverage", "--volund", Fixture.FakeVolund() }, output, new StringWriter(), FixtureDependencies.Catalog()));
+            Assert.Equal(CheckReport.ExitOk, Program.Run(new[] { "coverage", "--volund", Fixture.FakeVolund(), "--client-baseline", OfflineCheckerTests.FixtureBaseline, "--server-baseline", OfflineCheckerTests.FixtureBaseline }, output, new StringWriter(), FixtureDependencies.Catalog()));
+        }
+
+        [Theory]
+        [InlineData("client")]
+        [InlineData("server")]
+        public void CoverageRequiresBothMethodInventories(string role)
+        {
+            var incomplete = Baseline.Load(OfflineCheckerTests.FixtureBaseline);
+            incomplete.Methods.Remove("character.update-walking");
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "baseline.json");
+            incomplete.Save(path);
+            var output = new StringWriter();
+            Assert.Equal(CheckReport.ExitBroken, Program.Run(new[] { "coverage", "--volund", Fixture.FakeVolund(),
+                "--client-baseline", role == "client" ? path : OfflineCheckerTests.FixtureBaseline,
+                "--server-baseline", role == "server" ? path : OfflineCheckerTests.FixtureBaseline },
+                output, new StringWriter(), FixtureDependencies.Catalog()));
+            Assert.Contains("missing " + role + " baseline record", output.ToString());
         }
 
         [Fact]

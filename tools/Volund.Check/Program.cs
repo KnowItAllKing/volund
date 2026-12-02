@@ -23,7 +23,7 @@ namespace Volund.Check
 @"volund-check: check Volund's game dependencies without running the game.
 
 Usage:
-  volund-check [check] --assemblies <Managed dir> [--baseline <file>] [--json <file>] [--update-baseline] [--quiet]
+  volund-check [check] --assemblies <Managed dir> [--role client|server] [--baseline <file>] [--json <file>] [--update-baseline] [--quiet]
       Check every registry entry against the game assemblies in <Managed dir>.
       --baseline         body-fingerprint baseline (default: src/Volund/Registry/baseline.json under the repo)
       --json             also write the JSON report to <file>
@@ -102,7 +102,13 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
         {
             if (!opts.TryGetValue("--assemblies", out string dir)) return Fail(error, "--assemblies <Managed dir> is required.");
             if (!Directory.Exists(dir)) return Fail(error, $"assemblies folder '{dir}' does not exist.", usage: false);
-            string baselinePath = opts.TryGetValue("--baseline", out string bp) ? bp : DefaultBaseline();
+            string role = opts.GetValueOrDefault("--role", "client");
+            if (role != "server" && role != "client") return Fail(error, "--role must be client or server.");
+            string baselinePath = opts.TryGetValue("--baseline", out string bp) ? bp : DefaultBaseline(role);
+            if (baselinePath == null) return Fail(error, "no baseline path; pass --baseline <file>.", usage: false);
+            string other = DefaultBaseline(role == "client" ? "server" : "client");
+            if (other != null && flags.Contains("--update-baseline") && Path.GetFullPath(baselinePath) == other)
+                return Fail(error, "cannot update the other role's baseline.", usage: false);
             opts.TryGetValue("--json", out string jsonPath);
 
             Baseline baseline;
@@ -119,15 +125,28 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             CheckReport report = OfflineChecker.Run(catalog, view, baseline, baselinePath);
             report.ReportPath = jsonPath;
 
+            if (role == "server")
+            {
+                string registry = Path.GetDirectoryName(Path.GetFullPath(baselinePath));
+                var client = Baseline.Load(Path.Combine(registry, "baseline.json"));
+                if (client == null) return Fail(error, "client baseline missing for divergence review.", usage: false);
+                var differences = Divergences.Load(Path.Combine(registry, "baseline.divergence.json"));
+                differences.Check(client, report, output);
+            }
+
             if (flags.Contains("--update-baseline"))
             {
+                if (report.UnreviewedDifferences.Count != 0)
+                {
+                    WriteOutputs(report, jsonPath, flags, output);
+                    return report.ExitCode;
+                }
                 if (report.AnyFailure)
                 {
                     WriteOutputs(report, jsonPath, flags, output);
                     error.WriteLine("volund-check: refusing to update the baseline while entries are missing or changed; fix the registry first.");
                     return CheckReport.ExitBroken;
                 }
-                if (baselinePath == null) return Fail(error, "no baseline path; pass --baseline <file>.", usage: false);
                 OfflineChecker.MakeBaseline(report).Save(baselinePath);
                 // Re-run against the new baseline so the printed report shows the blessed state.
                 report = OfflineChecker.Run(catalog, view, Baseline.Load(baselinePath), baselinePath);
@@ -151,11 +170,11 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
         }
 
         /// <summary>Walks up from the working directory to the repository's committed baseline.</summary>
-        internal static string DefaultBaseline()
+        internal static string DefaultBaseline(string role = "client")
         {
             for (DirectoryInfo d = new DirectoryInfo(Directory.GetCurrentDirectory()); d != null; d = d.Parent)
             {
-                string candidate = Path.Combine(d.FullName, "src", "Volund", "Registry", "baseline.json");
+                string candidate = Path.Combine(d.FullName, "src", "Volund", "Registry", role == "server" ? "baseline.server.json" : "baseline.json");
                 if (Directory.Exists(Path.Combine(d.FullName, "src", "Volund"))) return candidate;
             }
             return null;
@@ -166,6 +185,14 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             if (!opts.TryGetValue("--volund", out string dll)) return Fail(error, "--volund <Volund.dll> is required.");
             if (!File.Exists(dll)) return Fail(error, $"'{dll}' does not exist.", usage: false);
             List<Coverage.Violation> violations = Coverage.Scan(dll, catalog);
+            foreach (string role in new[] { "client", "server" })
+            {
+                string path = opts.GetValueOrDefault("--" + role + "-baseline", DefaultBaseline(role));
+                Baseline baseline = Baseline.Load(path);
+                foreach (MethodDependency method in catalog.Entries.OfType<MethodDependency>())
+                    if (baseline?.Methods.ContainsKey(method.Id) != true)
+                        violations.Add(new Coverage.Violation { Where = path, What = method.Id, Rule = "missing " + role + " baseline record" });
+            }
             if (opts.TryGetValue("--json", out string jsonPath))
             {
                 var w = new JsonWriter();

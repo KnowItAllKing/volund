@@ -1070,6 +1070,9 @@
         "field ZDOVars.s_bodyVelocity"
       ]
     },
+    "contacts.layer-matrix": {
+      "status": "no-body"
+    },
     "growth.animal-update": {
       "hash": "4d30e72f076f72cb9c0b2c5ae524725a0e3ce99f0db980c86f9fc23cf458459a",
       "instructions": 54,

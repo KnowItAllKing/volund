@@ -40,7 +40,10 @@ public class Character
 
     public static bool IsReady() => s_forward != null;
 
-#if !METHOD_REMOVED
+#if NO_BODY
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.InternalCall)]
+    private extern void UpdateWalking(float dt);
+#elif !METHOD_REMOVED
     private void UpdateWalking(float dt)
     {
 #if BODY_CHANGED

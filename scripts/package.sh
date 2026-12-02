@@ -24,33 +24,42 @@ done
 check=tools/Volund.Check/bin/Release/net10.0/volund-check.dll
 plugin=src/Volund/bin/Release
 kit=src/Volund.Testing/bin/Release
-managed="$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)game"
+refs="$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)"
 dotnet "$check" coverage --volund "$plugin/Volund.dll"
 mkdir -p dist
 tmp=$(mktemp -d dist/.volund-XXXXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
-baseline=src/Volund/Registry/baseline.json
-dotnet "$check" check --assemblies "$managed" --baseline "$baseline" --quiet --json "$tmp/check.json"
-python3 - "$tmp/check.json" "$baseline" "$version" "$tmp/RELEASE_NOTES.md" <<'PYTHON'
+dotnet "$check" check --role client --assemblies "${refs}game" --quiet --json "$tmp/client.json"
+dotnet "$check" check --role server --assemblies "${refs}server" --quiet --json "$tmp/server.json"
+python3 - "$tmp" "$version" <<'PYTHON'
 import json, re, sys
 from pathlib import Path
 
-report, baseline = (json.loads(Path(path).read_text()) for path in sys.argv[1:3])
-if report["game"]["version"] != baseline["game"]["version"]:
-    sys.exit("Game version differs from the reviewed baseline")
-for entry in report["entries"]:
-    body = entry.get("body")
-    if body and body["status"] not in ("unchanged", "no-body"):
-        sys.exit(f"Unverified fingerprint for {entry['id']}")
-
-game = report["game"]["version"]
-heading = f"## {sys.argv[3]} (Valheim {game})"
+tmp = Path(sys.argv[1])
+identities = []
+versions = set()
+for role, filename in [('client', 'baseline.json'), ('server', 'baseline.server.json')]:
+    report = json.loads((tmp / f'{role}.json').read_text())
+    baseline = json.loads((Path('src/Volund/Registry') / filename).read_text())
+    game = report['game']
+    if (not game['version'] or game['version'] != baseline['game']['version']
+            or game['assemblies'] != [{k: v for k, v in a.items() if v is not None}
+                                      for a in baseline['game']['assemblies']]):
+        sys.exit(f"{role} game identity differs from the reviewed baseline")
+    versions.add(game['version'])
+    identities.append(f"### {role.capitalize()} build {game['version']}\\n")
+    for a in game['assemblies']:
+        identities.append(f"- {a['name']} MVID {a['mvid']}, SHA-256 {a['sha256']}")
+if len(versions) != 1:
+    sys.exit("Client and server versions differ")
+game = versions.pop()
+heading = f"## {sys.argv[2]} (Valheim {game})"
 changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
 entries = re.split(r"(?m)(?=^## )", changelog)
 entry = next((section for section in entries if section.splitlines()[:1] == [heading]), None)
 if entry is None:
     sys.exit(f"Missing changelog entry: {heading}")
-Path(sys.argv[4]).write_text(entry.rstrip() + "\n", encoding="utf-8")
+(tmp / "RELEASE_NOTES.md").write_text(entry.rstrip() + "\n\n" + "\n".join(identities) + "\n", encoding="utf-8")
 PYTHON
 mkdir -p "$tmp/plugin/plugins/Volund" "$tmp/kit"
 cp "$icon" thunderstore/manifest.json thunderstore/README.md CHANGELOG.md LICENSE "$tmp/plugin/"

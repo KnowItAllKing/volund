@@ -86,11 +86,12 @@ namespace Volund.Check
         }
 
         /// <summary>Compares a current fingerprint with the baseline's.</summary>
-        internal static BodyComparison Compare(MethodFingerprint baseline, MethodFingerprint current)
+        internal static BodyComparison Compare(MethodFingerprint baseline, MethodFingerprint current, bool recorded)
         {
             var c = new BodyComparison { Baseline = baseline, Current = current };
-            if (current == null) c.Status = BodyStatus.NoBody;
-            else if (baseline == null) c.Status = BodyStatus.NoBaseline;
+            if (!recorded) c.Status = BodyStatus.NoBaseline;
+            else if (baseline == null && current == null) c.Status = BodyStatus.NoBody;
+            else if (baseline == null || current == null) c.Status = BodyStatus.Changed;
             else if (baseline.Hash == current.Hash) c.Status = BodyStatus.Unchanged;
             else
             {

@@ -79,6 +79,77 @@ public class CreditReplicaTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FormerOwnerSweepsOnlySummariesReceivedFromTheSuccessor(bool receivedUpdate)
+    {
+        var kit = new NetKit(2);
+        var former = kit.Clients[0];
+        var successor = kit.Clients[1];
+        var body = kit.Spawn("victim",default,former);
+        var formerHealth = body.Loaded(former).Health;
+        formerHealth.HitWithCredit("Hit",4,Tag);
+        Assert.True(kit.RunUntil(() => body.DataSeenBy(successor,Summary) != null,3));
+        kit.Handoff(body,successor);
+        kit.Load(successor,body);
+        Assert.True(kit.RunUntil(() => body.OwnerSeenBy(former) == successor.Peer,3));
+        if (receivedUpdate)
+        {
+            var next = body.Loaded(successor).Health;
+            next.HitWithCredit("Hit",2,new CreditTag(18,Source));
+            var published = body.DataSeenBy(successor,Summary);
+            Assert.True(kit.RunUntil(() => published.SequenceEqual(body.DataSeenBy(former,Summary)),3));
+        }
+
+        var last = body.DataSeenBy(former,Summary);
+        Assert.NotNull(last);
+        kit.Link(kit.Server,former).Hold();
+        kit.JumpWorldTime(61);
+        kit.Step(.21f);
+        Assert.Null(body.DataSeenBy(successor,Summary));
+        Assert.Equal(0,formerHealth.ReadContributions(new List<Contribution>()));
+        Assert.Equal(receivedUpdate ? null : last,body.DataSeenBy(former,Summary));
+
+        kit.JumpWorldTime(-30);
+        kit.Step();
+        var rows = new List<Contribution>();
+        Assert.Equal(receivedUpdate ? 0 : 1,formerHealth.ReadContributions(rows));
+        if (!receivedUpdate) Assert.Equal(Tag.PlayerId,Assert.Single(rows).PlayerId);
+
+        kit.SetData(body,successor,"after-expiry",new byte[] { 1 });
+        kit.Link(kit.Server,former).Release();
+        Assert.True(kit.RunUntil(() => body.DataSeenBy(former,"after-expiry") != null,3));
+        Assert.Null(body.DataSeenBy(former,Summary));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OpeningTheInheritedLedgerTransfersExpiryFromReceiverToOwner(bool openLedger)
+    {
+        var kit = new NetKit(2);
+        var first = kit.Clients[0];
+        var second = kit.Clients[1];
+        var body = kit.Spawn("victim",default,first);
+        body.Loaded(first).Health.HitWithCredit("Hit",4,Tag);
+        Assert.True(kit.RunUntil(() => body.DataSeenBy(second,Summary) != null,3));
+        var inherited = body.DataSeenBy(second,Summary);
+        kit.Handoff(body,second);
+        kit.Load(second,body);
+        Assert.True(kit.RunUntil(() => body.OwnerSeenBy(kit.Server) == second.Peer,3));
+        var health = body.Loaded(second).Health;
+        if (openLedger) Assert.Equal(1,health.ReadContributions(new List<Contribution>()));
+
+        kit.Handoff(body,first,kit.Server);
+        Assert.True(kit.RunUntil(() => body.OwnerSeenBy(second) == first.Peer,3));
+        kit.Link(kit.Server,second).Hold();
+        kit.JumpWorldTime(61);
+        kit.Step(.21f);
+        Assert.Equal(0,health.ReadContributions(new List<Contribution>()));
+        Assert.Equal(openLedger ? inherited : null,body.DataSeenBy(second,Summary));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void OnlyAServerWithVolundExcludesLiveSummariesFromSaves(bool installed)

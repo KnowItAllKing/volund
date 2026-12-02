@@ -22,6 +22,7 @@ namespace Volund.Testing
             internal const string SummaryKey = CreditSummary.Key;
             private const string CorpseKey = CreditLedger.Key, DeathKey = "volund.health.death.v1";
             internal abstract double Elapsed { get; }
+            internal abstract void UseOwnerLedger();
             protected abstract byte[] Read(string key);
             protected abstract void Write(string key, byte[] bytes);
             internal float Hp
@@ -103,14 +104,18 @@ namespace Volund.Testing
         /// <summary>Number of complete snapshots published by this owner.</summary>
         public int Writes { get; private set; }
 
+        private CreditLedger OwnerLedger
+        {
+            get { record?.UseOwnerLedger(); return _ledger; }
+        }
         /// <summary>Read the synchronous owner report or this machine's frozen corpse copy.</summary>
         public KillReport Kill => record?.Corpse is byte[] frozen ? CreditLedger.Decode(frozen).Report(record.Lethal)
-            : Owned ? _ledger.Report(_lethal) : null;
+            : Owned && _lethal.HitId != Guid.Empty ? OwnerLedger.Report(_lethal) : null;
         /// <summary>Append contributions to the supplied list.</summary>
         public int ReadContributions(List<Contribution> into)
         {
             if (record?.Corpse is byte[] frozen) return CreditLedger.Decode(frozen).Read(into);
-            if (Owned) return _ledger.Read(into);
+            if (Owned) return OwnerLedger.Read(into);
             return CreditSummary.Decode(record != null ? record.Published : _published,WorldTime).Read(into);
         }
         internal byte[] Frozen() => Kill == null ? null : CreditLedger.EncodeFrozen(Kill);
@@ -126,7 +131,7 @@ namespace Volund.Testing
         {
             var applier = StatusCredit.Applier(change,present,playerId,dose,remaining);
             if (!applier.HasValue || !CreditEnabled || !Ready(this)) return;
-            _ledger.AppliedEffect(hash, applier.Value, WorldTime);
+            OwnerLedger.AppliedEffect(hash, applier.Value, WorldTime);
             _summary.Effect(hash,applier.Value,WorldTime);
             Flush();
         }
@@ -134,7 +139,7 @@ namespace Volund.Testing
         public bool RecordContribution(CreditTag tag, ObjectKey contributor = default)
         {
             if (!CreditEnabled || _guard.InCallback || _guard.ShutdownPending || !Ready(this) || !tag.Fits) return false;
-            _ledger.Add(tag.PlayerId, contributor, ContributionKind.Displacement, tag.Key, tag.Marker, "", WorldTime, 0);
+            OwnerLedger.Add(tag.PlayerId, contributor, ContributionKind.Displacement, tag.Key, tag.Marker, "", WorldTime, 0);
             _summary.Add(tag.PlayerId,ContributionKind.Displacement,WorldTime,0);
             Flush();
             return true;
@@ -223,7 +228,7 @@ namespace Volund.Testing
             if (_floors.Any) _floors.Minimum(this, Ready);
             if (!Ready(this)) return 0;
             var delivery = identity == null ? new DamageDelivery() : _deliveries.GetValue(identity, _ => new DamageDelivery());
-            long player = credit?.PlayerId ?? (statusTick ? _ledger.Applier(effect) : attackerPlayerId);
+            long player = credit?.PlayerId ?? (statusTick && CreditEnabled ? OwnerLedger.Applier(effect) : attackerPlayerId);
             var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, null, statusTick,
                 CreditEnabled ? skill : "", CreditEnabled ? player : 0);
             if (!direct && attacker != null && players.TryGetValue(attacker, out var named)) attackerFlags.Add(named.Name);
@@ -258,7 +263,7 @@ namespace Volund.Testing
                 if (CreditEnabled && Health < before)
                 {
                     var path = StatusCredit.Kind(statusTick,cause.IsFall,attacker != null,credit.HasValue);
-                    _ledger.Add(player, contributor, path, credit?.Key ?? "", credit?.Marker ?? "", skill, WorldTime, before - Health);
+                    OwnerLedger.Add(player, contributor, path, credit?.Key ?? "", credit?.Marker ?? "", skill, WorldTime, before - Health);
                     _summary.Add(player,path,WorldTime,before-Health);
                     if (Health == 0)
                     {

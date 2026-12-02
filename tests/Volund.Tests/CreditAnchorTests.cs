@@ -11,6 +11,7 @@ public class CreditAnchorTests
     public void CreditObservationsFitTheNativeStackOnBothBuilds(string role)
     {
         string path = Path.Combine(Path.GetDirectoryName(RegistryTests.Managed), role, "assembly_valheim.dll");
+        Assert.True(File.Exists(path), $"Required {role} references missing: {path}. Configure VolundRefs for both builds.");
         using var module = ModuleDefinition.ReadModule(path);
         var character = module.GetType("Character");
         var rpc = character.Methods.Single(m => m.Name == "RPC_Damage");

@@ -102,6 +102,29 @@ public class KillAdmissionTests
         Assert.Equal(0,notices);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PendingShutdownInReportedStopsForwardingToTheContributor(bool shutdown)
+    {
+        var kit = Network(1);
+        var server = kit.Server;
+        var contributor = kit.Clients[0];
+        var notices = new List<Guid>();
+        contributor.Kills.Credited += r => notices.Add(r.KillId);
+        server.Kills.Reported += _ =>
+        {
+            if (shutdown) server.Guard.RequestShutdown(() => { });
+        };
+        var report = Report(contributor.ReportedPlayerId);
+        Stage(server,contributor,report);
+        server.Kills.Delivery.Update();
+        Assert.Equal(1,server.Kills.Delivery.Reports.Count);
+        Assert.Equal(shutdown,server.Guard.ShutdownPending);
+        for (int i = 0; i < 50; i++) kit.Step();
+        Assert.Equal(shutdown ? Array.Empty<Guid>() : new[] { report.KillId },notices);
+    }
+
     [Fact]
     public void AnonymousContributionsNeverNotifyAConnectionWithNoPlayerId()
     {
@@ -187,6 +210,73 @@ public class KillAdmissionTests
         d.Update();
         Assert.Contains(next.KillId,seen.Skip(64).Take(5).Select(r=>r.KillId));
         Assert.Equal(128,seen.Count);
+    }
+
+    [Fact]
+    public void OneConnectionCanWaitWith32ReportsAndReceive20GrantsPerSlidingSecond()
+    {
+        var kit = Network(1);
+        var server = kit.Server;
+        var reporter = kit.Clients[0];
+        var delivered = new List<Guid>();
+        server.Kills.Reported += r => delivered.Add(r.KillId);
+        var reports = Enumerable.Range(0,33).Select(_ => Report()).ToArray();
+        foreach (var r in reports.Take(20)) Stage(server,reporter,r);
+        kit.StepTransport(1.01f);
+        foreach (var r in reports.Skip(20)) Stage(server,reporter,r);
+        var delivery = server.Kills.Delivery;
+        Assert.Equal(32,delivery.Staged);
+        delivery.Update();
+        Assert.Equal(reports.Take(20).Select(r => r.KillId),delivered);
+        kit.StepTransport(.99f);
+        delivery.Update();
+        Assert.Equal(12,delivery.Staged);
+        kit.StepTransport(.02f);
+        delivery.Update();
+        Assert.Equal(reports.Take(32).Select(r => r.KillId),delivered);
+        Assert.Equal(0,delivery.Staged);
+    }
+
+    [Fact]
+    public void DisplacementDropsTheLargestBacklogsNewestReportAndReleasesItsSlot()
+    {
+        var kit = Network(10);
+        var server = kit.Server;
+        var largest = kit.Clients[0];
+        var connection = server.Protocol.Connection(largest.Peer);
+        var delivered = new List<Guid>();
+        server.Kills.Reported += r => { if (r.ReportingConnection == connection) delivered.Add(r.KillId); };
+        var reports = Enumerable.Range(0,32).Select(_ => Report()).ToArray();
+        foreach (var r in reports.Take(20)) Stage(server,largest,r);
+        foreach (var peer in kit.Clients.Skip(1).Take(7))
+            for (int i = 0; i < 20; i++) Stage(server,peer,Report());
+        kit.StepTransport(1.01f);
+        foreach (var r in reports.Skip(20)) Stage(server,largest,r);
+        foreach (var peer in kit.Clients.Skip(1).Take(7))
+            for (int i = 0; i < 11; i++) Stage(server,peer,Report());
+        for (int i = 0; i < 7; i++) Stage(server,kit.Clients[8],Report());
+
+        // 32 + 7 × 31 + 7 gives one unambiguous largest backlog in a full queue.
+        var delivery = server.Kills.Delivery;
+        Assert.Equal(256,delivery.Staged);
+        Stage(server,kit.Clients[9],Report());
+        delivery.Update();
+        Assert.InRange(delivered.Count,1,19);
+        Assert.Equal(reports.Take(delivered.Count).Select(r => r.KillId),delivered);
+
+        kit.StepTransport(1.01f);
+        int freeSlots = delivered.Count + 1; // granted reports plus the displaced report
+        var replacements = Enumerable.Range(0,freeSlots).Select(_ => Report()).ToArray();
+        int waiting = delivery.Staged;
+        foreach (var r in replacements) Stage(server,largest,r);
+        Assert.Equal(waiting + freeSlots,delivery.Staged);
+        for (int i = 0; i < 4; i++)
+        {
+            delivery.Update();
+            kit.StepTransport(1.01f);
+        }
+        Assert.Equal(0,delivery.Staged);
+        Assert.Equal(reports.Take(31).Concat(replacements).Select(r => r.KillId),delivered);
     }
 
     [Fact]

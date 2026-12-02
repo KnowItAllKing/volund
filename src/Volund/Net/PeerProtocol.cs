@@ -12,9 +12,58 @@ namespace Volund.Net
         double Now { get; }
         bool Available { get; }
         bool Transmit(long peer, byte[] frame);
+        // A remote connection's admin answer; never the local machine's.
         bool Admin(long peer);
+        // Whether this machine, as the world's server, answers for itself.
+        bool HostAdmin();
         int QueuedBytes(long peer);
         void Warn(string error);
+    }
+
+    // A peer's ID is a claim by that peer. The game refuses a joining peer whose ID equals the server's own or another
+    // live connection's (ZNet.RPC_PeerInfo, IsConnected), and the library does not rely on that: it never treats a remote
+    // number as itself, and a number that does not name exactly one live connection maps to none.
+    internal static class PeerIds
+    {
+        // The only element matching, or default when none or more than one do; both ambiguous matches are returned.
+        internal static T Unique<T>(IReadOnlyList<T> items, long number, Func<T, long> id, Func<T, bool> ready, out T first, out T second)
+            where T : class
+        {
+            first = second = null;
+            for (int i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                if (!ready(item) || id(item) != number) continue;
+                if (first == null) first = item;
+                else if (second == null) second = item;
+            }
+            return second == null ? first : null;
+        }
+
+        internal static string AmbiguityLine(long number, string first, string second) =>
+            $"peer-channel: two live connections use peer ID {number} ({first}; {second}). " +
+            "Services that map this ID to a connection refuse it while both stay connected.";
+        internal static string Identity(string socketId, string listId) =>
+            $"socket ID {(string.IsNullOrEmpty(socketId) ? "none" : socketId)}, list ID {(string.IsNullOrEmpty(listId) ? "none" : listId)}";
+    }
+
+    // Names each ambiguous pair once while both connections stay present.
+    internal sealed class AmbiguityLog
+    {
+        private readonly List<(object A, object B)> logged = new List<(object, object)>();
+        internal bool First(object a, object b)
+        {
+            foreach (var pair in logged)
+                if (ReferenceEquals(pair.A, a) && ReferenceEquals(pair.B, b) || ReferenceEquals(pair.A, b) && ReferenceEquals(pair.B, a)) return false;
+            logged.Add((a, b));
+            return true;
+        }
+        internal void Keep(Func<object, bool> present)
+        {
+            for (int i = logged.Count - 1; i >= 0; i--)
+                if (!present(logged[i].A) || !present(logged[i].B)) logged.RemoveAt(i);
+        }
+        internal int Count => logged.Count;
     }
 
     internal static class AdminAnswers
@@ -96,6 +145,8 @@ namespace Volund.Net
         private readonly object scope = new object();
         private readonly Dictionary<long, PeerConnection> indirect = new Dictionary<long, PeerConnection>();
         private PeerConnection Handle(long peer, long serial) => new PeerConnection(peer, serial, scope);
+        internal bool IsLocalHandle(PeerConnection connection) => ReferenceEquals(connection.Scope, scope) &&
+            Local != 0 && Server != 0 && connection.Peer == Local && connection.Generation == LocalGeneration;
         internal bool IsCurrent(PeerConnection connection) => ReferenceEquals(connection.Scope, scope) &&
             ((Local != 0 && Server != 0 && connection.Peer == Local && connection.Generation == LocalGeneration) ||
              (links.TryGetValue(connection.Peer, out var link) && link.Version == version && link.Generation == connection.Generation) ||
@@ -109,6 +160,7 @@ namespace Volund.Net
             return true;
         }
 
+        private readonly HashSet<long> refusedOwnId = new HashSet<long>();
         private long nextRecordQuery;
         internal long NextRecordQuery() => ++nextRecordQuery;
 
@@ -192,6 +244,12 @@ namespace Volund.Net
 
         internal void Connect(long peer)
         {
+            // A remote connection claiming this machine's own ID is never made ready.
+            if (peer == Local && Local != 0)
+            {
+                if (refusedOwnId.Add(peer)) transport.Warn($"Refused a connection that uses this machine's own peer ID {peer}.");
+                return;
+            }
             links.Add(peer, new Link { Generation = ++generation });
             Control(peer, Kind.Hello, version);
         }
@@ -426,7 +484,7 @@ namespace Volund.Net
             long id = ++nextQuery;
             bool canAsk = links.TryGetValue(Server, out var link) && link.Version == version;
             queries.Add(id, (transport.Now + 5, IsServer || canAsk ? session : -1, action));
-            if (IsServer) Finish(id, transport.Admin(Local));
+            if (IsServer) Finish(id, transport.HostAdmin());
             else if (canAsk) Control(Server, Kind.Ask, id);
         }
 

@@ -105,7 +105,8 @@ namespace Volund.Testing
                 link.QueueReads++;
                 return link.QueuedBytes;
             }
-            public bool Admin(long peer) => machine.IsAdmin(peer);
+            public bool Admin(long peer) => machine == machine.kit.Server && machine.RemoteAdmin(peer);
+            public bool HostAdmin() => machine == machine.kit.Server;
             public void Warn(string message) => machine.kit.Record("warning " + message);
         }
 
@@ -226,7 +227,12 @@ namespace Volund.Testing
 
         /// <summary>Check the server's list using the game's ID for this connection. While <see cref="AdminListGuarded"/>
         /// is false every remote answer is false, as in game; the server's own answer stays true.</summary>
-        public bool IsAdmin(long peer) => this == kit.Server && Volund.Net.AdminAnswers.Decide(peer == Peer, AdminListGuarded,
+        public bool IsAdmin(long peer) => this == kit.Server && (Protocol.HasLink(peer) ? RemoteAdmin(peer) : peer == Peer);
+        /// <summary>The admin answer for this connection while it is current: the server's own handle answers for the
+        /// server, a remote handle for that connection only.</summary>
+        public bool IsAdmin(PeerConnection connection) => this == kit.Server &&
+            (Protocol.IsLocalHandle(connection) || Protocol.IsCurrent(connection) && connection.Peer != Peer && RemoteAdmin(connection.Peer));
+        internal bool RemoteAdmin(long peer) => Volund.Net.AdminAnswers.Decide(false, AdminListGuarded,
             TryIdentify(peer, out var who) && AdminList.Contains(who.ReportedPlatformUser));
 
         /// <summary>Whether the server's <c>admin-list-guard</c> service is usable (default true). Set false to model a

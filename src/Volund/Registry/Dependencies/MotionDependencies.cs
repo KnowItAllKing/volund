@@ -183,7 +183,7 @@ namespace Volund.Registry.Dependencies
         internal static readonly FieldDependency MoveDir = Declare.Field("character.move-dir",
             "World-space movement input: read as steering by a controller, overwritten by test input.",
             Game, "Character", "m_moveDir", Scope.Instance, "UnityEngine.Vector3",
-            new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.TestInput), Need.Required(ServiceCatalog.Bodies) });
+            new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.TestInput), Need.Required(ServiceCatalog.Bodies), Need.Optional(ServiceCatalog.BodyHolds) });
 
         internal static readonly FieldDependency LastGroundNormal = Declare.Field("character.last-ground-normal",
             "Surface normal under the player, for projecting forces onto the ground.",
@@ -223,7 +223,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency CurrentVel = Declare.Field("character.current-vel",
             "Vanilla's smoothed walking velocity: zeroed while driven, seeded from the real velocity on release.",
-            Game, "Character", "m_currentVel", Scope.Instance, "UnityEngine.Vector3", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Bodies) });
+            Game, "Character", "m_currentVel", Scope.Instance, "UnityEngine.Vector3", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Bodies), Need.Optional(ServiceCatalog.BodyHolds) });
 
         internal static readonly FieldDependency CurrentTurnVel = Declare.Field("character.current-turn-vel",
             "Smoothed turning speed, written while driven so the turn animation stays continuous.",
@@ -289,7 +289,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly PropertyDependency LinearVelocity = Declare.Property("rigidbody.linear-velocity",
             "Read and written every driven tick (renamed from 'velocity' in Unity 6, the kind of change this guards).",
-            Physics, "UnityEngine.Rigidbody", "linearVelocity", Scope.Instance, "UnityEngine.Vector3", get: true, set: true, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) });
+            Physics, "UnityEngine.Rigidbody", "linearVelocity", Scope.Instance, "UnityEngine.Vector3", get: true, set: true, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Optional(ServiceCatalog.BodyHolds) });
 
         internal static readonly PropertyDependency AngularVelocity = Declare.Property("rigidbody.angular-velocity",
             "Zeroed while driven so the capsule does not tumble.",

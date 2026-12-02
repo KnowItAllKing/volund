@@ -307,8 +307,14 @@ namespace Volund.Testing
                 {
                     foreach (var key in prior.Fields.Keys)
                         if (!view.Fields.ContainsKey(key)) record.Data.Remove(key);
+                    // Setting one key leaves every other key's array in place, as ZDOExtraData does, so only the data
+                    // revision shows that something else changed.
                     foreach (var pair in view.Fields)
+                    {
+                        if (prior.Fields.TryGetValue(pair.Key, out var before) && ReferenceEquals(before, pair.Value) &&
+                            record.Data.ContainsKey(pair.Key)) continue;
                         record.Data[pair.Key] = (byte[])pair.Value?.Clone();
+                    }
                 }
                 foreach (var client in Clients.Where(c => c.Connected)) QueueOwner(record, machine, client);
             }

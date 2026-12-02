@@ -5,6 +5,21 @@ namespace Volund.Tests;
 
 public class NetWorldTests
 {
+    // The server's store keeps an unchanged key's array when another key is set, as the game's does.
+    [Fact]
+    public void SettingOneKeyOnTheServerKeepsTheOtherKeysArrays()
+    {
+        var kit = new NetKit(1);
+        var record = kit.Spawn("body", Vector3.Zero, kit.Server);
+        kit.SetData(record, kit.Server, "a", new byte[] { 1 });
+        var a = record.Data["a"];
+        kit.SetData(record, kit.Server, "b", new byte[] { 2 });
+        Assert.Same(a, record.Data["a"]);
+        kit.SetData(record, kit.Server, "a", new byte[] { 1 });
+        Assert.NotSame(a, record.Data["a"]);
+        Assert.Equal(new byte[] { 1 }, record.Data["a"]);
+    }
+
     [Fact]
     public void SweepVisitsServerThenConnectedPeersAndKeepsAnActiveOwner()
     {

@@ -67,6 +67,27 @@ public partial class BodyHoldTests
         Assert.Equal(count, group.Outcomes.Count);
     }
 
+    // Between 0.5 and 1 s the second arm, 2R + 1, decides the minimum.
+    [Theory]
+    [InlineData(.75, 2.5)]
+    [InlineData(.9, 2.8)]
+    public void MinimumInTheMiddleBandIsTwiceResendPlusOne(double resend, double minimum)
+    {
+        Assert.Throws<ArgumentException>(() => new Population(1, false, resend, Math.BitDecrement(minimum)));
+        _ = new Population(1, false, resend, minimum);
+    }
+
+    // A resend interval above 2 s is refused whatever the confirmation period.
+    [Theory]
+    [InlineData(2.5, 60)]
+    [InlineData(10, 1000)]
+    public void ResendAboveTwoSecondsIsRefused(double resend, double confirm)
+    {
+        Assert.Throws<ArgumentException>(() => new Population(1, false, Math.BitIncrement(2.0), 60));
+        Assert.Throws<ArgumentException>(() => new Population(1, false, resend, confirm));
+        _ = new Population(1, false, 2, 5);
+    }
+
     [Theory]
     [InlineData(.2, 1.7)]
     [InlineData(.5, 2)]

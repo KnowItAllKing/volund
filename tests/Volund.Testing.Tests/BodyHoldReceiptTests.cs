@@ -137,15 +137,15 @@ public partial class BodyHoldTests
     public void ReleasingAndReplacingInTheSameScopeClearsTheFormerOwnersCopy()
     {
         var s = new Setup(); var original = s.Start();
-        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count > 0, 1));
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         s.Kit.Link(s.Kit.Server, s.Owner).Hold();
         Assert.True(s.ServerScope.Release(original.Id));
         var second = s.PayerScope.Request(s.Body.Key, Array.Empty<byte>(), 10, () => false, _ => { }, _ => { });
         Assert.True(s.Kit.RunUntil(() => s.S.Admissions == 2, 1));
-        Assert.NotEmpty(s.Body.DataSeenBy(s.Owner));
+        Assert.NotNull(s.Body.DataSeenBy(s.Owner, HoldNote.Name));
         s.Kit.Link(s.Kit.Server, s.Owner).Release();
         Assert.True(s.Kit.RunUntil(() => !second.Pending, 2));
-        Assert.Empty(s.Body.DataSeenBy(s.Owner));
+        Assert.Null(s.Body.DataSeenBy(s.Owner, HoldNote.Name));
         Assert.Empty(s.Body.Data);
         Assert.False(s.OwnerScope.Refresh(s.Body.Key));
         Assert.Equal(0, s.Refunds);

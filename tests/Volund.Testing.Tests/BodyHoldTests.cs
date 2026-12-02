@@ -2,6 +2,7 @@ using System.Numerics;
 using Volund.Bodies;
 using Volund.Contracts;
 using Volund.Testing;
+using Volund.Net;
 
 namespace Volund.Tests;
 
@@ -12,6 +13,7 @@ public partial class BodyHoldTests
     {
         public int Admissions, Reservations, Restorations, Steps;
         public bool Allow = true;
+        public Vector3 Velocity = Vector3.UnitX;
         public int DataSize = 1;
         public object Restored;
         public HoldSnapshot Last;
@@ -31,7 +33,7 @@ public partial class BodyHoldTests
         {
             Last = Assert.Single(holds);
             Steps++;
-            return Vector3.UnitX;
+            return Velocity;
         }
     }
 
@@ -45,9 +47,10 @@ public partial class BodyHoldTests
         public readonly KitObject Body;
         public readonly List<HoldOutcomeKind> Outcomes = new();
         public int Debits, Refunds;
-        public Setup(double ownerConfirm = 2)
+        public Setup(double ownerConfirm = 2, bool stationary = false)
         {
             O.ConfirmSeconds = ownerConfirm;
+            if (stationary) O.Velocity = P.Velocity = Vector3.Zero;
             ServerScope = Kit.Server.Holds.Register(Source, S);
             OwnerScope = Owner.Holds.Register(Source, O);
             PayerScope = Payer.Holds.Register(Source, P);
@@ -101,10 +104,10 @@ public partial class BodyHoldTests
     [Fact]
     public void OwnerChangeDispatchesBeforeNextIntervalAndObserverReads()
     {
-        var s = new Setup();
+        var s = new Setup(stationary: true);
         var t = s.Start();
         s.Kit.Load(s.Payer, s.Body);
-        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         var read = new List<HoldObservation>();
         Assert.Equal(1, s.PayerScope.Read(s.Body.Key, read));
         Assert.Equal(t.Id, Assert.Single(read).HoldId);
@@ -279,13 +282,14 @@ public partial class BodyHoldTests
         var k = new NetKit(129);
         var server = new Rules { PrepareSeconds = 8 };
         k.Server.Holds.Register(Source, server);
+        foreach (var c in k.Clients) c.ReferencePosition = new Vector3(500 * (c.Peer % 16), 0, 500 * (c.Peer / 16));
         var scopes = k.Clients.Select(c => c.Holds.Register(Source, new Rules { PrepareSeconds = 8 })).ToArray();
         Assert.True(k.RunUntil(() => k.Server.Ready.Count == 129 && k.Clients.All(c => c.Ready.Count > 0), 2));
         int commits = 0, debits = 0, aborts = 0;
         for (int i = 0; i < 513; i++)
         {
             var index = i / 4;
-            var body = k.Spawn("body", default, k.Clients[index]);
+            var body = k.Spawn("body", k.Clients[index].ReferencePosition, k.Clients[index]);
             scopes[index].Request(body.Key, Array.Empty<byte>(), 60, () => { debits++; return true; }, _ => {},
                 outcome =>
                 {
@@ -386,8 +390,8 @@ public partial class BodyHoldTests
     [Fact]
     public void DelayedFormerOwnerRefreshCannotAdvanceNewOwnersSchedule()
     {
-        var s = new Setup(); s.Start();
-        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
+        var s = new Setup(stationary: true); s.Start();
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         s.Kit.Link(s.Owner, s.Kit.Server).Hold();
         Assert.True(s.OwnerScope.Refresh(s.Body.Key));
         s.Kit.Load(s.Payer, s.Body); s.Kit.Handoff(s.Body, s.Payer);
@@ -403,7 +407,7 @@ public partial class BodyHoldTests
 
     private static void TransferLeavingFormerViewStale(Setup s)
     {
-        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         s.Kit.Load(s.Payer, s.Body);
         s.Kit.OwnerSyncDelay = 0;
         s.Kit.Handoff(s.Body, s.Payer);
@@ -417,11 +421,11 @@ public partial class BodyHoldTests
     [Fact]
     public void AcknowledgedRevocationFencesDelayedLiveCopiesWhileBothMachinesSeeOwnership()
     {
-        var s = new Setup(); s.Start();
+        var s = new Setup(stationary: true); s.Start();
         var packet = s.Kit.Trace.Last(t => t.Kind == "send" && t.To == s.Owner.Peer &&
             t.From == s.Kit.Server.Peer && IsLive(Convert.FromBase64String(t.Data)));
         var oldBody = s.Body.Loaded(s.Owner);
-        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         s.Kit.Link(s.Owner, s.Kit.Server).Hold();
         TransferLeavingFormerViewStale(s);
         s.Kit.RunUntil(() => false, .1f);
@@ -449,7 +453,7 @@ public partial class BodyHoldTests
     [Fact]
     public void SilentConnectedFormerOwnerCannotOverlapItsSuccessor()
     {
-        var s = new Setup(ownerConfirm: 8); s.Start();
+        var s = new Setup(ownerConfirm: 8, stationary: true); s.Start();
         var lastSend = s.Kit.Trace.Last(t => t.Kind == "send" && t.To == s.Owner.Peer &&
             t.From == s.Kit.Server.Peer && IsLive(Convert.FromBase64String(t.Data))).Time;
         var old = s.Body.Loaded(s.Owner);
@@ -473,7 +477,7 @@ public partial class BodyHoldTests
     [Fact]
     public void ConnectionDepartureOpensFenceWithoutWaitingForItsTimeout()
     {
-        var s = new Setup(); s.Start();
+        var s = new Setup(stationary: true); s.Start();
         s.Kit.Link(s.Kit.Server, s.Owner).Hold();
         TransferLeavingFormerViewStale(s);
         s.Kit.RunUntil(() => false, .15f);
@@ -489,7 +493,7 @@ public partial class BodyHoldTests
     [InlineData("leave")]
     public void ReplacementInAnotherScopeWaitsForEarlierAuthority(string opens)
     {
-        var s = new Setup(); var t = s.Start();
+        var s = new Setup(stationary: true); var t = s.Start();
         var oldLive = s.Kit.Trace.Last(e => e.Kind == "send" && e.From == s.Kit.Server.Peer &&
             e.To == s.Owner.Peer && IsLive(Convert.FromBase64String(e.Data)));
         var oldBody = s.Body.Loaded(s.Owner);
@@ -535,11 +539,11 @@ public partial class BodyHoldTests
         var s = new Setup(); s.Start();
         s.Kit.Load(s.Payer, s.Body);
         Assert.True(s.Kit.RunUntil(() => s.PayerScope.Read(s.Body.Key, new()) == 1, 1));
-        var pair = Assert.Single(s.Body.DataSeenBy(s.Payer));
-        Assert.Equal(72, pair.Value.Length);
-        Assert.Single(s.Body.DataSeenBy(s.Owner)).Value[differentWorld ? 24 : 32] ^= 1;
-        pair.Value[differentWorld ? 24 : 32] ^= 1;
-        Assert.Equal(0, s.PayerScope.Read(s.Body.Key, new()));
+        var bytes = s.Body.DataSeenBy(s.Owner, HoldNote.Name);
+        Assert.Equal(72, bytes.Length);
+        bytes[differentWorld ? 24 : 32] ^= 1;
+        s.Kit.SetData(s.Body, s.Owner, HoldNote.Name, bytes);
+        Assert.True(s.Kit.RunUntil(() => s.PayerScope.Read(s.Body.Key, new()) == 0, 1));
         Assert.False(s.OwnerScope.Refresh(s.Body.Key));
     }
 
@@ -581,7 +585,7 @@ public partial class BodyHoldTests
         var payload = Enumerable.Repeat((byte)0xc3, 1024).ToArray();
         var t = s.Request(10, payload);
         Assert.True(s.Kit.RunUntil(() => !t.Pending, 2));
-        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         var pair = Assert.Single(s.Body.Data);
         Assert.Equal(72, pair.Value.Length);
         Assert.True(s.ServerScope.MatchesNote(s.Body.Key, pair.Value));

@@ -20,7 +20,8 @@ public partial class BodyHoldTests
             Kit = new NetKit(machines + 1);
             Destination = Kit.Clients[machines];
             Kit.Server.Holds.Register(Source, new Rules());
-            var scopes = Kit.Clients.Select(c => c.Holds.Register(Source, new Rules())).ToArray();
+            var scopes = Kit.Clients.Select(c => c.Holds.Register(Source, new Rules { Velocity = System.Numerics.Vector3.Zero })).ToArray();
+            foreach (var c in Kit.Clients.Where(c => c != Destination)) c.ReferencePosition = new System.Numerics.Vector3(1000, 0, 1000);
             Assert.True(Kit.RunUntil(() => Kit.Server.Ready.Count == machines + 1 && Kit.Clients.All(c => c.Ready.Count == 1), 2));
             for (int i = 0; i < count; i++)
             {
@@ -70,7 +71,7 @@ public partial class BodyHoldTests
     {
         var group = new Population(count, true);
         Assert.All(group.Outcomes, o => Assert.Equal(HoldOutcomeKind.Committed, o.Result.Kind));
-        Assert.True(group.Kit.RunUntil(() => group.Bodies.All(b => b.DataSeenBy(group.Destination).Count > 0), 2));
+        Assert.True(group.Kit.RunUntil(() => group.Bodies.All(b => b.DataSeenBy(group.Destination, HoldNote.Name) != null), 2));
         foreach (var body in group.Bodies)
         {
             group.Kit.Handoff(body, group.Destination);
@@ -107,9 +108,9 @@ public partial class BodyHoldTests
     [Fact]
     public void OrdinaryHandoffWaitsForAcknowledgementBeforeSendingTerms()
     {
-        var s = new Setup();
+        var s = new Setup(stationary: true);
         s.Start();
-        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
         int start = s.Kit.Trace.Count;
         s.Kit.Load(s.Payer, s.Body);
         s.Kit.Handoff(s.Body, s.Payer);

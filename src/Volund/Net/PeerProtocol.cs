@@ -22,7 +22,8 @@ namespace Volund.Net
         internal const int Version = 2, MaxPayload = 8192;
         private const int Header = 11, MaxKey = 512;
         // Leave 2,048 bytes for world sync and 64 for the direct RPC envelope.
-        private const int QueueLimit = 8192 - 64;
+        internal const int SocketOverhead = 64;
+        private const int QueueLimit = 8192 - SocketOverhead;
         internal const int MaxFrame = Header + MaxKey + MaxPayload + 8;
         private enum Kind : byte { Hello, Ack, Data, Relay, Delivered, Ask, Answer, Joined, Left }
         private sealed class Link
@@ -237,14 +238,19 @@ namespace Volund.Net
             return reached && failure != SendResult.Sent ? SendResult.Partial : failure;
         }
 
-        internal SendResult Send(Channel channel, long dest, byte[] bytes)
+        internal int OutboundSpace(long dest) => IsServer && dest != Local
+            ? Math.Max(0, QueueLimit - transport.QueuedBytes(dest)) : int.MaxValue;
+
+        internal int FrameSize(Channel channel, int payload) => Header + KeyEncoding.GetByteCount(channel.Key) + payload;
+
+        internal SendResult Send(Channel channel, long dest, byte[] bytes, bool queueChecked = false)
         {
             if (!transport.Available || !Current(channel)) return SendResult.Unavailable;
             if (bytes == null || bytes.Length > channel.Maximum) return SendResult.TooLarge;
             if (Local == 0 || Server == 0 || dest == 0) return SendResult.NotConnected;
             if (IsServer && dest == Local)
             {
-                int size = Header + KeyEncoding.GetByteCount(channel.Key) + bytes.Length;
+                int size = FrameSize(channel, bytes.Length);
                 if (!loopback.Admit(transport.Now, size)) { RateDrops++; return SendResult.RateLimited; }
                 inbox.Enqueue((++nextDelivery, channel, Local, new ChannelMessage(Handle(Local, LocalGeneration), true, (byte[])bytes.Clone())));
                 return SendResult.Queued;
@@ -253,7 +259,7 @@ namespace Volund.Net
             if (!links.TryGetValue(hop, out var link)) return SendResult.NotConnected;
             if (link.Version != version) return SendResult.NoPeerSupport;
             if (!IsServer && dest != Local && dest != Server && !members.ContainsKey(dest)) return SendResult.NoPeerSupport;
-            if (IsServer && transport.QueuedBytes(hop) > QueueLimit - Header - KeyEncoding.GetByteCount(channel.Key) - bytes.Length)
+            if (!queueChecked && IsServer && OutboundSpace(hop) < FrameSize(channel, bytes.Length))
                 return SendResult.RateLimited;
             Kind route = !IsServer && dest != Server ? Kind.Relay : Kind.Data;
             if (Data(hop, route, dest, channel.Key, bytes)) return SendResult.Sent;

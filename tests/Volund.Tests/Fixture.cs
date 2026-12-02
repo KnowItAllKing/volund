@@ -53,6 +53,14 @@ namespace Volund.Tests
             });
         }
 
+        private static readonly Lazy<string> coverageGame = new(() =>
+        {
+            string folder = Directory.CreateTempSubdirectory("volund-coverage-").FullName;
+            File.WriteAllBytes(Path.Combine(folder, "assembly_valheim.dll"), CompileSource("assembly_valheim", "", Array.Empty<string>()));
+            return folder;
+        });
+        internal static string CoverageGame => coverageGame.Value;
+
         internal static string GamePath(params string[] symbols) => Path.Combine(GameDir(symbols), GameAssembly + ".dll");
 
         /// <summary>The fake game loaded for reflection in its own load context, as the running game would be.</summary>

@@ -102,7 +102,7 @@ namespace Volund.Checking
         internal GameIdentity BaselineGame;
         internal string Role;
         internal string ReportPath;
-        internal long PeerRateDrops;
+        internal long PeerRateDrops, RelayDrops, SuppressedWarnings;
         internal List<string> VanishedDifferences = new List<string>();
         internal List<string> ObsoleteDifferences = new List<string>();
         internal List<string> UnreviewedDifferences = new List<string>();
@@ -265,7 +265,7 @@ namespace Volund.Checking
             w.Name("volund").BeginObject().Prop("version", VolundVersion).Prop("pluginGuid", PluginGuid).EndObject();
             w.Name("game");
             WriteGame(w, Game);
-            if (Mode == "runtime") w.Prop("peerRateDrops", PeerRateDrops);
+            if (Mode == "runtime") w.Prop("peerRateDrops", PeerRateDrops).Prop("peerRelayDrops", RelayDrops).Prop("peerWarningsSuppressed", SuppressedWarnings);
             if (Mode == "offline")
             {
                 w.Name("baseline").BeginObject().Prop("path", BaselinePath).Prop("present", BaselineGame != null);

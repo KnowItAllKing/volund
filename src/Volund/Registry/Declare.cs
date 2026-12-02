@@ -25,6 +25,11 @@ namespace Volund.Registry
             [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
             new FieldDependency(id, why, needs, Where(file, line), assembly, type, name, scope, fieldType);
 
+        internal static FieldDependency Constant(string id, string why, string assembly, string type, string name,
+            string fieldType, Need[] needs, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
+            new FieldDependency(id, why, needs, Where(file, line), assembly, type, name, Scope.Static, fieldType)
+                { FingerprintConstant = true };
+
         /// <summary>A property with an exact type; <paramref name="get"/>/<paramref name="set"/> say which accessors must exist.</summary>
         internal static PropertyDependency Property(string id, string why, string assembly, string type, string name,
             Scope scope, string propertyType, bool get, bool set, Need[] needs,

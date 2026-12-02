@@ -72,6 +72,7 @@ namespace Volund.Game
         /// </summary>
         private static void InstallServices()
         {
+            ServiceGate.TryRun(ServiceNames.AdminListGuard, "protecting the server admin list", AdminListGuard.Install);
             ServiceGate.TryRun(ServiceNames.PeerChannel, "installing peer channel", PeerNetwork.Install);
             bool headless = Application.isBatchMode;
             ServiceGate.TryRun(ServiceNames.PlayerContacts, "checking character contact layers", PlayerContacts.CheckLayers);
@@ -155,6 +156,9 @@ namespace Volund.Game
             }
         }
 
+        private static bool quitting;
+        private void OnApplicationQuit() => quitting = true;
+
         private void OnDestroy()
         {
             // Visible at once to every decision (even inside a running callback); the unload itself, including the hook
@@ -188,7 +192,7 @@ namespace Volund.Game
             PlayerHoldsDriver.Shutdown();
             Items.Shutdown();
             Health.Shutdown();
-            PeerNetwork.Stop();
+            PeerNetwork.Stop(quitting);
             Hooks.UnpatchAll();
         };
 

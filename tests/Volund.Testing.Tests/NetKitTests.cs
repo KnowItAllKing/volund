@@ -43,7 +43,7 @@ public class NetKitTests
 
     [Theory]
     [InlineData(0)]
-    [InlineData(2)]
+    [InlineData(99)]
     public void MissingOrMismatchedPeerGetsNoApplicationTraffic(int version)
     {
         var kit = new NetKit(1, options: new NetKitOptions { ClientVersions = new[] { version } });
@@ -96,7 +96,7 @@ public class NetKitTests
         using var receive = kit.Server.Open(Source, 8, messages.Add);
         using var send = a.Open(Source, 8, _ => { });
         send.ToServer(One);
-        var frame = Convert.FromBase64String(kit.Trace.Last().Split(' ').Last());
+        var frame = Convert.FromBase64String(kit.Trace.Last().Data);
         System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(frame.AsSpan(1), b.Peer);
         kit.Transmit(a, kit.Server.Peer, frame.ToArray());
         frame[0] = 4; // Only a server can send a stamped delivery.
@@ -161,14 +161,14 @@ public class NetKitTests
         var kit = Ready();
         var c = kit.Clients[0];
         c.PlatformUser = socket;
-        c.GamePlatformUser = game;
-        c.TicketAccepted = accepted;
+        c.ReportedPlatformUser = game;
+        c.Backend = accepted ? PeerBackend.Steam : PeerBackend.PlayFab;
         Assert.True(kit.Server.TryIdentify(c.Peer, out var who));
         Assert.Equal(socket, who.PlatformUser);
-        Assert.Equal(game, who.GamePlatformUser);
-        Assert.Equal(accepted, who.TicketAccepted);
-        Assert.Equal(c.Character, who.Character);
-        Assert.Equal(c.PlayerId, who.PlayerId);
+        Assert.Equal(game, who.ReportedPlatformUser);
+        Assert.Equal(c.Backend, who.Backend);
+        Assert.Equal(c.ReportedCharacter, who.ReportedCharacter);
+        Assert.Equal(c.ReportedPlayerId, who.ReportedPlayerId);
         Assert.False(c.TryIdentify(c.Peer, out _));
         var answers = new List<bool?>();
         c.AskAdmin(answers.Add);
@@ -222,7 +222,7 @@ public class NetKitTests
         sender.ToServer(One); sender.ToServer(One);
         kit.Step();
         Assert.Equal(2, calls);
-        Assert.Contains(kit.Trace, line => line.Contains("consumer failure"));
+        Assert.Contains(kit.Trace, line => line.Data.Contains("consumer failure"));
     }
 
     [Fact]
@@ -243,9 +243,9 @@ public class NetKitTests
         Assert.DoesNotContain(before.Peer, kit.Server.Ready);
         Assert.True(kit.Server.TryIdentify(c.Peer, out var after));
         Assert.NotEqual(before.Peer, after.Peer);
-        Assert.NotEqual(before.Character, after.Character);
+        Assert.NotEqual(before.ReportedCharacter, after.ReportedCharacter);
         Assert.Equal(before.PlatformUser, after.PlatformUser);
-        Assert.Equal(before.PlayerId, after.PlayerId);
+        Assert.Equal(before.ReportedPlayerId, after.ReportedPlayerId);
         send.ToServer(One);
         kit.Step();
         Assert.Equal(after.Peer, Assert.Single(seen).Sender);

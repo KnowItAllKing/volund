@@ -13,18 +13,30 @@ namespace Volund.Net
         bool Available { get; }
         bool Transmit(long peer, byte[] frame);
         bool Admin(long peer);
+        int QueuedBytes(long peer);
         void Warn(string error);
     }
 
     internal sealed class PeerProtocol
     {
-        internal const int Version = 1, MaxPayload = 8192;
+        internal const int Version = 2, MaxPayload = 8192;
         private const int Header = 11, MaxKey = 512;
-        internal const int MaxFrame = Header + MaxKey + MaxPayload;
+        internal const int MaxFrame = Header + MaxKey + MaxPayload + 8;
         private enum Kind : byte { Hello, Ack, Data, Relay, Delivered, Ask, Answer, Joined, Left }
         private sealed class Link
         {
             internal int? Version;
+            internal long Generation;
+            internal readonly Queue<(double Time, int Size)> Relays = new Queue<(double, int)>();
+            private int relayBytes;
+            internal bool Relay(double now, int size)
+            {
+                while (Relays.Count > 0 && Relays.Peek().Time <= now - 1) relayBytes -= Relays.Dequeue().Size;
+                if (Relays.Count >= 100 || size > 16384 - relayBytes) return false;
+                Relays.Enqueue((now, size));
+                relayBytes += size;
+                return true;
+            }
             internal readonly Queue<(double Time, int Size)> Recent = new Queue<(double, int)>();
             internal int Bytes;
 
@@ -46,7 +58,7 @@ namespace Volund.Net
         private readonly CallbackGuard guard;
         private readonly int version;
         private readonly Dictionary<long, Link> links = new Dictionary<long, Link>();
-        private readonly HashSet<long> members = new HashSet<long>();
+        private readonly Dictionary<long, long> members = new Dictionary<long, long>();
         // A callback may close and reopen a source before deferred changes are applied.
         private readonly Dictionary<string, Channel> registrations = new Dictionary<string, Channel>();
         private readonly Dictionary<string, Channel> channels = new Dictionary<string, Channel>();
@@ -54,8 +66,44 @@ namespace Volund.Net
             new Dictionary<long, (double, long, ConsumerAction<bool?>)>();
         private readonly Queue<(long Order, Channel Channel, long Hop, ChannelMessage Message)> inbox =
             new Queue<(long, Channel, long, ChannelMessage)>();
-        private long nextQuery;
+        private long nextQuery, generation;
+        private readonly object scope = new object();
+        private readonly Dictionary<long, PeerConnection> indirect = new Dictionary<long, PeerConnection>();
+        private PeerConnection Handle(long peer, long serial) => new PeerConnection(peer, serial, scope);
+        internal bool IsCurrent(PeerConnection connection) => ReferenceEquals(connection.Scope, scope) &&
+            ((links.TryGetValue(connection.Peer, out var link) && link.Version == version && link.Generation == connection.Generation) ||
+             (indirect.TryGetValue(connection.Peer, out var remote) && remote.Generation == connection.Generation));
+
+        private void ForgetMembership()
+        {
+            foreach (var member in indirect.Values) changes.Enqueue((false, member));
+            indirect.Clear();
+            members.Clear();
+        }
+        private readonly Dictionary<long, bool?> answers = new Dictionary<long, bool?>();
+        private readonly Queue<(bool Join, PeerConnection Connection)> changes = new Queue<(bool, PeerConnection)>();
+        private readonly List<ConsumerAction<PeerConnection>> joined = new List<ConsumerAction<PeerConnection>>();
+        private readonly List<ConsumerAction<PeerConnection>> left = new List<ConsumerAction<PeerConnection>>();
+        internal void Listen(bool join, Action<PeerConnection> callback, bool add)
+        {
+            if (callback == null) return;
+            var list = join ? joined : left;
+            if (add) list.Add(new ConsumerAction<PeerConnection>(callback));
+            else
+            {
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    if (!list[i].Wraps(callback)) continue;
+                    list.RemoveAt(i);
+                    break;
+                }
+            }
+        }
+        private double nextWarning;
+        internal long SuppressedWarnings { get; private set; }
+        internal long RelayDrops { get; private set; }
         internal long Local, Server;
+        internal bool HasQueries => queries.Count != 0;
         internal long RateDrops { get; private set; }
         internal bool IsServer => Local != 0 && Server == Local;
         internal long[] Ready => links.Where(p => p.Value.Version == version).Select(p => p.Key).OrderBy(p => p).ToArray();
@@ -87,16 +135,18 @@ namespace Volund.Net
 
         internal void Connect(long peer)
         {
-            links.Add(peer, new Link());
+            links.Add(peer, new Link { Generation = ++generation });
             Control(peer, Kind.Hello, version);
         }
 
         internal void Disconnect(long peer)
         {
-            if (!links.Remove(peer)) return;
+            if (!links.TryGetValue(peer, out var previous)) return;
+            links.Remove(peer);
+            if (previous.Version == version) changes.Enqueue((false, Handle(peer, previous.Generation)));
             if (IsServer)
-                foreach (long other in Ready) Control(other, Kind.Left, peer);
-            else { members.Clear(); session++; }
+                foreach (long other in Ready) Membership(other, Kind.Left, peer, previous.Generation);
+            else { ForgetMembership(); session++; }
             // Pending deliveries belong to this incarnation of the connection.
             for (int i = inbox.Count; i > 0; i--)
             {
@@ -107,7 +157,9 @@ namespace Volund.Net
 
         internal void Reset()
         {
-            links.Clear(); members.Clear(); inbox.Clear();
+            foreach (var pair in links.Where(p => p.Value.Version == version))
+                changes.Enqueue((false, Handle(pair.Key, pair.Value.Generation)));
+            links.Clear(); ForgetMembership(); inbox.Clear();
             loopback = new Link();
             Local = Server = 0;
             session++;
@@ -121,29 +173,44 @@ namespace Volund.Net
             transport.Transmit(peer, frame);
         }
 
+        private void Membership(long target, Kind kind, long peer, long token)
+        {
+            var frame = new byte[17];
+            frame[0] = (byte)kind;
+            BinaryPrimitives.WriteInt64LittleEndian(frame.AsSpan(1), peer);
+            BinaryPrimitives.WriteInt64LittleEndian(frame.AsSpan(9), token);
+            transport.Transmit(target, frame);
+        }
+
         private void Announced(long peer, Link link, long announced)
         {
             if (link.Version.HasValue) return;
             link.Version = announced == version ? version : -1;
-            if (!IsServer || announced != version) return;
+            if (announced != version) { transport.Warn($"Peer {peer} announced protocol {announced}, expected {version}."); return; }
+            changes.Enqueue((true, Handle(peer, link.Generation)));
+            if (!IsServer) return;
             foreach (long other in Ready)
             {
                 if (other == peer) continue;
-                Control(other, Kind.Joined, peer);
-                Control(peer, Kind.Joined, other);
+                Membership(other, Kind.Joined, peer, link.Generation);
+                Membership(peer, Kind.Joined, other, links[other].Generation);
             }
         }
 
-        internal SendResult Broadcast(Channel channel, byte[] bytes)
+        internal SendResult Broadcast(Channel channel, byte[] bytes, IDictionary<long, SendResult> results = null)
         {
             if (!IsServer || !transport.Available || !Current(channel)) return SendResult.Unavailable;
             if (bytes == null || bytes.Length > channel.Maximum) return SendResult.TooLarge;
+            SendResult failure = SendResult.Sent;
+            bool reached = false;
             foreach (long peer in Ready)
             {
                 var result = Send(channel, peer, bytes);
-                if (result != SendResult.Sent) return result;
+                if (results != null) results.Add(peer, result);
+                if (result == SendResult.Sent) reached = true;
+                else if (failure == SendResult.Sent) failure = result;
             }
-            return SendResult.Sent;
+            return reached && failure != SendResult.Sent ? SendResult.Partial : failure;
         }
 
         internal SendResult Send(Channel channel, long dest, byte[] bytes)
@@ -161,7 +228,9 @@ namespace Volund.Net
             long hop = IsServer ? dest : Server;
             if (!links.TryGetValue(hop, out var link)) return SendResult.NotConnected;
             if (link.Version != version) return SendResult.NoPeerSupport;
-            if (!IsServer && dest != Local && dest != Server && !members.Contains(dest)) return SendResult.NoPeerSupport;
+            if (!IsServer && dest != Local && dest != Server && !members.ContainsKey(dest)) return SendResult.NoPeerSupport;
+            if (IsServer && transport.QueuedBytes(hop) > 10240 - Header - KeyEncoding.GetByteCount(channel.Key) - bytes.Length)
+                return SendResult.RateLimited;
             Kind route = !IsServer && dest != Server ? Kind.Relay : Kind.Data;
             if (Data(hop, route, dest, channel.Key, bytes)) return SendResult.Sent;
             return transport.Available ? SendResult.NotConnected : SendResult.Unavailable;
@@ -170,7 +239,13 @@ namespace Volund.Net
         private bool Data(long hop, Kind kind, long id, string key, byte[] payload)
         {
             byte[] name = KeyEncoding.GetBytes(key);
-            byte[] frame = new byte[Header + name.Length + payload.Length];
+            bool stamped = kind == Kind.Relay || kind == Kind.Delivered;
+            byte[] frame = new byte[Header + name.Length + payload.Length + (stamped ? 8 : 0)];
+            if (stamped)
+            {
+                long token = kind == Kind.Delivered ? links[id].Generation : id == Local ? 0 : members[id];
+                BinaryPrimitives.WriteInt64LittleEndian(frame.AsSpan(frame.Length - 8), token);
+            }
             frame[0] = (byte)kind;
             BinaryPrimitives.WriteInt64LittleEndian(frame.AsSpan(1), id);
             BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(9), (ushort)name.Length);
@@ -199,6 +274,34 @@ namespace Volund.Net
                 return;
             }
             if (link.Version != version || (!IsServer && peer != Server)) return;
+            if (!IsServer && frame.Length == 17 && (kind == Kind.Joined || kind == Kind.Left))
+            {
+                long memberToken = BinaryPrimitives.ReadInt64LittleEndian(frame.AsSpan(9));
+                if (kind == Kind.Joined)
+                {
+                    if (members.TryGetValue(value, out long old))
+                    {
+                        if (memberToken <= old) return;
+                        changes.Enqueue((false, indirect[value]));
+                    }
+                    members[value] = memberToken;
+                    var handle = Handle(value, ++generation);
+                    indirect[value] = handle;
+                    changes.Enqueue((true, handle));
+                }
+                else if (members.TryGetValue(value, out long current) && current == memberToken)
+                {
+                    members.Remove(value);
+                    changes.Enqueue((false, indirect[value]));
+                    indirect.Remove(value);
+                    for (int i = inbox.Count; i > 0; i--)
+                    {
+                        var item = inbox.Dequeue();
+                        if (item.Message.Sender != value) inbox.Enqueue(item);
+                    }
+                }
+                return;
+            }
             if (frame.Length == 9)
             {
                 switch (kind)
@@ -207,8 +310,7 @@ namespace Volund.Net
                         Control(peer, Kind.Answer, transport.Admin(peer) ? value : -value); break;
                     case Kind.Answer when !IsServer && value != long.MinValue:
                         Finish(Math.Abs(value), value > 0); break;
-                    case Kind.Joined when !IsServer: members.Add(value); break;
-                    case Kind.Left when !IsServer: members.Remove(value); break;
+
                 }
                 return;
             }
@@ -220,12 +322,20 @@ namespace Volund.Net
             string key;
             try { key = KeyEncoding.GetString(frame, Header, keyLength); }
             catch (DecoderFallbackException) { return; }
-            if (!channels.TryGetValue(key, out var channel) || frame.Length - start > channel.Maximum) return;
-            byte[] payload = frame.AsSpan(start).ToArray();
+            bool stamped = kind != Kind.Data;
+            int length = frame.Length - start - (stamped ? 8 : 0);
+            if (length < 0 || !channels.TryGetValue(key, out var channel) || length > channel.Maximum) return;
+            long token = stamped ? BinaryPrimitives.ReadInt64LittleEndian(frame.AsSpan(frame.Length - 8)) : 0;
+            if (kind == Kind.Delivered && value != Local && (!members.TryGetValue(value, out var source) || source != token)) return;
+            byte[] payload = frame.AsSpan(start, length).ToArray();
             if (kind == Kind.Relay && value != Local)
             {
                 if (links.TryGetValue(value, out var target) && target.Version == version)
-                    Data(value, Kind.Delivered, peer, key, payload);
+                {
+                    if (value != peer && target.Generation != token) return;
+                    if (transport.QueuedBytes(value) <= 10240 - frame.Length && target.Relay(transport.Now, frame.Length)) Data(value, Kind.Delivered, peer, key, payload);
+                    else RelayDrops++;
+                }
                 return;
             }
             long sender = kind == Kind.Delivered ? value : peer;
@@ -244,39 +354,63 @@ namespace Volund.Net
         {
             var action = new ConsumerAction<bool?>(callback);
             long id = ++nextQuery;
-            queries.Add(id, (transport.Now + 5, session, action));
+            bool canAsk = links.TryGetValue(Server, out var link) && link.Version == version;
+            queries.Add(id, (transport.Now + 5, IsServer || canAsk ? session : -1, action));
             if (IsServer) Finish(id, transport.Admin(Local));
-            else if (links.TryGetValue(Server, out var link) && link.Version == version) Control(Server, Kind.Ask, id);
+            else if (canAsk) Control(Server, Kind.Ask, id);
         }
 
         private void Finish(long id, bool? answer)
         {
             if (!queries.TryGetValue(id, out var query)) return;
             if (answer.HasValue && query.Session != session) return;
-            queries.Remove(id);
-            query.Callback.Notify(guard, transport.Now >= query.Deadline ? null : answer, out string error);
-            if (error != null) transport.Warn(error);
+            if (!answers.ContainsKey(id)) answers.Add(id, transport.Now >= query.Deadline ? null : answer);
         }
 
         internal void Update()
         {
+            if (guard.InCallback) return;
             long through = nextDelivery;
+            ExpireQueries();
+            for (int i = changes.Count; i > 0 && changes.Count > 0; i--)
+            {
+                var change = changes.Dequeue();
+                foreach (var listener in (change.Join ? joined : left).ToArray())
+                {
+                    if (!listener.Call<object>(guard, change.Connection, null, null, out string error)) return;
+                    if (error != null) Warn(error);
+                }
+            }
             while (inbox.Count > 0 && inbox.Peek().Order <= through && !guard.ShutdownPending)
             {
                 var item = inbox.Dequeue();
                 if (!Current(item.Channel)) continue;
                 bool go = item.Channel.Handler.Call<object>(guard, item.Message, null, null, out string error);
-                if (error != null) transport.Warn(error);
+                if (error != null) Warn(error);
                 if (!go) return;
             }
-            ExpireQueries();
+        }
+
+        private void Warn(string error)
+        {
+            if (transport.Now < nextWarning) { SuppressedWarnings++; return; }
+            nextWarning = transport.Now + 1;
+            transport.Warn(error);
         }
 
         internal void ExpireQueries()
         {
-            if (queries.Count == 0) return;
+            if (guard.InCallback || queries.Count == 0) return;
             foreach (long id in queries.Where(q => q.Value.Deadline <= transport.Now).Select(q => q.Key).ToArray())
                 Finish(id, null);
+            foreach (var pair in answers.ToArray())
+            {
+                if (!queries.TryGetValue(pair.Key, out var query)) continue;
+                answers.Remove(pair.Key);
+                queries.Remove(pair.Key);
+                query.Callback.Notify(guard, query.Session == session ? pair.Value : null, out string error);
+                if (error != null) Warn(error);
+            }
         }
     }
 }

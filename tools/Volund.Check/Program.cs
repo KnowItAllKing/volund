@@ -176,7 +176,7 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
                 // Re-run against the new baseline so the printed report shows the blessed state.
                 report = OfflineChecker.Run(catalog, view, Baseline.Load(baselinePath), baselinePath, role);
                 report.ReportPath = jsonPath;
-                output.WriteLine($"volund-check: baseline written to {baselinePath} ({report.Results.Count(r => r.Body?.Current != null)} method fingerprints, game {report.Game.Version ?? "unknown"}).");
+                output.WriteLine($"volund-check: baseline written to {baselinePath} ({report.Results.Count(r => r.Body?.Current != null)} fingerprints, game {report.Game.Version ?? "unknown"}).");
             }
 
             WriteOutputs(report, jsonPath, flags, output);
@@ -214,7 +214,7 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             {
                 string path = opts.GetValueOrDefault("--" + role + "-baseline", DefaultBaseline(role));
                 Baseline baseline = Baseline.Load(path);
-                foreach (MethodDependency method in catalog.Entries.OfType<MethodDependency>())
+                foreach (var method in catalog.Entries.Where(d => d is MethodDependency || d is FieldDependency { FingerprintConstant: true }))
                     if (baseline?.Methods.ContainsKey(method.Id) != true)
                         violations.Add(new Coverage.Violation { Where = path, What = method.Id, Rule = "missing " + role + " baseline record" });
             }

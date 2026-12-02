@@ -83,7 +83,7 @@ namespace Volund.Check
                 view.Methods.Add(mv);
             }
             foreach (FieldDefinition f in t.Fields)
-                view.Fields.Add(new FieldView { Name = f.Name, IsStatic = f.IsStatic, Type = Format(f.FieldType), Native = f });
+                view.Fields.Add(new FieldView { Literal = f.IsLiteral, Name = f.Name, IsStatic = f.IsStatic, Type = Format(f.FieldType), Native = f });
             foreach (PropertyDefinition p in t.Properties)
                 view.Properties.Add(new PropertyView
                 {

@@ -3147,6 +3147,23 @@
         "call ZDOMan.SetDirtyChunks(ZoneSystem+SectorIndex)"
       ]
     },
+    "records.dirty-chunk": {
+      "hash": "19c32bc2b7b639f6b7a4ea6956c5c9459a0729a8350095a2416b42149b32b37e",
+      "instructions": 38,
+      "references": [
+        "call System.Collections.Generic.HashSet<ZoneSystem+ChunkIndex>.Add(!0)",
+        "call ZDOMan.get_DirtyChunks()",
+        "call ZoneSystem.ChunkIndexFromIndexAndSize(ZoneSystem+ChunkIndex, byte)",
+        "call ZoneSystem.GetZonesChunk(ZoneSystem+SectorIndex)"
+      ]
+    },
+    "records.dirty-portals": {
+      "hash": "fd73feca149e3b69fbb6b8497d2b456c2c9f31c7d8cd5892c7bdffa8219b2d5f",
+      "instructions": 4,
+      "references": [
+        "call ZDOMan.set_DirtyPortalObjects(bool)"
+      ]
+    },
     "records.distant": {
       "hash": "848215f6896553be38610d671cb854cb1360fd2ea279e0c9e2d198fcc84a06bf",
       "instructions": 11,
@@ -3165,6 +3182,13 @@
         "call string.Concat(string, string)",
         "field Splatform.PlatformUserID.m_platform",
         "field Splatform.PlatformUserID.m_userID"
+      ]
+    },
+    "records.get-position": {
+      "hash": "40db2a34040803b6f2bb4cb7d988539bc6eee1cf7efef4bef8111205fb2181bf",
+      "instructions": 3,
+      "references": [
+        "field ZDO.m_position"
       ]
     },
     "records.get-text": {
@@ -3271,6 +3295,13 @@
         "call ZDO.IncreaseDataRevision()",
         "call ZDO.get_Type()",
         "call ZDO.set_Type(ZDO+ObjectType)"
+      ]
+    },
+    "records.portals": {
+      "hash": "c04b193a728398df54fd79be209a45a162b2eb2386f723f227f02c81b7d2a7c9",
+      "instructions": 3,
+      "references": [
+        "field ZDOMan.m_portalObjects"
       ]
     },
     "records.prefab": {
@@ -3447,6 +3478,13 @@
         "field ZNetScene.m_nonNetViewPrefabs",
         "field ZNetScene.m_prefabs",
         "field ZNetScene.s_instance"
+      ]
+    },
+    "records.sector-index": {
+      "hash": "76fb424932bd885b87ab74234b3143e6a9c3352c26ee0c75b345a69e5829fd0c",
+      "instructions": 4,
+      "references": [
+        "field ZoneSystem+SectorIndex.Sector"
       ]
     },
     "records.send-destroyed": {

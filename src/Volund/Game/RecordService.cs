@@ -44,7 +44,6 @@ namespace Volund.Game
         private readonly List<RecordScope> scopes = new List<RecordScope>();
         private readonly VehicleVisibility<ZDOID, ZDO> visibility = new VehicleVisibility<ZDOID, ZDO>(zdo => Id.Get(zdo));
         private HashSet<ZDOID> privateIds => visibility.Ids;
-        private readonly HashSet<ZDOID> loadedIds = new HashSet<ZDOID>();
         private RecordBook book;
         public event Action SaveStarted;
         private ZDOMan manager;
@@ -70,6 +69,14 @@ namespace Volund.Game
         private static readonly GameStaticField<Action> Saving = Bind.StaticField<Action>(D.SaveStart);
         private static readonly GameField<ZNetScene, Dictionary<int, GameObject>> Prefabs = Bind.Field<ZNetScene, Dictionary<int, GameObject>>(D.Prefabs);
         private static readonly GameField<ZDOMan, List<ZDO>[]> Sectors = Bind.Field<ZDOMan, List<ZDO>[]>(D.Sectors);
+        private static readonly GameField<ZDOMan, Dictionary<ZDOID, ZDO>> Objects = Bind.Field<ZDOMan, Dictionary<ZDOID, ZDO>>(D.Objects);
+        private static readonly GameMethod<Func<ZDO, Vector3>> GetPosition = Bind.Method<Func<ZDO, Vector3>>(D.GetPosition);
+        private static readonly GameMethod<Func<ZDOMan, Dictionary<ZoneSystem.SectorIndex, List<ZDO>>>> Portals =
+            Bind.Method<Func<ZDOMan, Dictionary<ZoneSystem.SectorIndex, List<ZDO>>>>(D.Portals);
+        private static readonly GameMethod<Action<ZDOMan>> DirtyPortals = Bind.Method<Action<ZDOMan>>(D.DirtyPortals);
+        private static readonly GameMethod<Action<ZDOMan, ZoneSystem.SectorIndex>> DirtyChunk =
+            Bind.Method<Action<ZDOMan, ZoneSystem.SectorIndex>>(D.DirtyChunk);
+        private static Func<uint, ZoneSystem.SectorIndex> sectorIndex;
         private static readonly GameField<ZDO, ZDOID> Id = Bind.Field<ZDO, ZDOID>(LooseDependencies.Identity);
         private static readonly GameMethod<Func<ZDOMan, Vector3, int, ZDO>> NewObject = Bind.Method<Func<ZDOMan, Vector3, int, ZDO>>(D.Create);
         private static readonly GameMethod<Func<ZDOMan, ZDOID, ZDO>> Lookup = Bind.Method<Func<ZDOMan, ZDOID, ZDO>>(BodyDependencies.Lookup);
@@ -126,6 +133,7 @@ namespace Volund.Game
             if (!Api.IsUsable(ServiceNames.PeerChannel)) throw new InvalidOperationException("Records require peer-channel.");
             var s = Current;
             ResolveFilters();
+            sectorIndex = Bind.Constructor<uint, ZoneSystem.SectorIndex>(D.SectorIndex);
             s.vehicleHash = Hash.Call(VehicleName);
             s.destroyHash = Hash.Call("DestroyZDO");
             s.requestHash = Hash.Call("RequestZDO");
@@ -173,24 +181,47 @@ namespace Volund.Game
             s.book = null;
             s.privateIds.Clear();
             s.privateWireIds.Clear();
-            s.loadedIds.Clear();
             s.loaded = __instance;
             s.manager = Manager.Get();
-            s.book = RecordBook.Open(s.installed, s, Uid.Call(__instance), BodyPeers.Local);
+            s.book = RecordBook.Open(s.installed, s, Uid.Call(__instance), BodyPeers.Local, s.Warn);
         });
 
         private static void Save() => ServiceGate.TryRun(ServiceNames.ServerRecords, "saving world records", () =>
         {
             var s = Current;
             if (s.Book == null) return;
-            // Only server-indexed vehicles may become rows on the next load.
-            var sector = Sectors.Get(s.manager)[Sector];
-            if (sector != null)
-                foreach (var zdo in sector.ToArray())
-                    if (PrefabHash.Call(zdo) == s.vehicleHash && !s.loadedIds.Contains(Id.Get(zdo)))
-                        Remove.Call(s.manager, Id.Get(zdo));
             s.SaveStarted?.Invoke();
         });
+
+        public void Sweep(HashSet<object> owned, HashSet<object> quarantine)
+        {
+            var victims = new HashSet<ZDO>();
+            foreach (var entry in Objects.Get(manager))
+            {
+                var zdo = entry.Value;
+                var position = GetPosition.Call(zdo);
+                if (!RecordBook.InStorage(position.x, position.z) && PrefabHash.Call(zdo) != vehicleHash &&
+                    (quarantine.Count == 0 || !quarantine.Contains(entry.Key))) continue;
+                if (!owned.Contains(entry.Key)) victims.Add(zdo);
+            }
+            if (victims.Count == 0) return;
+
+            // Destruction removes by position. A dirty chunk must instead lose every reference in its actual list,
+            // before HandleDestroyedZDO returns the object to the pool and clears its ID.
+            var sectors = Sectors.Get(manager);
+            Predicate<ZDO> remove = victims.Contains;
+            for (int i = 0; i < sectors.Length; i++)
+                if (sectors[i] != null && sectors[i].RemoveAll(remove) != 0)
+                    DirtyChunk.Call(manager, sectorIndex((uint)i));
+            var portals = Portals.Call(manager);
+            foreach (var pair in portals.ToArray())
+            {
+                if (pair.Value.RemoveAll(remove) == 0) continue;
+                if (pair.Value.Count == 0) portals.Remove(pair.Key);
+                DirtyPortals.Call(manager);
+            }
+            foreach (var zdo in victims) Remove.Call(manager, Id.Get(zdo));
+        }
 
         public IEnumerable<(object, string, long, string, byte[])> Scan()
         {
@@ -199,18 +230,12 @@ namespace Volund.Game
                 if (PrefabHash.Call(zdo) != vehicleHash) continue;
                 var id = Id.Get(zdo);
                 Remember(id);
-                yield return (id, Text.Call(zdo, ScopeKey, ""), Number.Call(zdo, PlayerKey, 0),
+                yield return (id, GetPosition.Call(zdo).Equals(Position) && Persistent.Get(zdo) ? Text.Call(zdo, ScopeKey, "") : null, Number.Call(zdo, PlayerKey, 0),
                     Text.Call(zdo, LatchKey, ""), Bytes.Call(zdo, PayloadKey, Array.Empty<byte>()));
             }
         }
 
-        public bool Exists(object handle)
-        {
-            var id = (ZDOID)handle;
-            if (Lookup.Call(manager, id) != null) return true;
-            loadedIds.Remove(id);
-            return false;
-        }
+        public bool Exists(object handle) => Lookup.Call(manager, (ZDOID)handle) != null;
 
         public object Create()
         {
@@ -253,8 +278,7 @@ namespace Volund.Game
                 s.loaded = null;
                 s.privateIds.Clear();
                 s.privateWireIds.Clear();
-                s.loadedIds.Clear();
-                foreach (var scope in s.scopes.ToArray()) scope.Reset();
+                    foreach (var scope in s.scopes.ToArray()) scope.Reset();
             }
             Current.scopes.RemoveAll(scope => scope.Closed);
             foreach (var scope in Current.scopes.ToArray()) scope.Tick();

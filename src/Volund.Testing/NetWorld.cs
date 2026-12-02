@@ -36,13 +36,20 @@ namespace Volund.Testing
         /// <summary>Session-scoped object identifier.</summary>
         public ObjectKey Key { get; internal set; }
         /// <summary>Prefab name.</summary>
-        public string Prefab { get; }
+        public string Prefab { get; set; }
         /// <summary>World position.</summary>
-        public Vector3 Position { get; set; }
+        public Vector3 Position
+        {
+            get => position;
+            set { position = value; IndexedPosition = value; }
+        }
+        private Vector3 position;
+        /// <summary>A point in the sector list that contains this object. Load rebuilds this index from Position.</summary>
+        public Vector3 IndexedPosition { get; set; }
         /// <summary>Include this prefab in distant-sector searches.</summary>
         public bool Distant { get; set; }
         /// <summary>Whether unload on the owner retains the record.</summary>
-        public bool Persistent { get; }
+        public bool Persistent { get; set; }
         /// <summary>Last ownership assignment made by the fixture. Use OwnerSeenBy for machine decisions.</summary>
         public long Owner { get; internal set; }
         /// <summary>Replicated fixture data.</summary>
@@ -248,20 +255,23 @@ namespace Volund.Testing
         private void RestartObjects()
         {
             // ZDO.Load (client line 1321) assigns a fresh ID. Ownership is not saved.
-            var prior = objects.Values.ToArray();
+            foreach (var record in objects.Values)
+            {
+                foreach (var replica in record.Instances.Values) Retire(replica);
+                record.Instances.Clear();
+                record.Views.Clear();
+            }
             objects.Clear();
             drivers.Clear();
             sweepTimer = 0;
             updates.Clear();
             nextObject = 0;
-            foreach (var record in prior)
+            if (selectedSave < 0) return;
+            foreach (var snapshot in saves[selectedSave])
             {
-                foreach (var replica in record.Instances.Values) Retire(replica);
-                record.Instances.Clear();
+                var record = snapshot.Restore();
                 record.Owner = 0;
-                record.Views.Clear();
                 record.Views[Server] = (1, 0);
-                if (!record.Persistent) continue;
                 record.Key = new ObjectKey(1, ++nextObject);
                 objects.Add(record.Key, record);
             }
@@ -292,7 +302,7 @@ namespace Volund.Testing
         {
             // ZDOMan.FindSectorObjects 1194ff and ZoneSystem.ZonesWithinRadius.
             int sx = Sector(peer.ReferencePosition.X), sz = Sector(peer.ReferencePosition.Z);
-            int index = SectorIndex(Sector(record.Position.X), Sector(record.Position.Z));
+            int index = SectorIndex(Sector(record.IndexedPosition.X), Sector(record.IndexedPosition.Z));
             // ZoneSystem.SectorToIndex maps every out-of-grid sector to the same bucket.
             double radius = NearDistance + (record.Distant ? .8 : .5);
             for (int x = -NearDistance; x <= NearDistance; x++)

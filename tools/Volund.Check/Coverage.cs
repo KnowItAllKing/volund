@@ -23,7 +23,8 @@ namespace Volund.Check
         };
 
         // Exact IL caller signatures; an exception here never waives the registry rule.
-        private static readonly HashSet<string> OwnershipCallers = new HashSet<string>();
+        private const string RecordBindings = "System.Void Volund.Game.RecordService::.cctor()";
+        private const string RecordOwner = "System.Void Volund.Game.RecordService::Reown(System.Object)";
         private static bool TakesOwnership(string type, string member) =>
             type == "ZDO" && (member == "SetOwner" || member == "SetOwnerInternal") ||
             type == "ZNetView" && member == "ClaimOwnership";
@@ -53,10 +54,16 @@ namespace Volund.Check
                     foreach (Instruction i in m.Body.Instructions)
                     {
                         bool ownership = i.Operand is MethodReference target && IsGame(target.DeclaringType) &&
-                            TakesOwnership(target.DeclaringType.FullName, target.Name) ||
-                            (i.OpCode == OpCodes.Ldsfld || i.OpCode == OpCodes.Ldsflda) && i.Operand is FieldReference binding &&
-                            ownershipBindings.Contains(binding.DeclaringType.Name + "." + binding.Name);
-                        if (ownership && !OwnershipCallers.Contains(m.FullName))
+                            TakesOwnership(target.DeclaringType.FullName, target.Name);
+                        if ((i.OpCode == OpCodes.Ldsfld || i.OpCode == OpCodes.Ldsflda) && i.Operand is FieldReference field)
+                        {
+                            string binding = field.DeclaringType.Name + "." + field.Name;
+                            ownership |= ownershipBindings.Contains(binding) &&
+                                !(binding == "RecordDependencies.Reown" && m.FullName == RecordBindings);
+                            ownership |= field.DeclaringType.FullName == "Volund.Game.RecordService" && field.Name == "Owner" &&
+                                m.FullName != RecordOwner;
+                        }
+                        if (ownership)
                             found.Add(new Violation { Where = where, What = i.Operand.ToString(), Rule = "ownership-taking member" });
                         if (i.Operand is MethodReference mr)
                         {

@@ -98,6 +98,7 @@ namespace Volund.Net
     {
         event Action SaveStarted;
         IEnumerable<(object Handle, string Scope, long Player, string Latch, byte[] Data)> Scan();
+        void Sweep(HashSet<object> owned, HashSet<object> quarantine);
         bool Exists(object handle);
         object Create();
         void Write(object handle, string scope, long player, string latch, byte[] data);
@@ -114,6 +115,16 @@ namespace Volund.Net
             internal long Revision;
             internal byte[] Bytes = Array.Empty<byte>();
             internal readonly Queue<Guid> Grants = new Queue<Guid>();
+            internal byte[] Encoded;
+            private byte[] published;
+            internal byte[] VehicleBytes()
+            {
+                var encoded = Encoded ?? Encode();
+                // A world object exposes its byte arrays to other mods. Keep the authoritative image private.
+                if (published == null || !encoded.AsSpan().SequenceEqual(published))
+                    published = (byte[])encoded.Clone();
+                return published;
+            }
             internal byte[] Encode()
             {
                 using var stream = new MemoryStream();
@@ -124,7 +135,7 @@ namespace Volund.Net
                 writer.Write(Grants.Count);
                 foreach (var grant in Grants) writer.Write(grant.ToByteArray());
                 writer.Write(Bytes);
-                return stream.ToArray();
+                return Encoded = stream.ToArray();
             }
 
             internal static Row Decode(object handle, byte[] data)
@@ -136,9 +147,12 @@ namespace Volund.Net
                 var count = reader.ReadInt32();
                 if (count < 0 || count > 1024 || row.Revision < 1) throw new InvalidDataException("Invalid record history.");
                 for (int i = 0; i < count; i++) row.Grants.Enqueue(new Guid(reader.ReadBytes(16)));
+                if (count != Math.Min(1024L, row.Revision) || row.Grants.Distinct().Count() != count)
+                    throw new InvalidDataException("Inconsistent grant history.");
                 long length = stream.Length - stream.Position;
                 if (length > 16384) throw new InvalidDataException("Invalid record size.");
                 row.Bytes = reader.ReadBytes((int)length);
+                row.Encoded = (byte[])data.Clone();
                 return row;
             }
         }
@@ -152,21 +166,71 @@ namespace Volund.Net
         private readonly Dictionary<string, Ledger> scopes = new Dictionary<string, Ledger>();
         private readonly IRecordVehicles vehicles;
         internal readonly long World, Session;
-        internal static RecordBook Open(bool protectedReplication, IRecordVehicles vehicles, long world, long session) =>
-            protectedReplication ? new RecordBook(vehicles, world, session) : null;
+        private readonly HashSet<object> owned = new HashSet<object>();
+        private readonly HashSet<object> quarantine = new HashSet<object>();
+        internal static RecordBook Open(bool protectedReplication, IRecordVehicles vehicles, long world, long session, Action<string> warn = null) =>
+            protectedReplication ? new RecordBook(vehicles, world, session, warn) : null;
 
-        private RecordBook(IRecordVehicles vehicles, long world, long session)
+        internal static bool InStorage(float x, float z) =>
+            x >= 16288f && x < 16352f && z >= 16288f && z < 16352f;
+
+        private static bool ValidScope(string value)
+        {
+            int slash = value?.IndexOf('/') ?? -1;
+            return slash > 0 && value[0] != '0' && int.TryParse(value.Substring(0, slash),
+                System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var length) &&
+                length > 0 && length < value.Length - slash - 1;
+        }
+
+        private RecordBook(IRecordVehicles vehicles, long world, long session, Action<string> warn)
         {
             this.vehicles = vehicles;
             World = world;
             Session = session;
-            foreach (var saved in vehicles.Scan())
+            // Group by durable keys. A latch's holder is a value, not part of its key.
+            var groups = vehicles.Scan().GroupBy(v => (v.Scope, Player: v.Latch == "" ? v.Player : 0, v.Latch))
+                .OrderBy(g => g.Key.Scope, StringComparer.Ordinal).ThenBy(g => g.Key.Player).ThenBy(g => g.Key.Latch, StringComparer.Ordinal);
+            foreach (var group in groups)
             {
-                var ledger = For(saved.Scope);
-                if (saved.Latch == "") ledger.Rows.Add(saved.Player, Row.Decode(saved.Handle, saved.Data));
-                else ledger.Latches.Add(saved.Latch, (saved.Player, saved.Handle));
-                vehicles.Reown(saved.Handle);
+                var key = group.Key;
+                Row selectedRow = null;
+                object winner = null;
+                long holder = 0;
+                int valid = 0;
+                foreach (var saved in group)
+                {
+                    quarantine.Add(saved.Handle);
+                    if (!ValidScope(key.Scope) || saved.Data == null) continue;
+                    if (key.Latch == "")
+                    {
+                        Row row;
+                        try { row = Row.Decode(saved.Handle, saved.Data); }
+                        catch (Exception e) when (e is InvalidDataException || e is IOException || e is ArgumentException || e is FormatException) { continue; }
+                        if ((row.Platform.Length == 0) != (saved.Player == 0)) continue;
+                        selectedRow = row;
+                    }
+                    else if (!RecordScope.ValidKey(key.Latch) || saved.Player == 0 || saved.Data.Length != 0) continue;
+                    winner = saved.Handle;
+                    holder = saved.Player;
+                    valid++;
+                }
+                if (valid != 1) continue;
+                var ledger = For(key.Scope);
+                if (key.Latch == "")
+                {
+                    if (ledger.Rows.Count >= 4096) continue;
+                    ledger.Rows.Add(key.Player, selectedRow);
+                }
+                else
+                {
+                    if (ledger.Latches.Count >= RecordScope.MaxLatches) continue;
+                    ledger.Latches.Add(key.Latch, (holder, winner));
+                }
+                quarantine.Remove(winner);
+                owned.Add(winner);
+                vehicles.Reown(winner);
             }
+            if (quarantine.Count != 0) warn?.Invoke($"server-records: set aside {quarantine.Count} invalid or conflicting vehicles for removal at the next save.");
             vehicles.SaveStarted += Save;
         }
 
@@ -180,7 +244,12 @@ namespace Volund.Net
 
         private object Rewrite(object handle, string scope, long player, string latch, byte[] data)
         {
-            if (handle == null || !vehicles.Exists(handle)) handle = vehicles.Create();
+            if (handle == null || !vehicles.Exists(handle))
+            {
+                if (handle != null) owned.Remove(handle);
+                handle = vehicles.Create();
+                owned.Add(handle);
+            }
             else vehicles.ClearFields(handle);
             // The game keeps owner information with the other extra data.
             vehicles.Reown(handle);
@@ -190,12 +259,14 @@ namespace Volund.Net
 
         private void Save()
         {
+            vehicles.Sweep(owned, quarantine);
+            quarantine.Clear();
             foreach (var scope in scopes)
             {
                 foreach (var pair in scope.Value.Rows)
                 {
                     var row = pair.Value;
-                    row.Vehicle = Rewrite(row.Vehicle, scope.Key, pair.Key, "", row.Encode());
+                    row.Vehicle = Rewrite(row.Vehicle, scope.Key, pair.Key, "", row.VehicleBytes());
                 }
                 foreach (var latch in scope.Value.Latches.ToArray())
                     scope.Value.Latches[latch.Key] = (latch.Value.Holder, Rewrite(latch.Value.Vehicle,

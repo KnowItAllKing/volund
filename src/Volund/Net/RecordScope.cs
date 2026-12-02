@@ -142,6 +142,7 @@ namespace Volund
                     if (error != null) endpoint.Warn(error);
                     return RecordWrite.Refused;
                 }
+                row.Encoded = null;
                 row.Bytes = (byte[])bytes.Clone();
                 row.Platform = platform;
                 row.Revision++;
@@ -158,12 +159,14 @@ namespace Volund
         public bool Rebind(long playerId, string platformUser)
         {
             if (changing || playerId == 0 || string.IsNullOrEmpty(platformUser) || Ledger == null || !Ledger.Rows.TryGetValue(playerId, out var row)) return false;
+            row.Encoded = null;
             row.Platform = platformUser;
             dirty.Add(playerId);
             return true;
         }
 
-        private static bool ValidKey(string key) => !string.IsNullOrEmpty(key);
+        internal const int MaxLatches = 4096;
+        internal static bool ValidKey(string key) => !string.IsNullOrEmpty(key) && key.Length <= 64 && Encoding.UTF8.GetByteCount(key) <= 64;
         /// <summary>Commit a world latch unless another caller already holds or has claimed it.</summary>
         public LatchAnswer TryLatch(string key, long holderPlayerId) => Latch(Op.Take, key, holderPlayerId, 0, "", 0, 0);
 

@@ -23,7 +23,6 @@ namespace Volund.Game
         private void Remember(ZDOID id)
         {
             privateIds.Add(id);
-            loadedIds.Add(id);
             privateWireIds.Add((UserKey.Get(id), ObjectId.Get(id)));
         }
 
@@ -76,7 +75,6 @@ namespace Volund.Game
         private void DestroyLocally(ZDOID id)
         {
             Remove.Call(manager, id);
-            loadedIds.Remove(id);
         }
 
         // Server-generated notices were filtered before packaging. Peer-originated broadcasts may also pass

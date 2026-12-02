@@ -41,6 +41,18 @@ namespace Volund.Registry.Dependencies
             Assemblies.Valheim, "ZNet", "WorldSaveStarted", Scope.Static, "System.Action", Required);
         internal static readonly FieldDependency Sectors = Declare.Field("records.sectors", "Scan the reserved sector after a load.",
             Assemblies.Valheim, "ZDOMan", "m_objectsBySector", Scope.Instance, "System.Collections.Generic.List<ZDO>[]", Required);
+        internal static readonly FieldDependency Objects = Declare.Field("records.objects", "Inspect every live object before a save.",
+            Assemblies.Valheim, "ZDOMan", "m_objectsByID", Scope.Instance, "System.Collections.Generic.Dictionary<ZDOID,ZDO>", Required);
+        internal static readonly MethodDependency GetPosition = Declare.Method("records.get-position", "Classify by the position a load will use.",
+            Assemblies.Valheim, "ZDO", "GetPosition", Scope.Instance, "UnityEngine.Vector3", System.Array.Empty<string>(), Required);
+        internal static readonly MethodDependency Portals = Declare.Method("records.portals", "Unlink quarantined objects from the portal chunk.",
+            Assemblies.Valheim, "ZDOMan", "GetPortals", Scope.Instance, "System.Collections.Generic.Dictionary<ZoneSystem+SectorIndex,System.Collections.Generic.List<ZDO>>", System.Array.Empty<string>(), Required);
+        internal static readonly MethodDependency DirtyPortals = Declare.Method("records.dirty-portals", "Persist removal from the portal chunk.",
+            Assemblies.Valheim, "ZDOMan", "SetDirtyPortals", Scope.Instance, "void", System.Array.Empty<string>(), Required);
+        internal static readonly MethodDependency DirtyChunk = Declare.Method("records.dirty-chunk", "Persist removal from the actual indexed chunk.",
+            Assemblies.Valheim, "ZDOMan", "SetDirtyChunks", Scope.Instance, "void", new[] { "ZoneSystem+SectorIndex" }, Required);
+        internal static readonly MethodDependency SectorIndex = Declare.Method("records.sector-index", "Select the chunk whose list changed.",
+            Assemblies.Valheim, "ZoneSystem+SectorIndex", ".ctor", Scope.Instance, "void", new[] { "uint" }, Required);
         internal static readonly MethodDependency Create = Declare.Method("records.create", "Create a persistent record vehicle.",
             Assemblies.Valheim, "ZDOMan", "CreateNewZDO", Scope.Instance, "ZDO", new[] { "UnityEngine.Vector3", "int" }, Required);
         internal static readonly MethodDependency Prefab = Declare.Method("records.prefab", "Identify the record vehicle.",

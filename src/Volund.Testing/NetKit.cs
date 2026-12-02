@@ -232,6 +232,7 @@ namespace Volund.Testing
         /// <summary>Restart the server protocol and reconnect the clients that were online.</summary>
         public void RestartServer()
         {
+            SaveWorld();
             RestartFromSave();
         }
 
@@ -273,9 +274,10 @@ namespace Volund.Testing
             // Dedicated Game.FixedUpdate, line 674, pins the reference position outside the world.
             if (DedicatedServer) Server.ReferencePosition = new System.Numerics.Vector3(1000000, 0, 1000000);
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
-            LoadRecords();
             var machines = new List<KitMachine>();
             Clients = machines.AsReadOnly();
+            vehicles = new Vehicles(this);
+            LoadRecords();
             for (int i = 0; i < clients; i++)
             {
                 int version = i < options.ClientVersions.Count ? options.ClientVersions[i] : PeerProtocol.Version;

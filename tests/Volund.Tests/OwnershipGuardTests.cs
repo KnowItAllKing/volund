@@ -25,6 +25,19 @@ public class OwnershipGuardTests
         Assert.Contains(violations, v => v.What.Contains("::ClaimOwnership("));
     }
 
+    [Fact]
+    public void BoundRecordOwnerCanOnlyBeReadByReown()
+    {
+        string dll = Path.Combine(Directory.CreateTempSubdirectory("volund-record-owner-").FullName, "Volund.dll");
+        File.WriteAllBytes(dll, Fixture.CompileSource("Volund",
+            "namespace Volund.Game { class RecordService { static readonly System.Action<object> Owner; " +
+            "public void Reown(object handle) => Owner(handle); public void Elsewhere(object handle) => Owner(handle); } }",
+            Array.Empty<string>()));
+        var violation = Assert.Single(Coverage.Scan(dll, FixtureDependencies.Catalog()));
+        Assert.Equal("Volund.Game.RecordService::Elsewhere", violation.Where);
+        Assert.Equal("ownership-taking member", violation.Rule);
+    }
+
     private static class OwnershipFixture
     {
         internal static readonly MethodDependency Write = Declare.Method("fixture.write", "Fixture for the ownership scan.",

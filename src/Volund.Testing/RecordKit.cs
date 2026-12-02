@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
+using System.Text;
 using Volund.Control;
 using Volund.Net;
 
@@ -55,53 +57,109 @@ namespace Volund.Testing
 
     public sealed partial class NetKit
     {
-        private sealed class Vehicle
+        private const string VehicleName = "volund_record_vehicle";
+        private static readonly Vector3 RecordPosition = new Vector3(16320, 0, 16320);
+        private static bool InStorage(Vector3 point) => RecordBook.InStorage(point.X, point.Z);
+
+        // Keep the fixture handle usable across a reload, but restore all durable fields from independent copies.
+        private sealed class ObjectSnapshot
         {
-            internal string Scope, Latch;
-            internal long Player, Owner;
-            internal bool Canonical, HasForeignFields;
-            internal byte[] Data;
-            internal Vehicle Copy() => new Vehicle { Scope = Scope, Latch = Latch, Player = Player, Canonical = Canonical, HasForeignFields = HasForeignFields, Data = (byte[])Data.Clone() };
+            private readonly KitObject record;
+            private readonly string prefab;
+            private readonly Vector3 position;
+            private readonly bool distant;
+            private readonly Dictionary<string, byte[]> data;
+            internal ObjectSnapshot(KitObject record)
+            {
+                this.record = record;
+                prefab = record.Prefab;
+                position = record.Position;
+                distant = record.Distant;
+                data = record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value.Clone());
+            }
+            internal KitObject Restore()
+            {
+                record.Prefab = prefab;
+                record.Position = position;
+                record.Persistent = true;
+                record.Distant = distant;
+                record.Data.Clear();
+                foreach (var pair in data) record.Data.Add(pair.Key, (byte[])pair.Value.Clone());
+                return record;
+            }
         }
+
         private sealed class Vehicles : IRecordVehicles
         {
-            internal readonly List<Vehicle> Live = new List<Vehicle>();
-            internal long Session;
+            private readonly NetKit kit;
+            internal Vehicles(NetKit kit) => this.kit = kit;
             public event Action SaveStarted;
             internal void BeginSave() => SaveStarted?.Invoke();
-            public IEnumerable<(object, string, long, string, byte[])> Scan() =>
-                Live.Where(v => v.Canonical).Select(v => ((object)v, v.Scope, v.Player, v.Latch, v.Data));
-            public void Reown(object handle) => ((Vehicle)handle).Owner = Session;
+            public IEnumerable<(object, string, long, string, byte[])> Scan()
+            {
+                foreach (var v in kit.objects.Values)
+                {
+                    if (!InStorage(v.IndexedPosition) || v.Prefab != VehicleName) continue;
+                    v.Data.TryGetValue("scope", out var scope);
+                    v.Data.TryGetValue("player", out var player);
+                    v.Data.TryGetValue("latch", out var latch);
+                    v.Data.TryGetValue("payload", out var data);
+                    bool valid = scope != null && player?.Length == 8 && v.Position == RecordPosition && v.Persistent;
+                    yield return (v, valid ? Encoding.UTF8.GetString(scope) : null, valid ? BitConverter.ToInt64(player, 0) : 0,
+                        latch == null ? "" : Encoding.UTF8.GetString(latch), data ?? Array.Empty<byte>());
+                }
+            }
+            public void Sweep(HashSet<object> owned, HashSet<object> quarantine)
+            {
+                var victims = new List<KitObject>();
+                foreach (var v in kit.objects.Values)
+                    if ((v.Prefab == VehicleName || InStorage(v.Position) || quarantine.Contains(v)) && !owned.Contains(v))
+                        victims.Add(v);
+                foreach (var v in victims) kit.RemoveObject(v);
+            }
+            public void Reown(object handle)
+            {
+                var v = (KitObject)handle;
+                if (!Exists(v) || v.Prefab != VehicleName && !kit.bookVehicles.Contains(v))
+                    kit.FailObjectInvariant("Record ownership requires a live store vehicle.");
+                kit.SetOwner(v, kit.Server, kit.Server.Peer);
+                kit.bookVehicles.Add(v);
+            }
             public void ClearFields(object handle)
             {
-                var v = (Vehicle)handle;
-                v.Owner = 0;
-                v.HasForeignFields = false;
-                v.Data = Array.Empty<byte>();
+                var v = (KitObject)handle;
+                v.Data.Clear();
+                kit.SetOwner(v, kit.Server, 0);
             }
-            public bool Exists(object handle) => Live.Contains((Vehicle)handle);
-            public object Create()
-            {
-                var v = new Vehicle();
-                Live.Add(v);
-                return v;
-            }
+            public bool Exists(object handle) => handle is KitObject v && kit.Find(v.Key) == v;
+            public object Create() => kit.Spawn(VehicleName, RecordPosition, null);
             public void Write(object handle, string scope, long player, string latch, byte[] data)
             {
-                var v = (Vehicle)handle;
-                if (v.Owner != Session) throw new InvalidOperationException("Write to a record without server ownership.");
-                if (v.HasForeignFields) throw new InvalidOperationException("Foreign data survived a rewrite.");
-                v.Scope = scope;
-                v.Player = player;
-                v.Latch = latch;
-                v.Data = (byte[])data.Clone();
-                v.Canonical = true;
+                var v = (KitObject)handle;
+                if (v.OwnerSeenBy(kit.Server) != kit.Server.Peer) throw new InvalidOperationException("Write to a record without server ownership.");
+                if (v.Data.Count != 0) throw new InvalidOperationException("Foreign data survived a rewrite.");
+                v.Prefab = VehicleName;
+                v.Position = RecordPosition;
+                v.Persistent = true;
+                v.Distant = false;
+                v.Data["scope"] = Encoding.UTF8.GetBytes(scope);
+                v.Data["player"] = BitConverter.GetBytes(player);
+                v.Data["latch"] = Encoding.UTF8.GetBytes(latch);
+                v.Data["payload"] = data;
             }
         }
-        private readonly Vehicles vehicles = new Vehicles();
+        private readonly Vehicles vehicles;
+        private readonly HashSet<KitObject> bookVehicles = new HashSet<KitObject>();
+        private void RemoveObject(KitObject v)
+        {
+            foreach (var body in v.Instances.Values) Retire(body);
+            v.Instances.Clear();
+            objects.Remove(v.Key);
+            bookVehicles.Remove(v);
+        }
         internal readonly HashSet<string> WorldKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string[]> keySaves = new List<string[]>();
-        private readonly List<Vehicle[]> saves = new List<Vehicle[]>();
+        private readonly List<ObjectSnapshot[]> saves = new List<ObjectSnapshot[]>();
         private int selectedSave = -1;
         internal RecordBook Book;
         /// <summary>Whether record replication protection can install on the next server start.</summary>
@@ -109,13 +167,13 @@ namespace Volund.Testing
         /// <summary>World identity for this fixture.</summary>
         public long WorldUid { get; private set; } = 1;
         /// <summary>Number of record vehicles present in the live world.</summary>
-        public int RecordVehicleCount => vehicles.Live.Count;
+        public int RecordVehicleCount => objects.Values.Count(v => v.Prefab == VehicleName || bookVehicles.Contains(v));
         /// <summary>Save after all records have been rewritten. Returns the zero-based backup index.</summary>
         public int SaveWorld()
         {
             vehicles.BeginSave();
             keySaves.Add(WorldKeys.ToArray());
-            saves.Add(vehicles.Live.Select(v => v.Copy()).ToArray());
+            saves.Add(objects.Values.Where(v => v.Persistent).Select(v => new ObjectSnapshot(v)).ToArray());
             return selectedSave = saves.Count - 1;
         }
         /// <summary>Discard every change made since the last completed save.</summary>
@@ -140,27 +198,26 @@ namespace Volund.Testing
         {
             WorldKeys.Clear();
             if (selectedSave >= 0) WorldKeys.UnionWith(keySaves[selectedSave]);
-            vehicles.Live.Clear();
-            vehicles.Session = Server.Peer;
-            // ZDO.Load clears ownership and assigns fresh IDs. Copy creates fresh handles with owner zero.
-            if (selectedSave >= 0) vehicles.Live.AddRange(saves[selectedSave].Select(v => v.Copy()));
+            bookVehicles.Clear();
             Book?.Dispose();
-            Book = RecordBook.Open(RecordProtectionAvailable, vehicles, WorldUid, Server.Peer);
+            Book = RecordBook.Open(RecordProtectionAvailable && Server.Version != 0, vehicles, WorldUid, Server.Peer, Record);
         }
-        /// <summary>Delete one record backing object between world saves.</summary>
-        public void DeleteRecordVehicle(int index) => vehicles.Live.RemoveAt(index);
-        /// <summary>Overwrite one object's identity, position, prefab, ownership and data.</summary>
+        /// <summary>Inspect a live vehicle using the same object and per-machine owner views as ordinary world objects.</summary>
+        public KitObject RecordVehicle(int index) =>
+            objects.Values.Where(v => v.Prefab == VehicleName || bookVehicles.Contains(v)).ElementAt(index);
+        /// <summary>Remove one backing object between world saves.</summary>
+        public void DeleteRecordVehicle(int index) => RemoveObject(RecordVehicle(index));
+        /// <summary>Replace a backing object's live fields between saves.</summary>
         public void OverwriteRecordVehicle(int index)
         {
-            var v = vehicles.Live[index];
-            v.Scope = v.Latch = "foreign";
-            v.Player = -1;
-            v.Canonical = false;
-            v.HasForeignFields = true;
-            v.Owner = 0;
-            v.Data = new byte[] { 255 };
+            var v = RecordVehicle(index);
+            v.Prefab = "foreign";
+            v.Position = Vector3.Zero;
+            v.IndexedPosition = new Vector3(64, 0, 64);
+            v.Data["scope"] = v.Data["payload"] = v.Data["foreign"] = new byte[] { 255 };
+            SetOwner(v, Server, 0);
         }
-        /// <summary>Read current backing-object ownership, independently of the record API.</summary>
-        public long RecordVehicleOwner(int index) => vehicles.Live[index].Owner;
+        /// <summary>Read current server-side backing-object ownership.</summary>
+        public long RecordVehicleOwner(int index) => RecordVehicle(index).OwnerSeenBy(Server);
     }
 }

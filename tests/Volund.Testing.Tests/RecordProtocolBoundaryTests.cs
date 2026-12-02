@@ -445,4 +445,49 @@ public class RecordProtocolBoundaryTests
         s.Request(Operation.Commit, 3, "a", 2);
         Assert.Equal(LatchState.Latched, s.Answer().State);
     }
+
+    [Theory]
+    [InlineData(59.9, LatchState.Latched)]
+    [InlineData(60, LatchState.Busy)]
+    public void TheServersWaitEndsOneClaimLifetimeAfterItsDeadline(double after, LatchState expected)
+    {
+        var s = new Session("a");
+        s.Request(Operation.Claim, 1, "a", 1, 10);
+        var first = s.Answer();
+        Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
+        s.Kit.Elapsed = first.Until + after - 5;
+        s.Request(Operation.Claim, 2, "a", 2, 10);
+        Assert.Equal(LatchState.Claimed, s.Answer().State);
+        s.Kit.Elapsed = first.Until + after;
+        Assert.Equal(expected, s.Server.TryLatch("a", 7).State);
+    }
+
+    [Fact]
+    public void AFreshClaimLongAfterTheServerStoppedWaitingIsNotEnded()
+    {
+        var kit = new NetKit(2);
+        for (int i = 0; i < 8; i++) kit.Step();
+        var server = kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = new[] { "gate" } });
+        var a = kit.Clients[0].Records(Source);
+        var b = kit.Clients[1].Records(Source);
+        LatchAnswer? x = null, y = null;
+        a.RequestLatch("gate", 5, v => x = v);
+        Assert.True(kit.RunUntil(() => x.HasValue, 2));
+        Assert.Equal(LatchState.Busy, server.TryLatch("gate", 1).State);
+        Assert.Equal(1, server.ServerWaits);
+        x = null;
+        a.ReleaseLatch("gate", v => x = v);
+        Assert.True(kit.RunUntil(() => x.HasValue, 2));
+        for (int i = 0; i < 36; i++) kit.Step(100);
+        Assert.Equal(0, server.ServerWaits);
+        b.RequestLatch("gate", 30, v => y = v);
+        Assert.True(kit.RunUntil(() => y.HasValue, 2));
+        Assert.Equal(LatchState.Claimed, y.Value.State);
+        Assert.Equal(LatchState.Busy, server.TryLatch("gate", 1).State);
+        y = null;
+        b.CommitLatch("gate", v => y = v);
+        Assert.True(kit.RunUntil(() => y.HasValue, 2));
+        Assert.Equal(LatchState.Latched, y.Value.State);
+        Assert.Equal(kit.Clients[1].ReportedPlayerId, server.TryLatch("gate", 1).Holder);
+    }
 }

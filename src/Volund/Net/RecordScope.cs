@@ -39,6 +39,7 @@ namespace Volund
         private readonly HashSet<string> clientLatchKeys;
         private readonly string[] clientLatchPrefixes;
         private readonly Dictionary<string, double> serverWaiting = new Dictionary<string, double>();
+        internal int ServerWaits => serverWaiting.Count;
         private double nextBindingWarning;
         private sealed class Claim
         {
@@ -178,7 +179,10 @@ namespace Volund
             return true;
         }
 
-        internal const int MaxLatches = 4096, MaxClaimsPerConnection = 16;
+        internal const int MaxLatches = 4096, MaxClaimsPerConnection = 16, MaxClaimSeconds = 60;
+        // The server's wait on a key began at the first claim it met and ends at that claim's deadline. A retry
+        // within one claim lifetime after it wins over newer claims. Without one, the server stopped waiting.
+        private bool WaitAbandoned(double deadline) => endpoint.Now >= deadline + MaxClaimSeconds;
         private int LiveClaims(long peer, double now) => claims.Values.Count(c => c.Peer == peer && now < c.Until);
         private bool ClientMayLatch(string key) =>
             clientLatchKeys.Contains(key) || clientLatchPrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal));
@@ -201,7 +205,8 @@ namespace Volund
             if (peer == 0 && claim != null)
             {
                 // A fresh client claim cannot extend the deadline already given to a waiting server caller.
-                if (!serverWaiting.TryGetValue(key, out var deadline)) serverWaiting.Add(key, claim.Until);
+                if (serverWaiting.TryGetValue(key, out var deadline) && WaitAbandoned(deadline)) serverWaiting.Remove(key);
+                if (!serverWaiting.TryGetValue(key, out deadline)) serverWaiting.Add(key, claim.Until);
                 else if (endpoint.Now >= deadline) { claims.Remove(key); claim = null; }
             }
             if (claim != null && (op == Op.Take || claim.Peer != peer || claim.Player != player || claim.Platform != platform))
@@ -214,7 +219,7 @@ namespace Volund
                     // Expired claims stop counting at once, before any scope removes them.
                     if (endpoint.Scopes.Sum(scope => scope.LiveClaims(peer, endpoint.Now)) >= MaxClaimsPerConnection)
                         return new LatchAnswer(LatchState.Refused);
-                    claims.Add(key, claim = new Claim { Peer = peer, Player = player, Platform = platform, Token = token, Until = endpoint.Now + Math.Min(ttl, 60) });
+                    claims.Add(key, claim = new Claim { Peer = peer, Player = player, Platform = platform, Token = token, Until = endpoint.Now + Math.Min(ttl, MaxClaimSeconds) });
                 }
                 if (claim.Token != token) return new LatchAnswer(LatchState.Busy, player, claim.Until);
                 return new LatchAnswer(LatchState.Claimed, player, claim.Until);

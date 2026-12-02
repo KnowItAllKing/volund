@@ -221,6 +221,7 @@ namespace Volund.Net
             World = world;
             Session = session;
             var aside = new List<(object Handle, string Scope, long Player, string Latch, byte[] Data, string Reason)>();
+            var conflicts = new List<string>();
             // Group by durable keys. A latch's holder is a value, not part of its key.
             var groups = vehicles.Scan().GroupBy(v => (v.Scope, Player: v.Latch == "" ? v.Player : 0, v.Latch))
                 .OrderBy(g => g.Key.Scope, StringComparer.Ordinal).ThenBy(g => g.Key.Player).ThenBy(g => g.Key.Latch, StringComparer.Ordinal);
@@ -237,7 +238,7 @@ namespace Volund.Net
                 if (copies.Count == 0) continue;
                 int kept = Choose(key.Latch, copies, out string outcome);
                 if (copies.Count > 1)
-                    warn?.Invoke($"server-records: {copies.Count} copies of {Describe(key.Latch, key.Player)} in scope {Quote(key.Scope)}; {outcome}.");
+                    conflicts.Add($"server-records: {copies.Count} copies of {Describe(key.Latch, key.Player)} in scope {Quote(key.Scope)}; {outcome}.");
                 for (int i = 0; i < copies.Count; i++)
                     if (i != kept) aside.Add((copies[i].Handle, key.Scope, copies[i].Player, key.Latch, copies[i].Data, "duplicate"));
                 if (kept < 0) continue;
@@ -257,8 +258,11 @@ namespace Volund.Net
             foreach (var item in aside) quarantine.Add(item.Handle);
             if (aside.Count != 0 && warn != null)
             {
-                warn($"server-records: set aside {aside.Count} saved objects for removal at the next save. Their contents follow.");
-                Report(aside, warn);
+                var log = new LoadLog(warn);
+                log.Write($"server-records: set aside {aside.Count} saved objects for removal at the next save. Their contents follow.");
+                foreach (var line in conflicts) log.Write(line);
+                Report(aside, log);
+                log.Close();
             }
             vehicles.SaveStarted += Save;
         }
@@ -302,27 +306,49 @@ namespace Volund.Net
         private static string Describe(string latch, long player) =>
             latch != "" ? $"latch {Quote(latch)}" : player == 0 ? "the world record" : $"character {player}";
 
-        internal const int ReportBytesPerObject = 65536, ReportBytesPerLoad = 1048576;
-        // Write each set-aside object once, in a form a person can copy back by hand.
-        private static void Report(List<(object Handle, string Scope, long Player, string Latch, byte[] Data, string Reason)> aside, Action<string> warn)
+        internal const int ReportBytesPerObject = 65536, ReportBytesPerLoad = 1048576, ReportLinesPerLoad = 1000;
+        // Every line one world load writes, closing line included. Lines are ASCII, so characters are bytes.
+        private sealed class LoadLog
         {
-            int budget = ReportBytesPerLoad;
+            private const int Closing = 256;
+            private readonly Action<string> warn;
+            private int written, lines, omitted;
+            internal LoadLog(Action<string> warn) => this.warn = warn;
+            // What one more line may take, keeping room for the closing line.
+            internal int Room => lines + 1 >= ReportLinesPerLoad ? 0 : Math.Max(0, ReportBytesPerLoad - Closing - written);
+            internal void Write(string line)
+            {
+                if (line.Length > Room) { omitted++; return; }
+                warn(line);
+                written += line.Length;
+                lines++;
+            }
+            internal void Close()
+            {
+                if (omitted != 0)
+                    warn($"server-records: the log limit of {ReportBytesPerLoad} bytes and {ReportLinesPerLoad} lines per world load was reached. {omitted} further lines were not written.");
+            }
+        }
+
+        // Write each set-aside object once, in a form a person can copy back by hand.
+        private static void Report(List<(object Handle, string Scope, long Player, string Latch, byte[] Data, string Reason)> aside, LoadLog log)
+        {
+            const string loadCut = " Cut at the per-load limit.";
             for (int i = 0; i < aside.Count; i++)
             {
                 var item = aside[i];
-                if (budget == 0)
-                {
-                    warn($"server-records: the per-load limit of {ReportBytesPerLoad} bytes was reached. The bytes of {aside.Count - i} further set-aside objects were not written.");
-                    return;
-                }
                 var data = item.Data ?? Array.Empty<byte>();
-                int count = Math.Min(data.Length, Math.Min(ReportBytesPerObject, budget));
-                budget -= count;
-                string cut = count == data.Length ? "" : count == ReportBytesPerObject
-                    ? $" Cut at the per-object limit of {ReportBytesPerObject} bytes."
-                    : $" Cut at the per-load limit of {ReportBytesPerLoad} bytes.";
-                warn($"server-records: set-aside object {i + 1} of {aside.Count} ({item.Reason}): scope {Quote(item.Scope)} player {item.Player} " +
-                    $"latch {Quote(item.Latch)} data {data.Length} bytes, base64 {Convert.ToBase64String(data, 0, count)}.{cut}");
+                string head = $"server-records: set-aside object {i + 1} of {aside.Count} ({item.Reason}): scope {Quote(item.Scope)} " +
+                    $"player {item.Player} latch {Quote(item.Latch)} data {data.Length} bytes, base64 ";
+                int count = Math.Min(data.Length, ReportBytesPerObject);
+                string cut = count == data.Length ? "" : $" Cut at the per-object limit of {ReportBytesPerObject} bytes.";
+                if (head.Length + (count + 2) / 3 * 4 + 1 + cut.Length > log.Room)
+                {
+                    // Keep whole base64 groups. A line whose fixed part does not fit is counted as left out.
+                    count = Math.Max(0, Math.Min(count, (log.Room - head.Length - 1 - loadCut.Length) / 4 * 3));
+                    cut = count == data.Length ? "" : loadCut;
+                }
+                log.Write(head + Convert.ToBase64String(data, 0, count) + "." + cut);
             }
         }
 

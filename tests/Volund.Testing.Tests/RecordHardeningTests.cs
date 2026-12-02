@@ -194,6 +194,19 @@ public class RecordHardeningTests
         Assert.Equal(16, warnings.Count);
     }
 
+    private static string Base64Of(string line)
+    {
+        int from = line.IndexOf("base64 ") + 7;
+        return line.Substring(from, line.IndexOf('.', from) - from);
+    }
+
+    private static void AssertWithinLoadLimits(List<string> warnings)
+    {
+        Assert.True(warnings.Count <= RecordBook.ReportLinesPerLoad, $"{warnings.Count} lines");
+        Assert.True(warnings.Sum(w => (long)w.Length) <= RecordBook.ReportBytesPerLoad, $"{warnings.Sum(w => (long)w.Length)} characters");
+        Assert.All(warnings, w => Assert.True(w.All(c => c >= ' ' && c <= '~'), "a log line is not printable ASCII"));
+    }
+
     [Fact]
     public void SetAsideBytesAreWrittenOnceWithinThePerObjectAndPerLoadLimits()
     {
@@ -212,26 +225,47 @@ public class RecordHardeningTests
         }
         var warnings = new List<string>();
         using var book = RecordBook.Open(true, fake, 1, 1, warnings.Add);
+        AssertWithinLoadLimits(warnings);
+        Assert.StartsWith("server-records: set aside 21 saved objects", warnings[0]);
         var lines = warnings.Where(w => w.StartsWith("server-records: set-aside object ")).ToList();
-        string Base64(string line) => line.Substring(line.IndexOf("base64 ") + 7, line.IndexOf('.', line.IndexOf("base64 ")) - line.IndexOf("base64 ") - 7);
         Assert.Contains("data 70000 bytes", lines[0]);
         Assert.EndsWith("Cut at the per-object limit of 65536 bytes.", lines[0]);
-        Assert.Equal(big.Take(RecordBook.ReportBytesPerObject), Convert.FromBase64String(Base64(lines[0])));
-        int whole = (RecordBook.ReportBytesPerLoad - RecordBook.ReportBytesPerObject) / 60000;
-        for (int i = 0; i < whole; i++)
-        {
-            Assert.DoesNotContain("Cut at", lines[1 + i]);
-            Assert.Equal(parts[i], Convert.FromBase64String(Base64(lines[1 + i])));
-        }
-        int rest = RecordBook.ReportBytesPerLoad - RecordBook.ReportBytesPerObject - whole * 60000;
-        Assert.EndsWith("Cut at the per-load limit of 1048576 bytes.", lines[1 + whole]);
-        Assert.Equal(parts[whole].Take(rest), Convert.FromBase64String(Base64(lines[1 + whole])));
+        Assert.Equal(big.Take(RecordBook.ReportBytesPerObject), Convert.FromBase64String(Base64Of(lines[0])));
+        int whole = lines.Count(l => !l.Contains("Cut at"));
+        for (int i = 0; i < whole; i++) Assert.Equal(parts[i], Convert.FromBase64String(Base64Of(lines[1 + i])));
+        var cut = lines[1 + whole];
+        Assert.EndsWith("Cut at the per-load limit.", cut);
+        var prefix = Convert.FromBase64String(Base64Of(cut));
+        Assert.NotEmpty(prefix);
+        Assert.Equal(parts[whole].Take(prefix.Length), prefix);
         Assert.Equal(2 + whole, lines.Count);
-        int skipped = 21 - lines.Count;
-        Assert.Single(warnings, w => w == $"server-records: the per-load limit of 1048576 bytes was reached. The bytes of {skipped} further set-aside objects were not written.");
-        Assert.Equal(lines.Count + 2, warnings.Count);
+        Assert.Equal($"server-records: the log limit of 1048576 bytes and 1000 lines per world load was reached. {21 - lines.Count} further lines were not written.", warnings[^1]);
+        Assert.True(warnings.Sum(w => (long)w.Length) > RecordBook.ReportBytesPerLoad - 600);
+        int count = warnings.Count;
         fake.Fire();
-        Assert.Equal(lines.Count + 2, warnings.Count);
+        Assert.Equal(count, warnings.Count);
+    }
+
+    [Fact]
+    public void AFloodOfEmptyObjectsWritesAtMostTheLineAndByteLimits()
+    {
+        var fake = new FakeVehicles();
+        string key = new string('k', 64);
+        for (int i = 0; i < 20000; i++) fake.Saved.Add((new object(), null, i, key, Array.Empty<byte>()));
+        for (int i = 0; i < 3; i++)
+        {
+            fake.Saved.Add((new object(), Scope, 1, "gate", Array.Empty<byte>()));
+            fake.Saved.Add((new object(), Scope, 2, "gate", Array.Empty<byte>()));
+        }
+        var warnings = new List<string>();
+        using var book = RecordBook.Open(true, fake, 1, 1, warnings.Add);
+        AssertWithinLoadLimits(warnings);
+        Assert.Equal(RecordBook.ReportLinesPerLoad, warnings.Count);
+        Assert.StartsWith("server-records: set aside 20006 saved objects", warnings[0]);
+        Assert.Equal("server-records: 6 copies of latch \"gate\" in scope \"7/exampleprogress\"; the holders differ, so none is used.", warnings[1]);
+        Assert.Equal(RecordBook.ReportLinesPerLoad - 3, warnings.Count(w => w.StartsWith("server-records: set-aside object ")));
+        int written = RecordBook.ReportLinesPerLoad - 1;
+        Assert.Equal($"server-records: the log limit of 1048576 bytes and 1000 lines per world load was reached. {20006 + 2 - written} further lines were not written.", warnings[^1]);
     }
 
     [Fact]
@@ -292,6 +326,7 @@ public class RecordHardeningTests
     [InlineData("transient")]
     [InlineData("sector")]
     [InlineData("payload")]
+    [InlineData("array")]
     [InlineData("field")]
     public void KitVehiclesAreRewrittenOnlyWhenChangedOrTouched(string tamper)
     {
@@ -317,6 +352,8 @@ public class RecordHardeningTests
             case "transient": target.Persistent = false; break;
             case "sector": target.IndexedPosition = Vector3.Zero; break;
             case "payload": target.Data["payload"][^1] = 9; break;
+            // ZDOExtraData.Set directly replaces the array without a revision.
+            case "array": target.Data["payload"] = target.Data["payload"].Select(b => (byte)(b ^ 1)).ToArray(); break;
             // A server-side mod writing through the object API raises the data revision.
             case "field": kit.SetData(target, kit.Server, "extra", new byte[] { 1 }); break;
         }
@@ -436,7 +473,7 @@ public class RecordHardeningTests
         Assert.Equal(LatchState.Latched, Latch(kit, client, "race.1", 0).State);
         Assert.Equal(LatchState.Claimed, Latch(kit, client, "race.2", 5).State);
         Assert.Equal(LatchState.Latched, Latch(kit, client, "door", 0).State);
-        foreach (var key in new[] { "Race.3", "race", "doors", "Door", "other" })
+        foreach (var key in new[] { "Race.3", "race", "doors", "do", "Door", "other" })
             Assert.Equal(LatchState.Refused, Latch(kit, client, key, 0).State);
         Assert.Equal(LatchState.Latched, server.TryLatch("other", 4).State);
         Assert.Equal(kit.Clients[0].ReportedPlayerId, server.TryLatch("race.1", 4).Holder);
@@ -578,6 +615,7 @@ public class RecordHardeningTests
             ("x/exampleprogress", 19, "", good),
             (Scope, 0, "", Image("acct", 1, 1, 3)),
             (Scope, 21, "", Image("", 1, 1, 3)),
+            ("7/example", 22, "", good),
         };
         foreach (var b in bad) fake.Saved.Add((new object(), b.Scope, b.Player, b.Latch, b.Data));
         object sound = new();
@@ -590,7 +628,7 @@ public class RecordHardeningTests
         Assert.Empty(book.For("17/exampleprogress").Rows);
         Assert.Contains($"set aside {bad.Length} ", warnings[0]);
         Assert.Equal(new[] { "latch without holder", "latch with data", "undecodable", "undecodable", "undecodable", "undecodable",
-            "invalid scope", "invalid scope", "invalid scope", "invalid scope", "invalid scope",
+            "invalid scope", "invalid scope", "invalid scope", "invalid scope", "invalid scope", "invalid scope",
             "binding does not match subject", "binding does not match subject" }.OrderBy(r => r),
             warnings.Skip(1).Select(w => w.Substring(w.IndexOf('(') + 1, w.IndexOf(')') - w.IndexOf('(') - 1)).OrderBy(r => r));
         fake.Fire();
@@ -598,20 +636,47 @@ public class RecordHardeningTests
         Assert.Equal(bad.Length, fake.SweptQuarantine.Count);
     }
 
-    [Fact]
-    public void OpeningKeepsAtMostTheBoundOfRowsAndLatchesPerScope()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OpeningKeepsTheSameRecordsAtTheBoundInAnyListingOrder(bool reversed)
     {
         var fake = new FakeVehicles();
         var image = Image("acct", 1, 1, 1);
-        for (int i = 1; i <= 4097; i++) fake.Saved.Add((new object(), Scope, i, "", image));
-        for (int i = 1; i <= 4097; i++) fake.Saved.Add((new object(), Scope, 7, "k" + i, Array.Empty<byte>()));
+        var saved = new List<(object Handle, string Scope, long Player, string Latch, byte[] Data)>();
+        for (int i = 1; i <= 4097; i++) saved.Add((new object(), Scope, i, "", image));
+        for (int i = 1; i <= 4097; i++) saved.Add((new object(), Scope, 7, "k" + i, Array.Empty<byte>()));
+        if (reversed) saved.Reverse();
+        fake.Saved.AddRange(saved);
         var warnings = new List<string>();
         using var book = RecordBook.Open(true, fake, 1, 1, warnings.Add);
-        Assert.Equal(4096, book.For(Scope).Rows.Count);
-        Assert.Equal(4096, book.For(Scope).Latches.Count);
+        Assert.Equal(Enumerable.Range(1, 4096).Select(i => (long)i), book.For(Scope).Rows.Keys.OrderBy(k => k));
+        var latches = Enumerable.Range(1, 4097).Select(i => "k" + i).OrderBy(k => k, StringComparer.Ordinal).ToArray();
+        Assert.Equal(latches.Take(4096), book.For(Scope).Latches.Keys.OrderBy(k => k, StringComparer.Ordinal));
         Assert.Contains("set aside 2 ", warnings[0]);
-        Assert.Equal(2, warnings.Count(w => w.Contains("(over the scope limit)")));
+        Assert.Equal(new[] { "player 4097 latch \"\"", $"player 7 latch \"{latches[^1]}\"" },
+            warnings.Where(w => w.Contains("(over the scope limit)")).Select(w => w.Substring(w.IndexOf("player "), w.IndexOf(" data ") - w.IndexOf("player "))).OrderBy(w => w, StringComparer.Ordinal));
         Assert.Equal(3, warnings.Count);
+    }
+
+    [Fact]
+    public void TheStorageZoneIncludesItsLowerEdgesAndExcludesItsUpperEdges()
+    {
+        Assert.True(RecordBook.InStorage(16288f, 16288f));
+        Assert.True(RecordBook.InStorage(16351.998f, 16351.998f));
+        Assert.False(RecordBook.InStorage(16287.998f, 16300f));
+        Assert.False(RecordBook.InStorage(16300f, 16287.998f));
+        Assert.False(RecordBook.InStorage(16352f, 16300f));
+        Assert.False(RecordBook.InStorage(16300f, 16352f));
+        var kit = new NetKit(1);
+        Steps(kit);
+        var c = kit.Clients[0];
+        kit.Server.Records(Source);
+        var edge = kit.Spawn("Rock", new Vector3(16288f, 0, 16288f), c);
+        var outside = kit.Spawn("Rock", new Vector3(16287.998f, 0, 16288f), c);
+        kit.SaveWorld();
+        Assert.Null(kit.Find(edge.Key));
+        Assert.Same(outside, kit.Find(outside.Key));
     }
 
     [Theory]

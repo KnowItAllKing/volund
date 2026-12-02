@@ -78,7 +78,7 @@ namespace Volund
             if (states.TryGetValue(data, out var state) && ReferenceEquals(Net.Get(), state.World) &&
                 state.Key.Equals(key) && state.Revision == Revision.Get(data) && OwnerId.Call(data) == LocalPeer.Call())
                 return state.Ledger;
-            return CreditLedger.Decode(ReadBytes.Call(data, CreditKey, null));
+            return ReceivedLedger(data);
         }
 
         /// <summary>On the server, append the entries from a victim or corpse record, including in unloaded zones.</summary>

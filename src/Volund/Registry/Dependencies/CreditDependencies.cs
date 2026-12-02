@@ -1,8 +1,22 @@
+using System;
+
 namespace Volund.Registry.Dependencies
 {
     internal static class CreditDependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.DamageCredit) };
+        internal static readonly MethodDependency KeyHash = Declare.Method("credit.key-hash","Identify the live summary field.", "assembly_utils",
+            "StringExtensionMethods","GetStableHashCode",Scope.Static,"int",new[] { "string" },Required);
+        internal static readonly MethodDependency Remove = Declare.Method("credit.remove-summary","Remove an expired summary.",Assemblies.Valheim,
+            "ZDO","RemoveByteArray",Scope.Instance,"bool",new[] { "int" },Required);
+        internal static readonly MethodDependency Changed = Declare.Method("credit.summary-removed","Publish removal from an owned record.",Assemblies.Valheim,
+            "ZDO","IncreaseDataRevision",Scope.Instance,"void",Array.Empty<string>(),Required);
+        internal static readonly MethodDependency SessionHash = Declare.Method("credit.session-hash","Exclude live summaries from world saves.",Assemblies.Valheim,
+            "ZDOExtraData","AddSessionHash",Scope.Static,"void",new[] { "int" },Required);
+        internal static readonly MethodDependency Init = Declare.Method("credit.world-data","Restore the summary's session-only hash at world initialization.",Assemblies.Valheim,
+            "ZDOExtraData","Init",Scope.Static,"void",Array.Empty<string>(),Required);
+        internal static readonly MethodDependency Receive = Declare.Method("credit.receive-record","Replace the summary on receipt of a whole object snapshot.",Assemblies.Valheim,
+            "ZDO","Deserialize",Scope.Instance,"void",new[] { "ZPackage" },Required);
         internal static readonly MethodDependency EncodeHit = Declare.Method("credit.encode-hit", "Send the same fields as the damage RPC.", Assemblies.Valheim,
             "HitData", "Serialize", Scope.Instance, "void", new[] { "ref ZPackage" }, Required);
         internal static readonly MethodDependency DecodeHit = Declare.Method("credit.decode-hit", "Decode the validated native hit on its owner.", Assemblies.Valheim,

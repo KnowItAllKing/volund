@@ -44,8 +44,10 @@ public class CreditTests
         Assert.False(kit.RecordContribution(new CreditTag(10, Source)));
         kit.Advance(1);
         kit.TransferToNewOwner();
-        Assert.Equal(report.KillId, kit.Kill.KillId);
-        Assert.Equal(report.Contributions.ToArray(), kit.Kill.Contributions.ToArray());
+        Assert.Null(kit.Kill); // The frozen report is owner memory until copied to a corpse.
+        var restored = CreditLedger.Decode(CreditLedger.EncodeFrozen(report)).Report(report.Lethal);
+        Assert.Equal(report.KillId,restored.KillId);
+        Assert.Equal(report.Contributions.ToArray(),restored.Contributions.ToArray());
     }
 
     [Fact]
@@ -59,7 +61,7 @@ public class CreditTests
         }
         var entries = Read(kit);
         Assert.Equal(16, entries.Count);
-        Assert.DoesNotContain(entries, e => e.PlayerId == 3);
+        Assert.DoesNotContain(entries, e => e.PlayerId == 0);
         var ledger = new CreditLedger();
         for (int i = 0; i < 5; i++)
             ledger.Add(i, default, ContributionKind.Hit, new string('s',64), new string('m',64), new string('k',32), i, 1);
@@ -88,9 +90,9 @@ public class CreditTests
     }
 
     [Theory]
-    [InlineData(false, 9L)]
-    [InlineData(true, 12L)]
-    public void SuccessorSeesTheLastWholeSnapshot(bool published, long expected)
+    [InlineData(false,3)]
+    [InlineData(true,5)]
+    public void SuccessorSeesTheLastWholeSnapshot(bool published, int inherited)
     {
         var kit = new HealthKit();
         kit.ApplyEffect(1, 9, true);
@@ -98,12 +100,14 @@ public class CreditTests
         kit.ApplyEffect(1, 13, false);
         kit.HitWithCredit("Poisoned", 3, null, direct:true, statusTick:true, effect:1);
         Assert.Equal(12, Assert.Single(Read(kit)).PlayerId);
-        if (published) kit.Advance(0.21);
+        kit.HitWithCredit("Poisoned", 2, null, direct:true, statusTick:true, effect:1);
+        if (published) kit.Advance(1.01);
         kit.TransferToNewOwner();
         kit.HitWithCredit("Poisoned", 2, null, direct:true, statusTick:true, effect:1);
-        var entry = Assert.Single(Read(kit));
-        Assert.Equal(expected, entry.PlayerId);
-        Assert.Equal(published ? 5 : 2, entry.Damage);
+        var entries = Read(kit);
+        Assert.Equal(new[] {true,false},entries.Select(e => e.SummaryOnly));
+        Assert.All(entries,e => Assert.Equal(12,e.PlayerId));
+        Assert.Equal(new float[] {inherited,2},entries.Select(e => e.Damage));
     }
 
     [Fact]
@@ -135,7 +139,9 @@ public class CreditTests
         kit.Advance(12);
         Assert.Equal(flushed,kit.Writes);
         kit.TransferToNewOwner();
-        Assert.Equal(100,Assert.Single(Read(kit)).Count);
+        var row = Assert.Single(Read(kit));
+        Assert.Equal(0,row.Count);
+        Assert.True(row.SummaryOnly);
     }
 
     [Theory]

@@ -14,6 +14,7 @@ namespace Volund.Testing
         private readonly DamageRules _rules;
         private readonly HealthFloors _floors;
         private CreditLedger _ledger = new CreditLedger();
+        private CreditSummary _summary = new CreditSummary();
         private byte[] _published;
         private double _realtime;
         internal sealed class Record
@@ -21,15 +22,30 @@ namespace Volund.Testing
             internal float Hp { get; set; } = 100;
             internal byte[] Published { get; set; }
             internal LethalHit Lethal { get; set; }
+            internal byte[] Corpse { get; set; }
         }
         private Record record;
-        internal void Attach(Record saved)
+        internal sealed class OwnerMemory
+        {
+            internal int Revision = -1;
+            internal CreditLedger Ledger;
+            internal CreditSummary Summary;
+        }
+        internal void Attach(Record saved, OwnerMemory memory, int revision)
         {
             record = saved;
             Health = saved.Hp;
             _lethal = saved.Lethal;
             _published = saved.Published;
-            TransferToNewOwner();
+            if (memory != null && memory.Revision == revision)
+            {
+                _ledger = memory.Ledger; _summary = memory.Summary;
+            }
+            else
+            {
+                TransferToNewOwner();
+                if (memory != null) { memory.Revision = revision; memory.Ledger = _ledger; memory.Summary = _summary; }
+            }
         }
         private LethalHit _lethal;
         internal Net.KillDelivery Delivery { get; set; }
@@ -62,7 +78,9 @@ namespace Volund.Testing
         /// <summary>Read the synchronous owner report.</summary>
         public KillReport Kill => _ledger.Report(_lethal);
         /// <summary>Append contributions to the supplied list.</summary>
-        public int ReadContributions(List<Contribution> into) => _ledger.Read(into);
+        public int ReadContributions(List<Contribution> into) => Owned ? _ledger.Read(into) :
+            CreditSummary.Decode(record?.Published ?? _published,WorldTime).Read(into);
+        internal byte[] Frozen() => Kill == null ? null : CreditLedger.EncodeFrozen(Kill);
         /// <summary>Register an owner health floor.</summary>
         public IDisposable Floor(Source source, Predicate<object> applies, float minimum) => _floors.Add(source, applies, minimum);
 
@@ -71,6 +89,7 @@ namespace Volund.Testing
         {
             if (!accepted || !CreditEnabled || !Ready(this)) return;
             _ledger.AppliedEffect(hash, playerId, WorldTime);
+            _summary.Effect(hash,playerId,WorldTime);
             Flush();
         }
         /// <summary>Record zero-damage movement with an optional contributing object.</summary>
@@ -78,6 +97,7 @@ namespace Volund.Testing
         {
             if (!CreditEnabled || _guard.InCallback || _guard.ShutdownPending || !Ready(this) || !tag.Fits) return false;
             _ledger.Add(tag.PlayerId, contributor, ContributionKind.Displacement, tag.Key, tag.Marker, "", WorldTime, 0);
+            _summary.Add(tag.PlayerId,ContributionKind.Displacement,WorldTime,0);
             Flush();
             return true;
         }
@@ -90,17 +110,20 @@ namespace Volund.Testing
         }
         private void Flush()
         {
-            if (!Owned || !_ledger.Due(_realtime)) return;
-            _published = _ledger.Encode();
+            if (!Owned) return;
+            _summary.Expire(WorldTime);
+            if (!_summary.Due(_realtime)) return;
+            _published = _summary.Encode(WorldTime);
             if (record != null) record.Published = _published;
-            _ledger.Published(_realtime);
+            _summary.Published(_realtime);
             Writes++;
         }
         /// <summary>Replace the owner memory with the latest complete snapshot received by the successor.</summary>
         public void TransferToNewOwner()
         {
-            _ledger = CreditLedger.Decode(_published);
-            if (_published != null) _ledger.Published(_realtime);
+            _ledger = new CreditLedger();
+            _summary = CreditSummary.Decode(_published,WorldTime);
+            _summary.Inherit(_ledger);
         }
         /// <summary>Warnings emitted by the guarded callbacks.</summary>
         public readonly List<string> Warnings = new List<string>();
@@ -188,12 +211,14 @@ namespace Volund.Testing
                     var path = statusTick ? ContributionKind.StatusTick : cause.IsFall ? ContributionKind.Fall :
                         attacker != null || credit.HasValue ? ContributionKind.Hit : ContributionKind.Environment;
                     _ledger.Add(player, contributor, path, credit?.Key ?? "", credit?.Marker ?? "", skill, WorldTime, before - Health);
+                    _summary.Add(player,path,WorldTime,before-Health);
                     if (Health == 0)
                     {
                         LethalHit.TryRead($"{delivery.Id:N}|{kind}|{contributor.User}:{contributor.Id}|0|", out _lethal);
                         _ledger.Freeze(delivery.Id, Victim, Prefab, VictimPlayerId, WorldTime, Position);
                         if (record != null) record.Lethal = _lethal;
                         Delivery?.Submit(Kill);
+                        _summary.Clear();
                     }
                     Flush();
                 }

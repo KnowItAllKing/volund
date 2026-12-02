@@ -33,6 +33,7 @@ namespace Volund.Testing
         internal readonly Dictionary<KitMachine, long> Generations = new Dictionary<KitMachine, long>();
         internal readonly HealthKit.Record Health = new HealthKit.Record();
         internal long ServerOwner;
+        internal int OwnerRevision;
         internal double SyncAt = double.PositiveInfinity;
         internal KitObject(ObjectKey key, string prefab, Vector3 at, bool persistent, KitMachine owner)
         { Key = key; Prefab = prefab; Position = at; Persistent = persistent; Owner = owner?.Peer ?? 0; ServerOwner = Owner; }
@@ -56,11 +57,14 @@ namespace Volund.Testing
 
     public sealed partial class KitMachine
     {
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<KitObject,HealthKit.OwnerMemory> healthMemory = new();
+        internal void AttachHealth(HealthKit health, KitObject record) =>
+            health.Attach(record.Health, record.Owner == Peer ? healthMemory.GetOrCreateValue(record) : null, record.OwnerRevision);
         internal HealthKit CreateHealth(KitObject record)
         {
             var health = new HealthKit(100, guard) { Delivery = Kills.Delivery, Victim = record.Key,
                 Position = record.Position, WorldTime = kit.WorldTime, Owned = record.Owner == Peer };
-            health.Attach(record.Health);
+            AttachHealth(health,record);
             return health;
         }
         internal BodyKit CreateBody() => new BodyKit(guard);
@@ -70,15 +74,16 @@ namespace Volund.Testing
             var record = this == kit.Server ? kit.Find(key) : null;
             if (record == null || into == null) return 0;
             var local = record.Owner == Peer ? record.Loaded(this) : null;
-            return local != null ? local.Health.ReadContributions(into) : Control.CreditLedger.Decode(record.Health.Published).Read(into);
+            if (local != null && record.Health.Corpse == null) return local.Health.ReadContributions(into);
+            return record.Health.Corpse != null ? Control.CreditLedger.Decode(record.Health.Corpse).Read(into) :
+                Control.CreditSummary.Decode(record.Health.Published,kit.WorldTime).Read(into);
         }
         /// <summary>Read a frozen report by its record key on the server.</summary>
         public bool TryReadKill(ObjectKey key, out KillReport report)
         {
             var record = this == kit.Server ? kit.Find(key) : null;
             var local = record?.Owner == Peer ? record.Loaded(this) : null;
-            report = local != null ? local.Health.Kill :
-                record == null ? null : Control.CreditLedger.Decode(record.Health.Published).Report(record.Health.Lethal);
+            report = record?.Health.Corpse != null ? Control.CreditLedger.Decode(record.Health.Corpse).Report(record.Health.Lethal) : local?.Health.Kill;
             return report != null;
         }
         /// <summary>Reference position used by the optional server sweep.</summary>
@@ -126,12 +131,24 @@ namespace Volund.Testing
         }
         /// <summary>Find a current world record.</summary>
         public KitObject Find(ObjectKey key) => objects.TryGetValue(key, out var record) ? record : null;
+        /// <summary>Copy an owner's frozen report and lethal hit to a separate corpse record.</summary>
+        public void CopyKillTo(KitMachine owner, KitObject victim, KitObject corpse)
+        {
+            CheckMachine(owner); CheckRecord(victim); CheckRecord(corpse);
+            if (victim.Owner != owner.Peer || corpse.Owner != owner.Peer) return;
+            var hp = victim.Loaded(owner)?.Health;
+            if (hp?.Kill == null) return;
+            corpse.Health.Corpse = hp.Frozen();
+            corpse.Health.Lethal = hp.Kill.Lethal;
+        }
         /// <summary>Fixture-driven ownership transfer. Does not load a body.</summary>
         public void Handoff(KitObject record, KitMachine to)
         {
             CheckRecord(record);
             CheckMachine(to, true);
-            record.Owner = to?.Peer ?? 0;
+            long nextOwner = to?.Peer ?? 0;
+            if (record.Owner != nextOwner) record.OwnerRevision++;
+            record.Owner = nextOwner;
             record.SyncAt = Elapsed + OwnerSyncDelay;
             RefreshAuthority(record);
         }
@@ -175,7 +192,7 @@ namespace Volund.Testing
                 var motion = pair.Value.Motion;
                 bool lost = motion.Owned && record.Owner != pair.Key.Peer;
                 motion.Owned = record.Owner == pair.Key.Peer;
-                if (!pair.Value.Health.Owned && motion.Owned) pair.Value.Health.Attach(record.Health);
+                if (!pair.Value.Health.Owned && motion.Owned) pair.Key.AttachHealth(pair.Value.Health,record);
                 pair.Value.Health.Owned = motion.Owned;
                 if (lost) motion.Tick(0);
             }
@@ -222,6 +239,8 @@ namespace Volund.Testing
                 foreach (var replica in record.Instances.Values) Retire(replica);
                 record.Instances.Clear();
                 record.Owner = record.ServerOwner = 0;
+                record.OwnerRevision++;
+                record.Health.Published = null;
                 record.SyncAt = double.PositiveInfinity;
                 if (!record.Persistent) continue;
                 record.Key = new ObjectKey(Server.Peer, ++nextObject);

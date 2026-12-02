@@ -64,12 +64,14 @@ namespace Volund
         public float Damage { get; }
         /// <summary>Number of observations.</summary>
         public int Count { get; }
+        /// <summary>Inherited coarse total. Count is unknown (zero), and both times give the last whole world second.</summary>
+        public bool SummaryOnly { get; }
 
         internal Contribution(long player, ObjectKey key, ContributionKind kind, string source, string marker,
-            string skill, double first, double last, float damage, int count)
+            string skill, double first, double last, float damage, int count, bool summaryOnly = false)
         {
             PlayerId = player; Contributor = key; Kind = kind; SourceKey = source; Marker = marker;
-            Skill = skill; FirstAt = first; LastAt = last; Damage = damage; Count = count;
+            Skill = skill; FirstAt = first; LastAt = last; Damage = damage; Count = count; SummaryOnly = summaryOnly;
         }
     }
 
@@ -159,11 +161,12 @@ namespace Volund.Control
             Dirty = true;
         }
         private static int Size(Contribution e) => 48 + Utf8.GetByteCount(e.SourceKey) + Utf8.GetByteCount(e.Marker) + Utf8.GetByteCount(e.Skill);
+        internal void Inherit(Contribution row) => entries.Add(row);
         internal void Add(long player, ObjectKey key, ContributionKind kind, string source, string marker, string skill,
             double now, float removed)
         {
             if (DeathId != Guid.Empty) return;
-            int index = entries.FindIndex(e => e.PlayerId == player && e.Contributor.Equals(key) && e.Kind == kind && e.SourceKey == source);
+            int index = entries.FindIndex(e => !e.SummaryOnly && e.PlayerId == player && e.Contributor.Equals(key) && e.Kind == kind && e.SourceKey == source);
             var previous = index < 0 ? default : entries[index];
             if (index >= 0) entries.RemoveAt(index);
             entries.Add(new Contribution(player, key, kind, source, marker, skill, index < 0 ? now : previous.FirstAt, now,
@@ -172,10 +175,8 @@ namespace Volund.Control
             foreach (var entry in entries) bytes += Size(entry);
             while (entries.Count > MaxEntries || bytes > LedgerBytes)
             {
-                int oldest = 0;
-                for (int i = 1; i < entries.Count; i++) if (entries[i].LastAt < entries[oldest].LastAt) oldest = i;
-                bytes -= Size(entries[oldest]);
-                entries.RemoveAt(oldest);
+                bytes -= Size(entries[0]);
+                entries.RemoveAt(0);
             }
             Dirty = true;
         }
@@ -220,7 +221,7 @@ namespace Volund.Control
             w.Write((byte)entries.Count);
             foreach (var e in entries)
             {
-                w.Write(e.PlayerId); w.Write(e.Contributor.User); w.Write(e.Contributor.Id); w.Write((byte)e.Kind);
+                w.Write(e.PlayerId); w.Write(e.Contributor.User); w.Write(e.Contributor.Id); w.Write((byte)((int)e.Kind | (e.SummaryOnly ? 128 : 0)));
                 w.Write(e.SourceKey); w.Write(e.Marker); w.Write(e.Skill); w.Write(e.FirstAt); w.Write(e.LastAt);
                 w.Write(e.Damage); w.Write(e.Count);
             }
@@ -263,20 +264,33 @@ namespace Volund.Control
                 if (count > MaxEntries) return empty;
                 for (int i = 0; i < count; i++)
                 {
-                    var e = new Contribution(r.ReadInt64(), new ObjectKey(r.ReadInt64(), r.ReadUInt32()), (ContributionKind)r.ReadByte(),
-                        ReadText(r, 64), ReadText(r, 64), ReadText(r, 32), r.ReadDouble(), r.ReadDouble(), r.ReadSingle(), r.ReadInt32());
-                    if ((uint)e.Kind > (uint)ContributionKind.Displacement || e.Count < 1 || !(e.Damage >= 0)) return empty;
+                    long player = r.ReadInt64();
+                    var key = new ObjectKey(r.ReadInt64(), r.ReadUInt32());
+                    byte kind = r.ReadByte();
+                    var e = new Contribution(player, key, (ContributionKind)(kind & 127), ReadText(r, 64), ReadText(r, 64),
+                        ReadText(r, 32), r.ReadDouble(), r.ReadDouble(), r.ReadSingle(), r.ReadInt32(), (kind & 128) != 0);
+                    if ((uint)e.Kind > (uint)ContributionKind.Displacement || !(e.Damage >= 0) || float.IsInfinity(e.Damage) ||
+                        !Finite(e.FirstAt) || !Finite(e.LastAt) || (e.SummaryOnly ? e.Count != 0 || key.IsValid ||
+                        e.SourceKey.Length + e.Marker.Length + e.Skill.Length != 0 || e.FirstAt != e.LastAt : e.Count < 1) ||
+                        result.entries.Exists(p => p.SummaryOnly == e.SummaryOnly && p.PlayerId == player && p.Contributor.Equals(key) &&
+                            p.Kind == e.Kind && p.SourceKey == e.SourceKey)) return empty;
                     result.entries.Add(e);
                 }
                 if (stream.Position - start > LedgerBytes) return empty;
                 int effects = r.ReadByte();
                 if (effects > MaxEntries || frozen == 1 && effects != 0) return empty;
-                for (int i = 0; i < effects; i++) result.effects.Add((r.ReadInt32(), r.ReadInt64(), r.ReadDouble()));
+                for (int i = 0; i < effects; i++)
+                {
+                    int hash = r.ReadInt32(); long player = r.ReadInt64(); double at = r.ReadDouble();
+                    if (player == 0 || !Finite(at) || result.effects.Exists(e => e.Hash == hash)) return empty;
+                    result.effects.Add((hash,player,at));
+                }
                 return stream.Position == stream.Length ? result : empty;
             }
             catch (IOException) { return empty; }
             catch (FormatException) { return empty; }
             catch (ArgumentException) { return empty; }
         }
+        private static bool Finite(double x) => !double.IsInfinity(x) && !double.IsNaN(x);
     }
 }

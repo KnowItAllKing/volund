@@ -155,16 +155,22 @@ public class KillDeliveryTests
         var persistent = k.Spawn("persistent",Vector3.One,owner);
         var hp = persistent.Loaded(owner).Health;
         hp.RecordContribution(new CreditTag(5,Source));
+        var live = new List<Contribution>();
+        Assert.Equal(1,k.Server.ReadContributions(persistent.Key,live));
+        Assert.True(live[0].SummaryOnly);
         hp.Hit("Fall",120);
         var original = hp.Kill;
         Assert.False(k.Server.TryReadKill(persistent.Key,out _));
+        var corpse = k.Spawn("corpse",Vector3.One,owner);
+        k.CopyKillTo(owner,persistent,corpse);
+        k.Unload(owner,corpse);
         k.Step(.21f);
         k.Unload(owner,persistent);
         Assert.Null(persistent.Loaded(k.Server));
-        Assert.True(k.Server.TryReadKill(persistent.Key,out var received));
+        Assert.True(k.Server.TryReadKill(corpse.Key,out var received));
         Assert.Equal(original.KillId,received.KillId);
         var entries = new List<Contribution>();
-        Assert.Equal(2,k.Server.ReadContributions(persistent.Key,entries));
+        Assert.Equal(2,k.Server.ReadContributions(corpse.Key,entries));
         Assert.Equal(original.Contributions.ToArray(),entries.ToArray());
         Assert.False(owner.TryReadKill(persistent.Key,out _));
 

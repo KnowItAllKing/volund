@@ -75,6 +75,16 @@ namespace Volund.Registry
             [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
             new AssumptionDependency(id, why, needs, Where(file, line), statement, scenario, watch);
 
+        /// <summary>
+        /// Marks a declaration whose game method Volund never calls or patches: a rule Volund mirrors, so a change to its
+        /// body needs review. The reach check expects no code to reach it.
+        /// </summary>
+        internal static T WatchOnly<T>(this T entry) where T : Dependency
+        {
+            entry.IsWatchOnly = true;
+            return entry;
+        }
+
         /// <summary>Turns a compiler-supplied absolute path into a repository-relative one (from <c>src/</c> or <c>tests/</c>).</summary>
         internal static string Where(string file, int line)
         {

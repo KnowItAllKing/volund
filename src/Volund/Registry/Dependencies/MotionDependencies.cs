@@ -74,7 +74,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency IsOnGround = Declare.Method("character.is-on-ground",
             "Ground contact: chooses between walking with drift and driving the body, and between ground and air wind.",
-            Game, "Character", "IsOnGround", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints) });
+            Game, "Character", "IsOnGround", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.TraversalInput) });
 
         internal static readonly MethodDependency WaterContact = Declare.Method("character.in-water",
             "Water contact at any positive depth, including wading.",
@@ -150,11 +150,11 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency ZNetViewIsValid = Declare.Method("znetview.is-valid",
             "Ownership check: never write to a player whose network view is gone.",
-            Game, "ZNetView", "IsValid", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput) });
+            Game, "ZNetView", "IsValid", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.BodyHolds), Need.Required(ServiceCatalog.TestInput) });
 
         internal static readonly MethodDependency ZNetViewIsOwner = Declare.Method("znetview.is-owner",
             "Ownership check: only the owning machine may move a player.",
-            Game, "ZNetView", "IsOwner", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput) });
+            Game, "ZNetView", "IsOwner", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.BodyHolds), Need.Required(ServiceCatalog.TestInput) });
 
         // ------------------------------------------------------------------ fields read and written
 
@@ -174,7 +174,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency NView = Declare.Field("character.nview",
             "The player's network view, for the ownership check.",
-            Game, "Character", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests) });
+            Game, "Character", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.TestInput) });
 
         internal static readonly FieldDependency ZAnim = Declare.Field("character.zanim",
             "The synchronised animator: a driven player's pose is written here so other players see it.",
@@ -203,7 +203,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency LastGroundBody = Declare.Field("character.last-ground-body",
             "The moving body the player last stood on (a ship, a cart), whose velocity a controller's frame reports as the support velocity.",
-            Game, "Character", "m_lastGroundBody", Scope.Instance, "UnityEngine.Rigidbody", MotionOptional);
+            Game, "Character", "m_lastGroundBody", Scope.Instance, "UnityEngine.Rigidbody", new[] { Need.Optional(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Bodies) });
 
         internal static readonly FieldDependency LastGroundTouch = Declare.Field("character.last-ground-touch",
             "Seconds since the last ground contact (the game's own ground test adds a 0.2 s grace on top); reported in frames.",

@@ -177,6 +177,12 @@ namespace Volund.Registry
         /// <summary>Repository-relative file and line of the declaration, captured by the compiler.</summary>
         internal string DeclaredAt { get; }
 
+        /// <summary>
+        /// True for a method Volund never calls or patches but whose body it mirrors (see <see cref="Declare.WatchOnly{T}"/>):
+        /// its fingerprint is watched for review, and no code is expected to reach it.
+        /// </summary>
+        internal bool IsWatchOnly { get; set; }
+
         /// <summary>The C# handle, <c>Class.Field</c>, filled in when the catalog is built. Grep for it to find users.</summary>
         internal string Handle { get; set; }
 

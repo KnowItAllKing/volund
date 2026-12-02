@@ -7,6 +7,7 @@
 #       bodies into the selected role's baseline (refused while anything is broken).
 #   scripts/volund-check.sh coverage      Build Volund and fail if it reaches the game outside the registry.
 #   scripts/volund-check.sh list          Print every registry entry as JSON.
+#   scripts/volund-check.sh reach --volund DLL   Print each service's derived registry reach (coverage enforces it).
 #
 # Exit codes: 0 ok, 1 something moved (or a coverage violation), 2 usage or tool error,
 #             3 only method bodies changed (review), 4 placeholder plugin id (release-guard).
@@ -38,7 +39,7 @@ case "${1:-}" in
         refs="$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)"
         exec dotnet "$TOOL_DLL" coverage --assemblies "${refs}game" --server-assemblies "${refs}server" --volund "$ROOT/src/Volund/bin/Debug/Volund.dll" "$@"
         ;;
-    list|release-guard|compare-live)
+    list|release-guard|compare-live|reach)
         exec dotnet "$TOOL_DLL" "$@"
         ;;
 esac

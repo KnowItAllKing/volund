@@ -32,7 +32,10 @@ Usage:
   volund-check compare-live --report <volund-selfcheck.json>
       Compare the live role and module version IDs with the reviewed build.
   volund-check coverage --volund <Volund.dll> --assemblies <client Managed dir> --server-assemblies <server Managed dir> [--client-baseline <file>] [--server-baseline <file>] [--json <file>]
-      Fail if the built Volund.dll touches game members or installs patches outside the registry.
+      Fail if the built Volund.dll touches game members or installs patches outside the registry, or if a service's
+      code reaches a registry entry that neither it nor a service it requires lists (see reach).
+  volund-check reach --volund <Volund.dll> [--json <file>]
+      Print each service's registry reach derived from the built Volund.dll, and every entry reached but not required.
   volund-check release-guard --volund <Volund.dll> [--testing <Volund.Testing.dll>] [--scan <staging-root> [--json <scanned.json>]]
       Check the plugin GUID and release DLLs. With --scan, also check every staged DLL recursively.
       --json records the relative path and SHA-256 of the bytes scanned for packaging.
@@ -97,6 +100,7 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
                 case "coverage": return CoverageCommand(opts, catalog, output, error);
                 case "release-guard": return ReleaseGuardCommand(opts, output, error);
                 case "list": return ListCommand(opts, catalog, output);
+                case "reach": return ReachCommand(opts, catalog, output, error);
                 default: return Fail(error, $"unknown command '{command}'.");
             }
         }
@@ -216,6 +220,10 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
                     return Fail(error, flag + " needs assembly_valheim.dll in " + directory, usage: false);
             }
             var violations = Coverage.Scan(dll, catalog, opts["--assemblies"], opts["--server-assemblies"]);
+            // Each service's derived reach against its requirement list (and the services it requires).
+            foreach (Reach.Finding f in Reach.Analyse(dll, catalog).Findings)
+                violations.Add(new Coverage.Violation { Where = f.Service, What = f.Path == null ? f.Entry : f.Entry + " via " + f.Path,
+                    Rule = f.Path == null ? "listed but never reached by the service's code" : "service reaches an entry it does not require", Declared = f.Entry });
             foreach (string role in new[] { "client", "server" })
             {
                 string path = opts.GetValueOrDefault("--" + role + "-baseline", DefaultBaseline(role));
@@ -236,13 +244,46 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             }
             if (violations.Count == 0)
             {
-                output.WriteLine($"volund-check coverage ok | {dll} reaches the game only through the registry");
+                output.WriteLine($"volund-check coverage ok | {dll} reaches the game only through the registry, and every service requires what its code reaches");
                 return CheckReport.ExitOk;
             }
             output.WriteLine($"volund-check coverage FAILED | {violations.Count} violation(s) in {dll}");
             foreach (Coverage.Violation v in violations)
                 output.WriteLine($"  {v.Where}: {v.What} ({v.Rule}){(v.Declared != null ? " [declared as " + v.Declared + "]" : " [not declared]")}");
             return CheckReport.ExitBroken;
+        }
+
+        private static int ReachCommand(Dictionary<string, string> opts, Catalog catalog, TextWriter output, TextWriter error)
+        {
+            if (!opts.TryGetValue("--volund", out string dll)) return Fail(error, "--volund <Volund.dll> is required.");
+            if (!File.Exists(dll)) return Fail(error, $"'{dll}' does not exist.", usage: false);
+            Reach.Result result = Reach.Analyse(dll, catalog);
+            foreach (Service service in catalog.Services)
+            {
+                var reached = result.Reached[service.Id];
+                int declared = catalog.Entries.Count(e => e.Needs.Any(n => n.Service == service));
+                output.WriteLine($"{service.Id}: {result.Roots[service.Id]} roots, {reached.Count} entries reached, {declared} declared");
+                foreach (var (entry, path) in reached.OrderBy(p => p.Key, StringComparer.Ordinal))
+                    output.WriteLine($"  reaches {entry} via {path}");
+                foreach (string entry in result.Unreached[service.Id]) output.WriteLine($"  declared, not seen reached: {entry}");
+            }
+            foreach (Reach.Finding f in result.Findings) output.WriteLine("FINDING: " + f);
+            if (opts.TryGetValue("--json", out string jsonPath))
+            {
+                var w = new JsonWriter();
+                w.BeginObject().Prop("schema", 1).Prop("mode", "reach").Prop("volund", dll);
+                w.Name("services").BeginArray();
+                foreach (Service service in catalog.Services)
+                    w.BeginObject().Prop("id", service.Id).Prop("roots", result.Roots[service.Id])
+                        .Prop("reached", result.Reached[service.Id].Keys.OrderBy(k => k, StringComparer.Ordinal))
+                        .Prop("declaredNotSeen", result.Unreached[service.Id]).EndObject();
+                w.EndArray();
+                w.Name("notRequired").BeginArray();
+                foreach (Reach.Finding f in result.Findings) w.BeginObject().Prop("service", f.Service).Prop("entry", f.Entry).Prop("path", f.Path).EndObject();
+                w.EndArray().EndObject();
+                File.WriteAllText(jsonPath, w + "\n");
+            }
+            return result.Findings.Count == 0 ? CheckReport.ExitOk : CheckReport.ExitBroken;
         }
 
         private static int ReleaseGuardCommand(Dictionary<string, string> opts, TextWriter output, TextWriter error)

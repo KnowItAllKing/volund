@@ -21,7 +21,7 @@ namespace Volund
             Action<OwnerAnswer> answered, Action<OwnerAnswer> ended = null)
         {
             var router = Game.OwnerNetwork.Router;
-            if (router != null) return router.Send(key, target, payload, timeoutSeconds, answered, ended);
+            if (router != null && Api.IsUsable(ServiceNames.OwnerRequests)) return router.Send(key, target, payload, timeoutSeconds, answered, ended);
             var t = new OwnerRequestTicket(Guid.NewGuid(), null, answered, null) { Pending = false };
             Game.OwnerRequestRejections.Enqueue(t);
             return t;

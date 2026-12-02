@@ -107,7 +107,7 @@ namespace Volund.Registry.Dependencies
             "Find the nearest point on the creature.", Assemblies.Valheim, "Character", "GetCollider", Scope.Instance, "UnityEngine.CapsuleCollider", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints) });
 
         internal static readonly MethodDependency ObjectId = Declare.Method("body.objectid",
-            "Capture the object identity on selection.", Assemblies.Valheim, "Character", "GetZDOID", Scope.Instance, "ZDOID", new string[0], Both);
+            "Capture the object identity on selection.", Assemblies.Valheim, "Character", "GetZDOID", Scope.Instance, "ZDOID", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.BodyHolds) });
 
         internal static readonly MethodDependency PlayerId = Declare.Method("body.playerid",
             "Resolve the player identity on a remote character.", Assemblies.Valheim, "ZDO", "GetLong", Scope.Instance, "long", new[] { "string", "long" }, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.ServerRecords), Need.Required(ServiceCatalog.BodyHolds) });
@@ -127,11 +127,11 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency SyncedOwner = Declare.Field("body.synced-owner",
             "Wait for the vanilla transform handoff before resuming control.", Assemblies.Valheim,
-            "ZSyncTransform", "m_wasOwner", Scope.Instance, "bool", HoldTransform);
+            "ZSyncTransform", "m_wasOwner", Scope.Instance, "bool", new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) });
 
         internal static readonly FieldDependency SyncVelocity = Declare.Field("body.sync-velocity",
             "Detect a prefab that lacks velocity replication during transfer.", Assemblies.Valheim,
-            "ZSyncTransform", "m_syncBodyVelocity", Scope.Instance, "bool", HoldTransform);
+            "ZSyncTransform", "m_syncBodyVelocity", Scope.Instance, "bool", new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) });
 
         internal static readonly MethodDependency Peer = Declare.Method("body.peer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetPeer",
@@ -139,11 +139,11 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency Peers = Declare.Method("body.peers",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetPeers",
-            Scope.Instance, "System.Collections.Generic.List<ZNetPeer>", new string[0], Network);
+            Scope.Instance, "System.Collections.Generic.List<ZNetPeer>", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel) });
 
         internal static readonly MethodDependency ServerPeer = Declare.Method("body.serverpeer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetServerPeer",
-            Scope.Instance, "ZNetPeer", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.WorldClock) });
+            Scope.Instance, "ZNetPeer", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.WorldClock), Need.Optional(ServiceCatalog.Diagnostics) });
 
         internal static readonly MethodDependency LocalPeer = Declare.Method("body.localpeer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetUID",
@@ -151,11 +151,11 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency PeerId = Declare.Field("body.peerid",
             "Match the transport connection to its authenticated peer and character.", Assemblies.Valheim,
-            "ZNetPeer", "m_uid", Scope.Instance, "long", Network);
+            "ZNetPeer", "m_uid", Scope.Instance, "long", new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel) });
 
         internal static readonly FieldDependency Connection = Declare.Field("body.connection",
             "Match the transport connection to its authenticated peer and character.", Assemblies.Valheim,
-            "ZNetPeer", "m_rpc", Scope.Instance, "ZRpc", Network);
+            "ZNetPeer", "m_rpc", Scope.Instance, "ZRpc", new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel) });
 
         internal static readonly FieldDependency PeerCharacter = Declare.Field("body.peercharacter",
             "Match the transport connection to its authenticated peer and character.", Assemblies.Valheim,
@@ -163,11 +163,11 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly PropertyDependency LocalCharacter = Declare.Property("body.local-character",
             "Identify the host player on a local server connection.", Assemblies.Valheim, "ZNet", "LocalPlayerCharacterID",
-            Scope.Instance, "ZDOID", true, false, LookupNeeds);
+            Scope.Instance, "ZDOID", true, false, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.BodyHolds) });
 
         internal static readonly MethodDependency ViewData = Declare.Method("body.view-data",
             "Pin a claim to a particular incarnation of a network view.", Assemblies.Valheim, "ZNetView", "GetZDO",
-            Scope.Instance, "ZDO", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit) });
+            Scope.Instance, "ZDO", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly MethodDependency SavedFlag = Declare.Method("body.saved-flag",
             "Check player life on the server without requiring the character in its scene.", Assemblies.Valheim,

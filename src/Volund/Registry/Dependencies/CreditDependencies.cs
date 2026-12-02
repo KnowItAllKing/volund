@@ -6,11 +6,11 @@ namespace Volund.Registry.Dependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.DamageCredit) };
         internal static readonly MethodDependency PoisonDose = Declare.Method("credit.poison-dose","Watch the accepted poison dose and remainder rule.",Assemblies.Valheim,
-            "SE_Poison","AddDamage",Scope.Instance,"void",new[] { "float" },Required);
+            "SE_Poison","AddDamage",Scope.Instance,"void",new[] { "float" },Required).WatchOnly();
         internal static readonly MethodDependency FireDose = Declare.Method("credit.fire-dose","Watch the active and minimum fire tick rules.",Assemblies.Valheim,
-            "SE_Burning","AddFireDamage",Scope.Instance,"bool",new[] { "float" },Required);
+            "SE_Burning","AddFireDamage",Scope.Instance,"bool",new[] { "float" },Required).WatchOnly();
         internal static readonly MethodDependency SpiritDose = Declare.Method("credit.spirit-dose","Watch the active and minimum spirit tick rules.",Assemblies.Valheim,
-            "SE_Burning","AddSpiritDamage",Scope.Instance,"bool",new[] { "float" },Required);
+            "SE_Burning","AddSpiritDamage",Scope.Instance,"bool",new[] { "float" },Required).WatchOnly();
         internal static readonly MethodDependency KeyHash = Declare.Method("credit.key-hash","Identify the live summary field.", "assembly_utils",
             "StringExtensionMethods","GetStableHashCode",Scope.Static,"int",new[] { "string" },Required);
         internal static readonly MethodDependency Remove = Declare.Method("credit.remove-summary","Remove an expired summary.",Assemblies.Valheim,

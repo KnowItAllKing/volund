@@ -60,10 +60,14 @@ namespace Volund.Game
         }
         public BodyLease Claim(object body, Source source, Func<BodyFrame, float, Vector3> step)
         {
-            if (body is Character creature) return CreatureBodies.HandoffReady(creature, out _)
-                ? CreatureBodies.Claim(creature, source, step, null) : null;
-            return body is ItemDrop item ? LooseBodies.Claim(item, source, step, null) : null;
+            if (body is Character creature) return ClaimCreature(creature, source, step);
+            return body is ItemDrop item ? ClaimItem(item, source, step) : null;
         }
+        // Each kind of hold runs behind its body service's own check: without it that kind is refused (holds degraded).
+        private static BodyLease ClaimCreature(Character creature, Source source, Func<BodyFrame, float, Vector3> step) =>
+            Api.IsUsable(ServiceNames.Bodies) && CreatureBodies.HandoffReady(creature, out _) ? CreatureBodies.Claim(creature, source, step, null) : null;
+        private static BodyLease ClaimItem(ItemDrop item, Source source, Func<BodyFrame, float, Vector3> step) =>
+            Api.IsUsable(ServiceNames.LooseBodies) ? LooseBodies.Claim(item, source, step, null) : null;
         public void Observed(Guid id, double deadline) { }
         public void Paid(Guid id) { }
     }

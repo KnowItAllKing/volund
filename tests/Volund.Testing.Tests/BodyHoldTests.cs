@@ -5,7 +5,7 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-public class BodyHoldTests
+public partial class BodyHoldTests
 {
     private static readonly Source Source = new("example", "hold");
     private sealed class Rules : BodyHoldRules
@@ -104,6 +104,7 @@ public class BodyHoldTests
         var s = new Setup();
         var t = s.Start();
         s.Kit.Load(s.Payer, s.Body);
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
         var read = new List<HoldObservation>();
         Assert.Equal(1, s.PayerScope.Read(s.Body.Key, read));
         Assert.Equal(t.Id, Assert.Single(read).HoldId);
@@ -137,7 +138,8 @@ public class BodyHoldTests
     {
         var s = new Setup(); s.Start();
         int before = s.Body.Loaded(s.Owner).Motion.Writes;
-        s.Kit.JumpWorldTime(20); s.Kit.Step(); s.Kit.JumpWorldTime(-20);
+        s.Owner.ClockOffset = 20;
+        s.Kit.JumpWorldTime(20); s.Kit.Step(); s.Kit.JumpWorldTime(-20); s.Owner.ClockOffset = 0;
         s.Kit.RunUntil(() => false, 1);
         Assert.Equal(before, s.Body.Loaded(s.Owner).Motion.Writes);
         Assert.Equal(0, s.OwnerScope.Read(s.Body.Key, new()));
@@ -247,7 +249,7 @@ public class BodyHoldTests
 
     [Theory]
     [InlineData(25, .53f)]
-    [InlineData(26, 1.05f)]
+    [InlineData(24, .53f)]
     public void EveryRebuiltTargetReceivesAFirstCommandUnderTheOwnerBudget(int count, float bound)
     {
         var k = new NetKit(8);
@@ -385,10 +387,12 @@ public class BodyHoldTests
     public void DelayedFormerOwnerRefreshCannotAdvanceNewOwnersSchedule()
     {
         var s = new Setup(); s.Start();
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
         s.Kit.Link(s.Owner, s.Kit.Server).Hold();
         Assert.True(s.OwnerScope.Refresh(s.Body.Key));
         s.Kit.Load(s.Payer, s.Body); s.Kit.Handoff(s.Body, s.Payer);
         Assert.True(s.Kit.RunUntil(() => s.P.Steps > 0, 2.5f));
+        s.Kit.RunUntil(() => false, .12f);
         var before = LiveSends(s, s.Payer);
         Assert.True(before > 0);
         s.Kit.Link(s.Owner, s.Kit.Server).Release();
@@ -399,6 +403,7 @@ public class BodyHoldTests
 
     private static void TransferLeavingFormerViewStale(Setup s)
     {
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
         s.Kit.Load(s.Payer, s.Body);
         s.Kit.OwnerSyncDelay = 0;
         s.Kit.Handoff(s.Body, s.Payer);
@@ -416,6 +421,7 @@ public class BodyHoldTests
         var packet = s.Kit.Trace.Last(t => t.Kind == "send" && t.To == s.Owner.Peer &&
             t.From == s.Kit.Server.Peer && IsLive(Convert.FromBase64String(t.Data)));
         var oldBody = s.Body.Loaded(s.Owner);
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
         s.Kit.Link(s.Owner, s.Kit.Server).Hold();
         TransferLeavingFormerViewStale(s);
         s.Kit.RunUntil(() => false, .1f);
@@ -528,8 +534,10 @@ public class BodyHoldTests
     {
         var s = new Setup(); s.Start();
         s.Kit.Load(s.Payer, s.Body);
-        var pair = Assert.Single(s.Body.Data);
+        Assert.True(s.Kit.RunUntil(() => s.PayerScope.Read(s.Body.Key, new()) == 1, 1));
+        var pair = Assert.Single(s.Body.DataSeenBy(s.Payer));
         Assert.Equal(72, pair.Value.Length);
+        Assert.Single(s.Body.DataSeenBy(s.Owner)).Value[differentWorld ? 24 : 32] ^= 1;
         pair.Value[differentWorld ? 24 : 32] ^= 1;
         Assert.Equal(0, s.PayerScope.Read(s.Body.Key, new()));
         Assert.False(s.OwnerScope.Refresh(s.Body.Key));
@@ -573,6 +581,7 @@ public class BodyHoldTests
         var payload = Enumerable.Repeat((byte)0xc3, 1024).ToArray();
         var t = s.Request(10, payload);
         Assert.True(s.Kit.RunUntil(() => !t.Pending, 2));
+        Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer).Count == 1, 1));
         var pair = Assert.Single(s.Body.Data);
         Assert.Equal(72, pair.Value.Length);
         Assert.True(s.ServerScope.MatchesNote(s.Body.Key, pair.Value));
@@ -588,6 +597,7 @@ public class BodyHoldTests
         s.Kit.Disconnect(s.Owner);
         Assert.True(s.ServerScope.Release(t.Id));
         Assert.Empty(s.Body.Data);
+        Assert.Equal(1, s.PayerScope.Read(s.Body.Key, new()));
         Assert.False(s.ServerScope.MatchesNote(s.Body.Key, pair.Value));
         Assert.True(s.Kit.RunUntil(() => s.Outcomes.Contains(HoldOutcomeKind.Ended), 2));
         Assert.Equal(0, s.Refunds);

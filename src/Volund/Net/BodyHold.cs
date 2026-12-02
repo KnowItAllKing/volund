@@ -123,7 +123,7 @@ namespace Volund
         internal readonly HoldFrame Frame;
         internal readonly ConsumerFunc<bool> Pay;
         internal readonly ConsumerAction<HoldOutcome> Refund, Outcome;
-        internal bool Attempted, Paid, Committed, Releasing;
+        internal bool Attempted, Paying, Paid, Committed, Releasing;
         internal double Next, ConfirmBy;
         /// <summary>Original operation ID.</summary>
         public Guid Id => Frame.Id;

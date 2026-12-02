@@ -32,13 +32,13 @@ namespace Volund.Game
             }
         }
 
-        public void Remove(ObjectKey target, Guid hold)
+        public void Remove(ObjectKey target, Guid hold, bool publish = true)
         {
             if (!objects.TryKey(target, out var key)) return;
             var zdo = BodyWorld.Get(key);
             if (zdo == null || HoldNote.Id(Note.Call(zdo, field, null)) != hold) return;
             long local = PeerNetwork.Instance.Protocol.Local;
-            if (Erase.Call(zdo, field) && local != 0 && Owner(target) == local) Dirty.Call(zdo);
+            if (Erase.Call(zdo, field) && publish && local != 0 && Owner(target) == local) Dirty.Call(zdo);
         }
 
         // Deserialize receives the entire field set. An omitted byte-array field need
@@ -59,15 +59,8 @@ namespace Volund.Game
             {
                 var bytes = Note.Call(__instance, field, null);
                 if (bytes == null) return;
-                var peers = service.Peers;
-                bool live = peers.Connection(peers.Server).Peer != 0 &&
-                    HoldNote.Live(bytes, service.World.WorldUid, peers.Server, service.World.WorldTime);
-                if (live && peers.IsServer)
-                {
-                    var key = PeerNetwork.Key(LooseBindings.Identity.Get(__instance));
-                    live = service.Targets.TryGetValue(key, out var scope) && scope.MatchesNote(key, bytes);
-                }
-                if (!live) Erase.Call(__instance, field);
+                var key = PeerNetwork.Key(LooseBindings.Identity.Get(__instance));
+                if (!service.NoteIsLive(key, bytes)) Erase.Call(__instance, field);
             }
             catch (Exception e) { ServiceStates.Fault(ServiceNames.BodyHolds, "checking an observer note", e); }
         }

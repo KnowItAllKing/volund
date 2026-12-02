@@ -136,11 +136,24 @@ namespace Volund
                     if (!t.Attempted)
                     {
                         t.Attempted = true;
+                        t.Paying = true;
                         bool valid = t.Pay.Call(service.Guard, _ => !closing && !disposed, this, out var paid, out var error);
+                        t.Paying = false;
                         t.Paid = paid;
-                        if (paid) World.Paid(t.Id);
+                        if (paid)
+                        {
+                            World.Paid(t.Id);
+                            t.ConfirmBy = World.Now + t.Frame.Seconds + 3 * prepare + confirm + ReceiptSeconds;
+                        }
                         if (error != null) World.Warn(error);
-                        if (!valid) return;
+                        if (!valid)
+                        {
+                            var stopped = t.Frame.Copy(HoldOp.Release);
+                            stopped.Reason = "Scope closed during payment";
+                            channel.ToServer(stopped.Encode());
+                            Finish(t, stopped, HoldOutcomeKind.Aborted);
+                            return;
+                        }
                     }
                     channel.ToServer(t.Frame.Copy(t.Paid ? HoldOp.Paid : HoldOp.Unpaid).Encode());
                     break;
@@ -160,24 +173,27 @@ namespace Volund
             }
         }
 
+        internal void Receive(PeerConnection connection, bool fromServer, HoldFrame f)
+        {
+            if (!Peers.IsCurrent(connection) || f == null || f.Session != Peers.Server || f.WorldUid != World.WorldUid) return;
+            if (fromServer) { Payer(f); if (!closing || f.Op == HoldOp.Empty || f.Op == HoldOp.Revoke) Owner(f); }
+            if (Peers.IsServer) Server(connection, f);
+        }
+
         internal void Update()
         {
             while (!disposed && inbox.Count > 0)
             {
                 var msg = inbox.Dequeue();
-                if (!Peers.IsCurrent(msg.Connection)) continue;
-                var f = HoldFrame.Decode(msg.Payload);
-                if (f == null || f.Session != Peers.Server || f.WorldUid != World.WorldUid) continue;
-                if (msg.FromServer) { Payer(f); if (!closing || f.Op == HoldOp.Empty || f.Op == HoldOp.Revoke) Owner(f); }
-                if (Peers.IsServer) Server(msg.Connection, f);
+                Receive(msg.Connection, msg.FromServer, HoldFrame.Decode(msg.Payload));
             }
             if (disposed) return;
             foreach (var t in tickets.Values.ToArray())
             {
-                if (t.Pending && !t.Attempted && World.Now >= t.ConfirmBy)
+                if (t.Pending && World.Now >= t.ConfirmBy)
                 {
                     var expired = t.Frame.Copy(HoldOp.Release);
-                    expired.Reason = "No payment confirmation";
+                    expired.Reason = t.Attempted ? "Payment outcome unavailable" : "No payment confirmation";
                     channel.ToServer(expired.Encode());
                     Finish(t, expired, HoldOutcomeKind.Aborted);
                     continue;
@@ -205,7 +221,7 @@ namespace Volund
             foreach (var driver in drivers.Values) driver.Lease.Dispose();
             drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); probes.Clear(); emptyRecords.Clear(); requests.Clear();
             probeEpoch = Guid.Empty; lastProbe = -1; nextProbe = 0;
-            operations.Clear(); receipts.Clear(); inbox.Clear();
+            operations.Clear(); byTarget.Clear(); receipts.Clear(); inbox.Clear();
         }
         /// <summary>Close this scope and release its local claims.</summary>
         public void Dispose()
@@ -232,10 +248,22 @@ namespace Volund
                 service.Targets.Remove(op.Frame.Target);
                 service.Dispatch.Forget(op.Frame.Target, source);
             }
-            foreach (var op in operations.Values) World.Remove(op.Frame.Target, op.Frame.Id);
+            foreach (var op in operations.Values)
+            {
+                World.Remove(op.Frame.Target, op.Frame.Id);
+                Reply(op.Payer, ForPayer(op), op.Phase == Phase.Running ? HoldOp.Ended : HoldOp.Aborted,
+                    "Body hold service stopped", op.Frame.Deadline);
+            }
             foreach (var driver in drivers.Values)
                 if (driver.Live != null && World.Owner(driver.Key) == Peers.Local) World.Remove(driver.Key, driver.Live.Id);
-            tickets.Clear();
+            foreach (var t in tickets.Values.ToArray())
+            {
+                if (t.Paying) continue;
+                var end = t.Frame.Copy(HoldOp.Release);
+                end.Reason = "Body hold service stopped";
+                if (Peers.IsCurrent(Peers.Connection(Peers.Server))) channel.ToServer(end.Encode());
+                Finish(t, end, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
+            }
             Reset();
             channel.Dispose();
             service.Remove(source);

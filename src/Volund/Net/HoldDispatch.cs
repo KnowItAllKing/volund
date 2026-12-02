@@ -10,20 +10,24 @@ namespace Volund.Net
     internal sealed class HoldDispatch
     {
         internal const int PerSecond = 50;
-        private sealed class Target
+        internal static int AdmissionLimit(double interval) => (int)(PerSecond * Math.Min(.5, interval));
+        internal const int OwnerLimit = PerSecond / 2 * HoldRenewals.BatchSize;
+        internal sealed class Target
         {
             internal ObjectKey Key;
             internal Source Scope;
             internal PeerConnection Owner;
             internal double Due, Interval;
             internal long Sequence;
+            internal bool Renew;
+            internal double UrgentAt;
         }
 
         private readonly Dictionary<(Source, ObjectKey), Target> targets = new Dictionary<(Source, ObjectKey), Target>();
         private readonly Dictionary<PeerConnection, Queue<double>> sent = new Dictionary<PeerConnection, Queue<double>>();
         private long sequence;
 
-        internal void Track(ObjectKey key, PeerConnection owner, double now, double interval, Source scope = default)
+        internal void Track(ObjectKey key, PeerConnection owner, double now, double interval, Source scope = default, bool renew = false, double urgentAt = double.PositiveInfinity)
         {
             if (!targets.TryGetValue((scope, key), out var target))
             {
@@ -37,6 +41,8 @@ namespace Volund.Net
             }
             target.Owner = owner;
             target.Interval = interval;
+            target.Renew = renew;
+            target.UrgentAt = urgentAt;
         }
 
         internal void Refresh(ObjectKey key, PeerConnection owner, double now, Source scope = default)
@@ -47,23 +53,48 @@ namespace Volund.Net
 
         internal void Forget(ObjectKey key, Source scope = default) => targets.Remove((scope, key));
 
-        internal void Tick(double now, Func<Source, ObjectKey, PeerConnection, bool> send)
+        internal void Tick(double now, Func<Source, ObjectKey, PeerConnection, bool> send,
+            Func<PeerConnection, List<Target>, List<Target>> renew = null)
         {
             foreach (var pair in sent.ToArray())
             {
                 while (pair.Value.Count > 0 && pair.Value.Peek() <= now - 1) pair.Value.Dequeue();
                 if (pair.Value.Count == 0) sent.Remove(pair.Key);
             }
-            foreach (var target in targets.Values.Where(t => t.Owner.Peer != 0 && t.Due <= now)
-                .OrderBy(t => t.Due).ThenBy(t => t.Sequence).ToArray())
+            var eligible = targets.Values.Where(t => t.Owner.Peer != 0 && t.Due <= now)
+                .OrderBy(t => !t.Renew ? 1 : now >= t.UrgentAt ? 0 : 2)
+                .ThenBy(t => t.Due).ThenBy(t => t.Sequence).GroupBy(t => t.Owner).ToArray();
+            foreach (var group in eligible)
             {
-                if (!sent.TryGetValue(target.Owner, out var times))
-                    sent.Add(target.Owner, times = new Queue<double>());
-                if (times.Count >= PerSecond || !send(target.Scope, target.Key, target.Owner)) continue;
-                times.Enqueue(now);
-                target.Due = now + target.Interval;
-                target.Sequence = sequence++;
+                if (!sent.TryGetValue(group.Key, out var times))
+                    sent.Add(group.Key, times = new Queue<double>());
+                var waiting = new Queue<Target>(group);
+                while (waiting.Count > 0 && times.Count < PerSecond)
+                {
+                    var t = waiting.Dequeue();
+                    if (t.Renew)
+                    {
+                        var batch = new List<Target> { t };
+                        while (batch.Count < HoldRenewals.BatchSize && waiting.Count > 0 && waiting.Peek().Renew)
+                            batch.Add(waiting.Dequeue());
+                        var delivered = renew(group.Key, batch);
+                        if (delivered.Count == 0) continue;
+                        foreach (var entry in delivered) Schedule(entry, now);
+                    }
+                    else
+                    {
+                        if (!send(t.Scope, t.Key, t.Owner)) continue;
+                        Schedule(t, now);
+                    }
+                    times.Enqueue(now);
+                }
             }
+        }
+
+        private void Schedule(Target target, double now)
+        {
+            target.Due = now + target.Interval;
+            target.Sequence = sequence++;
         }
     }
 }

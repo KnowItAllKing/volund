@@ -18,7 +18,7 @@ namespace Volund
             internal BodyLease Lease;
             internal HoldFrame Prepared, Live;
             internal IReadOnlyList<HoldSnapshot> Steps;
-            internal double Until;
+            internal double Until, NextReady;
         }
         private readonly Dictionary<ObjectKey, Driver> drivers = new Dictionary<ObjectKey, Driver>();
         // Keep a revision fence until every live or preparation message already in flight
@@ -39,6 +39,9 @@ namespace Volund
                 {
                     if (drivers.TryGetValue(f.Target, out var driver) && driver.Live?.Id == f.Id &&
                         driver.Live.Revision <= f.Revision) Drop(f.Target);
+                    // The old owner may still see itself as owner. Publishing a data
+                    // revision here could overwrite the game's newer owner assignment.
+                    World.Remove(f.Target, f.Id, publish: false);
                     versions[f.Target] = (f.Revision, default, World.Now + confirm);
                     revoked[f.Target] = f.Revision;
                 }
@@ -71,7 +74,11 @@ namespace Volund
             if (f.Op == HoldOp.Offer)
             {
                 if (d?.Live != null) return;
-                if (d?.Prepared?.Id == f.Id) { channel.ToServer(d.Prepared.Encode()); return; }
+                if (d?.Prepared?.Id == f.Id)
+                {
+                    if (World.Now >= d.NextReady) SendReady(d);
+                    return;
+                }
                 if (d != null) return;
                 d = Claim(body, f);
                 if (d == null) { Reject(f, HoldOp.Decline, "Body claim refused"); return; }
@@ -82,7 +89,7 @@ namespace Volund
                 versions[f.Target] = (f.Revision, default, World.Now + confirm);
                 d.Prepared = f.Copy(HoldOp.Ready);
                 d.Prepared.Data = (byte[])result.Data.Clone();
-                channel.ToServer(d.Prepared.Encode());
+                SendReady(d);
                 return;
             }
 
@@ -117,7 +124,27 @@ namespace Volund
             d.Steps = Array.AsReadOnly(new[] { snapshot });
             d.Until = until;
             World.Write(body, HoldNote.Name, HoldNote.Encode(f, scopeId));
-            AnswerLive(f, d);
+            // The first applied physics command supplies the start receipt.
+        }
+        internal void Renew(HoldFrame f)
+        {
+            if (disposed || closing || World.Owner(f.Target) != Peers.Local || World.Loaded(f.Target) == null ||
+                f.ProbeEpoch != probeEpoch || f.Probe < 0 || f.Probe > lastProbe ||
+                World.Now >= f.Probe + Math.Min(confirm, f.ConfirmFor)) return;
+            if (drivers.TryGetValue(f.Target, out var d) && CurrentDriver(d) && d.Live?.Id == f.Id &&
+                d.Live.Revision == f.Revision && World.WorldTime < d.Live.Deadline && World.Now < d.Until)
+            {
+                d.Until = Math.Max(d.Until, f.Probe + Math.Min(confirm, f.ConfirmFor));
+                return;
+            }
+            f.Op = HoldOp.Refresh;
+            channel.ToServer(f.Encode());
+        }
+
+        private void SendReady(Driver d)
+        {
+            d.NextReady = World.Now + resend;
+            channel.ToServer(d.Prepared.Encode());
         }
         private void AnswerLive(HoldFrame f, Driver d)
         {
@@ -181,7 +208,13 @@ namespace Volund
                     Drop(pair.Key);
                     continue;
                 }
-                if (!CurrentDriver(d) || World.Now >= d.Until) { Drop(pair.Key); continue; }
+                if (!CurrentDriver(d) || World.Now >= d.Until)
+                {
+                    Drop(pair.Key);
+                    if (d.Live != null && World.Owner(pair.Key) == Peers.Local && World.Loaded(pair.Key) != null)
+                        channel.ToServer(d.Live.Copy(HoldOp.Refresh).WithoutData().Encode());
+                    continue;
+                }
                 if (d.Live != null && !d.Started && d.Lease.CommandsApplied > 0)
                 {
                     d.Started = true;

@@ -25,6 +25,11 @@ namespace Volund.Net
             f.Op = op;
             return f;
         }
+        internal HoldFrame WithoutData()
+        {
+            Payload = Data = Array.Empty<byte>();
+            return this;
+        }
         internal byte[] Encode()
         {
             using var stream = new MemoryStream();

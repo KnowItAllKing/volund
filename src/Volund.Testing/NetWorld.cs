@@ -29,8 +29,11 @@ namespace Volund.Testing
         internal readonly Dictionary<KitMachine, KitInstance> Instances = new Dictionary<KitMachine, KitInstance>();
         internal readonly Dictionary<KitMachine, long> Generations = new Dictionary<KitMachine, long>();
         internal readonly Dictionary<KitMachine, (ushort Revision, long Owner)> Views = new();
-        internal KitObject(ObjectKey key, string prefab, Vector3 at, bool persistent, KitMachine owner)
-        { Key = key; Prefab = prefab; Position = at; Persistent = persistent; Owner = owner?.Peer ?? 0; }
+        private readonly KitMachine server;
+        internal readonly Dictionary<KitMachine, uint> DataRevisions = new();
+        internal readonly Dictionary<KitMachine, Dictionary<string, byte[]>> Copies = new();
+        internal KitObject(KitMachine server, ObjectKey key, string prefab, Vector3 at, bool persistent, KitMachine owner)
+        { this.server = server; Key = key; Prefab = prefab; Position = at; Persistent = persistent; Owner = owner?.Peer ?? 0; }
         /// <summary>Owner in this machine's copy of the record, including while its scene instance is unloaded.</summary>
         public long OwnerSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Owner : 0;
         /// <summary>Session-scoped object identifier.</summary>
@@ -45,8 +48,14 @@ namespace Volund.Testing
         public bool Persistent { get; }
         /// <summary>Last ownership assignment made by the fixture. Use OwnerSeenBy for machine decisions.</summary>
         public long Owner { get; internal set; }
-        /// <summary>Replicated fixture data.</summary>
-        public IDictionary<string, byte[]> Data { get; } = new Dictionary<string, byte[]>();
+        /// <summary>The server's copy of the record data.</summary>
+        public IDictionary<string, byte[]> Data => DataSeenBy(server);
+        /// <summary>Fields received by this machine, including while its instance is unloaded.</summary>
+        public IDictionary<string, byte[]> DataSeenBy(KitMachine machine)
+        {
+            if (!Copies.TryGetValue(machine, out var fields)) Copies.Add(machine, fields = new Dictionary<string, byte[]>());
+            return fields;
+        }
         /// <summary>Local body, or null if unloaded.</summary>
         public KitInstance Loaded(KitMachine machine) => Instances.TryGetValue(machine, out var body) ? body : null;
     }
@@ -71,6 +80,8 @@ namespace Volund.Testing
             internal KitObject Record;
             internal KitMachine From, To;
             internal ushort Revision;
+            internal uint DataRevision;
+            internal Dictionary<string, byte[]> Fields;
             internal long Owner;
             internal double Due;
             internal bool InTransit;
@@ -93,7 +104,7 @@ namespace Volund.Testing
         {
             if (string.IsNullOrEmpty(prefab)) throw new ArgumentException(nameof(prefab));
             CheckMachine(owner, true);
-            var record = new KitObject(new ObjectKey(owner?.Peer ?? Server.Peer, ++nextObject), prefab, at, persistent, owner);
+            var record = new KitObject(Server, new ObjectKey(owner?.Peer ?? Server.Peer, ++nextObject), prefab, at, persistent, owner);
             objects.Add(record.Key, record);
             foreach (var machine in Clients.Append(Server)) record.Views[machine] = (1, record.Owner);
             if (owner != null && (owner != Server || !DedicatedServer)) Load(owner, record);
@@ -132,6 +143,15 @@ namespace Volund.Testing
             Apply(record, writer, unchecked((ushort)(old.Revision + 1)), owner);
         }
 
+        internal void DataChanged(KitObject record, KitMachine machine)
+        {
+            if (record.OwnerSeenBy(machine) != machine.Peer) return;
+            record.DataRevisions.TryGetValue(machine, out uint prior);
+            record.DataRevisions[machine] = prior + 1;
+            var view = record.Views[machine];
+            Apply(record, machine, view.Revision, view.Owner);
+        }
+
         private void Apply(KitObject record, KitMachine machine, ushort revision, long owner)
         {
             record.Views[machine] = (revision, owner);
@@ -139,16 +159,20 @@ namespace Volund.Testing
             {
                 foreach (var client in Clients.Where(c => c.Connected)) QueueOwner(record, machine, client);
             }
-            else if (Server.Connected && record.Views[Server].Revision < revision) QueueOwner(record, machine, Server);
+            else if (Server.Connected) QueueOwner(record, machine, Server);
             RefreshAuthority(record);
         }
 
         private void QueueOwner(KitObject record, KitMachine from, KitMachine to)
         {
             var view = record.Views[from];
-            if (record.Views.TryGetValue(to, out var other) && other.Revision >= view.Revision) return;
+            record.DataRevisions.TryGetValue(from, out uint dataRevision);
+            record.DataRevisions.TryGetValue(to, out uint known);
+            if (record.Views.TryGetValue(to, out var other) && other.Revision >= view.Revision && known >= dataRevision) return;
+            var fields = dataRevision > known
+                ? record.DataSeenBy(from).ToDictionary(p => p.Key, p => (byte[])p.Value.Clone()) : null;
             updates.Add(new OwnerUpdate { Record = record, From = from, To = to, Owner = view.Owner,
-                Revision = view.Revision, Due = Elapsed + OwnerSyncDelay });
+                Revision = view.Revision, DataRevision = dataRevision, Fields = fields, Due = Elapsed + OwnerSyncDelay });
         }
 
         private void SyncOwners()
@@ -158,8 +182,9 @@ namespace Volund.Testing
             // SendZDOs yields to queued traffic (client 1060-1072, server 1043-1055).
             foreach (var u in updates.OrderBy(u => u.Due).ToArray())
             {
+                u.Record.DataRevisions.TryGetValue(u.To, out uint known);
                 if (Find(u.Record.Key) != u.Record || !u.From.Connected || !u.To.Connected ||
-                    u.Record.Views.TryGetValue(u.To, out var seen) && seen.Revision >= u.Revision)
+                    u.Record.Views.TryGetValue(u.To, out var seen) && seen.Revision >= u.Revision && known >= u.DataRevision)
                 { updates.Remove(u); continue; }
                 var link = Link(u.From, u.To);
                 if (u.Due > Elapsed || link.Held) continue;
@@ -173,6 +198,12 @@ namespace Volund.Testing
                     if (u.Due > Elapsed) continue;
                 }
                 updates.Remove(u);
+                if (u.DataRevision > known && u.Fields != null)
+                {
+                    u.Record.DataRevisions[u.To] = u.DataRevision;
+                    u.Record.Copies[u.To] = u.Fields;
+                    u.To.Holds.InspectRecord(u.Record, u.To);
+                }
                 Apply(u.Record, u.To, u.Revision, u.Owner);
             }
         }
@@ -261,7 +292,11 @@ namespace Volund.Testing
                 foreach (var replica in record.Instances.Values) Retire(replica);
                 record.Instances.Clear();
                 record.Owner = 0;
-                record.Data.Remove(Volund.Net.HoldNote.Name);
+                var saved = record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value.Clone());
+                record.Copies.Clear();
+                record.Copies[Server] = saved;
+                record.DataRevisions.Clear();
+                Server.Holds.InspectRecord(record, Server);
                 record.Views.Clear();
                 record.Views[Server] = (1, 0);
                 if (!record.Persistent) continue;

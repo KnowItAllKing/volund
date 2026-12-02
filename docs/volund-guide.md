@@ -856,6 +856,10 @@ A reconnect to the same server can recover an undelivered decision using the tic
 
 `NetKit` exposes `machine.Holds.Register` for these same rules. A loaded `KitInstance` supplies the simulated body. Inspect `instance.Motion.Writes` across a rebuild or handoff to distinguish an applied command from an unchanged position.
 
+## Testing your mod's fallback while a service is out
+
+For test runs only. Start the game with the command-line argument `--volund-test-outages`; Volund reads it once at plugin start, and an ordinary install never has it. Then, on the game thread and outside any Volund callback, `TestOutages.Inject(source, service, reason)` puts one service from `ServiceNames` into an outage exactly as a genuine fault does: it stops being usable with a failure that names the injection, the services that build on it follow, and `Api.StatusChanged` subscribers hear it at the next Volund update, in the same order as for a real fault. `TestOutages.Deliver()` raises those notifications at once, so a test can check its fallback before its next step. Dispose the returned handle to end the outage: the earlier status returns only if the service still carries the injected one, so the hook never revives a service after a genuine fault or clears one. Each injection and each end is logged once, naming your plugin GUID, the service and the reason. Without the argument, on a dedicated server or headless process, inside a callback or off the game thread, every call throws and changes nothing. `TestOutages.Enabled` says whether the hook is on. Off-game, the kit's own service switches remain the way to test this.
+
 ## Diagnosing service issues after a game update
 
 ### For mod authors and users

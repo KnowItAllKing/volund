@@ -36,6 +36,7 @@ namespace Volund.Game
         {
             s_log = Logger;
             Callbacks.Warn = Warn;
+            TestOutages.Start(Environment.GetCommandLineArgs(), Application.isBatchMode);
             try
             {
                 ServiceStates.HandlerError = Warn;

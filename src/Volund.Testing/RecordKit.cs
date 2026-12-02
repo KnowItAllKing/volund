@@ -52,7 +52,15 @@ namespace Volund.Testing
             scopes.Add(records);
             return records;
         }
-        internal void TickRecords() { scopes.RemoveAll(s => s.Closed); foreach (var scope in scopes.ToArray()) scope.Tick(); }
+        internal void TickRecords()
+        {
+            scopes.RemoveAll(s => s.Closed);
+            ticking.Clear();
+            ticking.AddRange(scopes);
+            foreach (var scope in ticking) scope.Tick();
+            ticking.Clear();
+        }
+        private readonly List<RecordScope> ticking = new List<RecordScope>();
         internal void CloseRecordScopes() { protectedKeys = new ProtectedKeys(); foreach (var scope in scopes.ToArray()) scope.Dispose(); scopes.Clear(); }
     }
 

@@ -362,6 +362,9 @@ namespace Volund.Net
         }
         private void ServeDestinations()
         {
+            bool anyWaiting = false;
+            foreach (var r in routes.Values) anyWaiting |= r.Waiting;
+            if (!anyWaiting) return;
             foreach (var group in routes.Values.Where(r => r.Waiting).ToArray().GroupBy(r => world.Owner(r.Request.Target)))
             {
                 long owner = group.Key;
@@ -535,33 +538,83 @@ namespace Volund.Net
                     if (world.Now < item.Deadline && item.Valid()) item.Done(Invoke(item.Request));
                 }
             }
-            foreach (var t in pending.Values.Where(t => t.Deadline <= world.Now).ToArray()) Finish(t, OwnerAnswerKind.NoAnswer);
-            foreach (var t in effects.Values.ToArray())
+            // Idle frames allocate nothing: each sweep copies only what it changes, into a list kept between frames.
+            if (pending.Count != 0)
             {
-                if (!peers.IsCurrent(t.Owner)) StopListening(t, "OwnerLeft");
-                else if (world.Now >= t.ListenerUntil) StopListening(t, "ListenerExpired");
+                scratchTickets.Clear();
+                foreach (var t in pending.Values) if (t.Deadline <= world.Now) scratchTickets.Add(t);
+                foreach (var t in scratchTickets) Finish(t, OwnerAnswerKind.NoAnswer);
             }
-            foreach (var r in routes.Values.Where(r => r.Deadline <= world.Now || r.Caller.Peer != 0 && !peers.IsCurrent(r.Caller)).ToArray()) routes.Remove(r.Token);
-            foreach (var route in routes.Values.Where(r => r.Owner.Peer != 0 && !peers.IsCurrent(r.Owner)).ToArray())
-                Final(route, new OwnerAnswer(route.Request.Id, OwnerAnswerKind.OwnerLeft, route.Owner.Peer));
-            foreach (var route in routes.Values.Where(r => r.RetryAt != 0).ToArray())
-                if (world.Now >= route.RetryAt || world.Owner(route.Request.Target) != route.Owner.Peer)
+            if (effects.Count != 0)
+            {
+                scratchTickets.Clear();
+                foreach (var t in effects.Values) scratchTickets.Add(t);
+                foreach (var t in scratchTickets)
                 {
-                    route.RetryAt = 0;
-                    WaitForDestination(route);
+                    if (!peers.IsCurrent(t.Owner)) StopListening(t, "OwnerLeft");
+                    else if (world.Now >= t.ListenerUntil) StopListening(t, "ListenerExpired");
                 }
-            foreach (var token in offers.Where(k => k.Value.At + 10 <= world.Now).Select(k => k.Key).ToArray()) offers.Remove(token);
+            }
+            if (routes.Count != 0)
+            {
+                scratchRoutes.Clear();
+                foreach (var r in routes.Values) if (r.Deadline <= world.Now || r.Caller.Peer != 0 && !peers.IsCurrent(r.Caller)) scratchRoutes.Add(r);
+                foreach (var r in scratchRoutes) routes.Remove(r.Token);
+                scratchRoutes.Clear();
+                foreach (var r in routes.Values) if (r.Owner.Peer != 0 && !peers.IsCurrent(r.Owner)) scratchRoutes.Add(r);
+                foreach (var route in scratchRoutes) Final(route, new OwnerAnswer(route.Request.Id, OwnerAnswerKind.OwnerLeft, route.Owner.Peer));
+                scratchRoutes.Clear();
+                foreach (var r in routes.Values) if (r.RetryAt != 0) scratchRoutes.Add(r);
+                foreach (var route in scratchRoutes)
+                    if (world.Now >= route.RetryAt || world.Owner(route.Request.Target) != route.Owner.Peer)
+                    {
+                        route.RetryAt = 0;
+                        WaitForDestination(route);
+                    }
+                scratchRoutes.Clear();
+            }
+            if (offers.Count != 0)
+            {
+                scratchIds.Clear();
+                foreach (var pair in offers) if (pair.Value.At + 10 <= world.Now) scratchIds.Add(pair.Key);
+                foreach (var token in scratchIds) offers.Remove(token);
+            }
             ServeDestinations();
-            foreach (var caller in callers.Keys.Where(c => c.Peer != 0 && !peers.IsCurrent(c)).ToArray()) callers.Remove(caller);
-            foreach (var dest in destinations.Where(d => d.Value.Count == 0 || d.Value.Last().At <= world.Now - 1).Select(d => d.Key).ToArray())
-                destinations.Remove(dest);
+            if (callers.Count != 0)
+            {
+                scratchConnections.Clear();
+                foreach (var caller in callers.Keys) if (caller.Peer != 0 && !peers.IsCurrent(caller)) scratchConnections.Add(caller);
+                foreach (var caller in scratchConnections) callers.Remove(caller);
+            }
+            if (destinations.Count != 0)
+            {
+                scratchPeers.Clear();
+                foreach (var pair in destinations)
+                {
+                    double last = double.NegativeInfinity;
+                    foreach (var grant in pair.Value) last = grant.At;
+                    if (pair.Value.Count == 0 || last <= world.Now - 1) scratchPeers.Add(pair.Key);
+                }
+                foreach (long dest in scratchPeers) destinations.Remove(dest);
+            }
             executed.Expire(world.Now);
             handled.Expire(world.Now);
         }
+        private readonly List<OwnerRequestTicket> scratchTickets = new();
+        private readonly List<Route> scratchRoutes = new();
+        private readonly List<Guid> scratchIds = new();
+        private readonly List<PeerConnection> scratchConnections = new();
+        private readonly List<long> scratchPeers = new();
         private void PublishIdentities()
         {
-            foreach (var old in identities.Keys.Where(c => !peers.IsCurrent(c)).ToArray()) identities.Remove(old);
-            foreach (long peer in peers.Ready)
+            if (identities.Count != 0)
+            {
+                scratchConnections.Clear();
+                foreach (var c in identities.Keys) if (!peers.IsCurrent(c)) scratchConnections.Add(c);
+                foreach (var old in scratchConnections) identities.Remove(old);
+            }
+            peers.FillReady(scratchPeers);
+            foreach (long peer in scratchPeers)
             {
                 var c = peers.Connection(peer);
                 identities.TryGetValue(c, out var previous);

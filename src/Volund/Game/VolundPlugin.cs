@@ -140,7 +140,8 @@ namespace Volund.Game
         {
             // Flush the inspection report before subscribers can cause another change.
             _check?.FlushPendingWrite();
-            if (!ServiceGate.TryRun(ServiceNames.PeerChannel, "updating peer connections", PeerNetwork.Instance.Tick))
+            // Lambdas without captures: the compiler keeps one delegate, so the frame allocates none.
+            if (!ServiceGate.TryRun(ServiceNames.PeerChannel, "updating peer connections", () => PeerNetwork.Instance.Tick()))
                 PeerNetwork.Instance.Protocol.ExpireQueries();
             if (!ServiceGate.TryRun(ServiceNames.ServerRecords, "updating records", RecordService.Tick))
                 RecordService.CancelRegistrations();

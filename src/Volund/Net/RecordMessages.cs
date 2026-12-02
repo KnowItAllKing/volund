@@ -315,7 +315,7 @@ namespace Volund
                 seenSession = endpoint.Peers.Server;
                 seenWorld = endpoint.World;
             }
-            foreach (var pair in queries.Where(q => endpoint.Now >= q.Value.Deadline).ToArray())
+            if (queries.Count != 0) foreach (var pair in queries.Where(q => endpoint.Now >= q.Value.Deadline).ToArray())
                 if (queries.Remove(pair.Key)) Fail(pair.Value);
             if (!Ready) return;
             if ((claims.Count != 0 || serverWaiting.Count != 0) && endpoint.Now >= nextSweep)

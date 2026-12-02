@@ -44,6 +44,7 @@ namespace Volund
             }
         }
         private readonly Dictionary<PeerConnection, RequestWindow> requests = new Dictionary<PeerConnection, RequestWindow>();
+        private readonly List<PeerConnection> departed = new List<PeerConnection>();
         private readonly Dictionary<Guid, Operation> operations = new Dictionary<Guid, Operation>();
         private readonly Dictionary<Guid, Receipt> receipts = new Dictionary<Guid, Receipt>();
         private readonly Dictionary<ObjectKey, (HoldFrame Frame, double Until, PeerConnection Owner)> emptyRecords = new();
@@ -53,6 +54,15 @@ namespace Volund
             operations.Values.Count(op => op.Identity == payer) + receipts.Values.Count(r => r.Identity == payer);
         private readonly Dictionary<ObjectKey, Operation> byTarget = new Dictionary<ObjectKey, Operation>();
         internal int CountOwner(PeerConnection owner) => operations.Values.Count(op => Current(op) == owner);
+        internal int RunningCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (var o in operations.Values) if (o.Phase == Phase.Running) n++;
+                return n;
+            }
+        }
         internal IEnumerable<(ObjectKey Target, PeerConnection Owner, double Deadline, long Revision, bool Sent)> Running =>
             operations.Values.Where(o => o.Phase == Phase.Running).Select(o => (o.Frame.Target, Current(o), o.Frame.Deadline, o.Frame.Revision, o.LastSent != 0));
         internal void EndOverflow(ObjectKey key) => End(byTarget[key], "Owner renewal capacity reached");
@@ -192,7 +202,7 @@ namespace Volund
 
         private void TickServer()
         {
-            foreach (var pair in emptyRecords.ToArray())
+            if (emptyRecords.Count != 0) foreach (var pair in emptyRecords.ToArray())
             {
                 if (World.Now >= pair.Value.Until || service.Targets.ContainsKey(pair.Key))
                 {
@@ -214,8 +224,8 @@ namespace Volund
                     service.Dispatch.Track(pair.Key, owner, World.Now, resend, source, priority: 4);
                 }
             }
-            foreach (var stale in requests.Keys.Where(p => !Peers.IsCurrent(p)).ToArray()) requests.Remove(stale);
-            foreach (var pair in receipts.ToArray())
+            Sweep.Departed(requests, Peers, departed);
+            if (receipts.Count != 0) foreach (var pair in receipts.ToArray())
             {
                 var r = pair.Value;
                 if (World.Now >= r.Expires) { receipts.Remove(pair.Key); continue; }
@@ -224,7 +234,7 @@ namespace Volund
                 Reply(r.Destination, new HoldFrame { Session = Peers.Server, WorldUid = World.WorldUid, Id = pair.Key, Receipt = r.Secret },
                     HoldOp.Ended, r.Reason, r.Deadline);
             }
-            foreach (var op in operations.Values.ToArray())
+            if (operations.Count != 0) foreach (var op in operations.Values.ToArray())
             {
                 var f = op.Frame;
                 if (World.Now >= op.Until || (op.Phase >= Phase.Starting && World.WorldTime >= f.Deadline))

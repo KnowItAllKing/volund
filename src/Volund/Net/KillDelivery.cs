@@ -146,6 +146,7 @@ namespace Volund.Net
             internal int Pending;
         }
         private readonly Dictionary<PeerConnection,Reporter> rates = new();
+        private readonly List<PeerConnection> departed = new List<PeerConnection>();
         private readonly List<ConsumerAction<KillReport>> serverListeners = new List<ConsumerAction<KillReport>>();
         private readonly List<ConsumerAction<KillReport>> clientListeners = new List<ConsumerAction<KillReport>>();
         private readonly List<(bool Notice, ChannelMessage Message, double Until)> incoming = new();
@@ -260,7 +261,7 @@ namespace Volund.Net
                 if (retry.Until > world.Now && peers.IsCurrent(retry.Peer) && world.Player(retry.Peer) == retry.Player &&
                     notice.ToPeer(retry.Peer, retry.Bytes) == SendResult.RateLimited) retries.Enqueue(retry);
             }
-            foreach (var connection in rates.Keys.Where(c => !peers.IsCurrent(c)).ToArray()) rates.Remove(connection);
+            Sweep.Departed(rates, peers, departed);
             while (outgoing.Count > 0 && sends.Count < PerPeer && peers.IsCurrent(peers.Connection(peers.Server)))
             {
                 var result = Submission.ToServer(outgoing.Peek());

@@ -66,7 +66,7 @@ namespace Volund.Net
 
         internal void Update(double now)
         {
-            foreach (var pair in grants.ToArray())
+            if (grants.Count != 0) foreach (var pair in grants.ToArray())
             {
                 var grant = pair.Value;
                 if (Wait(pair.Key, now) == 0 || !grant.Withdrawing || now < grant.Next) continue;

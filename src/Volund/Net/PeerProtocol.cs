@@ -143,6 +143,13 @@ namespace Volund.Net
         internal long RateDrops { get; private set; }
         internal bool IsServer => Local != 0 && Server == Local;
         internal long[] Ready => links.Where(p => p.Value.Version == version).Select(p => p.Key).OrderBy(p => p).ToArray();
+        /// <summary><see cref="Ready"/> into a caller's list, without allocating (for per-frame use).</summary>
+        internal void FillReady(List<long> into)
+        {
+            into.Clear();
+            foreach (var pair in links) if (pair.Value.Version == version) into.Add(pair.Key);
+            into.Sort();
+        }
 
         internal PeerProtocol(IPeerTransport transport, CallbackGuard guard, int version = Version)
         { this.transport = transport; this.guard = guard; this.version = version; }

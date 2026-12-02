@@ -189,7 +189,7 @@ namespace Volund
                 Receive(msg.Connection, msg.FromServer, HoldFrame.Decode(msg.Payload));
             }
             if (disposed) return;
-            foreach (var t in tickets.Values.ToArray())
+            if (tickets.Count != 0) foreach (var t in tickets.Values.ToArray())
             {
                 if (t.Pending && !t.Attempted && !Peers.IsCurrent(t.RequestConnection))
                 {

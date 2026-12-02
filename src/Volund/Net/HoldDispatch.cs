@@ -62,11 +62,26 @@ namespace Volund.Net
         internal void Tick(double now, Func<Source, ObjectKey, PeerConnection, bool> send,
             Func<PeerConnection, List<Target>, List<Target>> renew = null)
         {
-            foreach (var pair in sent.ToArray())
+            if (sent.Count != 0)
             {
-                while (pair.Value.Count > 0 && pair.Value.Peek() <= now - 1) pair.Value.Dequeue();
-                if (pair.Value.Count == 0) sent.Remove(pair.Key);
+                idle.Clear();
+                foreach (var pair in sent)
+                {
+                    while (pair.Value.Count > 0 && pair.Value.Peek() <= now - 1) pair.Value.Dequeue();
+                    if (pair.Value.Count == 0) idle.Add(pair.Key);
+                }
+                foreach (var owner in idle) sent.Remove(owner);
             }
+            bool due = false;
+            foreach (var t in targets.Values) due |= t.Owner.Peer != 0 && t.Due <= now;
+            // The sending pass captures 'now' in its ordering; kept apart so an idle tick allocates no closure.
+            if (due) SendDue(now, send, renew);
+        }
+
+        private readonly List<PeerConnection> idle = new List<PeerConnection>();
+
+        private void SendDue(double now, Func<Source, ObjectKey, PeerConnection, bool> send, Func<PeerConnection, List<Target>, List<Target>> renew)
+        {
             var eligible = targets.Values.Where(t => t.Owner.Peer != 0 && t.Due <= now)
                 .OrderBy(t => !t.Renew ? t.Priority : now >= t.UrgentAt ? 0 : 3)
                 .ThenBy(t => t.Due).ThenBy(t => t.Sequence).GroupBy(t => t.Owner).ToArray();

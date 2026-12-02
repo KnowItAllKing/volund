@@ -195,14 +195,14 @@ namespace Volund
         }
         private void TickOwner()
         {
-            foreach (var pair in versions.ToArray())
+            if (versions.Count != 0) foreach (var pair in versions.ToArray())
                 if (!drivers.ContainsKey(pair.Key) && World.Now >= pair.Value.Until)
                 {
                     versions.Remove(pair.Key);
                     refused.Remove(pair.Key);
                     revoked.Remove(pair.Key);
                 }
-            foreach (var pair in drivers.ToArray())
+            if (drivers.Count != 0) foreach (var pair in drivers.ToArray())
             {
                 var d = pair.Value;
                 if (d.Live != null && World.WorldTime >= d.Live.Deadline)

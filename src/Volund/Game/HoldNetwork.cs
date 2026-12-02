@@ -40,7 +40,7 @@ namespace Volund.Game
         internal static void Update()
         {
             if (Service == null) return;
-            if (!ServiceGate.TryRun(ServiceNames.BodyHolds, "updating body holds", Service.Update)) Stop();
+            if (!ServiceGate.TryRun(ServiceNames.BodyHolds, "updating body holds", () => Service?.Update())) Stop();
         }
         internal static void Stop() { var old = Service; Service = null; old?.Close(); }
         public Guid NewId() => Guid.NewGuid();

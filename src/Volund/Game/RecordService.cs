@@ -317,8 +317,13 @@ namespace Volund.Game
                 foreach (var scope in s.scopes.ToArray()) scope.Reset();
             }
             Current.scopes.RemoveAll(scope => scope.Closed);
-            foreach (var scope in Current.scopes.ToArray()) scope.Tick();
+            // A list kept between frames: an idle tick allocates nothing.
+            s.ticking.Clear();
+            s.ticking.AddRange(s.scopes);
+            foreach (var scope in s.ticking) scope.Tick();
+            s.ticking.Clear();
         }
+        private readonly List<RecordScope> ticking = new List<RecordScope>();
         internal static void CancelRegistrations()
         {
             var s = Current;

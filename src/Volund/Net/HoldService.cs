@@ -121,6 +121,20 @@ namespace Volund.Net
 
         private void EndOverflow()
         {
+            // No owner can be over the limit while fewer holds than the limit run in all.
+            int running = 0;
+            foreach (var scope in scopes.Values) running += scope.RunningCount;
+            if (running <= HoldDispatch.OwnerLimit && overflow.Count == 0)
+            {
+                waitingForSlot.Clear();
+                return;
+            }
+            EndOverflowBusy();
+        }
+
+        // Kept apart from the idle check above: its lambdas capture locals, which costs a closure on every call.
+        private void EndOverflowBusy()
+        {
             var owners = scopes.Values.SelectMany(s => s.Running).Where(o => o.Owner.Peer != 0).GroupBy(o => o.Owner);
             var excess = new HashSet<ObjectKey>();
             waitingForSlot.Clear();
@@ -167,14 +181,22 @@ namespace Volund.Net
                 Dispatch = new HoldDispatch();
             }
             SendProbe();
-            foreach (var scope in scopes.Values.ToArray()) scope.Update();
+            updating.Clear();
+            foreach (var scope in scopes.Values) updating.Add(scope);
+            foreach (var scope in updating) scope.Update();
+            updating.Clear();
             if (!Peers.IsServer) return;
-            foreach (var stale in probes.Keys.Where(p => !Peers.IsCurrent(p)).ToArray()) probes.Remove(stale);
+            Sweep.Departed(probes, Peers, departed);
             EndOverflow();
             Authority.Update(World.Now);
-            Dispatch.Tick(World.Now, (key, target, owner) =>
-                scopes.TryGetValue(key, out var scope) && scope.Snapshot(target, owner), SendRenewals);
+            Dispatch.Tick(World.Now, snapshot ??= (key, target, owner) => scopes.TryGetValue(key, out var scope) && scope.Snapshot(target, owner),
+                renew ??= SendRenewals);
         }
+        // Kept between frames so an idle update allocates nothing.
+        private readonly List<BodyHoldScope> updating = new();
+        private readonly List<PeerConnection> departed = new();
+        private Func<Source, ObjectKey, PeerConnection, bool> snapshot;
+        private Func<PeerConnection, List<HoldDispatch.Target>, List<HoldDispatch.Target>> renew;
         internal void Close()
         {
             foreach (var scope in scopes.Values.ToArray()) scope.Close();

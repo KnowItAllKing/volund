@@ -110,6 +110,7 @@ namespace Volund.Game
         private const string Rpc = "Volund.PeerChannel";
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly Dictionary<long, ZRpc> connected = new Dictionary<long, ZRpc>();
+        private readonly List<long> departed = new List<long>();
         private ZNet world;
         private double reportAfter;
         private readonly GameStaticGetter<ZNet> net = Bind.StaticGetter<ZNet>(PresentationDependencies.Net);
@@ -180,9 +181,17 @@ namespace Volund.Game
                 bool isServer = server.Call(world);
                 Protocol.Server = BodyPeers.Server(world, isServer);
                 var list = peers.Call(world);
-                foreach (long peer in connected.Keys.ToArray())
+                // No copy or closure per frame: only departed connections are collected.
+                departed.Clear();
+                foreach (var pair in connected)
                 {
-                    if (list.Any(p => id.Get(p) == peer && ReferenceEquals(rpc.Get(p), connected[peer]))) continue;
+                    bool live = false;
+                    foreach (var p in list)
+                        if (id.Get(p) == pair.Key && ReferenceEquals(rpc.Get(p), pair.Value)) { live = true; break; }
+                    if (!live) departed.Add(pair.Key);
+                }
+                foreach (long peer in departed)
+                {
                     connected.Remove(peer);
                     Protocol.Disconnect(peer);
                 }

@@ -23,7 +23,10 @@ public class RecordProtocolBoundaryTests
             foreach (var c in Kit.Clients)
                 c.Open(new Source("volund.records", name), 8192, m => Answers.Add(m.Payload));
             for (int i = 0; i < 6; i++) Kit.Step();
+            // A whole number keeps the server clock's sums exact, so a deadline rebuilt from a remaining time is exact.
+            Kit.Elapsed = 100;
         }
+        internal double AskedAt;
         internal static byte[] Message(NetKit kit, Operation op, long id, Action<BinaryWriter> append = null)
         {
             using var stream = new MemoryStream();
@@ -40,9 +43,18 @@ public class RecordProtocolBoundaryTests
             var handle = Kit.Server.Protocol.Connection((from ?? Client).Peer);
             Server.Receive(new ChannelMessage(handle, false, Message(Kit, op, id, append)));
         }
-        internal void Request(Operation op, long id, string key, long token, double ttl = 0, KitMachine from = null) =>
+        internal void Request(Operation op, long id, string key, long token, double ttl = 0, KitMachine from = null)
+        {
+            AskedAt = Kit.Elapsed;
             Deliver(op, id, w => { w.Write(key); w.Write(token); w.Write(ttl); }, from);
+        }
+        // The wire carries the time remaining when the server answered; Until rebuilds the server's deadline for the test.
         internal (LatchState State, long Holder, double Until) Answer()
+        {
+            var (state, holder, remaining) = Raw();
+            return (state, holder, remaining > 0 ? AskedAt + remaining : 0);
+        }
+        internal (LatchState State, long Holder, double Remaining) Raw()
         {
             Kit.Step();
             var bytes = Assert.Single(Answers);
@@ -152,6 +164,24 @@ public class RecordProtocolBoundaryTests
         s.Kit.Elapsed = claim.Until;
         s.Request(Operation.Commit, 7, "k", 1);
         Assert.Equal(LatchState.Refused, s.Answer().State);
+    }
+
+    [Fact]
+    public void ARepeatedClaimAnswerIsMeasuredAgainWhenItIsSent()
+    {
+        var s = new Session("k");
+        s.Request(Operation.Claim, 1, "k", 1, 30);
+        double deadline = s.AskedAt + 30;
+        Assert.Equal((LatchState.Claimed, s.Client.ReportedPlayerId, 30d), s.Raw());
+        s.Kit.Elapsed = 112;
+        s.Request(Operation.Claim, 1, "k", 1, 30);
+        var again = s.Raw();
+        Assert.Equal(LatchState.Claimed, again.State);
+        Assert.Equal(deadline - 112, again.Remaining, 9);
+        s.Kit.Elapsed = 112;
+        s.Kit.JumpWorldTime(5000);
+        s.Request(Operation.Claim, 1, "k", 1, 30);
+        Assert.Equal(deadline - 112, s.Raw().Remaining, 9);
     }
 
     [Fact]

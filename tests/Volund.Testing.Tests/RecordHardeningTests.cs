@@ -535,7 +535,9 @@ public class RecordHardeningTests
         var claim = Latch(kit, client, "boss.first-kill", 1e30f);
         Assert.Equal(LatchState.Claimed, claim.State);
         var busy = server.TryLatch("boss.first-kill", 1);
-        Assert.Equal((LatchState.Busy, kit.Clients[0].ReportedPlayerId, claim.Until), (busy.State, busy.Holder, busy.Until));
+        Assert.Equal(60, claim.RemainingSeconds);
+        Assert.Equal((LatchState.Busy, kit.Clients[0].ReportedPlayerId), (busy.State, busy.Holder));
+        Assert.InRange(busy.RemainingSeconds, 59, 60);
         kit.RunUntil(() => false, 59);
         Assert.Equal(LatchState.Busy, server.TryLatch("boss.first-kill", 1).State);
         kit.RunUntil(() => false, 1.1f);

@@ -267,7 +267,8 @@ public class RecordTests
         Assert.Equal(LatchState.Claimed, x!.Value.State);
         Assert.Equal(LatchState.Busy, y!.Value.State);
         Assert.Equal(x.Value.Holder, y.Value.Holder);
-        Assert.Equal(x.Value.Until, y.Value.Until);
+        Assert.Equal(2, x.Value.RemainingSeconds);
+        Assert.InRange(y.Value.RemainingSeconds, 1.5, 2);
         Assert.Equal(LatchState.Busy, server.TryLatch("gate", 19).State);
         b.CommitLatch("gate", v => y = v); Steps(kit);
         Assert.Equal(LatchState.Busy, y.Value.State);

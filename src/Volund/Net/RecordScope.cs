@@ -210,7 +210,7 @@ namespace Volund
                 else if (endpoint.Now >= deadline) { claims.Remove(key); claim = null; }
             }
             if (claim != null && (op == Op.Take || claim.Peer != peer || claim.Player != player || claim.Platform != platform))
-                return new LatchAnswer(LatchState.Busy, claim.Player, claim.Until);
+                return Answer(LatchState.Busy, claim.Player, claim);
             if (op == Op.Claim)
             {
                 if (!(ttl > 0) || double.IsInfinity(ttl)) return new LatchAnswer(LatchState.Refused);
@@ -221,8 +221,8 @@ namespace Volund
                         return new LatchAnswer(LatchState.Refused);
                     claims.Add(key, claim = new Claim { Peer = peer, Player = player, Platform = platform, Token = token, Until = endpoint.Now + Math.Min(ttl, MaxClaimSeconds) });
                 }
-                if (claim.Token != token) return new LatchAnswer(LatchState.Busy, player, claim.Until);
-                return new LatchAnswer(LatchState.Claimed, player, claim.Until);
+                if (claim.Token != token) return Answer(LatchState.Busy, player, claim);
+                return Answer(LatchState.Claimed, player, claim);
             }
             if (op != Op.Take && (claim == null || claim.Token != token)) return new LatchAnswer(LatchState.Refused);
             claims.Remove(key);
@@ -230,6 +230,9 @@ namespace Volund
             ledger.Latches.Add(key, (player, null));
             return new LatchAnswer(LatchState.Latched, player);
         }
+
+        private LatchAnswer Answer(LatchState state, long holder, Claim claim) =>
+            new LatchAnswer(state, holder, claim.Until - endpoint.Now, claim.Until);
 
         private void Left(PeerConnection connection)
         {

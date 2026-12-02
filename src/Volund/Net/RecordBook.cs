@@ -91,17 +91,30 @@ namespace Volund
         Released
     }
 
-    /// <summary>Latch state, holder player ID and server monotonic deadline in seconds.</summary>
+    /// <summary>Latch state, holder player ID and the time a claim had left when the server answered.</summary>
     public readonly struct LatchAnswer
     {
-        internal LatchAnswer(LatchState state, long holder = 0, double until = 0)
-        { State = state; Holder = holder; Until = until; }
+        internal LatchAnswer(LatchState state, long holder = 0, double remaining = 0, double expires = 0)
+        {
+            State = state; Holder = holder; Expires = expires;
+            RemainingSeconds = remaining > 0 && !double.IsInfinity(remaining) ? Math.Min(remaining, RecordScope.MaxClaimSeconds) : 0;
+        }
         /// <summary>Outcome.</summary>
         public LatchState State { get; }
         /// <summary>Holder's reported player ID.</summary>
         public long Holder { get; }
-        /// <summary>Expiry in server monotonic seconds.</summary>
-        public double Until { get; }
+        /// <summary>
+        /// For <see cref="LatchState.Claimed"/> and <see cref="LatchState.Busy"/>: the seconds the live claim had left
+        /// when the server made this answer, at most 60. Zero for every other state. It is a duration, not a time on
+        /// any clock: world time can jump (a sleep skip, a server time change) and does not shorten or lengthen it. On
+        /// the machine that receives it, count it from the moment the answer arrived: the claim ends no later than that,
+        /// and earlier by up to the delivery delay. Commit or renew well before it runs out; do not add it to world time
+        /// or compare it with another machine's clock.
+        /// </summary>
+        public double RemainingSeconds { get; }
+        // The claim's deadline on the server's own clock, so a repeated answer is re-measured when it is sent. Never sent.
+        internal double Expires { get; }
+        internal double RemainingAt(double now) => Expires > 0 ? Math.Max(0, Expires - now) : RemainingSeconds;
     }
 }
 

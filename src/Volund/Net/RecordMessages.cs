@@ -168,7 +168,7 @@ namespace Volund
             using var answer = Header(Op.Answer, id, Book.World, Book.Session);
             answer.Write((byte)result.State);
             answer.Write(result.Holder);
-            answer.Write(result.Until);
+            answer.Write(result.RemainingAt(endpoint.Now));
             channel.ToPeer(peer, Frame(answer));
         }
 
@@ -232,7 +232,7 @@ namespace Volund
             if (op == Op.Answer && query?.Latch != null)
             {
                 var state = (LatchState)reader.ReadByte();
-                var answer = new LatchAnswer(state, reader.ReadInt64(), reader.ReadDouble());
+                var answer = new LatchAnswer(state, reader.ReadInt64(), remaining: reader.ReadDouble());
                 queries.Remove(id);
                 if (state == LatchState.Claimed) tokens[query.Key] = query.Token;
                 if ((state == LatchState.Released || state == LatchState.Latched) && tokens.TryGetValue(query.Key, out long current) && current == query.Token) tokens.Remove(query.Key);

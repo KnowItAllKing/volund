@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Volund.Control;
 using Volund.Net;
 
@@ -9,15 +10,28 @@ namespace Volund.Testing
     {
         private readonly NetKit network;
         private readonly KitMachine machine;
-        private readonly ClockState state;
-        private readonly SkipLimits limits;
+        private readonly CallbackGuard guard;
+        private readonly Queue<ClockState> endedSessions = new Queue<ClockState>();
+        private ClockState state;
+        private SkipLimits limits;
         private long? day;
         internal WorldClockKit(NetKit network, KitMachine machine, CallbackGuard guard)
         {
+            this.guard = guard;
             this.network = network;
             this.machine = machine;
             state = new ClockState(guard, network.Record);
             limits = new SkipLimits(guard, network.Record);
+        }
+
+        internal void Restart()
+        {
+            state.EndSession();
+            endedSessions.Enqueue(state);
+            state = new ClockState(guard, network.Record);
+            limits.Clear();
+            limits = new SkipLimits(guard, network.Record);
+            LastSkipTarget = null;
         }
 
         /// <summary>Install, change or remove this machine's environment independently of the connection.</summary>
@@ -71,15 +85,23 @@ namespace Volund.Testing
         {
             LastSkipTarget = target;
             if (machine == network.Server && RawNow.HasValue)
+            {
+                var sessionLimits = limits;
                 limits.Request(RawNow.Value, target, value =>
                 {
+                    if (sessionLimits != limits) return;
                     LastSkipTarget = value;
                     commit(value);
                 });
+            }
         }
 
         /// <summary>Deliver queued clock events as a library update would, without advancing time.</summary>
-        public void Update() => state.Deliver();
+        public void Update()
+        {
+            while (endedSessions.Count != 0) endedSessions.Dequeue().Deliver();
+            state.Deliver();
+        }
 
         internal void Observe()
         {

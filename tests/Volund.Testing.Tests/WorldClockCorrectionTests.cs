@@ -7,6 +7,91 @@ namespace Volund.Testing.Tests;
 public class WorldClockCorrectionTests
 {
     [Fact]
+    public void ClientTicksWhileServerTimeMessagesAreHeld()
+    {
+        var kit = new NetKit(1);
+        var client = kit.Clients.Single();
+        kit.Step();
+        double start = client.Clock.RawNow.Value;
+        kit.Link(kit.Server, client).Hold();
+        kit.JumpWorldTime(100);
+        kit.Step(1);
+        Assert.Equal(start + 1, client.Clock.RawNow.Value);
+    }
+
+    [Fact]
+    public void JitteredTimeMessagesArriveInSendOrder()
+    {
+        var kit = new NetKit(1, seed: 1);
+        var client = kit.Clients.Single();
+        kit.Step();
+        kit.Link(kit.Server, client).Jitter = 12;
+        var received = new List<double>();
+        client.Clock.Jumped += sample => received.Add(sample.New);
+        // Each two-second sample carries a distinct large advance. Jitter spans six send intervals.
+        for (int sample = 0; sample < 40; sample++)
+        {
+            kit.JumpWorldTime(1000);
+            for (int frame = 0; frame < 8; frame++) kit.Step(.25f);
+        }
+        for (int frame = 0; frame < 48; frame++) kit.Step(.25f);
+        var stamps = received.Select(time => (int)(time / 1000)).Distinct().ToArray();
+        Assert.Equal(Enumerable.Range(1, 40), stamps);
+        // Distinct alone would hide a late repeat of an already received stamp.
+        Assert.True(received.Zip(received.Skip(1), (a, b) => b >= a).All(inOrder => inOrder));
+    }
+
+    [Fact]
+    public void ClientSleepFlagIsNullOutsideAdmission()
+    {
+        var kit = new NetKit(1);
+        var client = kit.Clients.Single();
+        Assert.Null(client.Clock.Active);
+        kit.Step();
+        Assert.False(client.Clock.Active);
+        kit.Disconnect(client);
+        Assert.Null(client.Clock.Active);
+    }
+
+    [Fact]
+    public void RestartDropsServerClockHistoryCallbacksAndLimits()
+    {
+        var kit = new NetKit(0);
+        var clock = kit.Server.Clock;
+        clock.SetEnvironment(1800);
+        kit.JumpWorldTime(100);
+        kit.Step();
+        var events = new List<string>();
+        var source = new Source("mod", "wake");
+        using var oldLimit = clock.Limit(source, _ => 120);
+        Assert.Equal(120, clock.SkipTarget(800));
+        clock.ReadyChanged += ready => events.Add("old " + ready);
+        clock.Jumped += _ => events.Add("old jump");
+        kit.JumpWorldTime(10);
+        kit.JumpWorldTime(-2);
+        Assert.True(clock.Now > clock.RawNow);
+
+        kit.ServerStarted += server =>
+        {
+            Assert.Null(server.Clock.Now);
+            Assert.Null(server.Clock.LastSkipTarget);
+            server.Clock.ReadyChanged += ready => events.Add("new " + ready);
+            server.Clock.Jumped += _ => events.Add("new jump");
+            server.Clock.Limit(source, _ => 180);
+        };
+        kit.RestartServer();
+        oldLimit.Dispose();
+        Assert.Equal(kit.WorldTime, clock.Now);
+        Assert.Equal(180, clock.SkipTarget(800));
+        clock.Update();
+        Assert.Equal(new[] { "old False", "new True" }, events);
+        kit.Step();
+        kit.JumpWorldTime(30);
+        clock.Update();
+        Assert.Equal(new[] { "old False", "new True", "new jump" }, events);
+    }
+
+    [Fact]
     public void SequentialIndicesSeedsAndSimilarKeysMixAcrossAllBits()
     {
         const int count = 8192;

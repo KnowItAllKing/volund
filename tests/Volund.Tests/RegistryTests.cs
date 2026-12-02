@@ -38,6 +38,23 @@ namespace Volund.Tests
         }
 
         [Theory]
+        [InlineData("envman.skipping", "EnvMan", "IsTimeSkipping")]
+        [InlineData("player.is-sleeping", "Player", "IsSleeping")]
+        [InlineData("player.local-player", "Player", "m_localPlayer")]
+        public void MissingSleepFlagInputLeavesWorldClockUsable(string id, string type, string member)
+        {
+            using var view = new CecilView(Managed);
+            var owner = view.FindTypeDefinition(Assemblies.Valheim, type);
+            owner.Methods.Cast<Mono.Cecil.IMemberDefinition>().Concat(owner.Fields)
+                .Single(m => m.Name == member).Name = "RenamedSleepInput";
+            var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+            var clock = report.Services.Single(service => service.Service == ServiceNames.WorldClock);
+            Assert.Equal(ServiceState.Degraded, clock.State);
+            Assert.True(clock.IsUsable);
+            Assert.Equal(id, Assert.Single(clock.Failures).EntryId);
+        }
+
+        [Theory]
         [InlineData("items.weight")]
         [InlineData("items.unit-weight")]
         [InlineData("items.armour")]

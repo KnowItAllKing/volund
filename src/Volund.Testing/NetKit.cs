@@ -317,10 +317,13 @@ namespace Volund.Testing
             foreach (var c in online) Disconnect(c);
             Skipping = false;
             skipNumber++;
+            Server.Clock.Restart();
+            nextClockSend = Elapsed + 2;
             Server.RestartProtocol();
             Server.Peer = ++nextPeer;
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
             ServerStarted?.Invoke(Server);
+            Server.Clock.Observe();
             foreach (var c in online) Connect(c);
         }
         private uint random;

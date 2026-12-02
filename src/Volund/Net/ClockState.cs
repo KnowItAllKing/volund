@@ -79,6 +79,12 @@ namespace Volund.Net
             if (jump) Jumps.Queue(notifications, guard, (previous.Value, raw.Value), warn);
         }
 
+        internal void EndSession()
+        {
+            notifications.Clear();
+            Observe(null, null, null, null);
+        }
+
         // Publish only after the adapter finishes sampling. A subscriber can read or correct
         // the clock again, including several corrections during one event.
         internal void Deliver()

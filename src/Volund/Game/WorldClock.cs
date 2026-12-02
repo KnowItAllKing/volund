@@ -84,9 +84,11 @@ namespace Volund.Game
             if (net == null || Stopped.Get(net)) return null;
             if (Server.Call(net))
             {
+                if (D.Skipping.Resolved == null) return null;
                 var env = Env.Get();
                 return env == null ? null : Skipping.Call(env);
             }
+            if (MotionDependencies.LocalPlayer.Resolved == null || MotionDependencies.PlayerIsSleeping.Resolved == null) return null;
             var player = LocalPlayer.Get();
             return Peer.Call(net) == null || player == null ? null : Sleeping.Call(player);
         }, null);

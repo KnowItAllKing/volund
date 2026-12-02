@@ -26,6 +26,8 @@ namespace Volund.Net
             this.warn = warn;
         }
 
+        internal void Clear() => limits.Clear();
+
         internal IDisposable Add(Source owner, Func<double, double?> latest)
         {
             if (!owner.IsValid) throw new ArgumentException("A skip limit needs a source.", nameof(owner));

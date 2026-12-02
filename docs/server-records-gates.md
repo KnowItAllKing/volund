@@ -1,6 +1,6 @@
 # Server records: in-game gates
 
-These scenarios prove what the off-game kit cannot: the game adapter (`src/Volund/Game/RecordService.cs` and `RecordReplication.cs`), the real save, load and backup, the real transport and real identities. The engineer who owns the test slot writes and runs them at the lane's gate. Valheim 1.0.32, Unity 6000.0.85, both builds.
+These scenarios prove what the off-game kit cannot: the game adapter (`src/Volund/Game/RecordService.cs` and `RecordReplication.cs`), the real save, load and backup, the real transport and real identities. Run them on the release candidate. Valheim 1.0.32, Unity 6000.0.85, both builds.
 
 Rules for every run:
 - Use a throwaway world made for the run. A restore action refuses any other world.
@@ -8,7 +8,7 @@ Rules for every run:
 - "Vehicle" means an object with prefab hash `"volund_record_vehicle".GetStableHashCode()`. "Storage" means (16320, 0, 16320). "Private ID" means an ID the store indexed (`privateIds`).
 - After each run, collect `BepInEx/LogOutput.log` from every machine and assert that it contains no Volund exception and no `"Missing prefab"` line for the vehicle hash unless the scenario says so.
 
-The last section maps each break the review found only a game can catch, and each game-only change made since, to the scenario that catches it.
+The last section maps each part of the game adapter that only a game can exercise to the scenario that fails if that part is removed or broken.
 
 ## Single player or a listen host
 
@@ -166,40 +166,40 @@ The last section maps each break the review found only a game can catch, and eac
 
 ## What each scenario catches
 
-| Change or break | What it removes or adds | Scenario |
-| --- | --- | --- |
-| E08 | the sync filter | 5 |
-| E09 | the drop of a server-originated routed call targeting a private ID | 16 |
-| E10 | the drop of a server-originated `RequestZDO` for a private ID | 6, 16 |
-| E11 | zeroing private IDs in a server-originated destroy list | 16 |
-| E12 | the link filter | 5 |
-| E13 | the data and invalidation guard | 7 |
-| E14 | local destruction of a queued private destroy notice | 7, 16 |
-| E15 | the wire-ID set | 16 |
-| E16 | the sync postfix running last | 5, with the supported mod set |
-| E17 | the data hook | 7 |
-| E18 | the filter with exactly one record | 5 |
-| F02 | the throw on a hook that fails to install | 18 |
-| F03 | the prefab guard | 18 |
-| F04 | the world-load guard | 18 |
-| A12 | the save sweep | 8 |
-| A13 | the sector-0 repair | 7 |
-| B22 | the `Steam_` strip | 1, on a Steam host |
-| K06 | the incoming flag | 15 |
-| K07 | the local route marked as not incoming | 15 |
-| new | forwarding a peer's routed call unchanged | 16, 24 |
-| new | the vehicle stamp: data and owner revisions, prefab, position, persistence, sector, payload array | 7, 17 |
-| new | the `SendZDOs` finalizer that drops a peer's packet when the sync filter throws | 18 |
-| new | each filter's exception handler | 18 |
-| new | indexing and prefab registration after a fault | 18 |
-| new | the sweep over every live object by prefab and position | 8, 17 |
-| Review 2 N10 | the sweep by prefab only, missing other prefabs at Storage | 8 |
-| Review 2 N11, N12 | the removal from the list that holds a victim, and its dirty mark | 8 |
-| Review 2 N13 | the removal from the portal lists | 8 |
-| Review 2 N15 | the scan's position and persistence check | 8 |
-| Review 2 N49, N50 | the stamp's sector flag and data revision | 7, 17 |
-| Review 2 N73, N74 | the sync filter aborting the packet, and the send marked as failed | 18 |
-| Review 2 N75 | the data guard failing closed | 18 |
-| Review 2 N76 | indexing in a world loaded after a fault | 18, the faulted state |
-| Review 2 N77 | save repair only for the world and manager that are loaded | 18, a host switching worlds |
-| new | the load log's byte and line limits | 19 |
+| What a broken or missing part removes or adds | Scenario |
+| --- | --- |
+| the sync filter | 5 |
+| the drop of a server-originated routed call targeting a private ID | 16 |
+| the drop of a server-originated `RequestZDO` for a private ID | 6, 16 |
+| zeroing private IDs in a server-originated destroy list | 16 |
+| the link filter | 5 |
+| the data and invalidation guard | 7 |
+| local destruction of a queued private destroy notice | 7, 16 |
+| the wire-ID set | 16 |
+| the sync postfix running last | 5, with the supported mod set |
+| the data hook | 7 |
+| the filter with exactly one record | 5 |
+| the throw on a hook that fails to install | 18 |
+| the prefab guard | 18 |
+| the world-load guard | 18 |
+| the save sweep | 8 |
+| the sector-0 repair | 7 |
+| the `Steam_` strip | 1, on a Steam host |
+| the incoming flag | 15 |
+| the local route marked as not incoming | 15 |
+| forwarding a peer's routed call unchanged | 16, 24 |
+| the vehicle stamp: data and owner revisions, prefab, position, persistence, sector, payload array | 7, 17 |
+| the `SendZDOs` finalizer that drops a peer's packet when the sync filter throws | 18 |
+| each filter's exception handler | 18 |
+| indexing and prefab registration after a fault | 18 |
+| the sweep over every live object by prefab and position | 8, 17 |
+| the sweep by prefab only, missing other prefabs at Storage | 8 |
+| the removal from the list that holds a victim, and its dirty mark | 8 |
+| the removal from the portal lists | 8 |
+| the scan's position and persistence check | 8 |
+| the stamp's sector flag and data revision | 7, 17 |
+| the sync filter aborting the packet, and the send marked as failed | 18 |
+| the data guard failing closed | 18 |
+| indexing in a world loaded after a fault | 18, the faulted state |
+| save repair only for the world and manager that are loaded | 18, a host switching worlds |
+| the load log's byte and line limits | 19 |

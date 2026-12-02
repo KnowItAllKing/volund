@@ -1,6 +1,6 @@
 # Damage credit and health floor gate
 
-Run on the lane head in the scenario slot. Inspect the client and dedicated-server self-checks. On both builds, check the three Volund fields on the victim or corpse. `volund.health.death.v1` holds the existing lethal hit, `volund.health.summary.v1` the expiring living summary and `volund.health.credit.v1` the corpse's frozen contributions. Record which peer owns each victim. The server may have the record without a scene instance.
+Run on the release candidate, on both builds. Inspect the client and dedicated-server self-checks. On both builds, check the three Volund fields on the victim or corpse. `volund.health.death.v1` holds the existing lethal hit, `volund.health.summary.v1` the expiring living summary and `volund.health.credit.v1` the corpse's frozen contributions. Record which peer owns each victim. The server may have the record without a scene instance.
 
 | Scenario | Assertions |
 |---|---|

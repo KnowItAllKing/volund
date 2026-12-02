@@ -31,6 +31,12 @@ These are manual steps for the maintainer. For a newly verified game build that 
 
 6. Upload `dist/Volund-<version>.zip` to Thunderstore. The separate testing kit stays on the [GitHub Release](https://github.com/KnowItAllKing/volund/releases) for mod developers.
 
+## What CI checks
+
+The CI workflow (`.github/workflows/ci.yml`) downloads only the dedicated server's Managed DLLs, from a pinned depot manifest, and puts that build in both `server/` and `game/`. It builds the solution, runs the tests and `scripts/volund-check.sh coverage`, and requires `scripts/volund-check.sh --role server` to exit 0. That check shows the server build matches `baseline.server.json` and that every server method body that differs from `baseline.json` is a reviewed divergence. Tests that need the client build skip with a reason. The workflow lists them by name and fails if another test skips or a listed one runs. With the client build in `game/`, none skip.
+
+CI never sees the client build. It cannot show that `baseline.json` matches the real client, and its coverage ownership scan reads server code in place of client code. Run steps 1 and 4 above on a machine with both builds before every release. CI does not run `scripts/package.sh`, which refuses unless `game/` holds the client build recorded in `baseline.json`. When you review a new client/server divergence, check for tests that read that method from `game/`. Mark each one's client case with `[ClientBuildFact]` or `[ClientBuildData]` and add its name to the workflow's skip list.
+
 ## Before the next release
 
 - Run once with only BepInEx and Volund on a client and on a dedicated server. Load a world on the client and allow the server to start its world before anyone joins. Keep each process's `body.location-asset-holder resolved at` log line and the final JSON entry. A line naming `first world probe` or `first location inspection` confirms the deferred path ran. If it says `plugin start`, record that the deferred path is still unobserved on that process. Another plugin can cause the runtime to resolve the assembly before Volund starts. Check that the final entry reads `ok` and the report includes the assembly’s module ID.

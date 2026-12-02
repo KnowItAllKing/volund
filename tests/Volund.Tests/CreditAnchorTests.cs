@@ -6,7 +6,7 @@ namespace Volund.Tests;
 public class CreditAnchorTests
 {
     [Theory]
-    [InlineData("game")]
+    [ClientBuildData("game")]
     [InlineData("server")]
     public void CreditObservationsFitTheNativeStackOnBothBuilds(string role)
     {

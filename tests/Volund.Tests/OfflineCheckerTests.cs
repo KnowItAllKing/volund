@@ -181,7 +181,7 @@ namespace Volund.Tests
             Assert.Contains(command, JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("note").GetString());
         }
 
-        [Fact]
+        [ClientBuildFact]
         public void RefusesClientModulesForServerUpdateEvenAfterDivergenceRemoval()
         {
             string dir = Directory.CreateTempSubdirectory("volund-role-").FullName;

@@ -490,4 +490,30 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(LatchState.Latched, y.Value.State);
         Assert.Equal(kit.Clients[1].ReportedPlayerId, server.TryLatch("gate", 1).Holder);
     }
+
+    [Fact]
+    public void AClientDeliversEachPushedRevisionOnceAndNeverAnOlderOne()
+    {
+        var kit = new NetKit(1);
+        var c = kit.Clients[0];
+        var scope = c.Records(Source);
+        for (int i = 0; i < 6; i++) kit.Step();
+        var seen = new List<long>();
+        scope.OwnChanged += v => seen.Add(v.Revision);
+        void Push(long revision, byte value)
+        {
+            var data = Session.Message(kit, Operation.Data, 0, w =>
+            {
+                w.Write(c.ReportedPlayerId); w.Write(revision); w.Write(1); w.Write(0); w.Write(value);
+            });
+            scope.Receive(new ChannelMessage(c.Protocol.Connection(kit.Server.Peer), true, data));
+        }
+        Push(2, 20);
+        Push(2, 20);
+        Push(1, 10);
+        Assert.Equal(new long[] { 2 }, seen);
+        Push(3, 30);
+        Push(3, 30);
+        Assert.Equal(new long[] { 2, 3 }, seen);
+    }
 }

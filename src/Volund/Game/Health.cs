@@ -315,10 +315,8 @@ namespace Volund
 
         private static int Anchor(List<CodeInstruction> code, MethodDependency method, int count = 1)
         {
-            var matches = code.Select((instruction, index) => new { instruction, index })
-                .Where(x => x.instruction.Calls(Bind.Resolved<MethodInfo>(method))).ToArray();
-            if (matches.Length != count) throw new InvalidOperationException($"Expected {count} calls to {method.Id}, found {matches.Length}.");
-            return matches[count - 1].index;
+            var target = Bind.Resolved<MethodInfo>(method);
+            return Checking.HealthRewrite.CallIndex(code, i => i.Calls(target), method, count);
         }
 
         [ThreadStatic] private static Character routedStatusVictim;
@@ -406,16 +404,8 @@ namespace Volund
             Func<List<CodeInstruction>, List<CodeInstruction>> rewrite)
         {
             var original = instructions.ToList();
-            if (!Api.IsUsable(ServiceNames.Health)) return original;
-            try
-            {
-                return rewrite(original.Select(i => new CodeInstruction(i)).ToList());
-            }
-            catch (Exception e)
-            {
-                ServiceStates.Fault(ServiceNames.Health, "matching " + target.Id + " IL", e);
-                return original;
-            }
+            return Checking.HealthRewrite.Apply(target, original,
+                () => rewrite(original.Select(i => new CodeInstruction(i)).ToList()));
         }
 
         private static List<CodeInstruction> RewriteApply(List<CodeInstruction> code, ILGenerator generator)

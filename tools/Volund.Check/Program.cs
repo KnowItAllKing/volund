@@ -29,6 +29,8 @@ Usage:
       --json             also write the JSON report to <file>
       --update-baseline  bless the current method bodies as the new baseline (refused while anything is broken)
       --quiet            print only the summary line
+  volund-check compare-live --report <volund-selfcheck.json>
+      Compare the live role and module version IDs with the reviewed build.
   volund-check coverage --volund <Volund.dll> [--json <file>]
       Fail if the built Volund.dll touches game members or installs patches outside the registry.
   volund-check release-guard --volund <Volund.dll> [--testing <Volund.Testing.dll>] [--scan <staging-root> [--json <scanned.json>]]
@@ -84,6 +86,9 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             switch (command)
             {
                 case "check": return Check(opts, flags, catalog, output, error);
+                case "compare-live":
+                    if (!opts.TryGetValue("--report", out string path)) return Fail(error, "--report <file> is required.");
+                    return LiveComparison.Run(path, output);
                 case "coverage": return CoverageCommand(opts, catalog, output, error);
                 case "release-guard": return ReleaseGuardCommand(opts, output, error);
                 case "list": return ListCommand(opts, catalog, output);

@@ -13,7 +13,10 @@ For release steps and recording additional verified game versions, see the [rele
 # Check the configured client assemblies:
 scripts/volund-check.sh
 
-# Or point directly at a Managed directory:
+# Check the configured dedicated server assemblies:
+scripts/volund-check.sh --role server
+
+# Or point directly at a client Managed directory:
 scripts/volund-check.sh "/path/to/valheim_Data/Managed"
 ```
 
@@ -48,9 +51,7 @@ Some Valheim updates only bump the version number or modify assets, leaving ever
    scripts/volund-check.sh coverage
    ```
 
-4. Check the dedicated server assemblies as well. Because the server is compiled separately, its assemblies differ from the client's even on the same version. Run `scripts/volund-check.sh "<server>/valheim_server_Data/Managed"` against both the old and new server builds and compare the two reports—only differences between those two reports matter.
-   - Because the baseline tracks client builds, a server check may flag `body-changed` entries that are just client/server compile differences.
-   - As of 1.0.31 and 1.0.32, the only such entry is `health.rpcdamage`, where the dedicated server build inlines one local variable in `Character.RPC_Damage` with no behavioral difference.
+4. Run `scripts/volund-check.sh --role server` against the new dedicated server build. Review the server report against its own baseline and inspect each client/server difference. The checker requires the exact pair in `baseline.divergence.json`. For Valheim 1.0.32 the list contains only `health.rpcdamage`. After review, refresh the server identity with `scripts/volund-check.sh --role server --update-baseline`.
 5. The offline check looks for animator parameter names in game code. The live check verifies the parameters on the player’s controller, which updated asset bundles can change. On your next test run in single player and on a dedicated server, inspect the self-check log line and `volund-selfcheck.json` (see [Section 6](#6-the-in-game-self-check)). Confirm that it reports the new game version and zero failed entries.
 
 ## 2. Read the report
@@ -136,11 +137,11 @@ Whenever Volund loads, it checks every registry entry against the running game b
 
 If an optional location type's assembly is absent at startup, its entry stays `deferred`. On clients and dedicated servers, the world probe completes it once the `znetscene.instance` binding resolves and returns a scene. The first location inspection can also complete it. If the scene binding fails or the probes stop, the entry waits for a location inspection. The log names the point at which a type resolved. A location inspection updates the live status immediately. Volund writes the report at the start of its next `Update`, before notifying subscribers. If Volund shuts down first, it flushes the pending report once active callbacks have returned.
 
-The live check verifies animator parameters when a local player first spawns. On a dedicated server, no local player spawns, so animator entries remain `deferred`—this is normal.
+The live check verifies animator parameters when a local player first spawns. On a dedicated server, no local player spawns, so animator entries report `not-applicable` with the detail `not-applicable (dedicated server)`. The session role appears in the summary and at the top of the report. A client hosting a world reports `host` once its local player spawns.
 
 Consumer mods inspect service availability through `Volund.Api.GetStatus(name)` and `Api.StatusChanged`. Operations that require a usable service throw `ServiceUnavailableException`; Boolean checks such as `PlayerMotion.TryStart` return `false`. Some operations use other fallbacks: `Wind.Register` may return an inactive handle, and `Health.TryHeal` returns the numeric HP gain (zero when unavailable). Volund never throws a `NullReferenceException` from a broken binding, and it never prevents other services or the game from running.
 
-If something misbehaves in game even though the offline check passed, check `BepInEx/volund-selfcheck.json` to see what the live runtime actually saw. After world load, match assemblies by name and compare their nonempty `game.assemblies[].mvid` values with an offline report from the same client or server build. An MVID match means the modules report the same build identifier. It cannot establish byte-for-byte equality or rule out edits that preserved the MVID. Schema 1 makes `sha256` optional. Only the offline checker opens the DLL files to hash their bytes.
+If something misbehaves in game even though the offline check passed, check `BepInEx/volund-selfcheck.json` to see what the live runtime actually saw. After world load, run `scripts/volund-check.sh compare-live --report /path/to/BepInEx/volund-selfcheck.json`. The checker matches the complete set of assembly names and MVIDs with the baseline for the reported role. Hosts use the client build. An MVID match means the modules report the same build identifier. It cannot establish byte-for-byte equality or rule out edits that preserved the MVID. Schema 1 makes `sha256` optional. Only the offline checker opens the DLL files to hash their bytes.
 
 ## 7. Other commands
 
@@ -164,4 +165,4 @@ To add a new game dependency:
 1. Declare it as a `static readonly` field inside the relevant service's class under `src/Volund/Registry/Dependencies/` using `Declare.Type`, `Declare.Method`, `Declare.Field`, `Declare.Property`, `Declare.AnimatorParameter`, `Declare.Prefab`, `Declare.Environment`, or `Declare.Assumption`.
 2. Give it a stable lowercase ID, a one-line reason, and the services that rely on it (`Need.Required` or `Need.Optional`).
 3. Access the member exclusively through that declaration handle—using `Bind.Field<TOwner, TValue>(...)`, `Bind.Method<TDelegate>(...)`, `Bind.Property<T>(...)`, `Bind.StaticField<T>(...)`, or `Hooks.Prefix`/`Hooks.Postfix(service, entry, patch)`. Because Volund compiles against unpublicized game assemblies and `scripts/volund-check.sh coverage` rejects direct game-member references, nothing can bypass the registry.
-4. Run `scripts/volund-check.sh --update-baseline` once to record the new method's fingerprint, and commit `baseline.json` alongside your change.
+4. Run `scripts/volund-check.sh --update-baseline` and `scripts/volund-check.sh --role server --update-baseline` to record the reviewed method in both baselines. A method without managed IL gets an explicit `no-body` record. If a body appears or disappears, the checker exits 3.

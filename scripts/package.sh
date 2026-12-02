@@ -47,7 +47,7 @@ for role, filename in [('client', 'baseline.json'), ('server', 'baseline.server.
                                       for a in baseline['game']['assemblies']]):
         sys.exit(f"{role} game identity differs from the reviewed baseline")
     versions.add(game['version'])
-    identities.append(f"### {role.capitalize()} build {game['version']}\\n")
+    identities.extend(["", f"### {role.capitalize()} build {game['version']}", ""])
     for a in game['assemblies']:
         identities.append(f"- {a['name']} MVID {a['mvid']}, SHA-256 {a['sha256']}")
 if len(versions) != 1:
@@ -59,7 +59,7 @@ entries = re.split(r"(?m)(?=^## )", changelog)
 entry = next((section for section in entries if section.splitlines()[:1] == [heading]), None)
 if entry is None:
     sys.exit(f"Missing changelog entry: {heading}")
-(tmp / "RELEASE_NOTES.md").write_text(entry.rstrip() + "\n\n" + "\n".join(identities) + "\n", encoding="utf-8")
+(tmp / "RELEASE_NOTES.md").write_text(entry.rstrip() + "\n" + "\n".join(identities) + "\n", encoding="utf-8")
 PYTHON
 mkdir -p "$tmp/plugin/plugins/Volund" "$tmp/kit"
 cp "$icon" thunderstore/manifest.json thunderstore/README.md CHANGELOG.md LICENSE "$tmp/plugin/"

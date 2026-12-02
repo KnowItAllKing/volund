@@ -4,6 +4,7 @@
 
 - The offline checker supports `--role server`. Both baselines now record `no-body` for methods without managed IL. Packaging checks both builds and includes their assembly identities in the release notes.
 
+- Compare a live report with the reviewed module version IDs using `scripts/volund-check.sh compare-live --report <file>`.
 - The self-check reports client, host or dedicated server. Dedicated servers mark local-player animator checks as not applicable.
 - The startup self-check no longer loads an assembly by name to look for optional location components. It checks the two types at plugin start if their assemblies are present. Otherwise, it checks at the first world probe or location inspection.
 - The live report records module version IDs without reading game files. Full-assembly type rename hints are available in the offline checker.

@@ -37,3 +37,29 @@ These are manual steps for the maintainer. For a newly verified game build that 
 - A location type still missing at the first world probe or location inspection stays missing for the session. Revisit retries if the client or server gate shows the game loading the assembly later.
 - The compiler includes some internal self-check members in `Volund.xml`. Defer filtering the shipped XML until the release build can check that it preserves public and protected documentation and its cross-references.
 - Review any changed client/server method pair before updating its hashes, reason and date in `baseline.divergence.json`. Remove entries reported as vanished. Refresh each reviewed baseline with `scripts/volund-check.sh --role client --update-baseline` or `scripts/volund-check.sh --role server --update-baseline`. Exercise owner-routed damage on the dedicated server.
+
+### Client and server self-check gate
+
+Use two isolated Windows test installs containing BepInEx and the packaged Volund plugin. Set `VOLUND_GATE_SERVER` and `VOLUND_GATE_CLIENT` to their installation roots. Reserve port 2496 and use a fresh test character and local world. In a PowerShell window, start the dedicated server and wait for the first world probe before joining:
+
+```powershell
+Set-Location $env:VOLUND_GATE_SERVER
+$env:SteamAppId = '892970'
+.\valheim_server.exe -batchmode -nographics -name VolundGate -world VolundGate -public 0 -port 2496 -password gateonly -savedir "$env:TEMP\volund-gate-server-$([guid]::NewGuid())"
+```
+
+In a second PowerShell window, start the client and join with the test character:
+
+```powershell
+Set-Location $env:VOLUND_GATE_CLIENT
+.\valheim.exe +connect 127.0.0.1:2496 -password gateonly -savedir "$env:TEMP\volund-gate-client-$([guid]::NewGuid())"
+```
+
+From the Volund checkout in WSL, set `SERVER` and `CLIENT` to the two install roots as Linux paths. With the character in the world, run:
+
+```sh
+scripts/volund-check.sh compare-live --report "$SERVER/BepInEx/volund-selfcheck.json"
+scripts/volund-check.sh compare-live --report "$CLIENT/BepInEx/volund-selfcheck.json"
+```
+
+Expect exit 0 and `compare-live ok | role dedicated server | 5 module version IDs match` on the first command, then the same line with `role client`. For Valheim 1.0.32 the server summary should show 303 OK, 12 not applicable, 9 awaiting scenario and zero deferred. All 16 services should be available. In both logs record the resolution point for `body.location-asset-holder` and confirm its final JSON status is `ok`. Exercise an owner-routed hit and confirm health stays available. To cover the host role, leave the server, host a fresh local world on the client and rerun the client comparison while the character is in that world. Expect `role host` and five matching IDs.

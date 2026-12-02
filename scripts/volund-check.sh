@@ -37,7 +37,7 @@ case "${1:-}" in
         fi
         exec dotnet "$TOOL_DLL" coverage --volund "$ROOT/src/Volund/bin/Debug/Volund.dll" "$@"
         ;;
-    list|release-guard)
+    list|release-guard|compare-live)
         exec dotnet "$TOOL_DLL" "$@"
         ;;
 esac

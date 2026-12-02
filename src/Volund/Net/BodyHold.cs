@@ -21,8 +21,12 @@ namespace Volund
     /// <item><b>Requester outcome.</b> See <see cref="BodyHoldScope.Request"/>.</item>
     /// <item><b>No grant after an ending.</b> Once the server ends an operation (release, deadline, refusal, overflow,
     /// service stop), it sends no further grant or renewal for it. One already sent is bounded by the owner cap.</item>
-    /// <item><b>No drive grant before payment.</b> The server grants an owner command authority only after the payment
-    /// succeeded.</item>
+    /// <item><b>No drive grant before payment.</b> No drive grant is ever sent for an operation before its payment has
+    /// succeeded. An operation that ends before payment can delay the next hold on that body, from any scope, until the
+    /// owner acknowledges the server's clear: about one round trip, and at most C from the next hold's admission if the
+    /// acknowledgement is lost (this is the W of the latest start). Without a next hold, an unacknowledged clear keeps the
+    /// body's fence for up to max(MaxSeconds, C) + C while the owner stays connected. Nothing else is left: no claim drives the body, and a pause ends when the clear arrives,
+    /// or at the latest 3P after the offer if the clear never does.</item>
     /// <item><b>Nothing after a stop.</b> Once the server's hold service has faulted or the scope was disposed, the server
     /// sends no further grant or renewal for that scope's operations, so every owner stops within the owner cap.</item>
     /// </list></summary>

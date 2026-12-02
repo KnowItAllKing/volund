@@ -432,7 +432,7 @@ public class RecordProtocolBoundaryTests
     }
 
     [Fact]
-    public void AResetForgetsTheClaims()
+    public void AResetForgetsTheServersReservationTogetherWithTheClaims()
     {
         var s = new Session("a");
         s.Request(Operation.Claim, 1, "a", 1, 10);
@@ -463,14 +463,15 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(LatchState.Latched, s.Answer().State);
     }
 
-    // The server's Busy leaves nothing behind: a claim granted after the claim the server met has ended (by its deadline
-    // here) is never ended by the server's next TryLatch, however soon that comes.
+    // Once the server's TryLatch met a claim, the key is reserved for the server until that claim ends plus 60 seconds:
+    // a new client claim gets Busy, never Claimed, and the server's next TryLatch wins. After that the reservation lapses.
     [Theory]
-    [InlineData(0)]
-    [InlineData(5)]
-    [InlineData(59.9)]
-    [InlineData(3600)]
-    public void AClaimGrantedAfterTheServersBusyIsNeverEndedByIt(double after)
+    [InlineData(0, true)]
+    [InlineData(5, true)]
+    [InlineData(59.9, true)]
+    [InlineData(60, false)]
+    [InlineData(3600, false)]
+    public void TheServersReservationOutlivesTheClaimItMetByOneClaimLifetime(double after, bool reserved)
     {
         var s = new Session("a");
         s.Request(Operation.Claim, 1, "a", 1, 10);
@@ -478,7 +479,14 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
         s.Kit.Elapsed = first.Until + after;
         s.Request(Operation.Claim, 2, "a", 2, 10);
-        Assert.Equal(LatchState.Claimed, s.Answer().State);
+        var second = s.Answer();
+        if (reserved)
+        {
+            Assert.Equal((LatchState.Busy, 0L), (second.State, second.Holder));
+            Assert.Equal((LatchState.Latched, 7L), (s.Server.TryLatch("a", 7).State, s.Server.TryLatch("a", 8).Holder));
+            return;
+        }
+        Assert.Equal(LatchState.Claimed, second.State);
         Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
         s.Request(Operation.Commit, 3, "a", 2);
         Assert.Equal((LatchState.Latched, s.Client.ReportedPlayerId), (s.Answer().State, s.Server.TryLatch("a", 7).Holder));
@@ -495,10 +503,41 @@ public class RecordProtocolBoundaryTests
         Assert.Equal((LatchState.Latched, 7L), (s.Server.TryLatch("a", 7).State, s.Server.TryLatch("a", 8).Holder));
     }
 
-    // The release-candidate review's probe: client A claims and the server meets it; A releases early; client B claims
-    // afresh after A's deadline. B's claim stands against the server and B's commit latches the key.
+    // The blocking claim itself can still commit during the server's wait.
     [Fact]
-    public void AFreshClaimAfterAnEarlyReleaseIsNotEndedByTheServersEarlierBusy()
+    public void TheClaimTheServerMetCanStillCommit()
+    {
+        var s = new Session("a");
+        s.Request(Operation.Claim, 1, "a", 1, 10);
+        Assert.Equal(LatchState.Claimed, s.Answer().State);
+        Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
+        s.Request(Operation.Commit, 2, "a", 1);
+        Assert.Equal(LatchState.Latched, s.Answer().State);
+        Assert.Equal(LatchState.AlreadyLatched, s.Server.TryLatch("a", 7).State);
+    }
+
+    // A client re-claiming at each expiry cannot hold the server off: after the first claim it gets Busy.
+    [Fact]
+    public void AClientReclaimingAtEachExpiryCannotHoldTheServerOff()
+    {
+        var s = new Session("a");
+        s.Request(Operation.Claim, 1, "a", 1, 10);
+        var first = s.Answer();
+        Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
+        for (int i = 0; i < 5; i++)
+        {
+            s.Kit.Elapsed = first.Until + 10 * i;
+            s.Request(Operation.Claim, 2 + i, "a", 2 + i, 10);
+            Assert.Equal(LatchState.Busy, s.Answer().State);
+        }
+        s.Kit.Elapsed = first.Until + 59;
+        Assert.Equal(LatchState.Latched, s.Server.TryLatch("a", 7).State);
+    }
+
+    // The release-candidate review's probe: client A claims and the server meets it; A releases early; client B asks
+    // after A's deadline. B is never told Claimed only to meet AlreadyLatched: it gets Busy and the server takes the key.
+    [Fact]
+    public void AClientIsNeverToldClaimedForAKeyTheServerIsWaitingToTake()
     {
         var kit = new NetKit(2);
         for (int i = 0; i < 8; i++) kit.Step();
@@ -516,14 +555,14 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(LatchState.Busy, server.TryLatch("k", 1).State);
         Assert.Equal(LatchState.Released, Ask(r => a.ReleaseLatch("k", r)).State);
         kit.RunUntil(() => false, 12);
-        Assert.Equal(LatchState.Claimed, Ask(r => b.RequestLatch("k", 30, r)).State);
-        Assert.Equal(LatchState.Busy, server.TryLatch("k", 1).State);
-        Assert.Equal(LatchState.Latched, Ask(r => b.CommitLatch("k", r)).State);
-        Assert.Equal(kit.Clients[1].ReportedPlayerId, server.TryLatch("k", 1).Holder);
+        Assert.Equal(LatchState.Busy, Ask(r => b.RequestLatch("k", 30, r)).State);
+        Assert.Equal(LatchState.Latched, server.TryLatch("k", 1).State);
+        Assert.Equal(LatchState.AlreadyLatched, Ask(r => b.RequestLatch("k", 30, r)).State);
     }
 
+    // When the server stops trying, the reservation lapses and leaves nothing behind.
     [Fact]
-    public void AFreshClaimLongAfterAnEarlyReleaseIsNotEnded()
+    public void TheReservationLapsesWhenTheServerStopsTrying()
     {
         var kit = new NetKit(2);
         for (int i = 0; i < 8; i++) kit.Step();
@@ -534,10 +573,9 @@ public class RecordProtocolBoundaryTests
         a.RequestLatch("gate", 5, v => x = v);
         Assert.True(kit.RunUntil(() => x.HasValue, 2));
         Assert.Equal(LatchState.Busy, server.TryLatch("gate", 1).State);
-        x = null;
-        a.ReleaseLatch("gate", v => x = v);
-        Assert.True(kit.RunUntil(() => x.HasValue, 2));
-        for (int i = 0; i < 36; i++) kit.Step(100);
+        Assert.Equal(1, server.ServerWaits);
+        for (int i = 0; i < 70; i++) kit.Step(1);
+        Assert.Equal(0, server.ServerWaits);
         b.RequestLatch("gate", 30, v => y = v);
         Assert.True(kit.RunUntil(() => y.HasValue, 2));
         Assert.Equal(LatchState.Claimed, y.Value.State);

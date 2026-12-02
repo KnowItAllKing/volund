@@ -38,6 +38,10 @@ namespace Volund
         private readonly Dictionary<string, Claim> claims = new Dictionary<string, Claim>();
         private readonly HashSet<string> clientLatchKeys;
         private readonly string[] clientLatchPrefixes;
+        // Keys the server's TryLatch met as claimed, and when each reservation lapses: the blocking claim's end plus
+        // MaxClaimSeconds. While reserved, a client gets Busy and the server's next TryLatch takes the key.
+        private readonly Dictionary<string, double> serverWaiting = new Dictionary<string, double>();
+        internal int ServerWaits => serverWaiting.Count;
         private double nextBindingWarning;
         private sealed class Claim
         {
@@ -197,11 +201,22 @@ namespace Volund
                 claims.Remove(key);
                 claim = null;
             }
-            // A live claim gives every other caller Busy, the server included. The server keeps no wait of its own: once
-            // a claim is released, committed, expired or its connection gone, the next caller is served as if the key
-            // had never been claimed, so a claim granted later is never ended by an earlier Busy.
+            if (serverWaiting.TryGetValue(key, out var reservedUntil) && endpoint.Now >= reservedUntil)
+            {
+                serverWaiting.Remove(key);
+                reservedUntil = 0;
+            }
+            // A live claim gives every other caller Busy. When the server meets one, the key is reserved for the server
+            // until that claim ends plus MaxClaimSeconds: no client is told Claimed for it meanwhile, so the server's next
+            // TryLatch never ends a claim it granted, and a client re-claiming cannot hold the server off.
             if (claim != null && (op == Op.Take || claim.Peer != peer || claim.Player != player || claim.Platform != platform))
+            {
+                if (peer == 0 && reservedUntil == 0) serverWaiting[key] = claim.Until + MaxClaimSeconds;
                 return Answer(LatchState.Busy, claim.Player, claim);
+            }
+            if (claim == null && peer != 0 && reservedUntil != 0)
+                return new LatchAnswer(LatchState.Busy, 0, reservedUntil - endpoint.Now, reservedUntil);
+            if (peer == 0) serverWaiting.Remove(key);
             if (op == Op.Claim)
             {
                 if (!(ttl > 0) || double.IsInfinity(ttl)) return new LatchAnswer(LatchState.Refused);
@@ -219,6 +234,7 @@ namespace Volund
             claims.Remove(key);
             if (op == Op.Release) return new LatchAnswer(LatchState.Released, player);
             ledger.Latches.Add(key, (player, null));
+            serverWaiting.Remove(key);
             return new LatchAnswer(LatchState.Latched, player);
         }
 

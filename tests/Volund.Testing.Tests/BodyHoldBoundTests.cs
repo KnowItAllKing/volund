@@ -163,6 +163,76 @@ public partial class BodyHoldTests
         Assert.True(s.Kit.Elapsed - 1 <= lastGrant + 2 + 4);
     }
 
+    // 5b. After an operation ends before payment, the owner's clear holds the body's fence until acknowledged: about a
+    // round trip, never more than C even when the acknowledgement is lost. No claim drives the body, and the pause ends
+    // when the clear arrives.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnEndBeforePaymentDelaysTheNextHoldAtMostC(bool ackLost)
+    {
+        var s = new Setup(stationary: true, pause: true);
+        var body = s.Body.Loaded(s.Owner).Motion;
+        var server = s.Kit.Server.Holds.Service;
+        double Now() => new KitMachine.OwnerWorld(s.Kit.Server).Now;
+        var t = s.PayerScope.Request(s.Body.Key, new byte[] { 1 }, 5, () =>
+        {
+            if (ackLost) s.Kit.Link(s.Owner, s.Kit.Server).Hold();
+            return false;
+        }, _ => { }, o => s.Results.Add(o));
+        Assert.True(s.Kit.RunUntil(() => !t.Pending, 3));
+        Assert.Equal(HoldOutcomeKind.Aborted, Assert.Single(s.Results).Kind);
+        // The server still learns the payer declined over the payer's own link.
+        double ended = s.Kit.Elapsed, longest = 0, opened = double.NaN;
+        while (s.Kit.Elapsed < ended + 70)
+        {
+            double wait = server.Authority.Wait(s.Body.Key, Now());
+            longest = Math.Max(longest, wait);
+            if (wait == 0 && double.IsNaN(opened) && s.Kit.Elapsed > ended + Step) opened = s.Kit.Elapsed;
+            s.Kit.Step();
+        }
+        Assert.InRange(longest, 0, 2);
+        // Without a next hold, an unacknowledged clear keeps the fence until its lifetime, max(MaxSeconds, C), plus C.
+        Assert.InRange(opened - ended, 0, ackLost ? 60 + 2 + Slack : .2);
+        Assert.Equal(0, body.Writes);
+        Assert.False(body.SuppressesAi);
+        Assert.DoesNotContain(ServerGrants(s.Kit), g => g.Id == t.Id);
+    }
+
+    // With the owner's acknowledgements lost, the next request on the body withdraws the clear: from that admission the
+    // fence wait only runs down, and is gone within C.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheNextRequestWaitsAtMostCForAnUnacknowledgedClear(bool otherScope)
+    {
+        var s = new Setup(stationary: true);
+        var other = new Source("example", "other");
+        s.Kit.Server.Holds.Register(other, new Rules());
+        s.Owner.Holds.Register(other, new Rules());
+        var otherPayer = s.Payer.Holds.Register(other, new Rules());
+        var server = s.Kit.Server.Holds.Service;
+        double Now() => new KitMachine.OwnerWorld(s.Kit.Server).Now;
+        var t = s.PayerScope.Request(s.Body.Key, new byte[] { 1 }, 5, () => { s.Kit.Link(s.Owner, s.Kit.Server).Hold(); return false; },
+            _ => { }, o => s.Results.Add(o));
+        Assert.True(s.Kit.RunUntil(() => !t.Pending, 3));
+        s.Kit.RunUntil(() => false, 1);
+        Assert.True(server.Authority.Wait(s.Body.Key, Now()) > 0);
+        if (otherScope) otherPayer.Request(s.Body.Key, new byte[] { 1 }, 5, () => true, _ => { }, _ => { });
+        else s.Request();
+        s.Kit.Step();
+        double admitted = s.Kit.Elapsed, last = server.Authority.Wait(s.Body.Key, Now());
+        Assert.InRange(last, Step, 2);
+        while (server.Authority.Wait(s.Body.Key, Now()) > 0)
+        {
+            s.Kit.Step();
+            double wait = server.Authority.Wait(s.Body.Key, Now());
+            Assert.True(wait <= last, $"the fence grew from {last:F3} to {wait:F3}");
+            last = wait;
+            Assert.True(s.Kit.Elapsed <= admitted + 2 + Step);
+        }
+    }
+
     // 5. No drive grant before payment: an operation refused or abandoned before payment was never granted.
     [Theory]
     [InlineData("payment declined")]

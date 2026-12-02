@@ -31,7 +31,7 @@ namespace Volund
         }
         // The payer numbers requests within its connection. Remember reordered arrivals
         // in a fixed window and discard older starts even after their receipts are settled.
-        private sealed class RequestWindow
+        internal sealed class RequestWindow
         {
             internal long Highest;
             private readonly long[] sequence = new long[512];
@@ -47,7 +47,6 @@ namespace Volund
         private readonly Dictionary<Guid, Operation> operations = new Dictionary<Guid, Operation>();
         private readonly Dictionary<Guid, Receipt> receipts = new Dictionary<Guid, Receipt>();
         private readonly Dictionary<ObjectKey, (HoldFrame Frame, double Until)> emptyRecords = new Dictionary<ObjectKey, (HoldFrame, double)>();
-        private readonly Dictionary<PeerConnection, (Guid Epoch, double Stamp)> probes = new Dictionary<PeerConnection, (Guid, double)>();
         internal const double ReceiptSeconds = 60;
         private const int ReceiptLimit = 1024;
         internal int Count((bool Player, long Id) payer) =>
@@ -63,11 +62,6 @@ namespace Volund
             if (f.Op == HoldOp.Revoked)
             {
                 service.Authority.Acknowledge(this, f, from);
-                return;
-            }
-            if (f.Op == HoldOp.Probe)
-            {
-                if (f.Probe >= 0 && (!probes.TryGetValue(from, out var prior) || f.Probe >= prior.Stamp)) probes[from] = (f.ProbeEpoch, f.Probe);
                 return;
             }
             if (f.Id == Guid.Empty) return;
@@ -204,7 +198,7 @@ namespace Volund
                     emptyRecords.Remove(pair.Key);
                     service.Dispatch.Forget(pair.Key, source);
                 }
-                else service.Dispatch.Track(pair.Key, Peers.Connection(World.Owner(pair.Key)), World.Now, resend, source);
+                else service.Dispatch.Track(pair.Key, Peers.Connection(World.Owner(pair.Key)), World.Now, resend, source, priority: 4);
             }
             foreach (var stale in requests.Keys.Where(p => !Peers.IsCurrent(p)).ToArray()) requests.Remove(stale);
             foreach (var pair in receipts.ToArray())
@@ -216,7 +210,6 @@ namespace Volund
                 Reply(r.Destination, new HoldFrame { Session = Peers.Server, WorldUid = World.WorldUid, Id = pair.Key, Receipt = r.Secret },
                     HoldOp.Ended, r.Reason, r.Deadline);
             }
-            foreach (var stale in probes.Keys.Where(p => !Peers.IsCurrent(p)).ToArray()) probes.Remove(stale);
             foreach (var op in operations.Values.ToArray())
             {
                 var f = op.Frame;
@@ -230,11 +223,12 @@ namespace Volund
                         service.Authority.Withdraw(this, f);
                         op.Frame.Revision = ++service.Revision;
                         op.RefreshAfter = 0;
+                        op.LastSent = 0;
                         op.HasSnapshot = false;
                     }
                     op.Owner = current;
                     service.Dispatch.Track(f.Target, current, World.Now, resend, source, op.HasSnapshot && op.Phase == Phase.Running,
-                        op.LastSent + confirm - 1.25);
+                        op.LastSent + confirm - 1.25, priority: op.LastSent == 0 || op.Phase == Phase.Running ? 1 : 2);
                     continue;
                 }
                 if (current != op.Owner || current.Peer == 0 || !Peers.IsCurrent(op.Payer))
@@ -244,7 +238,7 @@ namespace Volund
                 if (op.Phase == Phase.Offering)
                 {
                     var offer = f.Copy(HoldOp.Offer);
-                    Stamp(offer, current);
+                    service.Stamp(offer, current);
                     channel.ToPeer(current.Peer, offer.Encode());
                 }
                 else channel.ToPeer(op.Payer.Peer, ForPayer(op).Encode());
@@ -256,7 +250,7 @@ namespace Volund
                 return Sent(channel.ToPeer(to.Peer, empty.Frame.Encode()));
             if (!byTarget.TryGetValue(key, out var op) || Current(op) != to || !service.Authority.Allows(this, op.Frame, to, World.Now)) return false;
             var f = op.Frame.Copy(HoldOp.Live);
-            Stamp(f, to);
+            service.Stamp(f, to);
             f.ConfirmFor = confirm;
             if (!Sent(channel.ToPeer(to.Peer, f.Encode()))) return false;
             op.LastSent = World.Now;
@@ -264,13 +258,14 @@ namespace Volund
             return true;
         }
 
+        internal double ProbeInterval => Math.Min(.25, confirm / 4);
         internal ulong ScopeId => scopeId;
         internal HoldFrame Renewal(ObjectKey key, PeerConnection owner)
         {
             if (!byTarget.TryGetValue(key, out var op) || !op.HasSnapshot || Current(op) != owner ||
                 !service.Authority.Allows(this, op.Frame, owner, World.Now)) return null;
             var f = op.Frame.Copy(HoldOp.Live);
-            Stamp(f, owner);
+            service.Stamp(f, owner);
             f.ConfirmFor = confirm;
             return f;
         }
@@ -279,16 +274,6 @@ namespace Volund
             byTarget[f.Target].LastSent = World.Now;
             service.Authority.Confirm(this, f, owner, World.Now);
         }
-        private void Stamp(HoldFrame f, PeerConnection to)
-        {
-            if (probes.TryGetValue(to, out var probe))
-            {
-                f.ProbeEpoch = probe.Epoch;
-                f.Probe = probe.Stamp;
-            }
-            else f.Probe = -1;
-        }
-
         internal void SendRevocation(PeerConnection to, HoldFrame revoke) => channel.ToPeer(to.Peer, revoke.Encode());
         internal bool MatchesNote(ObjectKey target, byte[] bytes) =>
             HoldNote.Read(bytes, target, scopeId, World.WorldUid, Peers.Server, World.WorldTime, out var note) &&
@@ -297,6 +282,14 @@ namespace Volund
             note.Deadline == op.Frame.Deadline && note.PayerPlayerId == op.Frame.Player;
 
         private static bool Sent(SendResult status) => status == SendResult.Sent || status == SendResult.Queued;
+
+        internal void RememberReceipt(Guid id, Guid secret, PeerConnection payer, (bool, long) identity, double deadline, string reason)
+        {
+            if (receipts.Count >= ReceiptLimit)
+                receipts.Remove(receipts.OrderBy(p => p.Value.Expires).First().Key);
+            receipts.Add(id, new Receipt { Secret = secret, Destination = payer, Retry = World.Now + 1,
+                Deadline = deadline, Reason = reason, Expires = World.Now + ReceiptSeconds, Identity = identity });
+        }
 
         private void End(Operation op, string reason)
         {
@@ -309,12 +302,7 @@ namespace Volund
             var finished = op.Phase == Phase.Running;
             byTarget.Remove(f.Target);
             if (finished && !op.Settled)
-            {
-                if (receipts.Count >= ReceiptLimit)
-                    receipts.Remove(receipts.OrderBy(p => p.Value.Expires).First().Key);
-                receipts.Add(f.Id, new Receipt { Secret = op.Secret, Destination = op.Payer, Retry = World.Now + 1,
-                    Deadline = f.Deadline, Reason = reason, Expires = World.Now + ReceiptSeconds, Identity = op.Identity });
-            }
+                RememberReceipt(f.Id, op.Secret, op.Payer, op.Identity, f.Deadline, reason);
             var empty = f.Copy(HoldOp.Empty);
             empty.Revision = ++service.Revision; empty.Payload = empty.Data = Array.Empty<byte>();
             var current = Current(op);

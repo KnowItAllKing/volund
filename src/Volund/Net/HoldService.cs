@@ -15,7 +15,7 @@ namespace Volund.Net
         BodyLease Claim(object body, Source source, Func<BodyFrame, float, Vector3> step);
         byte[] Read(ObjectKey key, string name);
         void Write(object body, string name, byte[] bytes);
-        void Remove(ObjectKey target, Guid id, bool publish = true);
+        void Remove(ObjectKey target, Guid id, bool publish = true, bool confirmAbsence = false);
         void Paid(Guid id);
         void Observed(Guid id, double deadline);
     }
@@ -31,6 +31,10 @@ namespace Volund.Net
         private readonly Dictionary<Source, BodyHoldScope> scopes = new Dictionary<Source, BodyHoldScope>();
         internal long Revision, NextRequest;
         private long session;
+        internal Guid ProbeEpoch { get; private set; }
+        internal double LastProbe { get; private set; } = -1;
+        private double nextProbe, probeInterval = .25;
+        private readonly Dictionary<PeerConnection, (Guid Epoch, double Stamp)> probes = new();
         private readonly Channel renewals;
         private readonly Dictionary<ulong, BodyHoldScope> renewalScopes = new Dictionary<ulong, BodyHoldScope>();
         internal HoldService(IHoldWorld world, PeerProtocol peers, CallbackGuard guard)
@@ -41,7 +45,15 @@ namespace Volund.Net
 
         private void ReceiveRenewals(ChannelMessage message)
         {
-            if (!message.FromServer || !Peers.IsCurrent(message.Connection)) return;
+            if (!Peers.IsCurrent(message.Connection)) return;
+            if (Peers.IsServer && message.Payload.Length == HoldFrame.ProbeBytes && HoldFrame.Decode(message.Payload) is HoldFrame f &&
+                f.Op == HoldOp.Probe && f.Session == Peers.Server && f.WorldUid == World.WorldUid)
+            {
+                if (f.Probe >= 0 && (!probes.TryGetValue(message.Connection, out var prior) || f.Probe >= prior.Stamp))
+                    probes[message.Connection] = (f.ProbeEpoch, f.Probe);
+                return;
+            }
+            if (!message.FromServer) return;
             HoldRenewals.Read(message.Payload, Peers.Server, World.WorldUid, (scope, frame) =>
             {
                 if (renewalScopes.TryGetValue(scope, out var endpoint)) endpoint.Renew(frame);
@@ -74,6 +86,7 @@ namespace Volund.Net
         {
             var scope = new BodyHoldScope(this, source, rules);
             scopes.Add(source, scope);
+            probeInterval = Math.Min(probeInterval, scope.ProbeInterval);
             renewalScopes.Add(scope.ScopeId, scope);
             return scope;
         }
@@ -82,6 +95,22 @@ namespace Volund.Net
         internal void Remove(Source scope)
         {
             if (scopes.Remove(scope, out var endpoint)) renewalScopes.Remove(endpoint.ScopeId);
+            probeInterval = scopes.Values.Select(s => s.ProbeInterval).DefaultIfEmpty(.25).Min();
+        }
+        internal void Stamp(HoldFrame f, PeerConnection to)
+        {
+            if (probes.TryGetValue(to, out var sample)) { f.ProbeEpoch = sample.Epoch; f.Probe = sample.Stamp; }
+            else f.Probe = -1;
+        }
+
+        private void SendProbe()
+        {
+            if (scopes.Count == 0 || Peers.Connection(Peers.Server).Peer == 0 || World.Now < nextProbe) return;
+            if (ProbeEpoch == Guid.Empty) ProbeEpoch = World.NewId();
+            LastProbe = World.Now;
+            nextProbe = LastProbe + probeInterval;
+            renewals.ToServer(new HoldFrame { Op = HoldOp.Probe, Session = Peers.Server, WorldUid = World.WorldUid,
+                ProbeEpoch = ProbeEpoch, Probe = LastProbe }.Encode());
         }
         private void EndOverflow()
         {
@@ -100,12 +129,15 @@ namespace Volund.Net
             {
                 session = Peers.Session;
                 foreach (var scope in scopes.Values.ToArray()) scope.Reset();
+                probes.Clear(); ProbeEpoch = Guid.Empty; LastProbe = -1; nextProbe = 0;
                 Authority.Clear();
                 Targets.Clear();
                 Dispatch = new HoldDispatch();
             }
+            SendProbe();
             foreach (var scope in scopes.Values.ToArray()) scope.Update();
             if (!Peers.IsServer) return;
+            foreach (var stale in probes.Keys.Where(p => !Peers.IsCurrent(p)).ToArray()) probes.Remove(stale);
             EndOverflow();
             Authority.Update(World.Now);
             Dispatch.Tick(World.Now, (key, target, owner) =>

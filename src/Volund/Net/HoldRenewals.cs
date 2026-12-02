@@ -5,12 +5,12 @@ using Volund.Contracts;
 
 namespace Volund.Net
 {
-    // All scopes share the connection budget. Include the scope and its echoed probe
-    // per entry so an owner can renew unrelated mechanics in the same frame.
+    // One owner clock sample covers the whole frame. Four unrelated scopes fit in
+    // a 250-byte renewal without repeating their preparation or command data.
     internal static class HoldRenewals
     {
         internal const int BatchSize = 4;
-        internal const int HeaderBytes = 18, EntryBytes = 76;
+        internal const int HeaderBytes = 42, EntryBytes = 52;
         internal const int MaxBytes = HeaderBytes + BatchSize * EntryBytes;
 
         internal static byte[] Encode(long session, long world, List<(ulong Scope, HoldFrame Frame)> entries)
@@ -18,10 +18,11 @@ namespace Volund.Net
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
             w.Write((byte)1); w.Write((byte)entries.Count); w.Write(session); w.Write(world);
+            w.Write(entries[0].Frame.ProbeEpoch.ToByteArray()); w.Write(entries[0].Frame.Probe);
             foreach (var (scope, f) in entries)
             {
                 w.Write(scope); w.Write(f.Target.User); w.Write(f.Target.Id); w.Write(f.Id.ToByteArray());
-                w.Write(f.Revision); w.Write(f.ProbeEpoch.ToByteArray()); w.Write(f.Probe); w.Write(f.ConfirmFor);
+                w.Write(f.Revision); w.Write(f.ConfirmFor);
             }
             return stream.ToArray();
         }
@@ -34,13 +35,16 @@ namespace Volund.Net
             using var r = new BinaryReader(stream);
             stream.Position = 2;
             if (r.ReadInt64() != session || r.ReadInt64() != world) return;
+            var epoch = new Guid(r.ReadBytes(16));
+            double probe = r.ReadDouble();
+            if (!double.IsFinite(probe)) return;
             for (int i = 0; i < bytes[1]; i++)
             {
                 var scope = r.ReadUInt64();
                 var f = new HoldFrame { WorldUid = world, Session = session, Target = new ObjectKey(r.ReadInt64(), r.ReadUInt32()),
-                    Id = new Guid(r.ReadBytes(16)), Revision = r.ReadInt64(), ProbeEpoch = new Guid(r.ReadBytes(16)),
-                    Probe = r.ReadDouble(), ConfirmFor = r.ReadDouble() };
-                if (double.IsFinite(f.Probe) && double.IsFinite(f.ConfirmFor) && f.ConfirmFor > 0) receive(scope, f);
+                    Id = new Guid(r.ReadBytes(16)), Revision = r.ReadInt64(), ProbeEpoch = epoch,
+                    Probe = probe, ConfirmFor = r.ReadDouble() };
+                if (double.IsFinite(f.ConfirmFor) && f.ConfirmFor > 0) receive(scope, f);
             }
         }
     }

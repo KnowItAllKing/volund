@@ -219,8 +219,7 @@ namespace Volund
         internal void Reset()
         {
             foreach (var driver in drivers.Values) driver.Lease.Dispose();
-            drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); probes.Clear(); emptyRecords.Clear(); requests.Clear();
-            probeEpoch = Guid.Empty; lastProbe = -1; nextProbe = 0;
+            drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); emptyRecords.Clear(); requests.Clear();
             operations.Clear(); byTarget.Clear(); receipts.Clear(); inbox.Clear();
         }
         /// <summary>Close this scope and release its local claims.</summary>
@@ -242,6 +241,14 @@ namespace Volund
         internal void Close()
         {
             disposed = true;
+            foreach (var t in tickets.Values.ToArray())
+            {
+                if (t.Paying) continue;
+                var end = t.Frame.Copy(HoldOp.Release);
+                end.Reason = "Body hold service stopped";
+                Finish(t, end, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
+                if (Peers.IsCurrent(Peers.Connection(Peers.Server))) channel.ToServer(end.Encode());
+            }
             foreach (var target in emptyRecords.Keys) service.Dispatch.Forget(target, source);
             foreach (var op in operations.Values)
             {
@@ -250,20 +257,12 @@ namespace Volund
             }
             foreach (var op in operations.Values)
             {
-                World.Remove(op.Frame.Target, op.Frame.Id);
                 Reply(op.Payer, ForPayer(op), op.Phase == Phase.Running ? HoldOp.Ended : HoldOp.Aborted,
                     "Body hold service stopped", op.Frame.Deadline);
             }
+            foreach (var op in operations.Values) World.Remove(op.Frame.Target, op.Frame.Id);
             foreach (var driver in drivers.Values)
                 if (driver.Live != null && World.Owner(driver.Key) == Peers.Local) World.Remove(driver.Key, driver.Live.Id);
-            foreach (var t in tickets.Values.ToArray())
-            {
-                if (t.Paying) continue;
-                var end = t.Frame.Copy(HoldOp.Release);
-                end.Reason = "Body hold service stopped";
-                if (Peers.IsCurrent(Peers.Connection(Peers.Server))) channel.ToServer(end.Encode());
-                Finish(t, end, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
-            }
             Reset();
             channel.Dispose();
             service.Remove(source);

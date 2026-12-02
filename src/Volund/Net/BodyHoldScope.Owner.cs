@@ -17,6 +17,7 @@ namespace Volund
             internal bool Started;
             internal BodyLease Lease;
             internal HoldFrame Prepared, Live;
+            internal byte[] Note;
             internal IReadOnlyList<HoldSnapshot> Steps;
             internal double Until, NextReady;
         }
@@ -27,8 +28,6 @@ namespace Volund
             new Dictionary<ObjectKey, (long, Guid, double)>();
         private readonly Dictionary<ObjectKey, (long Revision, string Reason)> refused = new Dictionary<ObjectKey, (long, string)>();
         private readonly Dictionary<ObjectKey, long> revoked = new Dictionary<ObjectKey, long>();
-        private Guid probeEpoch;
-        private double lastProbe = -1, nextProbe;
         private void Owner(HoldFrame f)
         {
             if (f.Op == HoldOp.Revoke)
@@ -59,14 +58,16 @@ namespace Volund
                 refused.Remove(f.Target);
                 versions[f.Target] = (f.Revision, f.Id, World.Now + confirm);
                 Drop(f.Target);
-                World.Remove(f.Target, f.Id);
+                // A revocation may already have erased this field without publishing.
+                // The current owner's first authoritative clear publishes its absence.
+                World.Remove(f.Target, f.Id, confirmAbsence: last.Revision != f.Revision);
                 channel.ToServer(f.Copy(HoldOp.Seen).Encode());
                 return;
             }
             if (body == null) return;
             if (revoked.TryGetValue(f.Target, out var floor) && f.Revision <= floor) return;
-            if (f.Revision < last.Revision || last.Closed == f.Id || f.ProbeEpoch != probeEpoch || f.Probe < 0 ||
-                lastProbe < f.Probe || World.Now >= f.Probe + confirm) return;
+            if (f.Revision < last.Revision || last.Closed == f.Id || f.ProbeEpoch != service.ProbeEpoch || f.Probe < 0 ||
+                service.LastProbe < f.Probe || World.Now >= f.Probe + confirm) return;
             double until = f.Probe + Math.Min(confirm, f.ConfirmFor);
             if (f.Op == HoldOp.Live && (!(World.WorldTime < f.Deadline) || World.Now >= until)) return;
             if (d != null && (!ReferenceEquals(body, d.Body) || !d.Lease.IsActive || World.Now >= d.Until))
@@ -87,7 +88,7 @@ namespace Volund
                     result.Data == null || result.Data.Length > 1024 || error != null)
                 { Drop(f.Target); Reject(f, HoldOp.Decline, error ?? result.Reason ?? "Preparation refused"); return; }
                 versions[f.Target] = (f.Revision, default, World.Now + confirm);
-                d.Prepared = f.Copy(HoldOp.Ready);
+                d.Prepared = f.Copy(HoldOp.Ready).WithoutData();
                 d.Prepared.Data = (byte[])result.Data.Clone();
                 SendReady(d);
                 return;
@@ -102,7 +103,7 @@ namespace Volund
             {
                 World.Observed(f.Id, f.Deadline);
                 d.Until = Math.Max(d.Until, until);
-                AnswerLive(f, d);
+                ReportStart(f, d, retry: true);
                 return;
             }
             if (d != null && d.Prepared?.Id != f.Id) { Drop(f.Target); d = null; }
@@ -123,18 +124,22 @@ namespace Volund
             d.Live = f;
             d.Steps = Array.AsReadOnly(new[] { snapshot });
             d.Until = until;
-            World.Write(body, HoldNote.Name, HoldNote.Encode(f, scopeId));
+            d.Note = HoldNote.Encode(f, scopeId);
+            World.Write(body, HoldNote.Name, d.Note);
             // The first applied physics command supplies the start receipt.
         }
         internal void Renew(HoldFrame f)
         {
             if (disposed || closing || World.Owner(f.Target) != Peers.Local || World.Loaded(f.Target) == null ||
-                f.ProbeEpoch != probeEpoch || f.Probe < 0 || f.Probe > lastProbe ||
+                f.ProbeEpoch != service.ProbeEpoch || f.Probe < 0 || f.Probe > service.LastProbe ||
                 World.Now >= f.Probe + Math.Min(confirm, f.ConfirmFor)) return;
             if (drivers.TryGetValue(f.Target, out var d) && CurrentDriver(d) && d.Live?.Id == f.Id &&
                 d.Live.Revision == f.Revision && World.WorldTime < d.Live.Deadline && World.Now < d.Until)
             {
                 d.Until = Math.Max(d.Until, f.Probe + Math.Min(confirm, f.ConfirmFor));
+                // A newer whole-object update can displace the owner's note.
+                if (!d.Note.AsSpan().SequenceEqual(World.Read(f.Target, HoldNote.Name)))
+                    World.Write(d.Body, HoldNote.Name, d.Note);
                 return;
             }
             f.Op = HoldOp.Refresh;
@@ -146,11 +151,11 @@ namespace Volund
             d.NextReady = World.Now + resend;
             channel.ToServer(d.Prepared.Encode());
         }
-        private void AnswerLive(HoldFrame f, Driver d)
+        private void ReportStart(HoldFrame f, Driver d, bool retry = false)
         {
-            var answer = f.Copy(d.Lease.CommandsApplied > 0 ? HoldOp.Started : HoldOp.Seen);
-            answer.Payload = answer.Data = Array.Empty<byte>();
-            channel.ToServer(answer.Encode());
+            if (d.Lease.CommandsApplied == 0 || d.Started && !retry) return;
+            d.Started = true;
+            channel.ToServer(f.Copy(HoldOp.Started).WithoutData().Encode());
         }
         private void Reject(HoldFrame f, HoldOp op, string reason)
         {
@@ -184,13 +189,6 @@ namespace Volund
         }
         private void TickOwner()
         {
-            if (Peers.Connection(Peers.Server).Peer != 0 && World.Now >= nextProbe)
-            {
-                if (probeEpoch == Guid.Empty) probeEpoch = World.NewId();
-                lastProbe = World.Now;
-                nextProbe = World.Now + Math.Min(.25, confirm / 4);
-                channel.ToServer(new HoldFrame { Op = HoldOp.Probe, Session = Peers.Server, WorldUid = World.WorldUid, ProbeEpoch = probeEpoch, Probe = lastProbe }.Encode());
-            }
             foreach (var pair in versions.ToArray())
                 if (!drivers.ContainsKey(pair.Key) && World.Now >= pair.Value.Until)
                 {
@@ -215,11 +213,7 @@ namespace Volund
                         channel.ToServer(d.Live.Copy(HoldOp.Refresh).WithoutData().Encode());
                     continue;
                 }
-                if (d.Live != null && !d.Started && d.Lease.CommandsApplied > 0)
-                {
-                    d.Started = true;
-                    AnswerLive(d.Live, d);
-                }
+                if (d.Live != null) ReportStart(d.Live, d);
             }
         }
     }

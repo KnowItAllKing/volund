@@ -113,6 +113,33 @@ public class OwnershipGuardTests
         Assert.Equal("ownership-taking member", Assert.Single(found).Rule);
     }
 
+    [Fact]
+    public void RegisteredPatchTargetDoesNotExcuseCallingTheSameBinding()
+    {
+        string dll = Path.Combine(Directory.CreateTempSubdirectory("volund-hook-target-").FullName, "Volund.dll");
+        File.WriteAllBytes(dll, Fixture.CompileSource("Volund", """
+            using System;
+            using System.Reflection;
+            namespace Volund.Registry { class Service {} class MethodDependency { public void Invoke() {} } }
+            namespace Volund.Game {
+                using Volund.Registry;
+                class Hook {}
+                static class Hooks { public static Hook Postfix(Service s, MethodDependency target, MethodInfo patch, int priority) => null; }
+                class OwnershipFixture { internal static readonly MethodDependency Write = new MethodDependency(); }
+                class Reader {
+                    public void Install(Service s) {
+                        MethodInfo method = typeof(Reader).GetMethod("Install");
+                        Hooks.Postfix(s, OwnershipFixture.Write, method, 400);
+                    }
+                    public void Call() { OwnershipFixture.Write.Invoke(); }
+                    public Action Delegate() => OwnershipFixture.Write.Invoke;
+                }
+            }
+            """, Array.Empty<string>()));
+        var hits = Coverage.Scan(dll, Catalog.Build(FixtureServices.All, typeof(OwnershipFixture)), Fixture.CoverageGame, Fixture.CoverageGame);
+        Assert.Equal(new[] { "Volund.Game.Reader::Call", "Volund.Game.Reader::Delegate" }, hits.Select(h => h.Where).Order());
+    }
+
     [Theory]
     [InlineData("--assemblies")]
     [InlineData("--server-assemblies")]

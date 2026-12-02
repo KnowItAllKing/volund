@@ -1792,70 +1792,6 @@
         "call string.get_Length()"
       ]
     },
-    "holds.note-load": {
-      "hash": "97f95cef68f0b9c8733902db5629f03153f15f970a6df30e32512365d09c971f",
-      "instructions": 236,
-      "references": [
-        "call System.Action<ZDOID,int,UnityEngine.Quaternion>..ctor(object, nint)",
-        "call System.Action<ZDOID,int,UnityEngine.Vector3>..ctor(object, nint)",
-        "call System.Action<ZDOID,int,byte[]>..ctor(object, nint)",
-        "call System.Action<ZDOID,int,float>..ctor(object, nint)",
-        "call System.Action<ZDOID,int,int>..ctor(object, nint)",
-        "call System.Action<ZDOID,int,long>..ctor(object, nint)",
-        "call System.Action<ZDOID,int,string>..ctor(object, nint)",
-        "call System.Func<UnityEngine.Quaternion>..ctor(object, nint)",
-        "call System.Func<UnityEngine.Vector#>..ctor(object, nint)",
-        "call System.Func<byte[]>..ctor(object, nint)",
-        "call System.Func<float>..ctor(object, nint)",
-        "call System.Func<int>..ctor(object, nint)",
-        "call System.Func<long>..ctor(object, nint)",
-        "call System.Func<string>..ctor(object, nint)",
-        "call UnityEngine.Vector3..ctor(float, float, float)",
-        "call ZDO.IsFlagSet(ZDO+ExtraDataFlags, ZDO+ExtraDataFlags)",
-        "call ZDO.set_DataRevision(uint)",
-        "call ZDO.set_Distant(bool)",
-        "call ZDO.set_Owned(bool)",
-        "call ZDO.set_Owner(bool)",
-        "call ZDO.set_OwnerRevision(ushort)",
-        "call ZDO.set_Persistent(bool)",
-        "call ZDO.set_SaveClone(bool)",
-        "call ZDO.set_Type(ZDO+ObjectType)",
-        "call ZDODataHelper.ReadFromDisk<UnityEngine.Quaternion>(bool, ZPackage, Version+World, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
-        "call ZDODataHelper.ReadFromDisk<UnityEngine.Vector#>(bool, ZPackage, Version+World, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
-        "call ZDODataHelper.ReadFromDisk<byte[]>(bool, ZPackage, Version+World, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
-        "call ZDODataHelper.ReadFromDisk<float>(bool, ZPackage, Version+World, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
-        "call ZDODataHelper.ReadFromDisk<int>(bool, ZPackage, Version+World, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
-        "call ZDODataHelper.ReadFromDisk<long>(bool, ZPackage, Version+World, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
-        "call ZDODataHelper.ReadFromDisk<string>(bool, ZPackage, Version+World, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
-        "call ZDOExtraData.Add(ZDOID, int, UnityEngine.Quaternion)",
-        "call ZDOExtraData.Add(ZDOID, int, UnityEngine.Vector3)",
-        "call ZDOExtraData.Add(ZDOID, int, byte[])",
-        "call ZDOExtraData.Add(ZDOID, int, float)",
-        "call ZDOExtraData.Add(ZDOID, int, int)",
-        "call ZDOExtraData.Add(ZDOID, int, long)",
-        "call ZDOExtraData.Add(ZDOID, int, string)",
-        "call ZDOExtraData.SetConnectionData(ZDOID, ZDOExtraData+ConnectionType, int)",
-        "call ZDOID.SetID(uint)",
-        "call ZPackage.ReadByte()",
-        "call ZPackage.ReadByteArray()",
-        "call ZPackage.ReadInt()",
-        "call ZPackage.ReadLong()",
-        "call ZPackage.ReadQuaternion()",
-        "call ZPackage.ReadSingle()",
-        "call ZPackage.ReadSmallRotation()",
-        "call ZPackage.ReadString()",
-        "call ZPackage.ReadUShort()",
-        "call ZPackage.ReadVector2s()",
-        "call ZPackage.ReadVector3()",
-        "field Vector2s.x",
-        "field Vector2s.y",
-        "field ZDO.m_position",
-        "field ZDO.m_prefab",
-        "field ZDO.m_rotation",
-        "field ZDO.m_uid",
-        "field ZDOID.m_loadID"
-      ]
-    },
     "holds.note-read": {
       "hash": "f63e8340b363efede62133ba53701f9f0e88d3f20d4002a4f84b8f22a6c050e7",
       "instructions": 6,
@@ -1967,6 +1903,29 @@
         "field ZDO.m_uid",
         "field ZDOConnection.m_target",
         "field ZDOConnection.m_type"
+      ]
+    },
+    "holds.note-sweep": {
+      "hash": "9dfd043c3e8ce8d8279475ef9ed3a3bb3b584286e4c396cdc6e6e6540beb9df9",
+      "instructions": 4,
+      "references": [
+        "call ZDOHelper.Remove<byte[]>(System.Collections.Generic.Dictionary<ZDOID,BinarySearchDictionary<int,TType>>, System.Collections.Generic.List<int>)",
+        "field ZDOExtraData.s_byteArrays"
+      ]
+    },
+    "holds.world-loaded": {
+      "hash": "686f8d0d388b8d2ffde0724ca23bba1291dcde768c221057e86a1c2fdc8fbc0f",
+      "instructions": 34,
+      "references": [
+        "call System.Action<System.Collections.Generic.IReadOnlyList<ZNet+CrossNetworkUserInfo>>.Invoke(!0)",
+        "call System.Collections.Generic.List<ZNet+CrossNetworkUserInfo>.get_Count()",
+        "call System.Collections.Generic.List<ZNet+CrossNetworkUserInfo>.get_Item(int)",
+        "call ZLog.Log(object)",
+        "call object.ToString()",
+        "call string.Format(string, object, object)",
+        "field World.m_playerHistory",
+        "field ZNet.HistoricalPlayersLoaded",
+        "field ZNet.m_world"
       ]
     },
     "holds.world-uid": {

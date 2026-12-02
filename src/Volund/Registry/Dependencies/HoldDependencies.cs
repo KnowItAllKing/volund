@@ -21,9 +21,12 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency Outgoing = Declare.Method("holds.note-send",
             "Discard an obsolete note before the next object transmission.", Assemblies.Valheim, "ZDO", "Serialize",
             Scope.Instance, "void", new[] { "ZPackage" }, Required);
-        internal static readonly MethodDependency Load = Declare.Method("holds.note-load",
-            "Discard previous-session notes during world load.", Assemblies.Valheim, "ZDO", "Load",
-            Scope.Instance, "void", new[] { "ZPackage", "Version+World" }, Required);
+        internal static readonly MethodDependency Loaded = Declare.Method("holds.world-loaded",
+            "Clean saved notes once after either world loader finishes.", Assemblies.Valheim, "ZNet", "OnWorldSaveLoaded",
+            Scope.Instance, "void", System.Array.Empty<string>(), Required);
+        internal static readonly MethodDependency Sweep = Declare.Method("holds.note-sweep",
+            "Remove the note key from loaded byte-array records.", Assemblies.Valheim, "ZDOExtraData", "RemoveByteArrays",
+            Scope.Static, "int", new[] { "System.Collections.Generic.List<int>" }, Required);
         internal static readonly MethodDependency WorldUid = Declare.Method("holds.world-uid",
             "Reject hold records from another world.", Assemblies.Valheim, "ZNet", "GetWorldUID",
             Scope.Instance, "long", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.BodyHolds) });

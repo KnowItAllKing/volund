@@ -12,6 +12,7 @@ namespace Volund.Net
 
     internal sealed class HoldFrame
     {
+        internal const int ProbeBytes = 42;
         internal HoldOp Op;
         internal Guid Id, Receipt, ProbeEpoch;
         internal ObjectKey Target;

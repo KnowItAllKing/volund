@@ -129,6 +129,17 @@ namespace Volund.Check
         private static bool PatchTarget(Instruction field)
         {
             var next = field.Next;
+            // The stack already holds the service and this target. Two simple loads
+            // place the MethodInfo and priority directly above it for the installer.
+            if (field.OpCode == OpCodes.Ldsfld && next?.OpCode.Code is Code.Ldloc or Code.Ldloc_S or Code.Ldloc_0 or Code.Ldloc_1 or Code.Ldloc_2 or Code.Ldloc_3 &&
+                next.Next?.OpCode.Code is Code.Ldc_I4 or Code.Ldc_I4_S or Code.Ldc_I4_0 or Code.Ldc_I4_1 &&
+                next.Next.Next?.OpCode == OpCodes.Call && next.Next.Next.Operand is MethodReference patch &&
+                !patch.HasThis && patch.DeclaringType.FullName == InstallerType && patch.Name is "Postfix" or "Prefix" &&
+                patch.ReturnType.FullName == "Volund.Game.Hook" && patch.Parameters.Count == 4 &&
+                patch.Parameters[0].ParameterType.FullName == "Volund.Registry.Service" &&
+                patch.Parameters[1].ParameterType.FullName == "Volund.Registry.MethodDependency" &&
+                patch.Parameters[2].ParameterType.FullName == "System.Reflection.MethodInfo" &&
+                patch.Parameters[3].ParameterType.MetadataType == MetadataType.Int32) return true;
             while (next != null && (next.OpCode == OpCodes.Ldstr || next.OpCode == OpCodes.Ldc_I4_0 || next.OpCode == OpCodes.Ldc_I4_1)) next = next.Next;
             return next?.Operand is MethodReference m && next.OpCode == OpCodes.Call &&
                 m.DeclaringType.FullName == "Volund.Game.TraversalFrame" && m.Name == "Hook";

@@ -19,8 +19,11 @@ public partial class BodyHoldTests
             int machines = (count + 3) / 4;
             Kit = new NetKit(machines + 1);
             Destination = Kit.Clients[machines];
+            var alternate = new Source("example", "other");
             Kit.Server.Holds.Register(Source, new Rules());
+            Kit.Server.Holds.Register(alternate, new Rules());
             var scopes = Kit.Clients.Select(c => c.Holds.Register(Source, new Rules { Velocity = System.Numerics.Vector3.Zero })).ToArray();
+            var other = Kit.Clients.Select(c => c.Holds.Register(alternate, new Rules { Velocity = System.Numerics.Vector3.Zero })).ToArray();
             foreach (var c in Kit.Clients.Where(c => c != Destination)) c.ReferencePosition = new System.Numerics.Vector3(1000, 0, 1000);
             Assert.True(Kit.RunUntil(() => Kit.Server.Ready.Count == machines + 1 && Kit.Clients.All(c => c.Ready.Count == 1), 2));
             for (int i = 0; i < count; i++)
@@ -28,20 +31,20 @@ public partial class BodyHoldTests
                 int index = i;
                 var body = Kit.Spawn("body", default, distributed ? Kit.Clients[i / 4] : Destination);
                 Bodies.Add(body);
-                scopes[i / 4].Request(body.Key, Array.Empty<byte>(), 30 + .1 * i, () => { Charges++; return true; },
+                (i % 2 == 0 ? scopes : other)[i / 4].Request(body.Key, Array.Empty<byte>(), 30 + .1 * i, () => { Charges++; return true; },
                     _ => Refunds++, h => Outcomes.Add((index, h)));
             }
             Assert.True(Kit.RunUntil(() => Outcomes.Count == count, 5));
         }
 
-        internal void AssertContinuous(int count)
+        internal void AssertContinuous(IEnumerable<KitObject> bodies)
         {
-            var motions = Bodies.Take(count).Select(b => b.Loaded(Destination).Motion).ToArray();
+            var motions = bodies.Select(b => b.Loaded(Destination).Motion).ToArray();
             var started = motions.Select(m => m.Writes).ToArray();
             for (int i = 0; i < 220; i++)
             {
                 Kit.Step();
-                for (int n = 0; n < count; n++) Assert.Equal(started[n] + i + 1, motions[n].Writes);
+                for (int n = 0; n < motions.Length; n++) Assert.Equal(started[n] + i + 1, motions[n].Writes);
             }
         }
     }
@@ -59,7 +62,7 @@ public partial class BodyHoldTests
         Assert.Equal(count - 25, group.Outcomes.Count(o => o.Result.Kind == HoldOutcomeKind.Aborted &&
             o.Result.Reason == "Owner admission capacity reached"));
         Assert.Equal(25, group.Bodies.Count(b => b.Loaded(group.Destination).Motion.Writes > 0));
-        group.AssertContinuous(25);
+        group.AssertContinuous(group.Outcomes.Where(o => o.Result.Kind == HoldOutcomeKind.Committed).Select(o => group.Bodies[o.Index]));
         Assert.Equal(0, group.Kit.Server.RateDrops);
     }
 
@@ -87,7 +90,18 @@ public partial class BodyHoldTests
                 if (before[i] != 0) Assert.Equal(before[i] + 1, kept[i].Writes);
         }
         Assert.All(kept, m => Assert.True(m.Writes > 0));
-        group.AssertContinuous(100);
+        int steady = group.Kit.Trace.Count;
+        group.AssertContinuous(group.Bodies.Take(100));
+        var traffic = group.Kit.Trace.Skip(steady).Where(e => e.Kind == "send" && e.To == group.Destination.Peer)
+            .Select(e => (e.Time, Bytes: Convert.FromBase64String(e.Data))).Where(e => e.Bytes[0] == 2 &&
+                System.Text.Encoding.UTF8.GetString(e.Bytes, 11, 21) == "6/volundholds.renew.1").ToList();
+        Assert.Contains(traffic, e => e.Bytes.Length == 282 && e.Bytes[33] == 4);
+        foreach (var e in traffic)
+        {
+            Assert.InRange(e.Bytes.Length, 126, 282);
+            Assert.True(traffic.Count(x => x.Time > e.Time - 1 && x.Time <= e.Time) <= 50);
+        }
+        Assert.Equal(0, group.Kit.Server.RateDrops);
         var ended = group.Outcomes.Where(o => o.Result.Kind == HoldOutcomeKind.Ended).OrderBy(o => o.Index).ToArray();
         Assert.Equal(Enumerable.Range(100, count - 100), ended.Select(o => o.Index));
         Assert.All(ended, o => Assert.Equal("Owner renewal capacity reached", o.Result.Reason));

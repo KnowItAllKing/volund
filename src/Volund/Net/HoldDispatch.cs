@@ -20,6 +20,7 @@ namespace Volund.Net
             internal double Due, Interval;
             internal long Sequence;
             internal bool Renew;
+            internal int Priority;
             internal double UrgentAt;
         }
 
@@ -27,7 +28,7 @@ namespace Volund.Net
         private readonly Dictionary<PeerConnection, Queue<double>> sent = new Dictionary<PeerConnection, Queue<double>>();
         private long sequence;
 
-        internal void Track(ObjectKey key, PeerConnection owner, double now, double interval, Source scope = default, bool renew = false, double urgentAt = double.PositiveInfinity)
+        internal void Track(ObjectKey key, PeerConnection owner, double now, double interval, Source scope = default, bool renew = false, double urgentAt = double.PositiveInfinity, int priority = 1)
         {
             if (!targets.TryGetValue((scope, key), out var target))
             {
@@ -42,6 +43,7 @@ namespace Volund.Net
             target.Owner = owner;
             target.Interval = interval;
             target.Renew = renew;
+            target.Priority = priority;
             target.UrgentAt = urgentAt;
         }
 
@@ -62,7 +64,7 @@ namespace Volund.Net
                 if (pair.Value.Count == 0) sent.Remove(pair.Key);
             }
             var eligible = targets.Values.Where(t => t.Owner.Peer != 0 && t.Due <= now)
-                .OrderBy(t => !t.Renew ? 1 : now >= t.UrgentAt ? 0 : 2)
+                .OrderBy(t => !t.Renew ? t.Priority : now >= t.UrgentAt ? 0 : 3)
                 .ThenBy(t => t.Due).ThenBy(t => t.Sequence).GroupBy(t => t.Owner).ToArray();
             foreach (var group in eligible)
             {

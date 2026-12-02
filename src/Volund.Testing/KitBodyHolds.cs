@@ -35,11 +35,14 @@ namespace Volund.Testing
                 if (instance.Record.OwnerSeenBy(machine) == machine.Peer && instance.Record.Loaded(machine) == instance)
                     machine.kit.SetData(instance.Record, machine, name, bytes);
             }
-            public void Remove(ObjectKey key, Guid id, bool publish = true)
+            public void Remove(ObjectKey key, Guid id, bool publish = true, bool confirmAbsence = false)
             {
                 var obj = machine.kit.Find(key);
-                if (obj != null && HoldNote.Id(Read(key, HoldNote.Name)) == id)
-                    machine.kit.RemoveData(obj, machine, HoldNote.Name, publish);
+                if (obj == null) return;
+                var bytes = Read(key, HoldNote.Name);
+                if (bytes == null && confirmAbsence && publish && obj.OwnerSeenBy(machine) == machine.Peer)
+                    machine.kit.PublishFields(obj, machine);
+                else if (HoldNote.Id(bytes) == id) machine.kit.RemoveData(obj, machine, HoldNote.Name, publish);
             }
             public void Paid(Guid id) => machine.kit.MonitorPayment(id);
             public void Observed(Guid id, double deadline) => machine.kit.MonitorDeadline(id, deadline);

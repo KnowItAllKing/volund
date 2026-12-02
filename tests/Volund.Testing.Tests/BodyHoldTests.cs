@@ -281,9 +281,11 @@ public partial class BodyHoldTests
     {
         var k = new NetKit(129);
         var server = new Rules { PrepareSeconds = 8 };
+        var alternate = new Source("example", "second");
         k.Server.Holds.Register(Source, server);
+        k.Server.Holds.Register(alternate, server);
         foreach (var c in k.Clients) c.ReferencePosition = new Vector3(500 * (c.Peer % 16), 0, 500 * (c.Peer / 16));
-        var scopes = k.Clients.Select(c => c.Holds.Register(Source, new Rules { PrepareSeconds = 8 })).ToArray();
+        var scopes = k.Clients.Select(c => c.Holds.Register(c == k.Clients[128] ? alternate : Source, new Rules { PrepareSeconds = 8 })).ToArray();
         Assert.True(k.RunUntil(() => k.Server.Ready.Count == 129 && k.Clients.All(c => c.Ready.Count > 0), 2));
         int commits = 0, debits = 0, aborts = 0;
         for (int i = 0; i < 513; i++)
@@ -543,8 +545,8 @@ public partial class BodyHoldTests
         Assert.Equal(72, bytes.Length);
         bytes[differentWorld ? 24 : 32] ^= 1;
         s.Kit.SetData(s.Body, s.Owner, HoldNote.Name, bytes);
-        Assert.True(s.Kit.RunUntil(() => s.PayerScope.Read(s.Body.Key, new()) == 0, 1));
         Assert.False(s.OwnerScope.Refresh(s.Body.Key));
+        Assert.True(s.Kit.RunUntil(() => s.PayerScope.Read(s.Body.Key, new()) == 0, 1));
     }
 
     [Theory]

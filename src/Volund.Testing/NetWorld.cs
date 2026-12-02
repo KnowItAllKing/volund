@@ -196,6 +196,12 @@ namespace Volund.Testing
             return true;
         }
 
+        internal void PublishFields(KitObject record, KitMachine writer)
+        {
+            var view = OwnedView(record, writer);
+            Publish(record, writer, view.WithData(view.Position, view.Fields));
+        }
+
         private KitObject.View OwnedView(KitObject record, KitMachine writer)
         {
             CheckRecord(record);
@@ -273,6 +279,13 @@ namespace Volund.Testing
                     // SendZDOs yields to queued traffic, client 1060-1072, dedicated 1043-1055.
                     if (link.Disconnected || link.QueuedBytes > 8192 || Draw() < link.Loss)
                     { u.Due = Elapsed + .05; continue; }
+                    if (u.View.Fields.TryGetValue(Volund.Net.HoldNote.Name, out var outgoingNote) &&
+                        !u.From.Holds.Service.NoteIsLive(u.Record.Key, outgoingNote))
+                    {
+                        u.View = WithoutNote(u.View);
+                        if (u.Record.Views[u.From].Fields.TryGetValue(Volund.Net.HoldNote.Name, out var local) &&
+                            ReferenceEquals(local, outgoingNote)) RemoveData(u.Record, u.From, Volund.Net.HoldNote.Name, false);
+                    }
                     u.InTransit = true;
                     link.LastArrival = Math.Max(link.LastArrival, Elapsed + link.Delay + Draw() * link.Jitter);
                     u.Due = link.LastArrival + Draw() * link.Reorder;
@@ -301,7 +314,7 @@ namespace Volund.Testing
         }
 
         // HoldNetwork's Deserialize prefix clears its field before the vanilla reader
-        // merges the remaining byte fields. The load postfix removes it from disk data.
+        // merges the remaining byte fields. The world-load sweep removes saved notes.
         private static KitObject.View WithoutNote(KitObject.View view)
         {
             if (!view.Fields.ContainsKey(Volund.Net.HoldNote.Name)) return view;

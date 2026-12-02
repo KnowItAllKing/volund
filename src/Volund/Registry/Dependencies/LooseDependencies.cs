@@ -63,7 +63,7 @@ namespace Volund.Registry.Dependencies
             "Measure water height for landings and surface movement, with tar filtered separately.", Assemblies.Valheim, "Floating", "GetLiquidLevel", Scope.Static, "float", new[] { "UnityEngine.Vector3", "float", "LiquidType" }, new[] { Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Optional(ServiceCatalog.Motion) });
 
         internal static readonly FieldDependency Identity = Declare.Field("loose.identity",
-            "Pin the drop to its network identity.", Assemblies.Valheim, "ZDO", "m_uid", Scope.Instance, "ZDOID", new[] { Need.Optional(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.PeerChannel) });
+            "Pin the drop to its network identity.", Assemblies.Valheim, "ZDO", "m_uid", Scope.Instance, "ZDOID", new[] { Need.Optional(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests) });
 
         internal static readonly MethodDependency Placed = Declare.Method("loose.placed",
             "Refuse placed items.", Assemblies.Valheim, "ItemDrop", "IsPiece", Scope.Instance, "bool", new string[0], Required);

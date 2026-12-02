@@ -14,7 +14,8 @@
 - The live report records module version IDs without reading game files. Full-assembly type rename hints are available in the offline checker.
 - Probe results now reach `Api.StatusChanged` subscribers, including Volund’s player-hold handler, on the next Volund `Update`. In 0.6.0 subscribers heard during the probe. `Api.GetStatus` still reflects the result immediately.
 - Registry descriptions no longer name a consumer's tests. This wording change does not affect behavior.
-- `owner-requests` routes bounded requests to a loaded body owner and reports claim endings. Coverage checks ownership-taking calls and bindings. NetKit can hand off, unload and rebuild bodies, delay the server’s ownership view, and run the ordered ownership sweep.
+- `owner-requests` routes bounded requests to a loaded body owner and reports claim endings. Coverage checks ownership-taking calls and bindings. NetKit can hand off, unload and rebuild bodies, delay each machine’s ownership view independently, and run the ordered ownership sweep. The router gives callers fair access to each destination, waits for socket room within the original deadline, reports owner departure, and expires effect listeners.
+- Mods can read world time and schedule inputs, observe clock jumps and limit sleep skips on the server. `Schedule.Slot` gives the same 64-bit result for the same inputs. `NetKit` supports clock corrections and clients on opposite sides of a schedule boundary.
 
 - `body-holds` reserves a creature or loose item on its owner before charging the requester. Live offers restore a rebuilt incarnation or a new owner using the original deadline. A revocation fence keeps connected owners from writing simultaneously. Observers receive a 72-byte note. The guide covers the two refund windows and host restarts.
 

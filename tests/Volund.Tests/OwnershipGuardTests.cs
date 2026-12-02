@@ -44,4 +44,34 @@ public class OwnershipGuardTests
         Assert.Equal("Adapter::Bind", violation.Where);
         Assert.Equal("ownership-taking member", violation.Rule);
     }
+    private static class SetterFixtures
+    {
+        private static Need[] Required => new[] { Need.Required(FixtureServices.Walk) };
+        internal static readonly MethodDependency Storage = Declare.Method("fixture.storage", "Storage mutation.",
+            "assembly_valheim", "ZDOExtraData", "ReleaseOwner", Scope.Static, "void", Array.Empty<string>(), Required);
+        internal static readonly PropertyDependency Flag = Declare.Property("fixture.flag", "Writable property.",
+            "assembly_valheim", "ZDO", "Owner", Scope.Instance, "bool", true, true, Required);
+        internal static readonly MethodDependency Helper = Declare.Method("fixture.helper", "Indirect ownership helper.",
+            "assembly_valheim", "Container", "Use", Scope.Instance, "void", Array.Empty<string>(), Required);
+    }
+
+    [Fact]
+    public void ChecksUnusedSettersTwoLevelsOfHelpersOnEitherBuildAndNamedLookups()
+    {
+        string client = Directory.CreateTempSubdirectory("volund-coverage-client-").FullName;
+        string server = Directory.CreateTempSubdirectory("volund-coverage-server-").FullName;
+        string game = Path.Combine(server, "assembly_valheim.dll");
+        const string setters = "public class ZDO { public bool Owner {get;set;} } " +
+            "public class ZDOExtraData { public static void ReleaseOwner() {} } ";
+        File.WriteAllBytes(Path.Combine(client, "assembly_valheim.dll"), Fixture.CompileSource("assembly_valheim", setters, Array.Empty<string>()));
+        File.WriteAllBytes(game, Fixture.CompileSource("assembly_valheim", setters +
+            "class Container { void Use() => Claim(); void Claim() => ZDOExtraData.ReleaseOwner(); }", Array.Empty<string>()));
+        string dll = Path.Combine(server, "Volund.dll");
+        File.WriteAllBytes(dll, Fixture.CompileSource("Volund",
+            "class Reader { public object Find(string name) => typeof(ZDO).GetProperty(name); }", Array.Empty<string>(), game));
+        var violations = Coverage.Scan(dll, Catalog.Build(FixtureServices.All, typeof(SetterFixtures)), client, server);
+        Assert.Equal(new[] { "fixture.flag", "fixture.helper", "fixture.storage" },
+            violations.Where(v => v.Rule == "ownership-taking declaration").Select(v => v.Declared).Order());
+        Assert.Contains(violations, v => v.Where == "Reader::Find" && v.Rule.Contains("named lookup"));
+    }
 }

@@ -5,7 +5,7 @@ using Volund.Contracts;
 
 namespace Volund.Net
 {
-    internal enum OwnerOp : byte { Start, Probe, Permit, Offer, Check, Execute, Verdict, Final, End }
+    internal enum OwnerOp : byte { Start, Probe, Permit, Offer, Check, Execute, Verdict, Final, End, Identity, IdentityAck }
 
     // Each hop has one bounded, versioned envelope. Only the server may send identity or execution authority.
     internal sealed class OwnerWire
@@ -18,7 +18,7 @@ namespace Volund.Net
         internal double Remaining;
         internal PeerIdentity From;
         internal OwnerAnswerKind Kind;
-        internal long Seen;
+        internal long Seen, OwnerGeneration;
         internal string Reason = "";
         internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -49,7 +49,8 @@ namespace Volund.Net
             using var w = new BinaryWriter(stream);
             w.Write((byte)1); w.Write((byte)Op); w.Write(Id.ToByteArray()); w.Write(Token.ToByteArray());
             w.Write(Remaining); w.Write((byte)Kind); w.Write(Seen); Write(w, Reason);
-            w.Write(Target.User); w.Write(Target.Id);
+            // Final does not carry a target. Its existing 64-bit slot binds admission to the server-side connection.
+            w.Write(Op == OwnerOp.Final ? OwnerGeneration : Target.User); w.Write(Target.Id);
             Write(w, Key.PluginGuid); Write(w, Key.Name);
             w.Write(From.Peer); Write(w, From.PlatformUser); Write(w, From.ReportedPlatformUser);
             w.Write((byte)From.Backend); w.Write(From.ReportedPlayerId);
@@ -66,6 +67,7 @@ namespace Volund.Net
                 var m = new OwnerWire { Op = (OwnerOp)r.ReadByte(), Id = new Guid(Read(r, 16)), Token = new Guid(Read(r, 16)),
                     Remaining = r.ReadDouble(), Kind = (OwnerAnswerKind)r.ReadByte(), Seen = r.ReadInt64(), Reason = String(r, 512),
                     Target = new ObjectKey(r.ReadInt64(), r.ReadUInt32()) };
+                if (m.Op == OwnerOp.Final) m.OwnerGeneration = m.Target.User;
                 string plugin = String(r, 512), name = String(r, 512);
                 if (plugin.Length > 0 && name.Length > 0) m.Key = new Source(plugin, name);
                 m.From = new PeerIdentity(r.ReadInt64(), String(r, 2048), String(r, 2048), (PeerBackend)r.ReadByte(),

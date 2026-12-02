@@ -197,11 +197,13 @@ namespace Volund.Testing
             record.Instances.Remove(on);
             Retire(body);
             if (!record.Persistent && record.OwnerSeenBy(on) == on.Peer)
-            {
-                foreach (var replica in record.Instances.Values) Retire(replica);
-                record.Instances.Clear();
-                objects.Remove(record.Key);
-            }
+                DestroyRecord(record);
+        }
+        private void DestroyRecord(KitObject record)
+        {
+            foreach (var replica in record.Instances.Values) Retire(replica);
+            record.Instances.Clear();
+            objects.Remove(record.Key);
         }
         private static void Retire(KitInstance body)
         {
@@ -270,13 +272,14 @@ namespace Volund.Testing
         private void StepObjects(float seconds)
         {
             drivers.Clear();
+            if (DedicatedServer) Server.ReferencePosition = new Vector3(1000000, 0, 1000000);
             SyncOwners();
             if (!SweepOwnership) return;
             sweepTimer += seconds;
             if (sweepTimer <= 2) return;
             sweepTimer = 0;
             // ZDOMan.ReleaseZDOS/ReleaseNearbyZDOS: client 924-978, dedicated 907-961.
-            var peers = new[] { Server }.Concat(Clients.Where(c => c.Connected)).ToArray();
+            var peers = new[] { Server }.Concat(Clients.Where(c => c.Connected).OrderBy(c => c.JoinOrder)).ToArray();
             foreach (var candidate in peers)
             foreach (var record in objects.Values)
             {

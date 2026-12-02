@@ -34,7 +34,24 @@ namespace Volund.Tests
             Assert.Equal(c.Entries.Count, c.Entries.Select(e => e.Id).Distinct().Count());
             Assert.All(c.Entries, e => Assert.NotEmpty(e.Needs));
             Assert.All(c.Entries, e => Assert.False(string.IsNullOrWhiteSpace(e.Why)));
-            Assert.Equal(new[] { "motion", "wind", "test-input", "diagnostics", "health", "items", "bodies", "loose-bodies", "equip-completion", "player-contacts", "player-speed", "player-pose", "surface-footprints", "oriented-presentation", "traversal-input", "growth", "peer-channel", "admin-list-guard", "owner-requests", "body-holds" }, c.Services.Select(s => s.Id));
+            Assert.Equal(new[] { "motion", "wind", "test-input", "diagnostics", "health", "items", "bodies", "loose-bodies", "equip-completion", "player-contacts", "player-speed", "player-pose", "surface-footprints", "oriented-presentation", "traversal-input", "growth", "peer-channel", "admin-list-guard", "owner-requests", "world-clock", "body-holds" }, c.Services.Select(s => s.Id));
+        }
+
+        [Theory]
+        [InlineData("envman.skipping", "EnvMan", "IsTimeSkipping")]
+        [InlineData("player.is-sleeping", "Player", "IsSleeping")]
+        [InlineData("player.local-player", "Player", "m_localPlayer")]
+        public void MissingSleepFlagInputLeavesWorldClockUsable(string id, string type, string member)
+        {
+            using var view = new CecilView(Managed);
+            var owner = view.FindTypeDefinition(Assemblies.Valheim, type);
+            owner.Methods.Cast<Mono.Cecil.IMemberDefinition>().Concat(owner.Fields)
+                .Single(m => m.Name == member).Name = "RenamedSleepInput";
+            var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+            var clock = report.Services.Single(service => service.Service == ServiceNames.WorldClock);
+            Assert.Equal(ServiceState.Degraded, clock.State);
+            Assert.True(clock.IsUsable);
+            Assert.Equal(id, Assert.Single(clock.Failures).EntryId);
         }
 
         [Theory]
@@ -94,6 +111,7 @@ namespace Volund.Tests
 
         [Theory]
         [InlineData("ZRpc", "Invoke", ServiceNames.PeerChannel, ServiceNames.AdminListGuard)]
+        [InlineData("ZRpc", "Invoke", ServiceNames.OwnerRequests, ServiceNames.AdminListGuard)]
         [InlineData("ZNet", "RPC_AdminList", ServiceNames.AdminListGuard, ServiceNames.PeerChannel)]
         public void ChannelAndAdminGuardFailIndependently(string type, string member, string affected, string healthy)
         {
@@ -121,7 +139,7 @@ namespace Volund.Tests
         [Fact]
         public void ServiceNamesMatchTheCatalog()
         {
-            Assert.Equal(new[] { ServiceNames.Motion, ServiceNames.Wind, ServiceNames.TestInput, ServiceNames.Diagnostics, ServiceNames.Health, ServiceNames.Items, ServiceNames.Bodies, ServiceNames.LooseBodies, ServiceNames.EquipCompletion, ServiceNames.PlayerContacts, ServiceNames.PlayerSpeed, ServiceNames.PlayerPose, ServiceNames.SurfaceFootprints, ServiceNames.OrientedPresentation, ServiceNames.TraversalInput, ServiceNames.Growth, ServiceNames.PeerChannel, ServiceNames.AdminListGuard, ServiceNames.OwnerRequests, ServiceNames.BodyHolds },
+            Assert.Equal(new[] { ServiceNames.Motion, ServiceNames.Wind, ServiceNames.TestInput, ServiceNames.Diagnostics, ServiceNames.Health, ServiceNames.Items, ServiceNames.Bodies, ServiceNames.LooseBodies, ServiceNames.EquipCompletion, ServiceNames.PlayerContacts, ServiceNames.PlayerSpeed, ServiceNames.PlayerPose, ServiceNames.SurfaceFootprints, ServiceNames.OrientedPresentation, ServiceNames.TraversalInput, ServiceNames.Growth, ServiceNames.PeerChannel, ServiceNames.AdminListGuard, ServiceNames.OwnerRequests, ServiceNames.WorldClock, ServiceNames.BodyHolds },
                 ServiceCatalog.All.Select(s => s.Id));
         }
 

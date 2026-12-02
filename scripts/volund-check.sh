@@ -35,7 +35,8 @@ case "${1:-}" in
             echo "volund-check: building Volund failed" >&2
             exit 2
         fi
-        exec dotnet "$TOOL_DLL" coverage --volund "$ROOT/src/Volund/bin/Debug/Volund.dll" "$@"
+        refs="$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)"
+        exec dotnet "$TOOL_DLL" coverage --assemblies "${refs}game" --server-assemblies "${refs}server" --volund "$ROOT/src/Volund/bin/Debug/Volund.dll" "$@"
         ;;
     list|release-guard|compare-live)
         exec dotnet "$TOOL_DLL" "$@"

@@ -88,6 +88,7 @@ public class OwnerRequestTests
         using var h = k.Server.Requests.Handle(Key, r => OwnerVerdict.Admit(r.Payload));
         OwnerAnswer answer = default;
         k.Server.Requests.Send(Key, o.Key, size < 0 ? null : new byte[size], seconds, a => answer = a);
+        k.Step();
         Assert.Equal(valid ? OwnerAnswerKind.Admitted : OwnerAnswerKind.Unavailable, answer.Kind);
         Assert.Equal(valid ? size : 0, answer.Reply.Length);
     }
@@ -100,14 +101,15 @@ public class OwnerRequestTests
         k.Link(c, k.Server).Hold();
         for (int i = 0; i < 8; i++) tickets.Add(c.Requests.Send(Key, o.Key, Bytes, 10, answers.Add));
         c.Requests.Send(Key, o.Key, Bytes, 10, answers.Add);
+        k.Step(.001f);
         Assert.Equal(OwnerAnswerKind.RateLimited, Assert.Single(answers).Kind);
         Assert.All(tickets, t => { Assert.True(t.Pending); t.Cancel(); Assert.False(t.Pending); });
         o = k.Spawn("body", default, c);
         for (int i = 8; i < 20; i++) Assert.Equal(OwnerAnswerKind.Refused, Send(k, c, o).Kind);
         Assert.Equal(OwnerAnswerKind.RateLimited, Send(k, c, o).Kind);
-        k.Step(.99f);
+        k.Step(.65f);
         Assert.Equal(OwnerAnswerKind.RateLimited, Send(k, c, o).Kind);
-        k.Step(.011f);
+        k.Step(.2f);
         Assert.Equal(OwnerAnswerKind.Refused, Send(k, c, o).Kind);
         k.DedicatedServer = false;
         Assert.Equal(OwnerAnswerKind.Refused, Send(k, k.Server, k.Spawn("body", default, k.Server)).Kind);
@@ -172,7 +174,7 @@ public class OwnerRequestTests
         using var h = owner.Requests.Handle(Key, _ => { handled++; return OwnerVerdict.Admit(); });
         var answers = new List<OwnerAnswer>();
         var t = k.Server.Requests.Send(Key, o.Key, Bytes, .5f, answers.Add);
-        k.Step(.0625f); k.Step(.0625f);
+        k.Step(.03125f); k.Step(.03125f); k.Step(.0625f);
         var link = holdVerdict ? k.Link(owner, k.Server) : k.Link(k.Server, owner);
         link.Hold();
 

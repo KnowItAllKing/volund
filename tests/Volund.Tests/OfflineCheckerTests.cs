@@ -85,7 +85,7 @@ namespace Volund.Tests
         [InlineData("bad-date", 2)]
         [InlineData("obsolete", 0)]
         [InlineData("update-vanished", 2)]
-        [InlineData("vanished", 0)]
+        [InlineData("vanished", 3)]
         public void ServerChecksReviewedPairsEvenAgainstABlessedServer(string scenario, int expected)
         {
             var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())).FullName;
@@ -179,6 +179,82 @@ namespace Volund.Tests
                 "--baseline", path, "--json", json }, new StringWriter(), new StringWriter(), catalog));
             Assert.Equal("server", JsonDocument.Parse(File.ReadAllText(json)).RootElement.GetProperty("role").GetString());
             Assert.Contains(command, JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("note").GetString());
+        }
+
+        private static string ServerManaged => Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(RegistryTests.Managed)), "server");
+
+        /// <summary>A copy of the committed registry files in a fresh folder, for runs that may write a baseline.</summary>
+        private static string CopyRegistry()
+        {
+            string dir = Directory.CreateTempSubdirectory("volund-role-").FullName;
+            foreach (string name in new[] { "baseline.json", "baseline.server.json", "baseline.divergence.json" })
+                File.Copy(Path.Combine(ClientBuild.Registry, name), Path.Combine(dir, name));
+            return dir;
+        }
+
+        [Fact]
+        public void TheRefusalComparesModuleIdentityNotJustTheName()
+        {
+            var other = new Baseline();
+            other.Game.Assemblies.Add(new AssemblyIdentity { Name = "assembly_valheim", Mvid = "11111111-1111-1111-1111-111111111111" });
+            GameIdentity Build(string mvid)
+            {
+                var game = new GameIdentity();
+                game.Assemblies.Add(new AssemblyIdentity { Name = "assembly_valheim", Mvid = mvid });
+                return game;
+            }
+            Assert.Null(Program.OtherRolesBuild("server", Build("22222222-2222-2222-2222-222222222222"), other));
+            Assert.Null(Program.OtherRolesBuild("client", Build("22222222-2222-2222-2222-222222222222"), other));
+            Assert.Null(Program.OtherRolesBuild("server", Build("11111111-1111-1111-1111-111111111111"), null));
+            Assert.Contains("client MVID", Program.OtherRolesBuild("server", Build("11111111-1111-1111-1111-111111111111"), other));
+            Assert.Contains("server MVID", Program.OtherRolesBuild("client", Build("11111111-1111-1111-1111-111111111111"), other));
+        }
+
+        // A server-role update from the genuine server build, with the committed client baseline beside it (another
+        // assembly_valheim MVID), is accepted and leaves the recorded server identity as it was.
+        [Fact]
+        public void AcceptsTheServerBuildForAServerUpdate()
+        {
+            string dir = CopyRegistry();
+            string path = Path.Combine(dir, "baseline.server.json");
+            var error = new StringWriter();
+            Assert.Equal(0, Program.Run(new[] { "--role", "server", "--assemblies", ServerManaged, "--baseline", path,
+                "--update-baseline", "--quiet" }, new StringWriter(), error));
+            Assert.Equal("", error.ToString());
+            Assert.Equal(Baseline.Load(Path.Combine(ClientBuild.Registry, "baseline.server.json")).Game.Assemblies.Select(a => a.Mvid),
+                Baseline.Load(path).Game.Assemblies.Select(a => a.Mvid));
+        }
+
+        // The mirror of the server-role refusal: a client-role update against the dedicated server's DLLs would write the
+        // server's identity into baseline.json.
+        [Fact]
+        public void RefusesServerModulesForClientUpdate()
+        {
+            string dir = CopyRegistry();
+            string path = Path.Combine(dir, "baseline.json");
+            byte[] before = File.ReadAllBytes(path);
+            var error = new StringWriter();
+            Assert.Equal(2, Program.Run(new[] { "--assemblies", ServerManaged, "--baseline", path, "--update-baseline" },
+                new StringWriter(), error));
+            Assert.Contains("client update refused: assembly_valheim matches the server MVID", error.ToString());
+            Assert.Equal(before, File.ReadAllBytes(path));
+        }
+
+        // After a client baseline was blessed from the server build, every reviewed divergence vanishes; the server check
+        // must then ask for review instead of passing.
+        [Fact]
+        public void AServerCheckWithVanishedDivergencesNeedsReview()
+        {
+            string dir = CopyRegistry();
+            File.Copy(Path.Combine(dir, "baseline.server.json"), Path.Combine(dir, "baseline.json"), overwrite: true);
+            string json = Path.Combine(dir, "check.json");
+            var output = new StringWriter();
+            Assert.Equal(CheckReport.ExitBodyChanged, Program.Run(new[] { "--role", "server", "--assemblies", ServerManaged,
+                "--baseline", Path.Combine(dir, "baseline.server.json"), "--json", json, "--quiet" }, output, new StringWriter()));
+            var report = JsonDocument.Parse(File.ReadAllText(json)).RootElement;
+            Assert.Equal("review", report.GetProperty("verdict").GetString());
+            Assert.NotEmpty(report.GetProperty("summary").GetProperty("vanishedDifferences").EnumerateArray());
+            Assert.Contains("vanished-divergence", output.ToString());
         }
 
         [ClientBuildFact]

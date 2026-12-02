@@ -28,8 +28,8 @@ The script builds the checker, prints a human-readable summary, and writes a JSO
 |---|---|---|
 | `0` | Every offline-verifiable entry matches, and all existing method fingerprints match. Missing fingerprints are reported separately as `no-baseline`; packaging rejects them. | If the game version in the summary differs from `game.version` in `src/Volund/Registry/baseline.json`, follow [Section 1a](#1a-a-new-game-build-with-no-detected-changes-exit-0). Otherwise, nothing to fix—build and test the solution. |
 | `1` | A registry check failed, coverage found a violation (including a missing method record in either baseline), a release DLL failed inspection, or `compare-live` found a role or module mismatch. | Follow [Section 3](#3-fix-a-missing-or-changed-entry-exit-1). |
-| `2` | Invalid input or a refused baseline update, including client modules supplied for a server update or a vanished divergence awaiting review. | Check the error message and fix the invocation or file. |
-| `3` | A registered method body changed, appeared or disappeared, or a server check found an unreviewed client/server pair or a stale hash in a reviewed pair. | Follow [Section 4](#4-review-a-changed-method-body-exit-3). |
+| `2` | Invalid input or a refused baseline update, including client modules supplied for a server update, server modules supplied for a client update, or a vanished divergence awaiting review. An unexpected checker error also exits `2` and prints its stack trace. | Check the error message and fix the invocation or file. |
+| `3` | A registered method body changed, appeared or disappeared, or a server check found an unreviewed client/server pair, a stale hash in a reviewed pair, or a reviewed pair that no longer differs (`vanished-divergence`, usually a client baseline blessed from the server build). | Follow [Section 4](#4-review-a-changed-method-body-exit-3). |
 | `4` | (`release-guard` only) The plugin ID is still set to the placeholder value. | Follow [Section 7](#7-other-commands). |
 
 ## 1a. A new game build with no detected changes (exit 0)

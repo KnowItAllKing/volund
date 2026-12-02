@@ -113,9 +113,12 @@ namespace Volund.Checking
         internal bool AnyFailure => Results.Any(r => r.IsFailure);
 
         /// <summary>0 all verifiable entries ok; 1 something missing/changed; 3 only method bodies changed.</summary>
-        internal int ExitCode => AnyFailure ? ExitBroken : BodyChangedCount > 0 || UnreviewedDifferences.Count > 0 ? ExitBodyChanged : ExitOk;
+        // A divergence review that no longer matches anything (vanished) means one baseline was blessed from the wrong
+        // build or a review is stale; either needs a person, like an unreviewed one.
+        private bool NeedsReview => BodyChangedCount > 0 || UnreviewedDifferences.Count > 0 || VanishedDifferences.Count > 0;
+        internal int ExitCode => AnyFailure ? ExitBroken : NeedsReview ? ExitBodyChanged : ExitOk;
 
-        internal string Verdict => AnyFailure ? "broken" : BodyChangedCount > 0 || UnreviewedDifferences.Count > 0 ? "review" : "ok";
+        internal string Verdict => AnyFailure ? "broken" : NeedsReview ? "review" : "ok";
 
         /// <summary>Assumptions to re-verify because an entry they watch failed or its body changed.</summary>
         internal List<Recheck> Rechecks()
@@ -150,6 +153,8 @@ namespace Volund.Checking
             {
                 if (BodyChangedCount > 0) counts.Add($"body-changed {BodyChangedCount}");
                 if (NoBaselineCount > 0) counts.Add($"no-baseline {NoBaselineCount}");
+                if (UnreviewedDifferences.Count > 0) counts.Add($"unreviewed-divergence {UnreviewedDifferences.Count}");
+                if (VanishedDifferences.Count > 0) counts.Add($"vanished-divergence {VanishedDifferences.Count}");
             }
             string head = Mode == "offline" ? $"volund-check {Verdict}" : "Volund self-check";
             if (Role != null) head += " | role " + Role;

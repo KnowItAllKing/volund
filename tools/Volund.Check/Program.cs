@@ -53,7 +53,8 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine("volund-check: " + e.Message);
+                // Usage errors return through Fail; anything thrown here is a checker defect, so keep its stack trace.
+                Console.Error.WriteLine("volund-check: unexpected error: " + e);
                 return CheckReport.ExitUsage;
             }
         }
@@ -140,9 +141,16 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             CheckReport report = OfflineChecker.Run(catalog, view, baseline, baselinePath, role);
             report.ReportPath = jsonPath;
 
+            string registry = Path.GetDirectoryName(Path.GetFullPath(baselinePath));
+            if (flags.Contains("--update-baseline"))
+            {
+                // Each role's baseline must be blessed from that role's build: refuse the build the other role recorded.
+                string refusal = OtherRolesBuild(role, report.Game, Baseline.Load(Path.Combine(registry,
+                    role == "client" ? "baseline.server.json" : "baseline.json")));
+                if (refusal != null) return Fail(error, refusal, usage: false);
+            }
             if (role == "server")
             {
-                string registry = Path.GetDirectoryName(Path.GetFullPath(baselinePath));
                 var client = Baseline.Load(Path.Combine(registry, "baseline.json"));
                 if (client == null) return Fail(error, "client baseline missing for divergence review.", usage: false);
                 try
@@ -156,9 +164,6 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
                 }
                 if (flags.Contains("--update-baseline"))
                 {
-                    var clientModule = client.Game.Assemblies.Find(a => a.Name == "assembly_valheim");
-                    if (clientModule?.Mvid != null && report.Game.Assemblies.Any(a => a.Name == clientModule.Name && a.Mvid == clientModule.Mvid))
-                        return Fail(error, "server update refused: assembly_valheim matches the client MVID.", usage: false);
                     if (report.VanishedDifferences.Count != 0 && report.UnreviewedDifferences.Count == 0)
                         return Fail(error, "server update refused: verify the server build and review vanished divergences first.", usage: false);
                 }
@@ -186,6 +191,15 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
 
             WriteOutputs(report, jsonPath, flags, output);
             return report.ExitCode;
+        }
+
+        /// <summary>A refusal when <paramref name="current"/>'s assembly_valheim is the build the other role's baseline
+        /// records; null otherwise.</summary>
+        internal static string OtherRolesBuild(string role, GameIdentity current, Baseline other)
+        {
+            var module = other?.Game.Assemblies.Find(a => a.Name == "assembly_valheim");
+            if (module?.Mvid == null || !current.Assemblies.Any(a => a.Name == module.Name && a.Mvid == module.Mvid)) return null;
+            return $"{role} update refused: assembly_valheim matches the {(role == "client" ? "server" : "client")} MVID.";
         }
 
         private static void WriteOutputs(CheckReport report, string jsonPath, HashSet<string> flags, TextWriter output)

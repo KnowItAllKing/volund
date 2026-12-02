@@ -40,6 +40,7 @@
       <Private>false</Private>
     </Reference>
     <Reference Include="$(LibDir)bepinex/BepInEx.dll" Private="false" />
+    <Reference Include="$(LibDir)bepinex/0Harmony.dll" Private="false" />
     <Reference Include="$(LibDir)game/assembly_valheim.dll" Private="false" />
     <Reference Include="$(LibDir)game/assembly_utils.dll" Private="false" />
     <Reference Include="$(LibDir)game/UnityEngine.dll" Private="false" />

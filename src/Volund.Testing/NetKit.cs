@@ -21,10 +21,44 @@ namespace Volund.Testing
         public int ServerVersion { get; set; } = PeerProtocol.Version;
         /// <summary>Per-client versions, in client order. Unspecified clients use the production version.</summary>
         public IReadOnlyList<int> ClientVersions { get; set; } = Array.Empty<int>();
-        /// <summary>Total simulated world-sync bytes queued for each joining client (0 keeps the fixed-queue mode).</summary>
+        /// <summary>Total simulated world-sync object bytes queued for each joining client (0 keeps the fixed-queue mode).
+        /// The default figures model a small test world; a join into a large base may be 1 to 3 MB, an unmeasured estimate.</summary>
         public int JoinSyncBytes { get; set; }
-        /// <summary>Outbound server-to-client socket drain rate in bytes per second when <see cref="JoinSyncBytes"/> is positive.</summary>
+        /// <summary>Outbound server-to-client send rate in bytes per second when <see cref="JoinSyncBytes"/> or
+        /// <see cref="JoinRoutedBytes"/> is positive. The default is the rate the game fixes for Steam (153,600 B/s).</summary>
         public double QueueDrainBytesPerSecond { get; set; } = 153600;
+        /// <summary>How world sync refills the queue. The default is the game's rule.</summary>
+        public SyncRefillMode SyncRefill { get; set; } = SyncRefillMode.Game;
+        /// <summary>Bytes the server queues to each joining client at once, ignoring the queue, as routed messages do
+        /// (game RPCs and mods' join-time messages; 0.1 to 1 MB for a large modded server is an unmeasured estimate).</summary>
+        public int JoinRoutedBytes { get; set; }
+        /// <summary>Game mode: the server's frame time in seconds (default 0.02, 50 fps). World sync runs once per frame.
+        /// Step the kit by this time so the library updates once per server frame, as it does in the game.</summary>
+        public double SyncFrameSeconds { get; set; } = 0.02;
+        /// <summary>Game mode: peers on the server, which world sync visits one per frame. Zero or fewer than the kit's
+        /// connected clients means the connected clients; extra peers stand for players without a kit machine.</summary>
+        public int SyncPeers { get; set; }
+        /// <summary>Game mode: bytes of one serialized world object. A sync package may pass its room by one object.</summary>
+        public int SyncObjectBytes { get; set; } = 300;
+        /// <summary>Game mode: seconds from a byte leaving the server to its acknowledgement (default 0.1). Server-to-client
+        /// frames also arrive no earlier than half of it after they leave the socket.</summary>
+        public double RoundTripSeconds { get; set; } = 0.1;
+        /// <summary>Game mode: maximum random extra seconds added to each acknowledgement (default 0.02). Acknowledgements
+        /// stay in send order.</summary>
+        public double RoundTripJitterSeconds { get; set; } = 0.02;
+    }
+
+    /// <summary>How the kit refills a joining client's server socket queue with simulated world sync.</summary>
+    public enum SyncRefillMode
+    {
+        /// <summary>The game's rule, the default. World sync checks each peer once per send cycle and sends only while the
+        /// queue is at or below 8,192 bytes; Steam counts sent bytes until they are acknowledged. Between checks the queue
+        /// drains, and library frames pass in those gaps.</summary>
+        Game,
+        /// <summary>A deliberately harsh worst case that the game does not produce: the queue is refilled to 10,240 bytes
+        /// the instant it reaches 8,192 and drains with no acknowledgement delay, so no library frame finds room until the
+        /// whole sync has drained.</summary>
+        InstantWorstCase
     }
 
     /// <summary>One deterministic transport or diagnostic event.</summary>
@@ -49,17 +83,38 @@ namespace Volund.Testing
     /// <summary>Controls for one direction of a direct connection. Durations are in seconds.</summary>
     public sealed class KitLink
     {
+        private readonly NetKit kit;
         private readonly Action<KitLink> discard;
         private bool disconnected;
-        internal KitLink(Action<KitLink> discard) => this.discard = discard;
+        internal KitLink(NetKit kit, Action<KitLink> discard, uint seed)
+        {
+            this.kit = kit;
+            this.discard = discard;
+            ackRandom = seed;
+        }
         /// <summary>World-sync refill ceiling matching ZDOMan.SendZDOs (10,240 bytes).</summary>
         public const int SyncRefillTarget = 10240;
         /// <summary>World-sync refill threshold matching ZDOMan.SendZDOs (8,192 bytes).</summary>
         public const int SyncRefillThreshold = 8192;
-        private int syncBacklogBytes;
+        /// <summary>Least room under 10,240 bytes for which ZDOMan.SendZDOs sends (2,048 bytes).</summary>
+        public const int SyncMinimumRoom = 2048;
+        private int syncBacklogBytes, queuedBytes;
         private double drainBytesPerSecond, drainRemainder;
-        /// <summary>Bytes of simulated background traffic already queued on this outbound socket.</summary>
-        public int QueuedBytes { get; set; }
+        /// <summary>Bytes queued on this outbound socket. In the game mode with a send rate these are bytes not yet
+        /// acknowledged; setting it replaces the socket's contents with that many unsent bytes.</summary>
+        public int QueuedBytes
+        {
+            get => queuedBytes;
+            set
+            {
+                queuedBytes = value;
+                if (Game) ResetSocket();
+            }
+        }
+        /// <summary>World-sync checks of this link made while it had backlog (game mode).</summary>
+        public long SyncChecks { get; private set; }
+        /// <summary>World-sync packages sent on this link (game mode).</summary>
+        public long SyncPackages { get; private set; }
         /// <summary>Remaining world-sync bytes to refill into this link's queue (0 disables refill).</summary>
         public int SyncBacklogBytes
         {
@@ -70,7 +125,8 @@ namespace Volund.Testing
                 syncBacklogBytes = value;
             }
         }
-        /// <summary>Outbound socket drain rate in bytes per second when positive (0 keeps fixed <see cref="QueuedBytes"/>).</summary>
+        /// <summary>Outbound socket send rate in bytes per second when positive (0 keeps fixed <see cref="QueuedBytes"/>).
+        /// In the game mode bytes leave the queue only when acknowledged, after they are sent at this rate.</summary>
         public double DrainBytesPerSecond
         {
             get => drainBytesPerSecond;
@@ -80,8 +136,9 @@ namespace Volund.Testing
                 drainBytesPerSecond = value;
             }
         }
-        /// <summary>Start simulated world-sync refill on this link: refills <see cref="QueuedBytes"/> to 10,240 whenever
-        /// it is at or below 8,192 while draining at <paramref name="drainBytesPerSecond"/>.</summary>
+        /// <summary>Start simulated world sync on this link with the kit's <see cref="NetKitOptions.SyncRefill"/> mode. In
+        /// the game mode the sync sends its first package at its next check of this peer; in the instant worst case it
+        /// refills <see cref="QueuedBytes"/> to 10,240 at once and whenever it is at or below 8,192.</summary>
         public void StartSyncRefill(int backlogBytes, double drainBytesPerSecond = 153600)
         {
             if (backlogBytes < 0) throw new ArgumentOutOfRangeException(nameof(backlogBytes));
@@ -89,7 +146,7 @@ namespace Volund.Testing
             syncBacklogBytes = backlogBytes;
             this.drainBytesPerSecond = drainBytesPerSecond;
             drainRemainder = 0;
-            RefillSync();
+            if (!Game) RefillSync();
         }
         internal void ResetQueue()
         {
@@ -100,6 +157,99 @@ namespace Volund.Testing
                 drainRemainder = 0;
             }
         }
+
+        // Game mode. Valheim 1.0.32; line numbers are client decompile / dedicated server decompile.
+        // ZSteamSocket.GetSendQueueSize (342 / 346) adds m_cbSentUnackedReliable (357 / 361): a sent byte stays in the
+        // queue until acknowledged. RegisterGlobalCallbacks (79, 82-83 / 79, 82-83) fixes SendRateMin and SendRateMax
+        // at 153,600 B/s.
+        private const int PacketBytes = 1200;
+        private readonly Queue<(double At, int Bytes)> unsent = new Queue<(double, int)>();
+        private readonly Queue<(double At, int Bytes)> unacked = new Queue<(double, int)>();
+        private int unsentHeadSent;
+        private long unsentBytes;
+        private double wireFree, lastAck;
+        private uint ackRandom;
+        private bool Game => kit.SyncMode == SyncRefillMode.Game;
+
+        private void ResetSocket()
+        {
+            unsent.Clear();
+            unacked.Clear();
+            unsentHeadSent = 0;
+            unsentBytes = 0;
+            wireFree = lastAck = kit.Elapsed;
+            if (queuedBytes > 0) Enqueue(kit.Elapsed, queuedBytes, counted: true);
+        }
+
+        private void Enqueue(double at, int bytes, bool counted = false)
+        {
+            if (!counted) queuedBytes += bytes;
+            unsent.Enqueue((at, bytes));
+            unsentBytes += bytes;
+        }
+
+        // Adds bytes the server sent on this socket. Returns the earliest arrival time for a frame in the game mode.
+        internal double AddSent(int bytes)
+        {
+            if (!Game)
+            {
+                QueuedBytes += bytes;
+                return 0;
+            }
+            double now = kit.Elapsed;
+            Enqueue(now, bytes);
+            if (drainBytesPerSecond <= 0) return 0;
+            return Math.Max(wireFree, now) + unsentBytes / drainBytesPerSecond + kit.RoundTrip / 2;
+        }
+
+        // Sends unsent bytes at the send rate in packets and removes acknowledged ones, up to the given kit time.
+        internal void AdvanceSocket(double now)
+        {
+            if (!Game || drainBytesPerSecond <= 0) return;
+            while (unsent.Count > 0)
+            {
+                var head = unsent.Peek();
+                double start = Math.Max(wireFree, head.At);
+                if (start > now) break;
+                int part = Math.Min(PacketBytes, head.Bytes - unsentHeadSent);
+                wireFree = start + part / drainBytesPerSecond;
+                unsentHeadSent += part;
+                unsentBytes -= part;
+                if (unsentHeadSent >= head.Bytes) { unsent.Dequeue(); unsentHeadSent = 0; }
+                ackRandom = unchecked(ackRandom * 1664525u + 1013904223u);
+                lastAck = Math.Max(lastAck, wireFree + kit.RoundTrip + kit.RoundTripJitter * (ackRandom / 4294967296d));
+                unacked.Enqueue((lastAck, part));
+            }
+            while (unacked.Count > 0 && unacked.Peek().At <= now) queuedBytes -= unacked.Dequeue().Bytes;
+        }
+
+        // ZDOMan.SendZDOs (1060-1126 / 1043-1109), called with flush false.
+        internal void SyncCheck(double at)
+        {
+            // CreateSyncList finds nothing to send once the backlog is gone (1073-1076 / 1056-1059).
+            if (syncBacklogBytes <= 0) return;
+            SyncChecks++;
+            // No send above 10,240 bytes (1063 / 1046), nor with less than 2,048 bytes of room (1067-1068 / 1050-1051):
+            // so a send only at or below 8,192.
+            if (queuedBytes > SyncRefillTarget) return;
+            int room = SyncRefillTarget - queuedBytes;
+            if (room < SyncMinimumRoom) return;
+            // The package starts with the invalid-sector count (4 bytes) and writes objects while its size is at most
+            // the room, testing before each object (1099 / 1082): it can pass the room by one whole object. Then the
+            // terminating ZDOID (12 bytes) and the RPC's method hash and package length (8 bytes, ZRpc.Invoke).
+            int size = 4, taken = 0;
+            while (size <= room && taken < syncBacklogBytes)
+            {
+                int item = Math.Min(kit.SyncObjectBytes, syncBacklogBytes - taken);
+                size += item;
+                taken += item;
+            }
+            syncBacklogBytes -= taken;
+            SyncPackages++;
+            // m_rpc.Invoke("ZDOData") (1123 / 1106) queues the package on the socket.
+            Enqueue(at, size + 12 + 8);
+        }
+
         internal void RefillSync()
         {
             if (syncBacklogBytes <= 0 || QueuedBytes > SyncRefillThreshold) return;
@@ -107,9 +257,10 @@ namespace Volund.Testing
             QueuedBytes += add;
             syncBacklogBytes -= add;
         }
+        // The instant worst case: refills the moment the queue reaches 8,192 and drains with no acknowledgement delay.
         internal void AdvanceQueue(float seconds)
         {
-            if (drainBytesPerSecond <= 0 && syncBacklogBytes <= 0) return;
+            if (Game || drainBytesPerSecond <= 0 && syncBacklogBytes <= 0) return;
             RefillSync();
             if (drainBytesPerSecond <= 0) return;
             double drain = drainBytesPerSecond * seconds + drainRemainder;
@@ -444,8 +595,17 @@ namespace Volund.Testing
         private readonly List<PeerProtocol> retired = new List<PeerProtocol>();
         private readonly List<HoldService> retiredHolds = new();
         private readonly bool clientFirst;
-        private readonly int joinSyncBytes;
+        private readonly int joinSyncBytes, joinRoutedBytes;
         private readonly double queueDrainBytesPerSecond;
+        internal SyncRefillMode SyncMode { get; }
+        internal double RoundTrip { get; }
+        internal double RoundTripJitter { get; }
+        internal int SyncObjectBytes { get; }
+        private readonly double syncFrameSeconds;
+        private readonly int syncPeers;
+        private double syncCarry;
+        private float syncTimer;
+        private int nextSyncPeer = -1;
         internal void Retire(PeerProtocol protocol) => retired.Add(protocol);
         internal void Retire(HoldService service)
         {
@@ -507,10 +667,29 @@ namespace Volund.Testing
             WorldUid = options.WorldUid;
             clientFirst = options.ClientRegistersFirst;
             if (options.JoinSyncBytes < 0) throw new ArgumentOutOfRangeException(nameof(options), "JoinSyncBytes cannot be negative.");
-            if (options.JoinSyncBytes > 0 && (!double.IsFinite(options.QueueDrainBytesPerSecond) || options.QueueDrainBytesPerSecond <= 0))
+            if (options.JoinRoutedBytes < 0) throw new ArgumentOutOfRangeException(nameof(options), "JoinRoutedBytes cannot be negative.");
+            if ((options.JoinSyncBytes > 0 || options.JoinRoutedBytes > 0) &&
+                (!double.IsFinite(options.QueueDrainBytesPerSecond) || options.QueueDrainBytesPerSecond <= 0))
                 throw new ArgumentOutOfRangeException(nameof(options), "QueueDrainBytesPerSecond must be finite and positive.");
+            if (options.SyncRefill != SyncRefillMode.Game && options.SyncRefill != SyncRefillMode.InstantWorstCase)
+                throw new ArgumentOutOfRangeException(nameof(options), "SyncRefill is not a defined mode.");
+            if (!double.IsFinite(options.SyncFrameSeconds) || options.SyncFrameSeconds <= 0)
+                throw new ArgumentOutOfRangeException(nameof(options), "SyncFrameSeconds must be finite and positive.");
+            if (options.SyncPeers < 0) throw new ArgumentOutOfRangeException(nameof(options), "SyncPeers cannot be negative.");
+            if (options.SyncObjectBytes <= 0) throw new ArgumentOutOfRangeException(nameof(options), "SyncObjectBytes must be positive.");
+            if (!double.IsFinite(options.RoundTripSeconds) || options.RoundTripSeconds < 0)
+                throw new ArgumentOutOfRangeException(nameof(options), "RoundTripSeconds must be finite and not negative.");
+            if (!double.IsFinite(options.RoundTripJitterSeconds) || options.RoundTripJitterSeconds < 0)
+                throw new ArgumentOutOfRangeException(nameof(options), "RoundTripJitterSeconds must be finite and not negative.");
             joinSyncBytes = options.JoinSyncBytes;
+            joinRoutedBytes = options.JoinRoutedBytes;
             queueDrainBytesPerSecond = options.QueueDrainBytesPerSecond;
+            SyncMode = options.SyncRefill;
+            syncFrameSeconds = options.SyncFrameSeconds;
+            syncPeers = options.SyncPeers;
+            SyncObjectBytes = options.SyncObjectBytes;
+            RoundTrip = options.RoundTripSeconds;
+            RoundTripJitter = options.RoundTripJitterSeconds;
             clockRandom = random = unchecked((uint)seed);
             Server = new KitMachine(this, nextPeer, options.ServerVersion) { Connected = true };
             // Dedicated Game.FixedUpdate, line 674, pins the reference position outside the world.
@@ -526,8 +705,8 @@ namespace Volund.Testing
                 int version = i < options.ClientVersions.Count ? options.ClientVersions[i] : PeerProtocol.Version;
                 var client = new KitMachine(this, ++nextPeer, version);
                 machines.Add(client);
-                links.Add((Server, client), new KitLink(Discard));
-                links.Add((client, Server), new KitLink(Discard));
+                links.Add((Server, client), new KitLink(this, Discard, unchecked((uint)seed * 2654435761u + (uint)i * 2u + 1u)));
+                links.Add((client, Server), new KitLink(this, Discard, unchecked((uint)seed * 2654435761u + (uint)i * 2u + 2u)));
                 Connect(client);
             }
         }
@@ -595,10 +774,12 @@ namespace Volund.Testing
             if (client.Connected) return;
             if (client.Peer == Server.Peer || Clients.Any(c => c.Connected && c.Peer == client.Peer))
                 throw new ArgumentException("Peer ID already connected.");
-            if (joinSyncBytes > 0)
+            if (joinSyncBytes > 0 || joinRoutedBytes > 0)
             {
                 down.QueuedBytes = 0;
                 down.StartSyncRefill(joinSyncBytes, queueDrainBytesPerSecond);
+                // ZRoutedRpc.RouteRPC and ZRpc.Invoke queue on the socket with no size check.
+                if (joinRoutedBytes > 0) down.AddSent(joinRoutedBytes);
             }
             foreach (var record in objects.Values) QueueOwner(record, Server, client);
             client.Login++;
@@ -649,14 +830,15 @@ namespace Volund.Testing
             if (to == null || !from.Connected || !to.Connected) return;
             var link = Link(from, to);
             string data = Convert.ToBase64String(frame);
+            double wire = 0;
             if (!link.Disconnected && from == Server && link.DrainBytesPerSecond > 0)
-                link.QueuedBytes += frame.Length + PeerProtocol.SocketOverhead;
+                wire = link.AddSent(frame.Length + PeerProtocol.SocketOverhead);
             if (link.Disconnected || Draw() < link.Loss) { trace.Add(new KitTrace(Elapsed, "drop", from.Peer, peer, data)); return; }
             trace.Add(new KitTrace(Elapsed, "send", from.Peer, peer, data));
             int copies = Draw() < link.Duplicate ? 2 : 1;
             for (int i = 0; i < copies; i++)
             {
-                link.LastArrival = Math.Max(link.LastArrival, Elapsed + link.Delay + link.Jitter * Draw());
+                link.LastArrival = Math.Max(Math.Max(link.LastArrival, wire), Elapsed + link.Delay + link.Jitter * Draw());
                 pending.Add(new Packet { At = link.LastArrival + link.Reorder * Draw(), Order = order++,
                     Link = link, From = from, To = to, Frame = frame });
             }
@@ -695,6 +877,7 @@ namespace Volund.Testing
             AdvanceClocks(seconds);
             foreach (var client in Clients)
                 if (client.Connected) Link(Server, client).AdvanceQueue(seconds);
+            if (SyncMode == SyncRefillMode.Game) AdvanceWorldSync(seconds);
             StepObjects(seconds);
             var due = pending.Where(p => !p.Link.Held && p.At <= Elapsed).OrderBy(p => p.At).ThenBy(p => p.Order).ToArray();
             foreach (var p in due)
@@ -715,6 +898,54 @@ namespace Volund.Testing
             foreach (var old in retired.ToArray()) { retired.Remove(old); old.Update(); }
             Server.Protocol.Update();
             foreach (var client in Clients) client.Protocol.Update();
+        }
+
+        // Runs the server frames that fall in this step, each after the sockets have advanced to its time. The library
+        // updates after them, so a check and the library's update in the same frame see the check first.
+        private void AdvanceWorldSync(float seconds)
+        {
+            syncCarry += seconds;
+            while (syncCarry >= syncFrameSeconds * (1 - 1e-3))
+            {
+                syncCarry -= syncFrameSeconds;
+                double at = Elapsed - Math.Max(0, syncCarry);
+                foreach (var client in Clients)
+                    if (client.Connected) Link(Server, client).AdvanceSocket(at);
+                SyncFrame(at);
+            }
+            foreach (var client in Clients)
+                if (client.Connected) Link(Server, client).AdvanceSocket(Elapsed);
+        }
+
+        // ZNet.Update (1248 / 1199) calls ZDOMan.Update (1260 / 1211) every frame, which calls SendZDOToPeers2 (871 / 854).
+        // SendZDOToPeers2 (889-914 / 872-897): the timer counts every frame; while no peer is due it waits for the timer to
+        // pass 0.05 s (898 / 881, strictly greater), resets it and returns; then it checks one peer per frame in list
+        // order. A cycle is the N check frames plus the frames until the timer, counted from its reset, passes 0.05 s:
+        // max(3, N + 1) frames at 50 fps.
+        private void SyncFrame(double at)
+        {
+            int real = 0;
+            foreach (var client in Clients) if (client.Connected) real++;
+            int extra = Math.Max(0, syncPeers - real), count = real + extra;
+            if (count == 0) return;
+            syncTimer += (float)syncFrameSeconds;
+            if (nextSyncPeer < 0)
+            {
+                if (syncTimer > 0.05f)
+                {
+                    nextSyncPeer = 0;
+                    syncTimer = 0f;
+                }
+                return;
+            }
+            // ZDOMan.AddPeer appends, so peers without a kit machine (joined earlier) come first, then clients by join.
+            if (nextSyncPeer >= extra && nextSyncPeer < count)
+            {
+                var client = Clients.Where(c => c.Connected).OrderBy(c => c.JoinOrder).ElementAt(nextSyncPeer - extra);
+                Link(Server, client).SyncCheck(at);
+            }
+            nextSyncPeer++;
+            if (nextSyncPeer >= count) nextSyncPeer = -1;
         }
 
         /// <summary>Advance by default steps until the condition holds or the deadline passes.</summary>

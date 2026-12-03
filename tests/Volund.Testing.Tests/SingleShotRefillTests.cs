@@ -22,13 +22,15 @@ public class SingleShotRefillTests
         public override Vector3 Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds) => Vector3.Zero;
     }
 
-    [Fact]
-    public void RecordMissingReadAnswerSurvivesJoinRefill()
+    [Theory]
+    [InlineData(SyncRefillMode.Game)]
+    [InlineData(SyncRefillMode.InstantWorstCase)]
+    public void RecordMissingReadAnswerSurvivesJoinRefill(SyncRefillMode mode)
     {
-        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
-        Assert.True(kit.Link(kit.Server, client).QueuedBytes > KitLink.SyncRefillThreshold);
+        KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
         using var server = kit.Server.Records(RecordSource);
         using var scope = client.Records(RecordSource);
@@ -43,13 +45,15 @@ public class SingleShotRefillTests
         Assert.Equal(0, kit.Server.KeptDrops);
     }
 
-    [Fact]
-    public void RecordReadAnswerForExistingRecordSurvivesJoinRefill()
+    [Theory]
+    [InlineData(SyncRefillMode.Game)]
+    [InlineData(SyncRefillMode.InstantWorstCase)]
+    public void RecordReadAnswerForExistingRecordSurvivesJoinRefill(SyncRefillMode mode)
     {
-        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
-        Assert.True(kit.Link(kit.Server, client).QueuedBytes > KitLink.SyncRefillThreshold);
+        KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
         using var server = kit.Server.Records(RecordSource);
         using var scope = client.Records(RecordSource);
@@ -66,13 +70,15 @@ public class SingleShotRefillTests
         Assert.Equal(0, kit.Server.KeptDrops);
     }
 
-    [Fact]
-    public void LatchAnswerSurvivesJoinRefill()
+    [Theory]
+    [InlineData(SyncRefillMode.Game)]
+    [InlineData(SyncRefillMode.InstantWorstCase)]
+    public void LatchAnswerSurvivesJoinRefill(SyncRefillMode mode)
     {
-        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
-        Assert.True(kit.Link(kit.Server, client).QueuedBytes > KitLink.SyncRefillThreshold);
+        KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
         var opts = new RecordOptions { ClientLatchKeys = new[] { "gate" } };
         using var server = kit.Server.Records(RecordSource, opts);
@@ -88,13 +94,15 @@ public class SingleShotRefillTests
         Assert.Equal(0, kit.Server.KeptDrops);
     }
 
-    [Fact]
-    public void ConsumerKeptFramesDoNotStarveLatchAnswersDuringJoin()
+    [Theory]
+    [InlineData(SyncRefillMode.Game)]
+    [InlineData(SyncRefillMode.InstantWorstCase)]
+    public void ConsumerKeptFramesDoNotStarveLatchAnswersDuringJoin(SyncRefillMode mode)
     {
-        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
-        Assert.True(kit.Link(kit.Server, client).QueuedBytes > 8192);
+        KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
         var source = new Source("mod.example", "join-state");
         using var channel = kit.Server.Open(source, 64, _ => { }, new ChannelOptions { KeepSeconds = 30 });
@@ -114,16 +122,18 @@ public class SingleShotRefillTests
         Assert.Equal(LatchState.Claimed, answer!.Value.State);
     }
 
-    [Fact]
-    public void HoldAbortedReplyFromAdmitAndEndSurvivesJoinRefill()
+    [Theory]
+    [InlineData(SyncRefillMode.Game)]
+    [InlineData(SyncRefillMode.InstantWorstCase)]
+    public void HoldAbortedReplyFromAdmitAndEndSurvivesJoinRefill(SyncRefillMode mode)
     {
         // Case 1: refusal in ServerAdmit (AbortRequest) during join refill preserves the refusal reason.
-        var kit = new NetKit(2, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var kit = new NetKit(2, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var owner = kit.Clients[0];
         var payer = kit.Clients[1];
         foreach (var m in new[] { kit.Server, owner, payer }) m.Clock.SetEnvironment(1800);
         for (int i = 0; i < 4; i++) kit.Step();
-        Assert.True(kit.Link(kit.Server, payer).QueuedBytes > KitLink.SyncRefillThreshold);
+        KeptSendTests.Busy(kit, kit.Link(kit.Server, payer));
 
         var body = kit.Spawn("boar", Vector3.Zero, owner);
         kit.Link(kit.Server, owner).SyncBacklogBytes = 0;
@@ -166,10 +176,12 @@ public class SingleShotRefillTests
         Assert.Equal("owner declined", outcome2.Reason);
     }
 
-    [Fact]
-    public void HoldCommittedReplySurvivesRefillWithoutClientQueryRetry()
+    [Theory]
+    [InlineData(SyncRefillMode.Game)]
+    [InlineData(SyncRefillMode.InstantWorstCase)]
+    public void HoldCommittedReplySurvivesRefillWithoutClientQueryRetry(SyncRefillMode mode)
     {
-        var kit = new NetKit(2);
+        var kit = new NetKit(2, options: new NetKitOptions { SyncRefill = mode });
         var owner = kit.Clients[0];
         var payer = kit.Clients[1];
         foreach (var m in new[] { kit.Server, owner, payer }) m.Clock.SetEnvironment(1800);

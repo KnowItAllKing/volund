@@ -368,12 +368,13 @@ public class KeptSendTests
     }
 
     [Fact]
-    public void RefillModeRefillsTo10240AtOrBelow8192AndDrainsAtStatedRate()
+    public void InstantWorstCaseRefillsTo10240AtOrBelow8192AndDrainsAtStatedRate()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new NetKit(1, options: new NetKitOptions { JoinSyncBytes = -1 }));
         Assert.Throws<ArgumentOutOfRangeException>(() => new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 10240, QueueDrainBytesPerSecond = 0 }));
 
-        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480,
+            SyncRefill = SyncRefillMode.InstantWorstCase });
         var client = kit.Clients[0];
         var link = kit.Link(kit.Server, client);
         // Join starts world-sync refill to 10,240 plus the server's 9-byte Hello (+ 64-byte RPC envelope).
@@ -391,15 +392,17 @@ public class KeptSendTests
         Assert.True(kit.RunUntil(() => link.SyncBacklogBytes == 0 && link.QueuedBytes == 0, 3));
     }
 
-    [Fact]
-    public void RefillModeRefusesUnkeptSendsAndDeliversKeptSendsAfterSyncDrains()
+    [Theory]
+    [InlineData(SyncRefillMode.Game)]
+    [InlineData(SyncRefillMode.InstantWorstCase)]
+    public void RefillModeRefusesUnkeptSendsAndDeliversKeptSendsAfterSyncDrains(SyncRefillMode mode)
     {
         // ~1.5 s of world-sync backlog after join at 20,480 B/s.
-        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
         Assert.Single(kit.Server.Ready);
-        Assert.True(kit.Link(kit.Server, client).QueuedBytes > KitLink.SyncRefillThreshold);
+        Busy(kit, kit.Link(kit.Server, client));
 
         var unkeptSeen = new List<ChannelMessage>();
         var keptSeen = new List<ChannelMessage>();
@@ -432,11 +435,13 @@ public class KeptSendTests
         serverKept.Dispose();
     }
 
-    [Fact]
-    public void RefillModeEnforcesOrderBoundsDeadlineLeaveAndRestart()
+    [Theory]
+    [InlineData(SyncRefillMode.Game)]
+    [InlineData(SyncRefillMode.InstantWorstCase)]
+    public void RefillModeEnforcesOrderBoundsDeadlineLeaveAndRestart(SyncRefillMode mode)
     {
         // Continuous refill for testing order, bounds, deadline, leave and restart.
-        var kit = new NetKit(2, options: new NetKitOptions { JoinSyncBytes = 200000, QueueDrainBytesPerSecond = 20000 });
+        var kit = new NetKit(2, options: new NetKitOptions { JoinSyncBytes = 200000, QueueDrainBytesPerSecond = 20000, SyncRefill = mode });
         var a = kit.Clients[0];
         var b = kit.Clients[1];
         for (int i = 0; i < 4; i++) kit.Step();
@@ -491,9 +496,11 @@ public class KeptSendTests
         using var chRestart = kit.Server.Open(new Source("mod.example", "restart"), 64, _ => { },
             new ChannelOptions { KeepSeconds = 20, OnDropped = restartDrops.Add });
         kit.Link(kit.Server, a).StartSyncRefill(100000, 20000);
+        Busy(kit, kit.Link(kit.Server, a));
         Assert.Equal(SendResult.Queued, chRestart.ToPeer(a.Peer, new byte[] { 55 }));
         kit.RestartServer();
-        Assert.True(kit.Link(kit.Server, a).QueuedBytes >= KitLink.SyncRefillTarget);
+        if (mode == SyncRefillMode.Game) Assert.True(kit.RunUntil(() => kit.Link(kit.Server, a).SyncPackages > 0, 1));
+        else Assert.True(kit.Link(kit.Server, a).QueuedBytes >= KitLink.SyncRefillTarget);
         kit.Link(kit.Server, a).SyncBacklogBytes = 0;
         Assert.True(kit.RunUntil(() => kit.Link(kit.Server, a).QueuedBytes == 0, 2));
         for (int i = 0; i < 4; i++) kit.Step();
@@ -501,6 +508,11 @@ public class KeptSendTests
         Assert.Equal(new byte[] { 55 }, restartDrops[0].Payload);
         Assert.Equal(3, seenA.Count);
     }
+
+    // Steps until world sync holds the queue above 8,192. The instant worst case is already there; in the game mode the
+    // queue dips between checks, so a test that needs a full queue waits for one.
+    internal static void Busy(NetKit kit, KitLink link) =>
+        Assert.True(kit.RunUntil(() => link.QueuedBytes > KitLink.SyncRefillThreshold, 1));
 
     private static int ServerSends(NetKit kit, KitMachine client) =>
         kit.Trace.Count(e => e.Kind == "send" && e.From == kit.Server.Peer && e.To == client.Peer);
@@ -621,9 +633,9 @@ public class KeptSendTests
     }
 
     [Fact]
-    public void KitRefillsAtExactly8192To10240()
+    public void InstantWorstCaseRefillsAtExactly8192To10240()
     {
-        var kit = Ready();
+        var kit = Ready(options: new NetKitOptions { SyncRefill = SyncRefillMode.InstantWorstCase });
         var link = kit.Link(kit.Server, kit.Clients[0]);
         link.QueuedBytes = 8192;
         link.StartSyncRefill(5000, 1000);

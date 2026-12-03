@@ -109,7 +109,8 @@ public class SingleShotRefillTests
         LatchAnswer? answer = null;
         scope.RequestLatch("gate", 10, value => answer = value);
         Assert.True(kit.RunUntil(() => answer.HasValue, 7));
-        // The answer's own first attempt is refused and counted before the reserve keeps it, as the guide says.
+        // Other library services (owner identity publication) retry into the same full queue and are counted, so the
+        // refusal counter is not asserted here; a kept reply itself is never counted (see LibraryRepliesHaveASeparateFrameLimit).
         Assert.Equal(LatchState.Claimed, answer!.Value.State);
     }
 

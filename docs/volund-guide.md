@@ -928,7 +928,15 @@ For test runs only. Start the game with the command-line argument `--volund-test
 - **The world clock** keeps its subscriptions and sleep limits. Subscribers hear the loss of readiness and then readiness again.
 - **Other services** keep their registrations and resume.
 
-Disposing a scope or handler that the outage already closed does nothing, so "dispose, then register again" is always safe. If the outage started and ended before any Volund update ran, and `TestOutages.Deliver()` raised both notices, body holds and owner requests start afresh at the next update. Until then `Register` and `Handle` throw `ServiceUnavailableException`. Register again after that update, or treat that exception as "try again on the next update". Genuine faults never come back during a session.
+Disposing a scope or handler that the outage already closed does nothing, so "dispose, then register again" is always safe.
+
+**Telling "absent" from "not available" in records.** On the server, `TryRead` returning false means the row is absent only while `Ready` is true at that moment. A scope that is not ready reports `Ready` false, `TryRead` false, `TryApply` `Refused` and an empty `Subjects`, and none of that is an answer about the data. Records not yet indexed after a world load give this, and so does a scope the library has disposed. A disposed scope never becomes ready again: register a new one. On a client, a null answer from `RequestOwn` or `RequestWorld` means unavailable, refused or missing, and is never proof that a record is absent. A disposed scope answers null at once. Act on absence only from a ready server scope.
+
+**When the library disposes a record scope.** Only in two cases:
+- a Volund update runs while server records are unusable. That happens after a test outage of records or of the peer channel, and after a genuine fault in either, which lasts for the session;
+- Volund unloads.
+
+A world load, unload or change, the end of a session, and a server shutdown with the game still running do not dispose it. The scope resets, reads `Ready` false, and becomes ready again once the next world's records are indexed. If the outage started and ended before any Volund update ran, and `TestOutages.Deliver()` raised both notices, body holds and owner requests start afresh at the next update. Until then `Register` and `Handle` throw `ServiceUnavailableException`. Register again after that update, or treat that exception as "try again on the next update". Genuine faults never come back during a session.
 
 ## Diagnosing service issues after a game update
 

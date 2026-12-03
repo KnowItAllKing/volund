@@ -30,6 +30,11 @@ These are manual steps for the maintainer. For a newly verified game build that 
    Packaging extracts the matching changelog entry using the game version in the checker report. To regenerate the supplied icon, run `python3 thunderstore/generate.py` on Linux with librsvg 2 and Cairo installed.
 
 5. Run the in-game gates. Every scenario in [the smallest set](release-gates.md#the-smallest-set-before-release) must pass before the release is tagged.
+
+   The gates run on the gated drop, which carries the previous version. The version bump then changes the plugin's bytes, so the proof has two parts. The gate proves the code. A release-candidate run proves the bytes that ship.
+   - **Reference build:** from an export of the gated commit with only the bump commit's `Directory.Build.props` and `src/Volund/PluginIdentity.cs` applied. The release build from step 4 must have exactly its `Volund.dll` and `Volund.Contracts.dll`.
+   - **Candidate drop:** cut the bumped build as a release-candidate drop. Run the first-session rows on it through the test bench, and have each consumer boot against it once with a small suite.
+   - Publish nothing until both parts pass.
 6. Commit and push the reviewed release changes to the repository. With the release commit checked out, substitute the actual versions below and run the commands by hand.
 
    ```sh

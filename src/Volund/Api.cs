@@ -253,6 +253,7 @@ namespace Volund
         private static readonly Dictionary<string, ServiceStatus> s_checked = new Dictionary<string, ServiceStatus>();
         private static readonly Dictionary<string, ServiceStatus> s_faults = new Dictionary<string, ServiceStatus>();
         private static readonly Dictionary<string, DependencyFailure> s_outages = new Dictionary<string, DependencyFailure>();
+        private static readonly Dictionary<string, long> s_interruptions = new Dictionary<string, long>();
         private static readonly Dictionary<string, ServiceStatus> s_states = new Dictionary<string, ServiceStatus>();
         private static IReadOnlyList<Registry.ServiceLink> s_links = Registry.ServiceCatalog.Links;
         private static readonly HashSet<string> s_logged = new HashSet<string>();
@@ -329,11 +330,20 @@ namespace Volund
                 s_checked.Clear();
                 s_faults.Clear();
                 s_outages.Clear();
+                s_interruptions.Clear();
                 s_logged.Clear();
                 s_links = links ?? Registry.ServiceCatalog.Links;
                 foreach (string id in services)
                     s_checked[id] = s_states[id] = new ServiceStatus(id, ServiceState.Pending, null, $"{id}: pending; the self-check has not finished.");
             }
+        }
+
+        /// <summary>How many times the service has stopped being usable this session, for any reason: a fault, a test outage
+        /// or a service it builds on. A runtime object built while the count had one value is stale once it has another,
+        /// even if the service is usable again.</summary>
+        internal static long Interruptions(string service)
+        {
+            lock (s_lock) return service != null && s_interruptions.TryGetValue(service, out long n) ? n : 0;
         }
 
         internal static ServiceStatus Get(string service)
@@ -402,6 +412,8 @@ namespace Volund
             {
                 s_states.TryGetValue(s.Service, out ServiceStatus old);
                 if (old != null && old.State == s.State && old.Summary == s.Summary && SameFailures(old, s)) continue;
+                if (old != null && old.IsUsable && !s.IsUsable)
+                    s_interruptions[s.Service] = (s_interruptions.TryGetValue(s.Service, out long n) ? n : 0) + 1;
                 s_states[s.Service] = s;
                 changed.Add(s);
             }

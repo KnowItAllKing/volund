@@ -73,12 +73,15 @@ namespace Volund
 
         private RecordBook Book => closed ? null : endpoint.Book;
         private RecordBook.Ledger Ledger => Book?.For(scope);
-        /// <summary>True once this server has indexed the world's records.</summary>
+        /// <summary>True once this server has indexed the world's records. False before that, and for good once the scope
+        /// is disposed, by the mod or by the library after a records outage; a disposed scope never becomes ready again.
+        /// Read and write only while this is true: not ready is no answer about the data.</summary>
         public bool Ready => Book != null;
         /// <summary>A snapshot of the subjects with records on this server.</summary>
         public IEnumerable<RecordSubject> Subjects => Ledger?.Rows.Keys.Select(RecordSubject.From).ToArray() ?? Array.Empty<RecordSubject>();
 
-        /// <summary>Read server memory. Each successful read owns its bytes.</summary>
+        /// <summary>Read server memory. Each successful read owns its bytes. False means the record is absent only while
+        /// <see cref="Ready"/> is true at the same moment; a scope that is not ready returns false for every subject.</summary>
         public bool TryRead(RecordSubject subject, out RecordView view)
         {
             var ledger = Ledger;

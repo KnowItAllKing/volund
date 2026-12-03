@@ -46,9 +46,10 @@ namespace Volund
             }
         }
 
-        /// <summary>Ask for the connected character's record. Null means unavailable, refused or missing.</summary>
+        /// <summary>Ask for the connected character's record. Null means unavailable, refused or missing, and is never proof
+        /// that the record is absent; a disposed scope answers null at once. Decide absence on the server, from a ready scope.</summary>
         public void RequestOwn(Action<RecordView?> answered) => AskRead(Op.Own, answered);
-        /// <summary>Ask for the public world record.</summary>
+        /// <summary>Ask for the public world record. Null means unavailable, refused or missing, as for <see cref="RequestOwn"/>.</summary>
         public void RequestWorld(Action<RecordView?> answered) => AskRead(Op.World, answered);
         private void AskRead(Op op, Action<RecordView?> answered) =>
             Ask(new Query { Op = op, Read = new ConsumerAction<RecordView?>(answered) }, 0);

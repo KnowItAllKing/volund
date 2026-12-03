@@ -6,7 +6,7 @@ Rules for every run:
 - Use a throwaway world made for the run. Record the Valheim version of every machine.
 - A test plugin opens one channel on the server and on each client with `Channels.Open(new Source("volund.test", "peer"), 8192, handler)`. The handler logs the frame number, `Sender`, `Connection`, `FromServer` and the payload length of every message.
 - A test-only fixture plugin may change the server's admin list, send a game RPC that a modified client could send, or make a client report a chosen peer ID. It never ships.
-- Read `peerRateDrops`, `peerRelayDrops` and `peerWarningsSuppressed` from the server's `BepInEx/volund-selfcheck.json`. When only the counters change, the report is rewritten at most once a minute (a change of a service's status rewrites it at once), so wait 60 s after the last send before reading it.
+- Read the server's `peerRateDrops`, `peerRelayDrops` and `peerWarningsSuppressed` live from `Peers.Counters` through the group's server query, a few seconds after the last send. The same values reach `BepInEx/volund-selfcheck.json`, but when only the counters change the file is rewritten at most once a minute; collect it after the run.
 - After each run, collect `BepInEx/LogOutput.log` and `BepInEx/volund-selfcheck.json` from every machine. Assert that the logs contain no Volund exception and no `Volund: peer-channel disabled after a fault` or `Volund: admin-list-guard disabled after a fault` line, unless the scenario says so.
 
 ## Single player or a listen host
@@ -83,7 +83,7 @@ Rules for every run:
      - how many frames had the queue below 8,128 bytes;
      - how many gaps there were and how long they lasted (median and longest);
      - the longest stretch at or above 8,128 bytes, and the largest queue.
-   - Record `peerQueueRefusals`, `peerKeptDrops` and `peerKeptSent` from the server's report before the rejoin and after it. Counter changes reach the report at most once a minute, so wait for the change, for up to 130 s.
+   - Record `peerQueueRefusals`, `peerKeptDrops` and `peerKeptSent` from the server's `Peers.Counters` (through the server query) before the rejoin and after it.
    - The flush before world sync. Beside the probe above, the client sends a request every 0.5 s from its spawn until the sync ends, and the server answers each on a channel opened with `KeepSeconds = 30`, through the per-send form with the request number as its tag and `OnSent` set. When the flush did its work, the log and counters show:
      - `peerKeptSent`, and its part `peerKeptSentChannels`, rising during the join, by the number of answers that returned `Queued`, each with one `OnSent` line;
      - `peerKeptDrops` staying 0, with no `OnDropped` line;

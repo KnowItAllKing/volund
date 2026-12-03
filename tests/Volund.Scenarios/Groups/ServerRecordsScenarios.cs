@@ -115,6 +115,13 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck("volund.server.records.restart", ServerRestart, 240f);
             r.RestartsServer("volund.server.records.restart");
 
+            // The game writes no chunk left without objects, and loads that chunk's last file again. These two rows
+            // show that removing the last record and changing a loaded one both survive a restart.
+            r.ServerCheck("volund.server.records.remove-last", ServerRemoveLast, 300f);
+            r.RestartsServer("volund.server.records.remove-last");
+            r.ServerCheck("volund.server.records.update-loaded", ServerUpdateLoaded, 300f);
+            r.RestartsServer("volund.server.records.update-loaded");
+
             r.Explicit("volund.server.records.crash",
                 "restarting the server on the same throwaway world after quit_unsaved",
                 ServerCrash, 240f);
@@ -333,8 +340,10 @@ namespace Volund.Scenarios.Groups
                 : new List<ZDO>();
         }
 
+        // Record objects in storage, not counting the store's keeper, which keeps the storage chunk from emptying.
+        private const string KeeperScope = "volund.keeper";
         private static List<ZDO> VehiclesInStorage() =>
-            SectorList(StorageSector).Where(z => z != null && z.GetPrefab() == VehicleHash).ToList();
+            SectorList(StorageSector).Where(z => z != null && z.GetPrefab() == VehicleHash && z.GetString(ScopeKey, "") != KeeperScope).ToList();
 
         /// <summary>Creates a persistent server ZDO cleanly (server ZDOMan.cs:719-735, server ZDO.cs:258-266).</summary>
         private static ZDO CreateServerZdo(Vector3 pos, int prefabHash, bool persistent = true, string tag = null)
@@ -992,7 +1001,8 @@ namespace Volund.Scenarios.Groups
         private static string QueryVehicles(ServerAnswer a, string scopeFilter, long? playerFilter)
         {
             var inStorage = VehiclesInStorage();
-            var allVehicles = ObjectsById().Values.Where(z => z != null && z.GetPrefab() == VehicleHash).ToList();
+            var everyVehicle = ObjectsById().Values.Where(z => z != null && z.GetPrefab() == VehicleHash).ToList();
+            var allVehicles = everyVehicle.Where(z => z.GetString(ScopeKey, "") != KeeperScope).ToList();
             var sec0 = SectorList(0);
             var sec0Ids = new HashSet<ZDOID>(sec0.Select(z => z.m_uid));
             bool Matches(ZDO z) =>
@@ -1002,6 +1012,7 @@ namespace Volund.Scenarios.Groups
             var idsSource = scopeFilter == null && !playerFilter.HasValue ? allVehicles : allVehicles.Where(Matches).ToList();
             a.Put("storageCount", inStorage.Count)
                 .Put("totalCount", allVehicles.Count)
+                .Put("keeperCount", everyVehicle.Count - allVehicles.Count)
                 .Put("sector0VehicleCount", sec0.Count(z => z != null && z.GetPrefab() == VehicleHash))
                 .Put("ids", idsSource.Count <= 256 ? string.Join(",", idsSource.Select(z => FormatZdoId(z.m_uid))) : "");
             int limit = Math.Min(filteredStorage.Count, 40);
@@ -2788,6 +2799,94 @@ namespace Volund.Scenarios.Groups
         }
 
         // ---------------------------------------------------------------- 9. server.records.restart
+
+        // ---------------------------------------------------------------- server.records.remove-last and update-loaded
+
+        // Write the world record, save and restart; remove it, save and restart; it stays removed. When the removal
+        // leaves no other record object in storage, this is the case where the storage chunk would otherwise not be
+        // written. With other records present the row cannot show that case, and ends skipped with the count.
+        private static IEnumerator ServerRemoveLast(TestContext ctx)
+        {
+            var held = new List<string>();
+            string scopeName = "remove-last-" + RunToken();
+            byte[] payload = { 41, 42 };
+            using (var scope = Scope.Open(ctx))
+            {
+                yield return OpenBoth(ctx, scope, held, scopeName, _ => { });
+                yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "world record written"),
+                    "apply", scopeName, "0", Guid.NewGuid().ToString("D"), Convert.ToBase64String(payload));
+                yield return Ask(ctx, _ => { }, "save");
+                yield return ReleaseAll(ctx, held);
+            }
+            if (ctx.Failed) yield break;
+            yield return RestartServer(ctx);
+            if (ctx.Failed) yield break;
+
+            long others = -1;
+            using (var scope = Scope.Open(ctx))
+            {
+                yield return OpenBoth(ctx, scope, held, scopeName, _ => { });
+                yield return AssertServerRead(ctx, scopeName, 0, 1L, payload, "loaded after the first restart");
+                yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("removed"), true, "world record removed"), "remove", scopeName, "0");
+                yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("found"), false, "absent straight after the removal"), "read", scopeName, "0");
+                yield return Ask(ctx, r => others = r?.Long("storageCount") ?? -1, "vehicles");
+                yield return Ask(ctx, _ => { }, "save");
+                yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("keeperCount"), 1L, "exactly one keeper in storage after the save"), "vehicles");
+                yield return ReleaseAll(ctx, held);
+            }
+            if (ctx.Failed) yield break;
+            yield return RestartServer(ctx);
+            if (ctx.Failed) yield break;
+
+            using (var scope = Scope.Open(ctx))
+            {
+                yield return OpenBoth(ctx, scope, held, scopeName, _ => { });
+                yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("found"), false, "still absent after the second restart"), "read", scopeName, "0");
+                yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("keeperCount"), 1L, "one keeper after the restart"), "vehicles");
+                yield return ReleaseAll(ctx, held);
+            }
+            if (!ctx.Failed && others != 0)
+                ctx.Skip($"not observable: {others} other record objects stayed in storage after the removal, so the storage chunk never emptied");
+        }
+
+        // Write, save and restart; change the loaded record, save and restart; the change is there.
+        private static IEnumerator ServerUpdateLoaded(TestContext ctx)
+        {
+            var held = new List<string>();
+            string scopeName = "update-loaded-" + RunToken();
+            byte[] first = { 51 }, second = { 52, 53 };
+            using (var scope = Scope.Open(ctx))
+            {
+                yield return OpenBoth(ctx, scope, held, scopeName, _ => { });
+                yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "world record written"),
+                    "apply", scopeName, "0", Guid.NewGuid().ToString("D"), Convert.ToBase64String(first));
+                yield return Ask(ctx, _ => { }, "save");
+                yield return ReleaseAll(ctx, held);
+            }
+            if (ctx.Failed) yield break;
+            yield return RestartServer(ctx);
+            if (ctx.Failed) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                yield return OpenBoth(ctx, scope, held, scopeName, _ => { });
+                yield return AssertServerRead(ctx, scopeName, 0, 1L, first, "loaded after the first restart");
+                yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "loaded record changed"),
+                    "apply", scopeName, "0", Guid.NewGuid().ToString("D"), Convert.ToBase64String(second));
+                yield return Ask(ctx, _ => { }, "save");
+                yield return ReleaseAll(ctx, held);
+            }
+            if (ctx.Failed) yield break;
+            yield return RestartServer(ctx);
+            if (ctx.Failed) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                yield return OpenBoth(ctx, scope, held, scopeName, _ => { });
+                yield return AssertServerRead(ctx, scopeName, 0, 2L, second, "the change survived the second restart");
+                yield return Ask(ctx, _ => { }, "remove", scopeName, "0");
+                yield return Ask(ctx, _ => { }, "save");
+                yield return ReleaseAll(ctx, held);
+            }
+        }
 
         private static IEnumerator ServerRestart(TestContext ctx)
         {

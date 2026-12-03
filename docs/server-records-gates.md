@@ -183,7 +183,7 @@ The last section maps each part of the game adapter that only a game can exercis
 The game saves the world by chunk and writes no chunk left without objects, even one that changed; the next load reads that chunk's last file again. Every record object lives in one storage sector, a chunk nothing else uses, so the store keeps one keeper object there. These two rows run early in the first session, on a fresh throwaway world, with a restart each.
 
 28. **`server.records.remove-last`**
-    - Write the world record of a new scope, save and restart. Read it back at revision 1. Remove it: `Remove` returns true, and a read on the ready scope finds nothing. In one server call, count every persistent object other than a properly placed keeper in the largest chunk that can hold the storage sector (64 by 64 sectors), save, and count the keepers: exactly one. Restart.
+    - Write the world record of a new scope, save and restart. Read it back at revision 1. Remove it: `Remove` returns true, and a read on the ready scope finds nothing. In one server call, save, then count every persistent object in the largest chunk that can hold the storage sector (64 by 64 sectors), so the count includes anything a save-start handler added: exactly one properly placed keeper, and the other objects noted. Restart.
     - The scope is ready and the read finds nothing, in the same answer, and exactly one keeper is in storage. A record that came back fails the row.
     - When other persistent objects shared that chunk at the save, it never emptied and the row cannot show this case: if nothing failed, it ends skipped with the count.
 

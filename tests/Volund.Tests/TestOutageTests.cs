@@ -316,5 +316,20 @@ namespace Volund.Tests
             Assert.Equal(faulted.Failures, ServiceStates.GetOwn(ServiceNames.Wind).Failures);
             Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Wind));
         }
+
+        // Each time a service stops being usable counts once, also when it follows a service it builds on; ending the
+        // outage does not take the count back. A runtime object built before is stale even if no update saw the outage.
+        [Fact]
+        public void EachInterruptionCountsOnceIncludingAFollowedOne()
+        {
+            long holds = ServiceStates.Interruptions(ServiceNames.BodyHolds), owners = ServiceStates.Interruptions(ServiceNames.OwnerRequests);
+            using (TestOutages.Inject(Owner, ServiceNames.BodyHolds, "probe")) { }
+            Assert.Equal(holds + 1, ServiceStates.Interruptions(ServiceNames.BodyHolds));
+            Assert.Equal(owners, ServiceStates.Interruptions(ServiceNames.OwnerRequests));
+            using (TestOutages.Inject(Owner, ServiceNames.PeerChannel, "probe")) { }
+            Assert.Equal(holds + 2, ServiceStates.Interruptions(ServiceNames.BodyHolds));
+            Assert.Equal(owners + 1, ServiceStates.Interruptions(ServiceNames.OwnerRequests));
+            Assert.True(Api.IsUsable(ServiceNames.BodyHolds));
+        }
     }
 }

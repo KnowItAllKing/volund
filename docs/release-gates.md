@@ -21,6 +21,7 @@ Rules for every run:
    - Each second, record from the server's self-check report and the test plugin: object-sync bytes sent to the client per round, the client's socket queue, `RateLimited` results per service, `peerRateDrops`, `peerRelayDrops`.
    - The library's replicated bytes per round stay within the guide's estimate (81 per held body, at most 131 per struck creature, 19 per player).
    - No hold ends with `Owner renewal capacity reached`, and none ends because its owner heard nothing for `ConfirmSeconds`.
+   - Drive on each held creature is continuous: renewals every `ResendSeconds` keep its lease from lapsing (`ConfirmSeconds` ≥ 2 × `ResendSeconds` + 1 covers a lost renewal and the probe's age). Over the workload, the longest real-time gap between two drive steps is at most the longest frame interval in the same span plus one fixed step, with 10 ms for timer resolution. A lapsed lease would show as a gap of a round trip or more.
    - Every kill raises exactly one `Kills.Reported` on the server, and each contributor gets one `Kills.Credited`.
    - Every owner request gets exactly one final answer, none of them `NoAnswer`.
    - After the grants stop, the client's `RequestOwn` returns the last revision, whole, within 10 seconds.

@@ -338,8 +338,13 @@ namespace Volund.Scenarios.Groups
                 double start = Now;
                 float nextLog = 0;
                 int sent = 0, hits = 0, killed = 0;
+                // Gaps between drive steps are measured from here, against the frame intervals of the same span.
+                client.Rules.LongestGap = 0;
+                double lastFrame = Now, longestFrame = 0;
                 while (sent < 1500 || Now - start < 30)
                 {
+                    longestFrame = Math.Max(longestFrame, Now - lastFrame);
+                    lastFrame = Now;
                     double elapsed = Now - start;
                     while (sent < 1500 && elapsed >= sent / 50d)
                     {
@@ -374,9 +379,18 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(sent, 1500, "the consumer channel was exercised at 50 calls per second for 30 seconds");
                 ctx.AssertEqual(killed, 3, "three lethal fixture hits during the fight");
                 ctx.Log($"record pushes received during the workload {pushes}");
-                ctx.Assert(client.Rules.LongestGap <= client.Rules.ConfirmSeconds &&
-                    client.Rules.Steps.Values.All(at => Now - at <= client.Rules.ConfirmSeconds),
-                    "no held creature stopped receiving drive for ConfirmSeconds");
+                // Renewals keep a held creature's lease from lapsing: the server renews every R (ResendSeconds, 0.5 s),
+                // and C >= 2R + 1 covers one lost renewal plus the age of the echoed probe (guide, Time and capacity; owner
+                // cap, guarantee 2). Drive is therefore continuous: one Step per fixed step in game time. In real time a
+                // frame delays the fixed steps due within it to its end, so consecutive steps are at most the longest frame
+                // interval plus one fixed step apart. The margin is 10 ms for timer resolution. A lapsed lease would show as
+                // a gap of a round trip or more (drop, refresh, full grant, restore), and the old check allowed up to C.
+                double allowedGap = longestFrame + Time.fixedDeltaTime + .01;
+                ctx.Log($"longest drive gap {client.Rules.LongestGap:R} s, longest frame {longestFrame:R} s, allowed {allowedGap:R} s");
+                ctx.Assert(client.Rules.LongestGap <= allowedGap &&
+                    client.Rules.Steps.Values.All(at => Now - at <= allowedGap + (Now - lastFrame)),
+                    $"no held creature missed drive for longer than the longest frame plus one fixed step ({allowedGap:R} s); " +
+                    $"longest gap {client.Rules.LongestGap:R} s");
 
                 RecordView? own = null;
                 bool answered = false;

@@ -131,7 +131,7 @@ namespace Volund.Game
             catch (Exception e)
             {
                 ServiceStates.Fault(ServiceNames.Bodies, "applying creature movement", e);
-                creature.Subject.Close();
+                creature.Subject.Close(MotionEnd.Faulted);
                 return false;
             }
         }
@@ -149,7 +149,7 @@ namespace Volund.Game
             catch (Exception e)
             {
                 ServiceStates.Fault(ServiceNames.Bodies, "checking creature control", e);
-                creature.Subject.Close();
+                creature.Subject.Close(MotionEnd.Faulted);
                 __result = false;
             }
         }

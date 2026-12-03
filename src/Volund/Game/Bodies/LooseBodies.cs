@@ -66,7 +66,7 @@ namespace Volund.Game
                 catch (Exception e)
                 {
                     ServiceStates.Fault(ServiceNames.LooseBodies, "applying loose-body movement", e);
-                    a.Subject.Close();
+                    a.Subject.Close(MotionEnd.Faulted);
                 }
             }
             Steps.Clear();

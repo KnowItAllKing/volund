@@ -95,10 +95,11 @@ namespace Volund.Bodies
             if (_claims.Active != null) _claims.Verify(_claims.Active);
         }
 
-        internal void Close()
+        // Ends the active lease: WorldLeft when the body or its world goes, Faulted when the provider failed.
+        internal void Close(MotionEnd reason = MotionEnd.WorldLeft)
         {
             _claims.Close();
-            _claims.Guard.Defer(() => _claims.End(_claims.Active, MotionEnd.WorldLeft));
+            _claims.Guard.Defer(() => _claims.End(_claims.Active, reason));
         }
     }
 

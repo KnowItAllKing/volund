@@ -73,13 +73,15 @@ namespace Volund.Game
         {
             Api.Require(ServiceNames.PeerChannel);
             installed = new OwnerNetwork();
+            shutDown = false;
+            stopped = null;
             Start(null);
         }
         private static void Start(OwnerRouter previous)
         {
             interruptions = ServiceStates.Interruptions(ServiceNames.OwnerRequests);
             Router = new OwnerRouter(installed, PeerNetwork.Instance.Protocol, Callbacks.Guard,
-                message => ServiceGate.TryRun(ServiceNames.OwnerRequests, "receiving owner request", () => Router?.Receive(message)), previous);
+                message => ServiceGate.TryRun(ServiceNames.OwnerRequests, "receiving owner request", () => Live?.Receive(message)), previous);
             // The library's own operations register again; consumers' handlers do not carry over.
             if (previous != null) Health.ReopenRequests(Router);
         }
@@ -136,7 +138,7 @@ namespace Volund.Game
         }
         public Guid NewId() => Guid.NewGuid();
         public double Now => PeerNetwork.Instance.Now;
-        public bool Available => PeerNetwork.Instance.Available && Api.IsUsable(ServiceNames.OwnerRequests) && !Callbacks.Guard.ShutdownPending;
+        public bool Available => PeerNetwork.Instance.Available && !Interrupted && Api.IsUsable(ServiceNames.OwnerRequests) && !Callbacks.Guard.ShutdownPending;
         public void Warn(string text) => VolundPlugin.Warn("owner-requests: " + text);
         internal bool TryKey(ObjectKey target, out ZDOID id)
         {

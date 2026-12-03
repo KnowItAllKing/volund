@@ -228,6 +228,7 @@ namespace Volund.Game
             Health.CloseRequests();
             Kills.Stop();
             OwnerNetwork.Stop();
+            TestOutages.Ended = null;
             ClockDriver.Stop();
             PeerNetwork.Stop(quitting);
             Hooks.UnpatchAll();

@@ -553,7 +553,7 @@ namespace Volund.Net
                 foreach (var ticket in pending.Values.ToArray()) Finish(ticket, OwnerAnswerKind.Unavailable);
                 foreach (var effect in effects.Values.ToArray()) StopListening(effect, "Disconnected");
                 work.Clear();
-                routes.Clear(); offers.Clear(); handled.Clear(); executed.Clear(); callers.Clear(); sends.Clear();
+                routes.Clear(); offers.Clear(); handled.Clear(); executed.Clear(); retiredStarts.Clear(); callers.Clear(); sends.Clear();
                 destinations.Clear(); outbox.Clear(); identities.Clear(); localIdentity = default; identityRevision = 0;
                 DrainSubmissions();
                 return;
@@ -631,6 +631,7 @@ namespace Volund.Net
             }
             executed.Expire(world.Now);
             handled.Expire(world.Now);
+            retiredStarts.Expire(world.Now);
         }
         private readonly List<OwnerRequestTicket> scratchTickets = new();
         private readonly List<Route> scratchRoutes = new();

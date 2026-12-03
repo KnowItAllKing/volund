@@ -121,16 +121,23 @@ namespace Volund.Testing
                 data = record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value?.Clone());
             }
             internal Vector3 Position => position;
-            internal KitObject Restore()
+            // Two copies of one object in a load (a retained old chunk file and its moved original) become two objects:
+            // the first reuses the fixture handle, any other is a fresh object, as the game loads each copy anew.
+            internal KitObject Restore(HashSet<KitObject> restored)
             {
-                record.Prefab = prefab;
-                record.Position = position;
-                record.Persistent = true;
-                record.Distant = distant;
-                record.Data.Clear();
-                foreach (var pair in data) record.Data.Add(pair.Key, (byte[])pair.Value?.Clone());
-                return record;
+                var target = restored.Add(record) ? record : new KitObject(record.Key, prefab, position, true, null, record.BodyKind);
+                target.Prefab = prefab;
+                target.Position = position;
+                target.Persistent = true;
+                target.Distant = distant;
+                target.Data.Clear();
+                foreach (var pair in data) target.Data.Add(pair.Key, (byte[])pair.Value?.Clone());
+                return target;
             }
+            // The same object with the same saved contents: a save would find its chunk clean.
+            internal bool SameAs(ObjectSnapshot other) => ReferenceEquals(record, other.record) && prefab == other.prefab &&
+                position == other.position && distant == other.distant && data.Count == other.data.Count &&
+                data.All(p => other.data.TryGetValue(p.Key, out var b) && (p.Value ?? Array.Empty<byte>()).AsSpan().SequenceEqual(b ?? Array.Empty<byte>()));
         }
 
         private sealed class Vehicles : IRecordVehicles
@@ -220,6 +227,8 @@ namespace Volund.Testing
         private int selectedSave = -1;
         // The storage chunk's contents as last written by a save.
         private ObjectSnapshot[] storageChunk;
+        // The storage file each save left mapped, so restoring a backup restores its mapping too.
+        private readonly List<ObjectSnapshot[]> storageFiles = new List<ObjectSnapshot[]>();
         /// <summary>Whether the last <see cref="SaveWorld"/> wrote the record storage chunk. A game save skips a chunk with
         /// no objects, so a save after the last record object there is removed leaves the old chunk to be loaded again.</summary>
         public bool StorageChunkWritten { get; private set; }
@@ -246,11 +255,16 @@ namespace Volund.Testing
             // As the game saves by chunk (ZDOMan.AddObjectsPerChunk): a chunk left with no objects is not written, even
             // when it changed, and the next load reads the chunk file of the last save that wrote it. The record
             // storage sector is a chunk nothing else occupies, so it is modelled here.
+            // A chunk is rewritten only when something in it changed; the kit compares its saved contents, an approximation of
+            // the game's dirty marks that misses a change reverted before the save.
             var storage = snapshots.Where(s => InStorage(s.Position)).ToArray();
-            StorageChunkWritten = storage.Length != 0;
+            bool unchanged = storageChunk != null && storage.Length == storageChunk.Length &&
+                storage.All(s => storageChunk.Any(s.SameAs));
+            StorageChunkWritten = storage.Length != 0 && !unchanged;
             if (StorageChunkWritten) storageChunk = storage;
-            else if (storageChunk != null) snapshots.AddRange(storageChunk);
+            else if (storage.Length == 0 && storageChunk != null) snapshots.AddRange(storageChunk);
             saves.Add(snapshots.ToArray());
+            storageFiles.Add(storageChunk);
             return selectedSave = saves.Count - 1;
         }
         /// <summary>Discard every change made since the last completed save. World time steps back to that save's clock.</summary>
@@ -260,6 +274,7 @@ namespace Volund.Testing
         {
             if (saveIndex < 0 || saveIndex >= saves.Count) throw new ArgumentOutOfRangeException(nameof(saveIndex));
             selectedSave = saveIndex;
+            storageChunk = storageFiles[saveIndex];
             RestartFromSave();
         }
         /// <summary>Join a fresh world with an empty save history.</summary>
@@ -268,6 +283,7 @@ namespace Volund.Testing
             WorldUid = worldUid;
             saves.Clear();
             storageChunk = null;
+            storageFiles.Clear();
             keySaves.Clear();
             timeSaves.Clear();
             selectedSave = -1;

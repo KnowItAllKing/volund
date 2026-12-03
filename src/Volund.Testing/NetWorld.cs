@@ -550,6 +550,8 @@ namespace Volund.Testing
                         Drive(pair.Key, body);
                         var position = record.Views[pair.Key].Position;
                         SetPosition(record, pair.Key, position + body.Motion.Velocity * seconds);
+                        // The next frame is measured where the owner now sees the body.
+                        if (record.Views.TryGetValue(pair.Key, out var moved)) body.Motion.Center = moved.Position;
                     }
                 }
             }
@@ -582,9 +584,10 @@ namespace Volund.Testing
             updates.Clear();
             nextObject = 0;
             if (selectedSave < 0) return;
+            var restored = new HashSet<KitObject>();
             foreach (var snapshot in saves[selectedSave])
             {
-                var record = snapshot.Restore();
+                var record = snapshot.Restore(restored);
                 record.Owner = 0;
                 if (Server.Version != 0) record.Data.Remove(Volund.Net.HoldNote.Name);
                 record.Views.Clear();

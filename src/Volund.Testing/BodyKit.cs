@@ -20,7 +20,7 @@ namespace Volund.Testing
             internal int Contacts;
             internal Vector3 ContactPoint, Steepest;
             // As in a game, only a creature's frame reports contacts; an item's never does.
-            internal virtual bool ReportsContacts => Path == null;
+            internal virtual bool ReportsContacts => true;
             public MotionEnd? Authority => !Owned || !Present ? MotionEnd.OwnershipLost :
                 Path != null && Stack != 1 ? MotionEnd.Blocked : null;
             public BodyFrame Measure() => ReportsContacts && Contacts > 0
@@ -61,10 +61,11 @@ namespace Volund.Testing
             : this(guard, new System.Collections.Generic.List<BodySubject>(), kind) { }
         /// <summary>Create another body sharing the same callback guard and shutdown.</summary>
         public BodyKit AnotherBody() => new BodyKit(_guard, _subjects);
-        /// <summary>Create a loose body with the supplied scene queries.</summary>
+        /// <summary>Create a loose body (an item: spin, no locomotion, no contacts in its frames) with the supplied scene
+        /// queries, which may be null.</summary>
         public static BodyKit Loose(BodyPathKit path)
         {
-            var kit = new BodyKit();
+            var kit = new BodyKit(new CallbackGuard(null), Kind.Loose);
             kit._adapter.Path = path;
             return kit;
         }
@@ -112,9 +113,12 @@ namespace Volund.Testing
         /// <summary>Report a contact in the next frame (<see cref="BodyFrame.ContactCount"/>, <see cref="BodyFrame.ContactPoint"/>,
         /// <see cref="BodyFrame.SteepestNormal"/>), as a creature's collision does in a game. Contacts add up until the next
         /// fixed step ends, and the steepest is the one with the lowest normal Y. An item's frame never reports contacts, in a
-        /// game or here, so this has no effect on a loose body.</summary>
+        /// game or here, so this has no effect on a loose body. A contact while the body is not owned or not present is not
+        /// counted.</summary>
         public void AddContact(Vector3 point, Vector3 normal)
         {
+            // As a creature's collision hook, which counts nothing while this machine does not own a present body.
+            if (!_adapter.Owned || !_adapter.Present) return;
             if (_adapter.Contacts++ > 0 && normal.Y >= _adapter.Steepest.Y) return;
             _adapter.ContactPoint = point;
             _adapter.Steepest = normal;

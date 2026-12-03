@@ -166,7 +166,7 @@ namespace Volund.Scenarios.Framework
         {
             RequireGroup();
             if (hooks.Contains("skipPlan") || stagedHooks.Contains("skipPlan")) throw new InvalidOperationException("skipPlan is already set by another group");
-            Hook("skipPlan", () => Hooks.SetSkipPlan(owner, plan));
+            Hook("skipPlan", () => Hooks.SetSkipPlanDescriber(owner, plan));
         }
 
         // ---------------------------------------------------------------- the plugin's side

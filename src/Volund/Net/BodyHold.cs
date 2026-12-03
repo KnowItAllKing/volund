@@ -165,7 +165,8 @@ namespace Volund
         public Guid HoldId { get; }
         /// <summary>Target key in the operation's world session.</summary>
         public ObjectKey Target { get; }
-        /// <summary>The server's reason for ending the operation, as used in its reply to the payer.</summary>
+        /// <summary>The reason used in the server's reply to the payer. After the owner declines or refuses, this is the owner's
+        /// own text, so it is that machine's claim; the two flags are the server's own knowledge.</summary>
         public string Reason { get; }
         /// <summary>Whether the server accepted the payer's payment confirmation before the operation ended.</summary>
         public bool PaymentConfirmed { get; }

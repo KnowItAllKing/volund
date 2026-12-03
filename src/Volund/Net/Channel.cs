@@ -84,8 +84,7 @@ namespace Volund
         Queued,
         /// <summary>No connection to the destination.</summary>
         NotConnected,
-        /// <summary>The peer has not announced a matching version. On a client, also a send to another client before the server
-        /// has told this client that client joined (see <see cref="Peers.Joined"/>).</summary>
+        /// <summary>The peer has not announced a matching version.</summary>
         NoPeerSupport,
         /// <summary>The channel limit was exceeded.</summary>
         TooLarge,

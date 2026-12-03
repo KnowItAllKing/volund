@@ -318,8 +318,7 @@ namespace Volund
         /// <list type="bullet">
         /// <item>on the server or host, once each operation it ended here has its clear acknowledged by the body's owner
         /// (about a round trip), at the latest max(<see cref="BodyHoldRules.MaxSeconds"/>, C) after this call
-        /// (60 seconds at the defaults); an owner whose own scope for this source is disposed, or that no longer owns the
-        /// body's object, never acknowledges, so its clears take that full time;</item>
+        /// (60 seconds at the defaults);</item>
         /// <item>on a payer, once each of its tickets has its final outcome: a ticket not yet paid at most 3P + C after
         /// its request (5 seconds at the defaults), and at once if the server connection ends; a paid ticket not yet
         /// committed at most S + 3P + C + 60 seconds after payment; a committed ticket when the server answers its release,

@@ -51,22 +51,22 @@ namespace Volund.Game
         // not erase an earlier local value. Remove just our key before replacement.
         private static void DiscardNote(ZDO __instance)
         {
-            if (Service == null || !Api.IsUsable(ServiceNames.BodyHolds)) return;
+            if (Live == null) return;
             try { Erase.Call(__instance, field); }
             catch (Exception e) { ServiceStates.Fault(ServiceNames.BodyHolds, "removing an observer note", e); }
         }
 
         private static void WorldLoaded()
         {
-            if (Service == null || !Api.IsUsable(ServiceNames.BodyHolds)) return;
+            if (Live == null) return;
             try { Sweep.Call(new List<int> { field }); }
             catch (Exception e) { ServiceStates.Fault(ServiceNames.BodyHolds, "clearing saved observer notes", e); }
         }
 
         private static void InspectNote(ZDO __instance)
         {
-            var service = Service;
-            if (service == null || !Api.IsUsable(ServiceNames.BodyHolds)) return;
+            var service = Live;
+            if (service == null) return;
             try
             {
                 var bytes = Note.Call(__instance, field, null);

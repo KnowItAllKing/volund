@@ -185,7 +185,7 @@ namespace Volund
         private bool Pause(Driver d) => !pause || !(d.Lease.Subject.Adapter is IBodyLocomotion) || d.Lease.PauseLocomotion();
         // A consumer's text never reads as the library's named pause refusal.
         private static string Consumer(string reason) => reason == HoldOutcome.PauseRefused ? "Preparation refused" : reason;
-        private bool CurrentDriver(Driver d) => !disposed && d.Lease.IsActive && World.Owner(d.Key) == Peers.Local &&
+        private bool CurrentDriver(Driver d) => !disposed && World.Available && d.Lease.IsActive && World.Owner(d.Key) == Peers.Local &&
             ReferenceEquals(World.Loaded(d.Key), d.Body);
         private Driver Claim(object body, HoldFrame f)
         {

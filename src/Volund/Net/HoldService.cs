@@ -64,8 +64,9 @@ namespace Volund.Net
             session = previous.session;
             // A grant already on the wire still binds its owner: no new grant for that body before it lapses.
             Authority.Adopt(previous.Authority);
-            retired.Add(previous.known, world.Now);
+            // Older ids first, so that at the limit the ones of the service just stopped are kept.
             retired.Add(previous.retired, world.Now);
+            retired.Add(previous.known, world.Now);
             // A new probe epoch (taken at the first probe) makes every frame stamped for the stopped service stale.
         }
 
@@ -75,7 +76,8 @@ namespace Volund.Net
 
         private void ReceiveRenewals(ChannelMessage message)
         {
-            if (!Peers.IsCurrent(message.Connection)) return;
+            // A service that has stopped being usable, or is about to be replaced, takes no frame of the network's.
+            if (closed || !World.Available || !Peers.IsCurrent(message.Connection)) return;
             if (Peers.IsServer && message.Payload.Length == HoldFrame.ProbeBytes && HoldFrame.Decode(message.Payload) is HoldFrame f &&
                 f.Op == HoldOp.Probe && f.Session == Peers.Server && f.WorldUid == World.WorldUid)
             {

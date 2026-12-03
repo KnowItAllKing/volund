@@ -20,7 +20,7 @@ namespace Volund
         /// <summary>True while a scope for <paramref name="scope"/> (its plugin GUID and name) was disposed on this machine
         /// and is still closing; false otherwise, also when body holds are not running. Register that source again only
         /// once this is false. For the closing window in each role see <see cref="BodyHoldScope.Dispose"/>.</summary>
-        public static bool IsClosing(Source scope) => Game.HoldNetwork.Service?.IsClosing(scope) ?? false;
+        public static bool IsClosing(Source scope) => Game.HoldNetwork.Live?.IsClosing(scope) ?? false;
 
         /// <summary>The longest <see cref="BodyHoldRules.ConfirmSeconds"/> of any scope registered on this machine since
         /// body holds started, disposed scopes included, whichever plugin registered them; zero before the first. It never
@@ -40,6 +40,8 @@ namespace Volund.Game
         private readonly GameMethod<Func<ZNet, long>> worldUid = Bind.Method<Func<ZNet, long>>(HoldDependencies.WorldUid);
         public long WorldUid => worldUid.Call(net.Get());
         internal static HoldService Service { get; private set; }
+        // The running service, or null while body holds are unusable or an interruption awaits its restart.
+        internal static HoldService Live => Service is HoldService service && !Interrupted && Api.IsUsable(ServiceNames.BodyHolds) ? service : null;
         // Installed once at plugin start, with the notes' hooks; every later service runs on the same world.
         private static HoldNetwork installed;
         // The service an interruption closed, until a fresh one replaces it.
@@ -53,6 +55,8 @@ namespace Volund.Game
             var world = new HoldNetwork();
             world.InstallNotes();
             installed = world;
+            shutDown = false;
+            stopped = null;
             Start(null);
         }
         private static void Start(HoldService previous)
@@ -114,7 +118,7 @@ namespace Volund.Game
             pending.AddComponent<HoldEndingDelivery>().Service = old;
         }
         public Guid NewId() => Guid.NewGuid();
-        public bool Available => PeerNetwork.Instance.Available && Api.IsUsable(ServiceNames.BodyHolds);
+        public bool Available => PeerNetwork.Instance.Available && !Interrupted && Api.IsUsable(ServiceNames.BodyHolds);
         public double Now => PeerNetwork.Instance.Now;
         public double WorldTime => net.Get() is ZNet z ? clock.Call(z) : double.NaN;
         public long Owner(ObjectKey key) => objects.TryKey(key, out var id) ? BodyWorld.CurrentOwner(id) : 0;

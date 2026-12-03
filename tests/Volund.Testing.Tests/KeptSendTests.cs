@@ -7,6 +7,7 @@ public class KeptSendTests
 {
     private static readonly Source Source = new("mod.example", "kept");
     private static readonly Source Other = new("mod.example", "other");
+    private static readonly Source Third = new("mod.example", "third");
     private static readonly byte[] One = { 1 };
     private const int SourceFrameOverhead = 11 + 18; // Header and UTF-8 channel key.
 
@@ -220,6 +221,9 @@ public class KeptSendTests
         using var recvA1 = a.Open(Source, 8192, m => seenA.Add(m.Payload[0]));
         using var recvA2 = a.Open(Other, 8192, m => seenA.Add(m.Payload[0]));
         using var recvB = b.Open(Source, 8192, m => seenB.Add(m.Payload[0]));
+        using var serverC = kit.Server.Open(Third, 8192, _ => { }, opts);
+        using var recvB2 = b.Open(Other, 8192, m => seenB.Add(m.Payload[0]));
+        using var recvB3 = b.Open(Third, 8192, m => seenB.Add(m.Payload[0]));
 
         kit.Link(kit.Server, a).QueuedBytes = 10240;
         kit.Link(kit.Server, b).QueuedBytes = 10240;
@@ -237,10 +241,12 @@ public class KeptSendTests
         Assert.Equal(2, kit.Server.QueueRefusals);
 
         // Byte bound on client B: 65,536 frame bytes max.
-        // Client B already holds 1 small frame; fill with 7,000-byte payloads until the byte bound refuses.
+        // Client B already holds 1 small frame; fill with 7,000-byte payloads across three channels (each stays under
+        // its 32,768-byte share) until the byte bound refuses.
+        var rotation = new[] { serverA, serverB, serverC };
         int queuedBig = 0;
-        while (serverA.ToPeer(b.Peer, new byte[7000]) == SendResult.Queued) queuedBig++;
-        Assert.Equal(9, queuedBig); // 9 * ~7,027 + 28 = ~63,271 <= 65,536; 10th crosses 65,536.
+        while (rotation[queuedBig % 3].ToPeer(b.Peer, new byte[7000]) == SendResult.Queued) queuedBig++;
+        Assert.Equal(9, queuedBig); // 9 * ~7,030 + 30 = ~63,300 <= 65,536; 10th crosses 65,536.
         Assert.Equal(3, kit.Server.QueueRefusals);
 
         // Drain both clients and verify kept frames arrive.
@@ -351,7 +357,8 @@ public class KeptSendTests
         Assert.Empty(seenB);
         Assert.Equal(3, oldProtocol.KeptDrops);
         var restartDrop = Assert.Single(restartDrops);
-        Assert.True(restartDrop.Reason == KeptDropReason.Disconnected || restartDrop.Reason == KeptDropReason.SessionEnded);
+        // A restart ends the session (the game: PeerNetwork.Stop -> PeerProtocol.Shutdown -> Reset).
+        Assert.Equal(KeptDropReason.SessionEnded, restartDrop.Reason);
         Assert.Equal(new byte[] { 4 }, restartDrop.Payload);
 
         // An abrupt protocol reset (world change or plugin unload) drops kept frames with SessionEnded.
@@ -453,6 +460,7 @@ public class KeptSendTests
         var seenB = new List<byte>();
         using var chLong = kit.Server.Open(Source, 4096, _ => { }, new ChannelOptions { KeepSeconds = 20, OnDropped = dropsA.Add });
         using var chShort = kit.Server.Open(Other, 4096, _ => { }, new ChannelOptions { KeepSeconds = 0.5, OnDropped = dropsShort.Add });
+        using var chLong2 = kit.Server.Open(Third, 4096, _ => { }, new ChannelOptions { KeepSeconds = 20, OnDropped = dropsA.Add });
         using var cA1 = a.Open(Source, 4096, m => seenA.Add(m.Payload[0]));
         using var cA2 = a.Open(Other, 4096, m => seenA.Add(m.Payload[0]));
         using var cB = b.Open(Source, 4096, m => seenB.Add(m.Payload[0]));
@@ -473,10 +481,10 @@ public class KeptSendTests
         Assert.True(kit.RunUntil(() => seenA.Count == 3, 2));
         Assert.Equal(new byte[] { 10, 11, 12 }, seenA);
 
-        // Bounds under refill on client B: 64-frame bound refuses the 65th and counts QueueRefusals.
+        // Bounds under refill on client B: 64-frame bound (two channels of 32) refuses the 65th and counts QueueRefusals.
         long refusalsBefore = kit.Server.QueueRefusals;
         for (int i = 0; i < ChannelOptions.MaxKeptFramesPerConnection; i++)
-            Assert.Equal(SendResult.Queued, chLong.ToPeer(b.Peer, new[] { (byte)i }));
+            Assert.Equal(SendResult.Queued, (i % 2 == 0 ? chLong : chLong2).ToPeer(b.Peer, new[] { (byte)i }));
         Assert.Equal(SendResult.RateLimited, chLong.ToPeer(b.Peer, One));
         Assert.Equal(1, kit.Server.QueueRefusals - refusalsBefore);
 
@@ -517,12 +525,17 @@ public class KeptSendTests
     private static int ServerSends(NetKit kit, KitMachine client) =>
         kit.Trace.Count(e => e.Kind == "send" && e.From == kit.Server.Peer && e.To == client.Peer);
 
-    private static int FillBytes(Channel channel, long peer)
+    // Fills the connection's byte budget with 7,000-byte payloads across three channels, each under its share.
+    private static int FillBytes(Channel[] channels, long peer)
     {
         int count = 0;
-        while (channel.ToPeer(peer, new byte[7000]) == SendResult.Queued) count++;
+        while (channels[count % channels.Length].ToPeer(peer, new byte[7000]) == SendResult.Queued) count++;
         return count;
     }
+
+    private static Channel[] OpenThree(KitMachine machine, string name, double keepSeconds, Action<ChannelMessage> received = null) =>
+        Enumerable.Range(0, 3).Select(i => machine.Open(new Source("mod.example", name + i), 8192, received ?? (_ => { }),
+            new ChannelOptions { KeepSeconds = keepSeconds })).ToArray();
 
     [Fact]
     public void ByteBoundKeepsExactly65536FrameBytes()
@@ -530,12 +543,20 @@ public class KeptSendTests
         var kit = Ready();
         var client = kit.Clients[0];
         using var channel = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        using var other = kit.Server.Open(Other, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        using var third = kit.Server.Open(Third, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
         kit.Link(kit.Server, client).QueuedBytes = 10240;
-        for (int i = 0; i < 8; i++)
+        // Two channels at exactly their 32,768-byte shares: 65,536 exactly.
+        for (int i = 0; i < 4; i++)
+        {
             Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, new byte[8000 - SourceFrameOverhead]));
-        Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, new byte[1536 - SourceFrameOverhead])); // 65,536 exactly
+            Assert.Equal(SendResult.Queued, other.ToPeer(client.Peer, new byte[8000 - SourceFrameOverhead - 1]));
+        }
+        Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, new byte[768 - SourceFrameOverhead]));
+        Assert.Equal(SendResult.Queued, other.ToPeer(client.Peer, new byte[768 - SourceFrameOverhead - 1]));
         Assert.Equal(0, kit.Server.QueueRefusals);
-        Assert.Equal(SendResult.RateLimited, channel.ToPeer(client.Peer, One));
+        // A third channel, well under its share, meets the connection's budget.
+        Assert.Equal(SendResult.RateLimited, third.ToPeer(client.Peer, One));
         Assert.Equal(1, kit.Server.QueueRefusals);
     }
 
@@ -570,15 +591,15 @@ public class KeptSendTests
         var kit = Ready();
         var client = kit.Clients[0];
         int got = 0;
-        using var channel = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
-        using var rx = client.Open(Source, 8192, _ => got++);
+        var channels = OpenThree(kit.Server, "bytes", 5);
+        var receivers = OpenThree(client, "bytes", 0, _ => got++);
         var link = kit.Link(kit.Server, client);
         link.QueuedBytes = 10240;
-        Assert.Equal(9, FillBytes(channel, client.Peer));
+        Assert.Equal(9, FillBytes(channels, client.Peer));
         link.QueuedBytes = 0;
         Assert.True(kit.RunUntil(() => got == 9, 2));
         link.QueuedBytes = 10240;
-        Assert.Equal(9, FillBytes(channel, client.Peer));
+        Assert.Equal(9, FillBytes(channels, client.Peer));
     }
 
     [Fact]
@@ -586,13 +607,13 @@ public class KeptSendTests
     {
         var kit = Ready();
         var client = kit.Clients[0];
-        using var channel = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 1 });
+        var channels = OpenThree(kit.Server, "bytes", 1);
         kit.Link(kit.Server, client).QueuedBytes = 10240;
-        Assert.Equal(9, FillBytes(channel, client.Peer));
+        Assert.Equal(9, FillBytes(channels, client.Peer));
         kit.Step(1.1f);
         kit.Step();
         Assert.Equal(9, kit.Server.KeptDrops);
-        Assert.Equal(9, FillBytes(channel, client.Peer));
+        Assert.Equal(9, FillBytes(channels, client.Peer));
     }
 
     [Fact]
@@ -600,13 +621,13 @@ public class KeptSendTests
     {
         var kit = Ready();
         var client = kit.Clients[0];
-        var first = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        var first = OpenThree(kit.Server, "first", 5);
         kit.Link(kit.Server, client).QueuedBytes = 10240;
         Assert.Equal(9, FillBytes(first, client.Peer));
-        first.Dispose();
+        foreach (var channel in first) channel.Dispose();
         kit.Step();
         Assert.Equal(9, kit.Server.KeptDrops);
-        using var second = kit.Server.Open(Other, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        var second = OpenThree(kit.Server, "second", 5);
         Assert.Equal(9, FillBytes(second, client.Peer));
     }
 

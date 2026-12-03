@@ -136,9 +136,10 @@ public class WorldSyncRefillTests
     // A client joins; from its first ready update it sends a request every 0.5 s until the sync ends. The server answers
     // each on a kept channel (KeepSeconds 30), and the client asks for a latch at the same times. Times are the wait
     // from the request to the answer's arrival on the client.
-    internal static JoinProbe MeasureJoin(NetKitOptions options, float frame = 0.02f)
+    internal static JoinProbe MeasureJoin(NetKitOptions options, float frame = 0.02f, Action<NetKit> setup = null)
     {
         var kit = new NetKit(1, options: options);
+        setup?.Invoke(kit);
         var client = kit.Clients[0];
         var down = kit.Link(kit.Server, client);
         kit.Link(client, kit.Server).Delay = options.RoundTripSeconds / 2;
@@ -189,9 +190,9 @@ public class WorldSyncRefillTests
     // waits for its answer (RecordMessages.Ask) and well under the 5 s the server keeps the answer. The wait is a round
     // trip plus the time until the queue next dips below the library's cap, which in the game's model is a few check
     // cycles; the instant mode waits for the whole sync instead (3 to 19 s at these sizes).
-    private const double ReplyBound = 1.0;
+    internal const double ReplyBound = 1.0;
 
-    private void AssertWithinBound(JoinProbe probe)
+    internal static void AssertWithinBound(JoinProbe probe)
     {
         Assert.Equal(0, probe.Unanswered);
         Assert.Equal(0, probe.LatchUnanswered);
@@ -231,11 +232,13 @@ public class WorldSyncRefillTests
     }
 
     [Fact]
-    public void CheckBeforeLibraryWithRegularAcknowledgementsCanHoldRepliesForTheSync()
+    public void CheckBeforeLibraryWithRegularAcknowledgementsHoldsRepliesWithoutTheSyncFlush()
     {
-        // The model's known lock: at a 0.2 s round trip with no jitter, the check running first in the frame, the queue
-        // falls below the cap only in the frames the sync checks, and the check refills it before the library looks.
-        var probe = MeasureJoin(new NetKitOptions { JoinSyncBytes = 1_000_000, RoundTripSeconds = 0.2, RoundTripJitterSeconds = 0 });
+        // The model's lock, with the server's flush before the object sync switched off: at a 0.2 s round trip with no
+        // jitter, the check running first in the frame, the queue falls below the cap only in the frames the sync
+        // checks, and the check refills it before the library's update looks. SyncFlushTests holds the fix.
+        var probe = MeasureJoin(new NetKitOptions { JoinSyncBytes = 1_000_000, RoundTripSeconds = 0.2, RoundTripJitterSeconds = 0 },
+            setup: kit => kit.SyncFlushOff = true);
         output.WriteLine(probe.ToString());
         Assert.True(probe.MaxReply > 10, probe.ToString());
         Assert.True(probe.LatchUnanswered > 0, probe.ToString());

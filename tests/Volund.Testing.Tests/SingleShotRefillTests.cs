@@ -105,10 +105,14 @@ public class SingleShotRefillTests
         KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
         var source = new Source("mod.example", "join-state");
+        var other = new Source("mod.example", "join-state-2");
         using var channel = kit.Server.Open(source, 64, _ => { }, new ChannelOptions { KeepSeconds = 30 });
+        using var second = kit.Server.Open(other, 64, _ => { }, new ChannelOptions { KeepSeconds = 30 });
         using var receiver = client.Open(source, 64, _ => { });
+        using var receiver2 = client.Open(other, 64, _ => { });
+        // The whole per-connection budget, across two channels (one channel may hold half).
         for (int i = 0; i < 64; i++)
-            Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, One));
+            Assert.Equal(SendResult.Queued, (i % 2 == 0 ? channel : second).ToPeer(client.Peer, One));
         Assert.Equal(SendResult.RateLimited, channel.ToPeer(client.Peer, One));
 
         var options = new RecordOptions { ClientLatchKeys = new[] { "gate" } };

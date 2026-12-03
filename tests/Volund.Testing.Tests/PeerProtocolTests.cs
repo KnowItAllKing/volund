@@ -595,8 +595,10 @@ public class PeerProtocolTests
             Assert.Equal(SendResult.Queued, channel.ToPeerKept(connection, One, 5));
         Assert.Equal(SendResult.RateLimited, channel.ToPeerKept(connection, One, 5));
 
+        // The connection's 64 frames, across two channels: one channel may hold half.
+        using var second = protocol.Open(new Source("mod.example", "second"), 64, _ => { }, new ChannelOptions { KeepSeconds = 5 });
         for (int i = 0; i < 64; i++)
-            Assert.Equal(SendResult.Queued, channel.ToPeer(connection, One));
+            Assert.Equal(SendResult.Queued, (i % 2 == 0 ? channel : second).ToPeer(connection, One));
         Assert.Equal(SendResult.RateLimited, channel.ToPeer(connection, One));
         Assert.Equal(80, protocol.KeptCount);
         Assert.Equal(2, protocol.QueueRefusals);

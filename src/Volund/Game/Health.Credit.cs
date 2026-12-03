@@ -94,7 +94,7 @@ namespace Volund
         /// Limit damage on selected owned subjects. Overlapping floors keep the highest minimum. Throws
         /// <see cref="InvalidOperationException"/> when floors are unavailable while the rest of health works: the game
         /// members floors need did not check out (health is then degraded and its status names them), or floor
-        /// selection faulted earlier in the session and floors were switched off.
+        /// hook installation or floor selection faulted earlier in the session and floors were switched off.
         /// </summary>
         public static IDisposable Floor(Source owner, Predicate<object> applies, float minimum)
         {

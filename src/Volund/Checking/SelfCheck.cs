@@ -128,17 +128,9 @@ namespace Volund.Checking
             Report.Results = ordered;
             Report.ServiceDefinitions = _catalog.Services.ToList();
             List<ServiceStatus> own = ServiceStatusRules.EvaluateAll(_catalog.Services, ordered);
-            if (fromProbe)
-            {
-                for (int i = 0; i < own.Count; i++)
-                {
-                    var live = ServiceStates.GetOwn(own[i].Service);
-                    if (live.Failures.Any(f => f.Outcome == "faulted")) own[i] = live;
-                }
-            }
             ServiceStates.Publish(own, queue: fromProbe);
-            // The report shows what consumers see: each service's own state followed through the services it builds on.
-            Report.Services = ServiceStatusRules.Follow(own, _catalog.Links);
+            // The report includes runtime faults and follows this catalog's links.
+            Report.Services = ServiceStatusRules.Follow(own.Select(s => ServiceStates.GetOwn(s.Service)).ToList(), _catalog.Links);
             if (deferWrite) _writePending = true;
             else Write();
         }

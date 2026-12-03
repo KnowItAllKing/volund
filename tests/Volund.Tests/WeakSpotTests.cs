@@ -57,6 +57,22 @@ public class WeakSpotTests
         Assert.Equal(new[] { "WeakSpot.Awake m_collider" }, writes);
     }
 
+    [Fact]
+    public void AValidRequesterViewResolvesItsColliderRegardlessOfOwnership()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var hits = dll.GetType("Volund.Health").NestedTypes.Single(t => t.Name == "RequestedHits");
+        var resolve = hits.Methods.Single(m => m.Name == "Resolve");
+        var fields = resolve.Body.Instructions.Where(i => i.Operand is FieldReference)
+            .Select(i => ((FieldReference)i.Operand).Name).ToArray();
+        Assert.Equal(new[] { "View", "Valid", "findWeakSpot", "hitCollider" }, fields);
+        Assert.DoesNotContain(resolve.Body.Instructions, i => i.Operand is MethodReference m &&
+            m.DeclaringType.Name == "Health" && (m.Name == "Ready" || m.Name == "Owned"));
+        var live = hits.Methods.Single(m => m.Name == "Live");
+        Assert.Contains(hits.NestedTypes.SelectMany(t => t.Methods), m => m.Name.Contains($"<{live.Name}>") &&
+            m.Body.Instructions.Any(i => i.Operand is MethodReference called && called.Name == "Ready"));
+    }
+
     // The adapter resolves before it serializes and restores before it submits.
     [Fact]
     public void TheAdapterCarriesAndRestoresTheIndexAroundTheNativeCalls()

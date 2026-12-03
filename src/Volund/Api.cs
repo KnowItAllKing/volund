@@ -250,9 +250,9 @@ namespace Volund
     /// <summary>The live service states behind <see cref="Api"/>.</summary>
     internal static class ServiceStates
     {
-        // Each service's own status (its entries, its faults) and the effective one, which also follows the services it
-        // builds on (Registry.ServiceCatalog.Links). Readers see the effective one.
-        private static readonly Dictionary<string, ServiceStatus> s_own = new Dictionary<string, ServiceStatus>();
+        private static readonly Dictionary<string, ServiceStatus> s_checked = new Dictionary<string, ServiceStatus>();
+        private static readonly Dictionary<string, ServiceStatus> s_faults = new Dictionary<string, ServiceStatus>();
+        private static readonly Dictionary<string, DependencyFailure> s_outages = new Dictionary<string, DependencyFailure>();
         private static readonly Dictionary<string, ServiceStatus> s_states = new Dictionary<string, ServiceStatus>();
         private static IReadOnlyList<Registry.ServiceLink> s_links = Registry.ServiceCatalog.Links;
         private static readonly HashSet<string> s_logged = new HashSet<string>();
@@ -326,11 +326,13 @@ namespace Volund
             {
                 s_pending.Clear();
                 s_states.Clear();
-                s_own.Clear();
+                s_checked.Clear();
+                s_faults.Clear();
+                s_outages.Clear();
                 s_logged.Clear();
                 s_links = links ?? Registry.ServiceCatalog.Links;
                 foreach (string id in services)
-                    s_own[id] = s_states[id] = new ServiceStatus(id, ServiceState.Pending, null, $"{id}: pending; the self-check has not finished.");
+                    s_checked[id] = s_states[id] = new ServiceStatus(id, ServiceState.Pending, null, $"{id}: pending; the self-check has not finished.");
             }
         }
 
@@ -348,7 +350,14 @@ namespace Volund
         {
             lock (s_lock)
             {
-                if (service != null && s_own.TryGetValue(service, out ServiceStatus s)) return s;
+                if (service != null && s_checked.TryGetValue(service, out ServiceStatus status))
+                {
+                    if (s_faults.TryGetValue(service, out var fault))
+                        status = AddFailures(status, fault.State, fault.Failures, fault.Summary);
+                    if (s_outages.TryGetValue(service, out var outage))
+                        status = AddFailures(status, ServiceState.Disabled, new[] { outage }, $"{service}: disabled by an {outage.Detail}.");
+                    return status;
+                }
             }
             return Get(service);
         }
@@ -362,12 +371,11 @@ namespace Volund
             List<ServiceStatus> changed;
             lock (s_lock)
             {
-                foreach (ServiceStatus s in statuses) s_own[s.Service] = s;
+                foreach (ServiceStatus s in statuses) s_checked[s.Service] = s;
                 changed = Recompute();
                 if (queue)
                 {
-                    foreach (ServiceStatus s in changed) s_pending.Enqueue(s);
-                    LogChanges(changed);
+                    EnqueueAndLog(changed);
                     return;
                 }
             }
@@ -375,17 +383,34 @@ namespace Volund
                 if (!Raise(s)) return;
         }
 
-        // Under the lock. Effective states in the order the own states were first published.
+        private static ServiceStatus AddFailures(ServiceStatus status, ServiceState state,
+            IEnumerable<DependencyFailure> failures, string summary) =>
+            new ServiceStatus(status.Service, state >= status.State ? state : status.State,
+                status.Failures.Concat(failures).ToList(), state >= status.State ? summary : status.Summary);
+
+        // Under the lock. Effective states in the order the checked states were first published.
         private static List<ServiceStatus> Recompute()
         {
             var changed = new List<ServiceStatus>();
-            foreach (ServiceStatus s in Checking.ServiceStatusRules.Follow(s_own.Values.ToList(), s_links))
+            foreach (ServiceStatus s in Checking.ServiceStatusRules.Follow(s_checked.Keys.Select(GetOwn).ToList(), s_links))
             {
                 s_states.TryGetValue(s.Service, out ServiceStatus old);
+                if (old != null && old.State == s.State && old.Summary == s.Summary && SameFailures(old, s)) continue;
                 s_states[s.Service] = s;
-                if (old == null || old.State != s.State || old.Summary != s.Summary) changed.Add(s);
+                changed.Add(s);
             }
             return changed;
+        }
+
+        private static bool SameFailures(ServiceStatus old, ServiceStatus current) =>
+            old.Failures.Count == current.Failures.Count && old.Failures.Zip(current.Failures, (a, b) =>
+                a.EntryId == b.EntryId && a.Required == b.Required && a.Expected == b.Expected &&
+                a.Found == b.Found && a.Detail == b.Detail && a.Outcome == b.Outcome && a.DeclaredAt == b.DeclaredAt).All(equal => equal);
+
+        private static void EnqueueAndLog(List<ServiceStatus> changed)
+        {
+            foreach (ServiceStatus s in changed) s_pending.Enqueue(s);
+            LogChanges(changed);
         }
 
         // Under the lock. A fault logs itself; this names each other service that changed because of it, once per state.
@@ -402,6 +427,11 @@ namespace Volund
         private static void Log(string key, string line)
         {
             if (!s_logged.Add(key)) return;
+            WarnSafely(line);
+        }
+
+        private static void WarnSafely(string line)
+        {
             try { Warn?.Invoke(line); }
             catch { /* Logging must never take anything down. */ }
         }
@@ -431,77 +461,67 @@ namespace Volund
         /// </summary>
         internal static void Fault(string service, string what, Exception e)
         {
-            ServiceStatus old = GetOwn(service);
-            if (old.State == ServiceState.Unknown) return;
-            Dependency entry = (e as DependencyUnavailableException)?.Entry;
-            var failures = new List<DependencyFailure>(old.Failures)
-            {
-                new DependencyFailure(entry?.Id ?? "fault", true, "no exception", e?.GetType().Name, $"{what} threw {e?.GetType().Name}: {e?.Message}", "faulted", entry?.DeclaredAt),
-            };
             lock (s_lock)
+            {
+                if (service == null || !s_checked.ContainsKey(service)) return;
+                Dependency entry = (e as DependencyUnavailableException)?.Entry;
+                var failure = new DependencyFailure(entry?.Id ?? "fault", true, "no exception", e?.GetType().Name,
+                    $"{what} threw {e?.GetType().Name}: {e?.Message}", "faulted", entry?.DeclaredAt);
+                RecordFault(service, ServiceState.Disabled, failure,
+                    $"{service}: disabled after a fault in {what} ({e?.GetType().Name}: {e?.Message}).");
                 Log(service + ":fault", $"Volund: {service} disabled after a fault in {what}" + (entry != null ? $"; the game dependency {entry.Id} ({entry.Target}) is unavailable" : "") +
                     $" ({e?.GetType().Name}: {e?.Message}). It stays disabled for this session.");
-            Publish(new[] { new ServiceStatus(service, ServiceState.Disabled, failures, $"{service}: disabled after a fault in {what} ({e?.GetType().Name}: {e?.Message}).") }, queue: true);
-        }
-
-        /// <summary>
-        /// A test outage (<see cref="TestOutages"/>): the same status change and delivery as <see cref="Fault"/>, with a
-        /// failure naming the injection. Returns the status it set and the own status it replaced.
-        /// </summary>
-        internal static (ServiceStatus Injected, ServiceStatus Before) Inject(string service, string reason)
-        {
-            lock (s_lock)
-            {
-                ServiceStatus before = GetOwn(service);
-                var failures = new List<DependencyFailure>(before.Failures)
-                {
-                    new DependencyFailure("test-outage", true, "no injected outage", "injected", $"injected test outage: {reason}", "faulted", null),
-                };
-                var injected = new ServiceStatus(service, ServiceState.Disabled, failures, $"{service}: disabled by an injected test outage ({reason}).");
-                try { Warn?.Invoke($"Volund: {service} disabled by an injected test outage ({reason})."); }
-                catch { /* Logging must never take anything down. */ }
-                Publish(new[] { injected }, queue: true);
-                return (injected, before);
             }
         }
 
-        /// <summary>Undoes <see cref="Inject"/> only while the service still carries the injected status.</summary>
-        internal static bool RestoreInjected(string service, string reason, ServiceStatus injected, ServiceStatus before)
+        internal static DependencyFailure Inject(string service, string reason)
         {
-            // One check-and-set under the lock: a genuine fault cannot slip in between and be overwritten.
             lock (s_lock)
             {
-                bool ours = s_own.TryGetValue(service, out ServiceStatus own) && ReferenceEquals(own, injected);
-                try
-                {
-                    Warn?.Invoke($"Volund: the injected test outage of {service} ({reason}) ended; " +
-                        (ours ? "its earlier status returns." : "a later status stays."));
-                }
-                catch { /* Logging must never take anything down. */ }
-                if (ours) Publish(new[] { before }, queue: true);
-                return ours;
+                if (s_outages.ContainsKey(service))
+                    throw new InvalidOperationException($"'{service}' already has an active test outage.");
+                var outage = new DependencyFailure("test-outage", true, "no injected outage", "injected",
+                    $"injected test outage ({reason})", "faulted", null);
+                s_outages.Add(service, outage);
+                EnqueueAndLog(Recompute());
+                WarnSafely($"Volund: {service} disabled by an {outage.Detail}.");
+                return outage;
             }
         }
 
-        /// <summary>
-        /// A part of a usable service faulted and was switched off on its own (for example health floors): the service
-        /// stays usable, degraded, with the failure named <paramref name="part"/>. Logged once per part.
-        /// </summary>
+        internal static void RestoreInjected(string service, DependencyFailure outage)
+        {
+            lock (s_lock)
+            {
+                if (!s_outages.TryGetValue(service, out var active) || !ReferenceEquals(active, outage)) return;
+                s_outages.Remove(service);
+                EnqueueAndLog(Recompute());
+                WarnSafely($"Volund: the {outage.Detail} for {service} ended.");
+            }
+        }
+
+        /// <summary>Switches off one part of a service and records the degradation for the session.</summary>
         internal static void Degrade(string service, string part, string what, Exception e)
         {
-            ServiceStatus old = GetOwn(service);
-            if (old.State == ServiceState.Unknown || old.Failures.Any(f => f.EntryId == part)) return;
-            var failures = new List<DependencyFailure>(old.Failures)
-            {
-                new DependencyFailure(part, false, "no exception", e?.GetType().Name, $"{what} threw {e?.GetType().Name}: {e?.Message}", "faulted", (e as DependencyUnavailableException)?.Entry?.DeclaredAt),
-            };
             lock (s_lock)
+            {
+                if (service == null || !s_checked.ContainsKey(service) ||
+                    s_faults.TryGetValue(service, out var fault) && fault.Failures.Any(f => f.EntryId == part)) return;
+                var failure = new DependencyFailure(part, false, "no exception", e?.GetType().Name,
+                    $"{what} threw {e?.GetType().Name}: {e?.Message}", "faulted", (e as DependencyUnavailableException)?.Entry?.DeclaredAt);
+                RecordFault(service, ServiceState.Degraded, failure,
+                    $"{service}: degraded; {part} faulted in {what} ({e?.GetType().Name}: {e?.Message}).");
                 Log(service + ":" + part, $"Volund: {part} switched off after a fault in {what} ({e?.GetType().Name}: {e?.Message}); the rest of {service} carries on.");
-            ServiceState state = old.State == ServiceState.Available ? ServiceState.Degraded : old.State;
-            string summary = state == ServiceState.Degraded
-                ? $"{service}: degraded; {part} faulted in {what} ({e?.GetType().Name}: {e?.Message})."
-                : old.Summary;
-            Publish(new[] { new ServiceStatus(service, state, failures, summary) }, queue: true);
+            }
+        }
+
+        private static void RecordFault(string service, ServiceState state, DependencyFailure failure, string summary)
+        {
+            var failures = new[] { failure };
+            s_faults[service] = s_faults.TryGetValue(service, out var previous)
+                ? AddFailures(previous, state, failures, summary)
+                : new ServiceStatus(service, state, failures, summary);
+            EnqueueAndLog(Recompute());
         }
 
         /// <summary>Calls each subscriber, each followed by the decision; false (and no later subscriber) once one fails.</summary>

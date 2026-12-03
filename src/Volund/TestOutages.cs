@@ -41,8 +41,8 @@ namespace Volund
         /// On behalf of <paramref name="owner"/>, fault <paramref name="service"/> as a genuine fault would: it stops being usable, with a failure naming this
         /// injection and <paramref name="reason"/>; the services that build on it follow; <see cref="Api.StatusChanged"/>
         /// subscribers hear it at the next Volund update, or at <see cref="Deliver"/>. Dispose the returned handle to undo
-        /// it: the earlier status returns only if the service still carries this injection's status. A genuine fault in
-        /// the meantime stays.
+        /// it. Check results and genuine faults remain in effect. A second outage for the same service throws
+        /// <see cref="InvalidOperationException"/> while the first is active.
         /// </summary>
         public static IDisposable Inject(Source owner, string service, string reason)
         {
@@ -52,8 +52,7 @@ namespace Volund
                 throw new ArgumentException($"'{service}' is not a Volund service.", nameof(service));
             if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Give the outage a reason.", nameof(reason));
             string label = $"{reason}, by {owner.PluginGuid}";
-            var (injected, before) = ServiceStates.Inject(service, label);
-            return new Outage(service, label, injected, before);
+            return new Outage(service, ServiceStates.Inject(service, label));
         }
 
         /// <summary>Raise the status notifications still waiting for the next Volund update, now, on the game thread.</summary>
@@ -65,18 +64,18 @@ namespace Volund
 
         private sealed class Outage : IDisposable
         {
-            private readonly string service, reason;
-            private readonly ServiceStatus injected, before;
+            private readonly string service;
+            private readonly DependencyFailure outage;
             private bool done;
-            internal Outage(string service, string reason, ServiceStatus injected, ServiceStatus before)
-            { this.service = service; this.reason = reason; this.injected = injected; this.before = before; }
+            internal Outage(string service, DependencyFailure outage)
+            { this.service = service; this.outage = outage; }
 
             public void Dispose()
             {
                 if (done) return;
                 Check();
                 done = true;
-                ServiceStates.RestoreInjected(service, reason, injected, before);
+                ServiceStates.RestoreInjected(service, outage);
             }
         }
     }

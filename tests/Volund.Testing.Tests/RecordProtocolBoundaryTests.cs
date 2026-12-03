@@ -492,6 +492,38 @@ public class RecordProtocolBoundaryTests
         Assert.Equal((LatchState.Latched, s.Client.ReportedPlayerId), (s.Answer().State, s.Server.TryLatch("a", 7).Holder));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReleasingOrDisconnectingStartsTheSixtySecondReservationBound(bool disconnect)
+    {
+        var s = new Session("a");
+        s.Request(Operation.Claim, 1, "a", 1, 60);
+        Assert.Equal(LatchState.Claimed, s.Answer().State);
+        Assert.Equal(LatchState.Busy, s.Server.TryLatch("a", 7).State);
+
+        if (disconnect)
+        {
+            s.Kit.Elapsed = 109.875;
+            s.Kit.Disconnect(s.Client);
+            s.Kit.Step(.125f);
+        }
+        else
+        {
+            s.Kit.Elapsed = 110;
+            s.Request(Operation.Release, 2, "a", 1);
+            Assert.Equal(LatchState.Released, s.Answer().State);
+        }
+
+        var other = s.Kit.Clients[1];
+        s.Kit.Elapsed = 169.875;
+        s.Request(Operation.Claim, 1, "a", 1, 5, other);
+        Assert.Equal((LatchState.Busy, 0L, 170d), s.Answer());
+        s.Kit.Elapsed = 170;
+        s.Request(Operation.Claim, 2, "a", 2, 5, other);
+        Assert.Equal(LatchState.Claimed, s.Answer().State);
+    }
+
     [Fact]
     public void TheServerTakesAKeyOnceTheClaimItMetHasExpired()
     {

@@ -246,8 +246,12 @@ namespace Volund
                 return Answer(LatchState.Claimed, player, claim);
             }
             if (op != Op.Take && (claim == null || claim.Token != token)) return new LatchAnswer(LatchState.Refused);
+            if (op == Op.Release)
+            {
+                EndClaimEarly(key);
+                return new LatchAnswer(LatchState.Released, player);
+            }
             claims.Remove(key);
-            if (op == Op.Release) return new LatchAnswer(LatchState.Released, player);
             ledger.Latches.Add(key, (player, null));
             serverWaiting.Remove(key);
             return new LatchAnswer(LatchState.Latched, player);
@@ -256,10 +260,16 @@ namespace Volund
         private LatchAnswer Answer(LatchState state, long holder, Claim claim) =>
             new LatchAnswer(state, holder, claim.Until - endpoint.Now, claim.Until);
 
+        private void EndClaimEarly(string key)
+        {
+            if (claims.Remove(key) && serverWaiting.TryGetValue(key, out double until))
+                serverWaiting[key] = Math.Min(until, endpoint.Now + MaxClaimSeconds);
+        }
+
         private void Left(PeerConnection connection)
         {
             replies.Remove(connection.Peer);
-            foreach (var key in claims.Where(c => c.Value.Peer == connection.Peer).Select(c => c.Key).ToArray()) claims.Remove(key);
+            foreach (var key in claims.Where(c => c.Value.Peer == connection.Peer).Select(c => c.Key).ToArray()) EndClaimEarly(key);
             if (!endpoint.Peers.IsServer && (endpoint.Peers.Server == 0 || connection.Peer == endpoint.Peers.Server)) Reset();
         }
 

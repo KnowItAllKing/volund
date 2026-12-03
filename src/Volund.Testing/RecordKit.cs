@@ -87,12 +87,13 @@ namespace Volund.Testing
             private readonly Vector3 position;
             private readonly bool distant;
             private readonly Dictionary<string, byte[]> data;
-            internal ObjectSnapshot(KitObject record)
+            internal ObjectSnapshot(KitObject record, KitObject.View serverView)
             {
                 this.record = record;
                 prefab = record.Prefab;
-                position = record.Position;
+                position = serverView.Position;
                 distant = record.Distant;
+                // Data is the server copy, including direct fixture edits to the saved fields.
                 data = record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value?.Clone());
             }
             internal KitObject Restore()
@@ -204,7 +205,11 @@ namespace Volund.Testing
             keySaves.Add(WorldKeys.ToArray());
             // ZNet.SaveWorldThread writes m_netTime beside the objects; LoadWorld reads it back (client 1836, 1978).
             timeSaves.Add(WorldTime);
-            saves.Add(objects.Values.Where(v => v.Persistent).Select(v => new ObjectSnapshot(v)).ToArray());
+            var snapshots = new List<ObjectSnapshot>();
+            foreach (var record in objects.Values)
+                if (record.Persistent && record.Views.TryGetValue(Server, out var view))
+                    snapshots.Add(new ObjectSnapshot(record, view));
+            saves.Add(snapshots.ToArray());
             return selectedSave = saves.Count - 1;
         }
         /// <summary>Discard every change made since the last completed save. World time steps back to that save's clock.</summary>

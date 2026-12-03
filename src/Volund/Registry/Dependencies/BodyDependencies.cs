@@ -123,7 +123,6 @@ namespace Volund.Registry.Dependencies
             Assemblies.UnityPhysics, "UnityEngine.Rigidbody", "AddForce", Scope.Instance, "void",
             new[] { "UnityEngine.Vector3", "UnityEngine.ForceMode" }, Both);
 
-        private static readonly Need[] HoldTransform = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.BodyHolds) };
 
         internal static readonly FieldDependency SyncedOwner = Declare.Field("body.synced-owner",
             "Wait for the vanilla transform handoff before resuming control.", Assemblies.Valheim,

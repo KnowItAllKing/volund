@@ -27,8 +27,11 @@ namespace Volund
             private readonly GameField<HitData,short> weakSpot = Bind.Field<HitData,short>(D.HitWeakSpot);
 
             // The index Character.Damage would resolve on the requester's own instance; -1 without one.
-            private short Resolve(Character target, HitData hit) =>
-                target != null && Ready(target) ? findWeakSpot.Call(target, hitCollider.Get(hit)) : (short)-1;
+            private short Resolve(Character target, HitData hit)
+            {
+                var view = target != null ? View.Get(target) : null;
+                return view && Valid.Call(view) ? findWeakSpot.Call(target, hitCollider.Get(hit)) : (short)-1;
+            }
 
             // Give the decoded hit the owner instance's collider for the carried index, so the owner's Character.Damage
             // resolves the same weak spot; no collider when this instance has none there.

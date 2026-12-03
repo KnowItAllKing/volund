@@ -81,6 +81,85 @@ namespace Volund.Tests
             Assert.IsType<InvalidOperationException>(insideCallback);
         }
 
+        [Theory]
+        [InlineData("--Volund-test-outages")]
+        [InlineData("--VOLUND-TEST-OUTAGES")]
+        public void TheEnablingArgumentIsCaseSensitive(string flag)
+        {
+            TestOutages.Start(new[] { flag }, headless: false);
+            Assert.False(TestOutages.Enabled);
+            Assert.Throws<InvalidOperationException>(() => TestOutages.Inject(Owner, ServiceNames.Wind, "probe"));
+            Assert.True(Api.IsUsable(ServiceNames.Wind));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(" 	")]
+        public void AnOutageNeedsANonBlankReason(string reason)
+        {
+            Assert.Throws<ArgumentException>("reason", () => TestOutages.Inject(Owner, ServiceNames.Wind, reason));
+            Assert.True(Api.IsUsable(ServiceNames.Wind));
+            Assert.Empty(lines);
+        }
+
+        [Fact]
+        public void ASecondOutageOnTheSameServiceThrowsWithoutChangingTheFirst()
+        {
+            using var outage = TestOutages.Inject(Owner, ServiceNames.Wind, "first");
+            var before = Api.GetStatus(ServiceNames.Wind);
+            Assert.Throws<InvalidOperationException>(() => TestOutages.Inject(Owner, ServiceNames.Wind, "second"));
+            Assert.Same(before, Api.GetStatus(ServiceNames.Wind));
+            TestOutages.Deliver();
+            Assert.Single(heard);
+            Assert.Single(lines);
+            outage.Dispose();
+            Assert.True(Api.IsUsable(ServiceNames.Wind));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ALogListenerCanFaultTheServiceDuringInjectionOrDisposal(bool onInject)
+        {
+            ServiceState observed = ServiceState.Unknown;
+            void FaultInListener(string _)
+            {
+                ServiceStates.Warn = null;
+                observed = Api.GetState(ServiceNames.Wind);
+                ServiceStates.Fault(ServiceNames.Wind, "listener operation", new InvalidOperationException("real fault"));
+            }
+
+            if (onInject) ServiceStates.Warn = FaultInListener;
+            var outage = TestOutages.Inject(Owner, ServiceNames.Wind, "probe");
+            if (!onInject) ServiceStates.Warn = FaultInListener;
+            outage.Dispose();
+            Assert.Equal(onInject ? ServiceState.Disabled : ServiceState.Available, observed);
+            var status = Api.GetStatus(ServiceNames.Wind);
+            Assert.Equal(ServiceState.Disabled, status.State);
+            Assert.Contains("real fault", Assert.Single(status.Failures).Detail);
+        }
+
+        [Fact]
+        public void AProbeFailureFoundDuringAnOutageSurvivesDisposal()
+        {
+            var services = new[] { ServiceCatalog.Bodies, ServiceCatalog.LooseBodies, ServiceCatalog.SurfaceFootprints };
+            var catalog = Catalog.Build(services, typeof(Volund.Registry.Dependencies.LocationComponents));
+            var check = new SelfCheck(catalog, null, null);
+            var view = new ReflectionView(Array.Empty<System.Reflection.Assembly>());
+            check.Run(view, null);
+            Assert.Equal(ServiceState.Available, Api.GetState(ServiceNames.Bodies));
+            using var outage = TestOutages.Inject(Owner, ServiceNames.Bodies, "probe");
+            check.CompleteWorldTypes(view, inspectingLocation: false);
+            var active = Api.GetStatus(ServiceNames.Bodies);
+            Assert.Equal(ServiceState.Disabled, active.State);
+            Assert.Contains(active.Failures, f => f.Outcome == "missing");
+            outage.Dispose();
+            var after = Api.GetStatus(ServiceNames.Bodies);
+            Assert.Equal(ServiceState.Degraded, after.State);
+            Assert.Contains(after.Failures, f => f.Outcome == "missing");
+            Assert.DoesNotContain(after.Failures, f => f.EntryId == "test-outage");
+        }
+
         // The injection follows the service links and notifies exactly as a genuine fault does.
         [Fact]
         public void AnInjectionChangesAndNotifiesExactlyLikeAGenuineFault()
@@ -116,7 +195,7 @@ namespace Volund.Tests
             TestOutages.Deliver();
             Assert.All(ServiceCatalog.All, s => Assert.Equal(ServiceState.Available, Api.GetState(s.Id)));
             Assert.Equal(genuine.Select(g => g.Item1).OrderBy(x => x), heard.Select(s => s.Service).OrderBy(x => x));
-            Assert.Single(lines, l => l.Contains("test outage of peer-channel (fallback run, by example.tests) ended; its earlier status returns"));
+            Assert.Single(lines, l => l.Contains("test outage (fallback run, by example.tests) for peer-channel ended"));
         }
 
         [Fact]
@@ -129,7 +208,7 @@ namespace Volund.Tests
             var status = Api.GetStatus(ServiceNames.Wind);
             Assert.Equal(ServiceState.Disabled, status.State);
             Assert.Contains(status.Failures, f => f.Outcome == "faulted" && f.Detail.Contains("real"));
-            Assert.Single(lines, l => l.Contains("wind (probe, by example.tests) ended; a later status stays"));
+            Assert.Single(lines, l => l.Contains("test outage (probe, by example.tests) for wind ended"));
         }
 
         [Fact]
@@ -140,7 +219,7 @@ namespace Volund.Tests
             using (TestOutages.Inject(Owner, ServiceNames.Wind, "probe"))
                 Assert.Contains(ServiceStates.GetOwn(ServiceNames.Wind).Failures, f => f.EntryId == "test-outage");
             TestOutages.Deliver();
-            Assert.Same(faulted, ServiceStates.GetOwn(ServiceNames.Wind));
+            Assert.Equal(faulted.Failures, ServiceStates.GetOwn(ServiceNames.Wind).Failures);
             Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Wind));
         }
     }

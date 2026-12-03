@@ -123,6 +123,30 @@ public class RecordPersistenceTests
     }
 
     [Fact]
+    public void AClientSpawnIsSavedOnlyAfterTheServerReceivesIt()
+    {
+        var kit = new NetKit(1);
+        var client = kit.Clients[0];
+        var item = kit.Spawn("item", Vector3.UnitY, client);
+        kit.SetData(item, client, "v", new byte[] { 4 });
+        Assert.Null(item.PositionSeenBy(kit.Server));
+        int before = kit.SaveWorld();
+
+        Assert.True(kit.RunUntil(() => item.DataSeenBy(kit.Server, "v") != null, 3));
+        Assert.Equal(Vector3.UnitY, item.PositionSeenBy(kit.Server));
+        kit.SetPosition(item, client, Vector3.UnitX);
+        kit.SetData(item, client, "v", new byte[] { 5 });
+        kit.SaveWorld();
+
+        kit.CrashServer();
+        Assert.Equal(Vector3.UnitY, item.PositionSeenBy(kit.Server));
+        Assert.Equal(new byte[] { 4 }, item.DataSeenBy(kit.Server, "v"));
+        kit.RestoreBackup(before);
+        Assert.Null(item.PositionSeenBy(kit.Server));
+        Assert.Null(kit.Find(item.Key));
+    }
+
+    [Fact]
     public void RestartCrashAndRestoreUseOneSnapshotForObjectsAndRecords()
     {
         var kit = new NetKit(0);

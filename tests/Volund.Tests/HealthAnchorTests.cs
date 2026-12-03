@@ -10,6 +10,21 @@ namespace Volund.Tests;
 [Collection(SerialState.Name)]
 public class HealthAnchorTests
 {
+    [Fact]
+    public void FloorHookInstallationFailureUsesTheFloorFaultBoundary()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var install = health.Methods.Single(m => m.Name == "Install");
+        var callback = Assert.Single(install.Body.Instructions.Select(i => i.Operand).OfType<Mono.Cecil.MethodReference>(),
+            m => m.Name.Contains("<Install>") && m.Parameters.Count == 1);
+        Assert.Contains(callback.Resolve().Body.Instructions,
+            i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "SwitchFloorsOff");
+        var floorFault = health.Methods.Single(m => m.Name == "SwitchFloorsOff");
+        Assert.Contains(floorFault.Body.Instructions, i => Equals(i.Operand, "health.floor"));
+        Assert.Contains(floorFault.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Degrade");
+    }
+
     [Theory]
     [ClientBuildData("game")]
     [InlineData("server")]

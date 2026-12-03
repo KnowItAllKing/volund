@@ -136,7 +136,9 @@ namespace Volund.Tests
             check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.Forward, EntryOutcome.Ok) });
             Assert.Same(disabled, Api.GetStatus("walk"));
             Assert.False(Api.IsUsable("walk"));
-            Assert.Contains(disabled, check.Report.Services);
+            var reported = Assert.Single(check.Report.Services, s => s.Service == "walk");
+            Assert.Equal(disabled.Summary, reported.Summary);
+            Assert.Equal(disabled.Failures, reported.Failures);
         }
 
         [Fact]

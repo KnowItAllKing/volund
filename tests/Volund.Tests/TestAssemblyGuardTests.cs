@@ -26,6 +26,7 @@ public class TestAssemblyGuardTests
     [InlineData("plugins/Bench.Harness/Bench.Harness.dll", "Bench.Harness")]
     [InlineData("plugins/Volund/Bench.Harness.Logic.dll", "Bench.Harness.Logic")]
     [InlineData("extra/Helper.dll", "Example.Scenarios")]
+    [InlineData("extra/Helper.dll", "Bench")]
     public void AStagedScenarioOrHarnessAssemblyIsRefused(string relative, string assemblyName)
     {
         string plugin = Fixture.FakeVolund();

@@ -2253,9 +2253,11 @@ namespace Volund.Scenarios.Groups
                     var hit = Plain(target, Blunt(20f));
                     if (weak >= 0)
                     {
+                        if (!view.IsValid() || view.IsOwner()) return "the weak-spot requester needs a valid remote-owned view";
                         var spots = target.GetComponentsInChildren<WeakSpot>(true);
                         if (weak >= spots.Length) return "no such weak spot on the server's instance";
                         hit.m_hitCollider = spots[weak].GetComponent<Collider>();
+                        if (!hit.m_hitCollider) return "the requester's weak spot has no collider";
                     }
                     string label = args[5];
                     var answers = new List<OwnerAnswer>();

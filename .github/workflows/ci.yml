@@ -57,7 +57,11 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/valheim-refs
-          key: valheim-refs-server-and-game-${{ env.VALHEIM_MANIFEST }}-bepinex-${{ env.BEPINEX_PACK_VERSION }}-jotunn-${{ env.JOTUNN_VERSION }}
+          key: >-
+            valheim-refs-server-and-game-${{ env.VALHEIM_MANIFEST }}-${{ env.VALHEIM_ASSEMBLY_SHA256 }}
+            depotdownloader-${{ env.DEPOTDOWNLOADER_VERSION }}-${{ env.DEPOTDOWNLOADER_SHA256 }}
+            bepinex-${{ env.BEPINEX_PACK_VERSION }}-${{ env.BEPINEX_PACK_SHA256 }}
+            jotunn-${{ env.JOTUNN_VERSION }}-${{ env.JOTUNN_SHA256 }}
 
       - name: Download game references
         if: steps.refs-cache.outputs.cache-hit != 'true'
@@ -123,7 +127,7 @@ jobs:
       - name: Check skipped tests
         run: |
           python3 -I - TestResults <<'PY'
-          import sys, xml.etree.ElementTree as ET
+          import re, sys, xml.etree.ElementTree as ET
           from pathlib import Path
           expected = {
               'Volund.Tests.CreditAnchorTests.CreditObservationsFitTheNativeStackOnBothBuilds(role: "game")',
@@ -131,12 +135,22 @@ jobs:
               'Volund.Tests.OfflineCheckerTests.RefusesClientModulesForServerUpdateEvenAfterDivergenceRemoval',
           }
           ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
-          outcomes = {r.get("testName"): r for f in sorted(Path(sys.argv[1]).glob("*.trx"))
-                      for r in ET.parse(f).getroot().iterfind(".//t:UnitTestResult", ns)}
+          expected_assemblies = {"Volund.Tests.dll", "Volund.Testing.Tests.dll", "Glider.Tests.dll"}
+          assemblies = set()
+          outcomes = {}
+          for f in sorted(Path(sys.argv[1]).glob("*.trx")):
+              root = ET.parse(f).getroot()
+              definitions = {t.get("id"): re.split(r"[/\\]", t.get("storage", ""))[-1].casefold()
+                             for t in root.iterfind(".//t:TestDefinitions/t:UnitTest", ns)}
+              for result in root.iterfind(".//t:UnitTestResult", ns):
+                  assemblies.add(definitions.get(result.get("testId")))
+                  outcomes[result.get("testName")] = result
           skipped = {name for name, r in outcomes.items() if r.get("outcome") == "NotExecuted"}
           for name in sorted(skipped):
               print(f"::notice title=Skipped test::{name}: {outcomes[name].findtext('.//t:ErrorInfo/t:Message', '', ns)}")
-          bad = [f"Unexpected skip: {name}" for name in sorted(skipped - expected)]
+          bad = [f"No test results for {name}" for name in sorted(expected_assemblies)
+                 if name.casefold() not in assemblies]
+          bad += [f"Unexpected skip: {name}" for name in sorted(skipped - expected)]
           bad += [f"Expected skip {'ran' if name in outcomes else 'not found'}: {name}" for name in sorted(expected - skipped)]
           for line in bad:
               print(f"::error::{line}")

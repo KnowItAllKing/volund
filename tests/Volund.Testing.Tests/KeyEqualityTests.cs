@@ -87,6 +87,7 @@ public class KeyEqualityTests
     {
         Assert.True(RecordSubject.World == default);
         Assert.True(RecordSubject.Character(7) == RecordSubject.Character(7));
+        Assert.True(RecordSubject.Character(7).Equals((object)RecordSubject.Character(7)));
         Assert.True(RecordSubject.Character(7) != RecordSubject.Character(8));
         Assert.True(RecordSubject.Character(7) != RecordSubject.World);
         Assert.Equal(RecordSubject.Character(7).GetHashCode(), RecordSubject.Character(7).GetHashCode());
@@ -98,6 +99,7 @@ public class KeyEqualityTests
     {
         var source = new Source("mod.example", "spear");
         Assert.True(new CreditTag(5, source, "a") == new CreditTag(5, source, "a"));
+        Assert.True(new CreditTag(5, source, "a").Equals((object)new CreditTag(5, source, "a")));
         Assert.True(new CreditTag(5, source) == new CreditTag(5, source, ""));
         Assert.True(new CreditTag(5, source, "a") != new CreditTag(5, source, "b"));
         Assert.True(new CreditTag(5, source, "a") != new CreditTag(6, source, "a"));
@@ -112,10 +114,19 @@ public class KeyEqualityTests
     {
         var who = new PeerIdentity(3, "Steam_1", "Steam_1", PeerBackend.Steam, 99, new ObjectKey(3, 1));
         Assert.True(who == new PeerIdentity(3, "Steam_1", "Steam_1", PeerBackend.Steam, 99, new ObjectKey(3, 1)));
+        Assert.True(who.Equals((object)new PeerIdentity(3, "Steam_1", "Steam_1", PeerBackend.Steam, 99, new ObjectKey(3, 1))));
         Assert.True(who != new PeerIdentity(3, "Steam_1", "Steam_1", PeerBackend.Steam, 99, new ObjectKey(3, 2)));
         Assert.True(who != new PeerIdentity(3, "", "Steam_1", PeerBackend.Steam, 99, new ObjectKey(3, 1)));
         Assert.True(default(PeerIdentity) == new PeerIdentity(0, null, null, PeerBackend.Other, 0, default));
         Assert.Equal(who.GetHashCode(), new PeerIdentity(3, "Steam_1", "Steam_1", PeerBackend.Steam, 99, new ObjectKey(3, 1)).GetHashCode());
+    }
+
+    [Fact]
+    public void BoxedPeerConnectionsCompareByValue()
+    {
+        var scope = new object();
+        var a = new PeerConnection(3, 7, scope);
+        Assert.True(a.Equals((object)new PeerConnection(3, 7, scope)));
     }
 
     [Fact]
@@ -124,6 +135,7 @@ public class KeyEqualityTests
         var id = Guid.NewGuid();
         var a = new HoldObservation(new ObjectKey(1, 2), id, 9, 10, 20, 3);
         Assert.True(a == new HoldObservation(new ObjectKey(1, 2), id, 9, 10, 20, 3));
+        Assert.True(a.Equals((object)new HoldObservation(new ObjectKey(1, 2), id, 9, 10, 20, 3)));
         Assert.True(a != new HoldObservation(new ObjectKey(1, 2), id, 9, 10, 21, 3));
         Assert.True(a != new HoldObservation(new ObjectKey(1, 2), id, 9, 10, 20, 4));
         Assert.Equal(a.GetHashCode(), new HoldObservation(new ObjectKey(1, 2), id, 9, 10, 20, 3).GetHashCode());

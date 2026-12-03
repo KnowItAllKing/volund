@@ -95,6 +95,74 @@ namespace Volund.Tests
             Assert.Equal(ServiceState.Available, states[ServiceNames.WorldClock].State);
         }
 
+        [Theory]
+        [InlineData("body.synced-owner")]
+        [InlineData("body.sync-velocity")]
+        public void HoldsNeedAtLeastOneBodyProviderOffline(string missing)
+        {
+            var catalog = Catalog.Main;
+            var results = catalog.Entries.Select(e => new EntryResult(e, e.Id == missing ? EntryOutcome.Missing : EntryOutcome.Ok)).ToList();
+            var states = ServiceStatusRules.Follow(ServiceStatusRules.EvaluateAll(catalog.Services, results), catalog.Links)
+                .ToDictionary(s => s.Service);
+            Assert.Equal(ServiceState.Disabled, states[ServiceNames.Bodies].State);
+            Assert.Equal(ServiceState.Disabled, states[ServiceNames.LooseBodies].State);
+            AssertNoHoldProviders(states[ServiceNames.BodyHolds]);
+        }
+
+        [Theory]
+        [InlineData(ServiceNames.Bodies, ServiceNames.LooseBodies)]
+        [InlineData(ServiceNames.LooseBodies, ServiceNames.Bodies)]
+        public void HoldsDegradeWhenEitherProviderFaultsAndDisableWhenBothFault(string first, string second)
+        {
+            ServiceStates.Reset(ServiceCatalog.All.Select(s => s.Id));
+            try
+            {
+                ServiceStates.Publish(ServiceCatalog.All.Select(s => Ok(s.Id)).ToArray());
+                ServiceStates.Fault(first, "body operation", new InvalidOperationException("first fault"));
+                Assert.Equal(ServiceState.Degraded, Api.GetState(ServiceNames.BodyHolds));
+                Assert.True(Api.IsUsable(second));
+                ServiceStates.Fault(second, "body operation", new InvalidOperationException("second fault"));
+                AssertNoHoldProviders(Api.GetStatus(ServiceNames.BodyHolds));
+                Assert.True(Api.IsUsable(ServiceNames.PeerChannel));
+            }
+            finally { ServiceStates.Reset(ServiceCatalog.All.Select(s => s.Id)); }
+        }
+
+        private static void AssertNoHoldProviders(ServiceStatus holds)
+        {
+            Assert.Equal(ServiceState.Disabled, holds.State);
+            foreach (string provider in new[] { ServiceNames.Bodies, ServiceNames.LooseBodies })
+            {
+                Assert.Contains(provider, holds.Summary);
+                Assert.Contains(holds.Failures, f => f.EntryId == provider && f.Required);
+            }
+        }
+
+        [Theory]
+        [InlineData("envman.day-length")]
+        [InlineData("envman.instance")]
+        [InlineData("envman.skip-to-morning")]
+        [InlineData("envman.skip-target")]
+        [InlineData("surface.net")]
+        [InlineData("surface.clock")]
+        [InlineData("net.is-server")]
+        [InlineData("body.serverpeer")]
+        [InlineData("znet.world")]
+        [InlineData("world.seed")]
+        [InlineData("world.uid")]
+        [InlineData("znet.receive-time")]
+        [InlineData("znet.set-time")]
+        [InlineData("znet.load-clock")]
+        [InlineData("znet.load-error")]
+        [InlineData("znet.stopped")]
+        public void WorldClockNeedsEachMemberUsedWithoutAFallback(string id)
+        {
+            var entry = Assert.Single(Catalog.Main.Entries, e => e.Id == id);
+            var clock = ServiceStatusRules.Evaluate(ServiceCatalog.WorldClock, new[] { new EntryResult(entry, EntryOutcome.Missing) });
+            Assert.Equal(ServiceState.Disabled, clock.State);
+            Assert.True(Assert.Single(clock.Failures).Required);
+        }
+
         // The real credit-on-health link: health.rpcdamage is reached by credit's own code and listed for both,
         // health.damage is listed for health only, so only the link can take credit down with it.
         [Theory]

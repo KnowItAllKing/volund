@@ -41,7 +41,7 @@ namespace Volund.Checking
         /// <see cref="ServiceState.Degraded"/>; a dependency still <see cref="ServiceState.Pending"/> keeps a usable
         /// dependent pending. Each such dependency adds one failure with outcome <c>dependency</c>, naming the service
         /// and quoting its summary. Dependencies are resolved first, so a chain is followed to its end. Links naming a
-        /// service that is not in <paramref name="own"/> are ignored.
+        /// service that is not in <paramref name="own"/> are ignored. Body holds need at least one usable body provider.
         /// </summary>
         internal static List<ServiceStatus> Follow(IReadOnlyList<ServiceStatus> own, IReadOnlyList<ServiceLink> links)
         {
@@ -68,21 +68,36 @@ namespace Volund.Checking
         private static ServiceStatus Combine(ServiceStatus own, List<(ServiceLink Link, ServiceStatus Status)> unusable)
         {
             if (unusable.Count == 0) return own;
+            bool pending = unusable.Any(u => u.Status.State == ServiceState.Pending);
+            bool IsBodyProvider(string service) => service == ServiceNames.Bodies || service == ServiceNames.LooseBodies;
+            // Both providers are useful independently. Losing both rules out every hold.
+            bool noBodyProvider = own.Service == ServiceNames.BodyHolds &&
+                unusable.Count(u => IsBodyProvider(u.Status.Service) && u.Status.State != ServiceState.Pending) == 2;
+            bool Required((ServiceLink Link, ServiceStatus Status) u) =>
+                u.Link.Kind == NeedKind.Required || (noBodyProvider && IsBodyProvider(u.Status.Service));
             var failures = new List<DependencyFailure>(own.Failures);
             foreach (var (link, dependency) in unusable)
-                failures.Add(new DependencyFailure(dependency.Service, link.Kind == NeedKind.Required, $"service {dependency.Service} usable",
+            {
+                string expected = noBodyProvider && IsBodyProvider(dependency.Service)
+                    ? "bodies or loose-bodies usable"
+                    : $"service {dependency.Service} usable";
+                failures.Add(new DependencyFailure(dependency.Service, Required((link, dependency)), expected,
                     dependency.State.ToString().ToLowerInvariant(), $"{Capital(link.Loses)}. {dependency.Summary}", "dependency", link.DeclaredAt));
-            bool pending = unusable.Any(u => u.Status.State == ServiceState.Pending);
-            bool required = unusable.Any(u => u.Link.Kind == NeedKind.Required && u.Status.State != ServiceState.Pending);
+            }
+            var required = unusable.Where(u => Required(u) && u.Status.State != ServiceState.Pending).ToList();
             string names = string.Join(", ", unusable.Select(u => $"{u.Status.Service} ({u.Status.State.ToString().ToLowerInvariant()})"));
             switch (own.State)
             {
                 case ServiceState.Available:
                 case ServiceState.Degraded:
-                    if (required)
+                    if (required.Count != 0)
+                    {
+                        string reason = noBodyProvider
+                            ? "it needs a usable body provider (bodies or loose-bodies)"
+                            : $"it builds on {Join(required)}, which is not usable";
                         return new ServiceStatus(own.Service, ServiceState.Disabled, failures,
-                            $"{own.Service}: disabled; it builds on {Join(unusable.Where(u => u.Link.Kind == NeedKind.Required))}, which is not usable: " +
-                            string.Join(" ", unusable.Where(u => u.Link.Kind == NeedKind.Required).Select(u => u.Status.Summary)));
+                            $"{own.Service}: disabled; {reason}: " + string.Join(" ", required.Select(u => u.Status.Summary)));
+                    }
                     if (pending)
                         return new ServiceStatus(own.Service, ServiceState.Pending, failures, $"{own.Service}: pending until {names} is checked.");
                     return new ServiceStatus(own.Service, ServiceState.Degraded, failures,

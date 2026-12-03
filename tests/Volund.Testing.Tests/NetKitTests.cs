@@ -210,10 +210,20 @@ public class NetKitTests
         kit.Server.AdminListGuarded = false;
         Assert.False(kit.Server.IsAdmin(c.Peer));
         Assert.False(Ask());
-        Assert.True(kit.Server.IsAdmin(kit.Server.Peer));
+        Assert.False(kit.Server.IsAdmin(kit.Server.Peer));
         Assert.True(AskHost());
         kit.Server.AdminListGuarded = true;
         Assert.True(Ask());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheServersOwnPeerIdRequiresALocalPlayer(bool dedicated)
+    {
+        var kit = new NetKit(1) { DedicatedServer = dedicated };
+        Assert.Empty(kit.Server.AdminList);
+        Assert.Equal(!dedicated, kit.Server.IsAdmin(kit.Server.Peer));
     }
 
     [Fact]

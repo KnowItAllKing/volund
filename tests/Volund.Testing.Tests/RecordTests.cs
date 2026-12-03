@@ -710,4 +710,57 @@ public class RecordTests
         Assert.Equal(0, allocated);
         Assert.Equal(204, reads);
     }
+
+    [Fact]
+    public void AGrantAndARemovalInOneServerUpdateLeaveNothingToPush()
+    {
+        var kit = new NetKit(1);
+        Steps(kit);
+        using var server = kit.Server.Records(Source);
+        using var client = kit.Clients[0].Records(Source);
+        var views = new List<RecordView>();
+        client.OwnChanged += views.Add;
+        var subject = RecordSubject.Character(kit.Clients[0].ReportedPlayerId);
+        Assert.Equal(RecordWrite.Applied, server.TryApply(subject, Guid.NewGuid(), _ => new byte[] { 1 }));
+        Assert.True(server.Remove(subject));
+        Steps(kit, 20);
+        Assert.False(server.TryRead(subject, out _));
+        Assert.False(Assert.Single(views).Exists);
+    }
+
+    [Fact]
+    public void RemoveIsRefusedInsideAChangeCallback()
+    {
+        var kit = new NetKit(1);
+        Steps(kit);
+        using var server = kit.Server.Records(Source);
+        var subject = RecordSubject.Character(kit.Clients[0].ReportedPlayerId);
+        Assert.Equal(RecordWrite.Applied, server.TryApply(subject, Guid.NewGuid(), _ => new byte[] { 1 }));
+        bool removed = true;
+        Assert.Equal(RecordWrite.Applied, server.TryApply(subject, Guid.NewGuid(), _ => { removed = server.Remove(subject); return new byte[] { 2 }; }));
+        Assert.False(removed);
+        Assert.True(server.TryRead(subject, out var view));
+        Assert.Equal(2, view.Revision);
+    }
+
+    [Fact]
+    public void ARemovalNoticeGoesOnlyToTheBoundAccount()
+    {
+        var kit = new NetKit(2);
+        Steps(kit);
+        using var server = kit.Server.Records(Source);
+        using var a = kit.Clients[0].Records(Source);
+        using var b = kit.Clients[1].Records(Source);
+        int toA = 0, toB = 0;
+        a.OwnChanged += _ => toA++;
+        b.OwnChanged += _ => toB++;
+        var subject = RecordSubject.Character(kit.Clients[0].ReportedPlayerId);
+        Assert.Equal(RecordWrite.Applied, server.TryApply(subject, Guid.NewGuid(), _ => new byte[] { 1 }));
+        Steps(kit, 20);
+        Assert.Equal((1, 0), (toA, toB));
+        kit.Clients[1].ReportedPlayerId = kit.Clients[0].ReportedPlayerId;
+        Assert.True(server.Remove(subject));
+        Steps(kit, 20);
+        Assert.Equal((2, 0), (toA, toB));
+    }
 }

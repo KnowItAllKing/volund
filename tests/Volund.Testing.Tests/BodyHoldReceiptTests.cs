@@ -171,4 +171,85 @@ public partial class BodyHoldTests
         Assert.Equal(steps, s.O.Steps);
         Assert.Equal(0, s.Refunds);
     }
+
+    [Fact]
+    public void ADeclinedPaymentIsNotAskedAgainOnADuplicateConfirmation()
+    {
+        var f = new Setup();
+        f.Kit.Link(f.Kit.Server, f.Payer).Duplicate = 1;
+        int asked = 0, refunds = 0;
+        var outcomes = new List<HoldOutcomeKind>();
+        var t = f.PayerScope.Request(f.Body.Key, new byte[] { 1 }, 5, () => { asked++; return asked > 1; }, _ => refunds++, o => outcomes.Add(o.Kind));
+        Assert.True(f.Kit.RunUntil(() => !t.Pending, 4));
+        f.Kit.RunUntil(() => false, 1);
+        Assert.Equal(1, asked);
+        Assert.Equal(0, refunds);
+        Assert.Equal(new[] { HoldOutcomeKind.Aborted }, outcomes);
+    }
+
+    [Theory]
+    [InlineData("other connection, right secret")]
+    [InlineData("payer connection, wrong secret")]
+    public void APaymentAnswerNeedsThePayersConnectionAndTheSecret(string forged)
+    {
+        var f = new Setup();
+        int debits = 0;
+        var t = f.PayerScope.Request(f.Body.Key, new byte[] { 1 }, 5, () =>
+        {
+            debits++;
+            f.Kit.Link(f.Payer, f.Kit.Server).Hold();
+            return true;
+        }, _ => { }, _ => { });
+        Assert.True(f.Kit.RunUntil(() => debits == 1, 3));
+        Assert.Equal("Confirming", ServerPhase(f.ServerScope, t.Id));
+        var paid = t.Frame.Copy(HoldOp.Paid);
+        long from = f.Payer.Peer;
+        if (forged == "other connection, right secret") from = f.Owner.Peer;
+        else paid.Receipt = Guid.NewGuid();
+        f.ServerScope.Receive(f.Kit.Server.Protocol.Connection(from), false, paid);
+        Assert.Equal("Confirming", ServerPhase(f.ServerScope, t.Id));
+    }
+
+    [Fact]
+    public void AClearIsAcknowledgedOnlyByTheBodysOwner()
+    {
+        var f = new Setup();
+        var t = f.PayerScope.Request(f.Body.Key, new byte[] { 1 }, 20, () => true, _ => { }, _ => { });
+        Assert.True(f.Kit.RunUntil(() => !t.Pending, 4));
+        f.Kit.Link(f.Owner, f.Kit.Server).Hold();
+        Assert.True(f.ServerScope.Release(t.Id));
+        f.Kit.Step();
+        var clears = (System.Collections.IDictionary)typeof(BodyHoldScope).GetField("emptyRecords", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(f.ServerScope);
+        Assert.Single(clears);
+        object entry = clears[f.Body.Key];
+        var clear = (HoldFrame)entry.GetType().GetField("Item1").GetValue(entry);
+        f.ServerScope.Receive(f.Kit.Server.Protocol.Connection(f.Payer.Peer), false, clear.Copy(HoldOp.Seen));
+        Assert.Single(clears);
+    }
+
+    [Fact]
+    public void SettlingARunningHoldNeedsTheReceiptSecret()
+    {
+        var f = new Setup();
+        var t = f.PayerScope.Request(f.Body.Key, new byte[] { 1 }, 20, () =>
+        {
+            f.Kit.Link(f.Kit.Server, f.Payer).Hold();
+            return true;
+        }, _ => { }, _ => { });
+        Assert.True(f.Kit.RunUntil(() => ServerPhase(f.ServerScope, t.Id) == "Running", 4));
+        var forged = new HoldFrame { Op = HoldOp.Settled, Id = t.Id, Target = f.Body.Key, Session = f.Kit.Server.Peer,
+            WorldUid = f.Kit.WorldUid, Receipt = Guid.NewGuid() };
+        f.ServerScope.Receive(f.Kit.Server.Protocol.Connection(f.Payer.Peer), false, forged);
+        Assert.True(f.ServerScope.Release(t.Id));
+        Assert.Equal(1, CountEntries(f.ServerScope, "receipts"));
+    }
+
+    private static string ServerPhase(BodyHoldScope scope, Guid id)
+    {
+        var operations = (System.Collections.IDictionary)typeof(BodyHoldScope)
+            .GetField("operations", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(scope);
+        var operation = operations[id];
+        return operation?.GetType().GetField("Phase", BindingFlags.NonPublic | BindingFlags.Instance)
+            .GetValue(operation).ToString();
+    }
 }

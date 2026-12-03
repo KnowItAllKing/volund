@@ -26,9 +26,12 @@ public class KillDeliveryTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void VictimFactsFreezeAtDeathAndReachTheCorpseServerAndContributor(bool serverOwned)
+    [InlineData(false, 312.5f, 312.5f)]
+    [InlineData(true, 312.5f, 312.5f)]
+    [InlineData(false, float.NaN, 0f)]
+    [InlineData(false, float.PositiveInfinity, 0f)]
+    [InlineData(true, float.NegativeInfinity, 0f)]
+    public void VictimFactsFreezeAtDeathAndReachTheCorpseServerAndContributor(bool serverOwned, float maximum, float expectedMaximum)
     {
         var kit = World(1);
         var contributor = kit.Clients[0];
@@ -43,7 +46,7 @@ public class KillDeliveryTests
         contributor.Kills.Credited += credited.Add;
         health.HitWithCredit("Hit", 10, new CreditTag(contributor.ReportedPlayerId, Source));
         health.VictimLevel = 3;
-        health.Maximum = 312.5f;
+        health.Maximum = maximum;
         health.VictimTamed = !serverOwned;
         health.Hit("Fall", 200);
         var frozen = health.Kill;
@@ -57,7 +60,7 @@ public class KillDeliveryTests
         foreach (var report in new[] { frozen, health.Kill, stored, Assert.Single(reported), Assert.Single(credited) })
         {
             Assert.Equal(frozen.KillId, report.KillId);
-            Assert.Equal((3, 312.5f, !serverOwned), (report.VictimLevel, report.VictimMaxHealth, report.VictimTamed));
+            Assert.Equal((3, expectedMaximum, !serverOwned), (report.VictimLevel, report.VictimMaxHealth, report.VictimTamed));
         }
     }
 

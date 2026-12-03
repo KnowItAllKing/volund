@@ -113,4 +113,20 @@ public class CreditCodecReviewTests
         Assert.False(new CreditTag(1,Source,new string('m',65)).Fits);
         Assert.Equal("a%2Fb/c%25d",new CreditTag(1,new Source("a/b","c%d")).Key);
     }
+
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("tamed")]
+    [InlineData("maximum")]
+    public void TheFrozenReaderChecksTheVictimFacts(string fault)
+    {
+        var ledger = new CreditLedger();
+        ledger.Freeze(Id, Victim, 5, 0, 10, new Vector3(1, 2, 3), (2, 100f, true));
+        byte[] bytes = ledger.Encode();
+        // Version, kill ID, victim key, prefab, player, time and position take 61 bytes; then level, maximum, tamed.
+        if (fault == "tamed") bytes[69] = 2;
+        if (fault == "maximum") BitConverter.GetBytes(float.NaN).CopyTo(bytes, 65);
+        var read = CreditLedger.Decode(bytes);
+        Assert.Equal(fault == "valid", read.DeathId != Guid.Empty);
+    }
 }

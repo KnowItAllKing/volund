@@ -110,8 +110,8 @@ namespace Volund
         /// when the server made this answer, at most 60. Zero for every other state. It is a duration, not a time on
         /// any clock: world time can jump (a sleep skip, a server time change) and does not shorten or lengthen it. On
         /// the machine that receives it, count it from the moment the answer arrived: the claim ends no later than that,
-        /// and earlier by up to the delivery delay. Commit or renew well before it runs out; do not add it to world time
-        /// or compare it with another machine's clock.
+        /// and earlier by up to the delivery delay. Commit well before it runs out. A live claim can only be taken
+        /// again after it expires. Keep this duration separate from world time and other machines' clocks.
         /// </summary>
         public double RemainingSeconds { get; }
         // The claim's deadline on the server's own clock, so a repeated answer is re-measured when it is sent. Never sent.

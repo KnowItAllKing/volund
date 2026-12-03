@@ -13,12 +13,13 @@ public partial class BodyHoldTests
     {
         public int Admissions, Reservations, Restorations, Steps;
         public bool Allow = true;
+        public string AdmitRefusal;
         public Vector3 Velocity = Vector3.UnitX;
         public int DataSize = 1;
         public object Restored;
         public HoldSnapshot Last;
         public Action<object> Prepared, Restoring;
-        public override string ServerAdmit(HoldRequest r) { Admissions++; return Allow ? null : "Ineligible"; }
+        public override string ServerAdmit(HoldRequest r) { Admissions++; return Allow ? AdmitRefusal : "Ineligible"; }
         public override HoldPrepare OwnerPrepare(HoldRequest r, object body)
         {
             Reservations++;
@@ -51,17 +52,19 @@ public partial class BodyHoldTests
         public readonly List<HoldOutcomeKind> Outcomes = new();
         public int Debits, Refunds;
         public Setup(double ownerConfirm = 2, bool stationary = false, bool pause = false, bool stopSpin = false,
-            double prepare = 1, double serverConfirm = 2)
+            double prepare = 1, double serverConfirm = 2, BodyKit.Kind bodyKind = BodyKit.Kind.Both,
+            string admitRefusal = null)
         {
             O.ConfirmSeconds = ownerConfirm;
             S.ConfirmSeconds = serverConfirm;
+            S.AdmitRefusal = admitRefusal;
             foreach (var r in new[] { S, O, P }) r.PrepareSeconds = prepare;
             foreach (var r in new[] { S, O, P }) { r.PauseLocomotion = pause; r.SuppressSpinWhileDriven = stopSpin; }
             if (stationary) O.Velocity = P.Velocity = Vector3.Zero;
             ServerScope = Kit.Server.Holds.Register(Source, S);
             OwnerScope = Owner.Holds.Register(Source, O);
             PayerScope = Payer.Holds.Register(Source, P);
-            Body = Kit.Spawn("body", default, Owner);
+            Body = Kit.Spawn("body", default, Owner, bodyKind);
             Assert.True(Kit.RunUntilServerHas(Body));
             Assert.True(Kit.RunUntil(() => Kit.Server.Ready.Count == 2 && Owner.Ready.Count > 0 && Payer.Ready.Count > 0, 2));
         }

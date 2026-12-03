@@ -1,3 +1,4 @@
+using System.Reflection;
 using Volund.Contracts;
 using Volund.Net;
 using Volund.Testing;
@@ -459,5 +460,47 @@ public partial class BodyHoldTests
             s.Kit.Step();
             Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Kit.Server));
         }
+    }
+
+    [Fact]
+    public void ARelayedRenewalDoesNotExtendTheOwnersLease()
+    {
+        var f = new Setup();
+        var t = f.PayerScope.Request(f.Body.Key, new byte[] { 1 }, 30, () => true, _ => { }, _ => { });
+        Assert.True(f.Kit.RunUntil(() => !t.Pending, 4));
+        var body = f.Body.Loaded(f.Owner).Motion;
+        f.Kit.RunUntil(() => false, 1);
+        var notes = new List<HoldObservation>();
+        Assert.Equal(1, f.OwnerScope.Read(f.Body.Key, notes));
+        f.Kit.Link(f.Kit.Server, f.Owner).Hold();
+        double cut = f.Kit.Elapsed, lastWrite = cut;
+        int writes = body.Writes;
+        var receive = typeof(HoldService).GetMethod("ReceiveRenewals", BindingFlags.NonPublic | BindingFlags.Instance);
+        var service = f.Owner.Holds.Service;
+        var relayed = f.Owner.Protocol.Connection(f.Payer.Peer);
+        Assert.True(f.Owner.Protocol.IsCurrent(relayed));
+        while (f.Kit.Elapsed < cut + 6)
+        {
+            f.Kit.Step();
+            var frame = new HoldFrame { Target = f.Body.Key, Id = notes[0].HoldId, Revision = notes[0].Revision,
+                ProbeEpoch = service.ProbeEpoch, Probe = service.LastProbe, ConfirmFor = 2 };
+            var bytes = HoldRenewals.Encode(f.Kit.Server.Peer, f.Kit.WorldUid, new List<(ulong, HoldFrame)> { (f.OwnerScope.ScopeId, frame) });
+            receive.Invoke(service, new object[] { new ChannelMessage(relayed, false, bytes) });
+            if (body.Writes != writes) { writes = body.Writes; lastWrite = f.Kit.Elapsed; }
+        }
+        Assert.True(lastWrite <= cut + 2 + .04, $"the owner drove {lastWrite - cut:F2} s after the server's last grant");
+    }
+
+    [Fact]
+    public void LongestConfirmSecondsIsTheLongestEverRegistered()
+    {
+        var kit = new NetKit(1);
+        var longer = kit.Server.Holds.Register(new Source("example", "long"), new Rules { ConfirmSeconds = 4 });
+        Assert.Equal(4, kit.Server.Holds.LongestConfirmSeconds);
+        kit.Server.Holds.Register(new Source("example", "short"), new Rules { ConfirmSeconds = 2 });
+        Assert.Equal(4, kit.Server.Holds.LongestConfirmSeconds);
+        longer.Dispose();
+        for (int i = 0; i < 8; i++) kit.Step();
+        Assert.Equal(4, kit.Server.Holds.LongestConfirmSeconds);
     }
 }

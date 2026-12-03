@@ -99,7 +99,7 @@ namespace Volund
         public long VictimPlayerId { get; }
         /// <summary>Level observed by the victim's owner at death.</summary>
         public int VictimLevel { get; }
-        /// <summary>Maximum hit points observed by the victim's owner at death.</summary>
+        /// <summary>Maximum hit points observed by the victim's owner at death. Zero if the observed maximum was non-finite.</summary>
         public float VictimMaxHealth { get; }
         /// <summary>Whether the victim's owner observed it as tamed at death.</summary>
         public bool VictimTamed { get; }
@@ -200,7 +200,7 @@ namespace Volund.Control
         {
             if (DeathId != Guid.Empty) return;
             DeathId = id; Victim = victim; Prefab = prefab; VictimPlayer = player; At = now; Position = position;
-            this.facts = facts;
+            this.facts = (facts.Level, Finite(facts.MaxHealth) ? facts.MaxHealth : 0, facts.Tamed);
             effects.Clear();
         }
         internal void Recover()

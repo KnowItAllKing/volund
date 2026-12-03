@@ -81,6 +81,12 @@ namespace Volund
             Api.Require(ServiceNames.PeerChannel);
             return Game.PeerNetwork.Instance.Protocol.Open(owner, maxBytes, received);
         }
+        /// <summary>Open one channel for this source with optional kept-send settings. Dispose before reusing its name.</summary>
+        public static Channel Open(Source owner, int maxBytes, Action<ChannelMessage> received, ChannelOptions options)
+        {
+            Api.Require(ServiceNames.PeerChannel);
+            return Game.PeerNetwork.Instance.Protocol.Open(owner, maxBytes, received, options);
+        }
     }
 }
 
@@ -226,11 +232,15 @@ namespace Volund.Game
         private void ReportDrops(bool force)
         {
             var check = VolundPlugin.Check;
-            if (check?.Report != null && (check.Report.PeerRateDrops != Protocol.RateDrops || check.Report.RelayDrops != Protocol.RelayDrops || check.Report.SuppressedWarnings != Protocol.SuppressedWarnings) && (force || Now >= reportAfter))
+            if (check?.Report != null && (check.Report.PeerRateDrops != Protocol.RateDrops || check.Report.RelayDrops != Protocol.RelayDrops ||
+                check.Report.SuppressedWarnings != Protocol.SuppressedWarnings || check.Report.QueueRefusals != Protocol.QueueRefusals ||
+                check.Report.KeptDrops != Protocol.KeptDrops) && (force || Now >= reportAfter))
             {
                 check.Report.PeerRateDrops = Protocol.RateDrops;
                 check.Report.RelayDrops = Protocol.RelayDrops;
                 check.Report.SuppressedWarnings = Protocol.SuppressedWarnings;
+                check.Report.QueueRefusals = Protocol.QueueRefusals;
+                check.Report.KeptDrops = Protocol.KeptDrops;
                 check.Write();
                 reportAfter = Now + 10;
             }

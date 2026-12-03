@@ -150,7 +150,7 @@ namespace Volund
             {
                 op.Phase = Phase.Running;
                 op.Until = double.PositiveInfinity;
-                Reply(op.Payer, ForPayer(op), HoldOp.Committed, "", op.Frame.Deadline);
+                Reply(op.Payer, ForPayer(op), HoldOp.Committed, "", op.Frame.Deadline, keep: true);
             }
         }
 
@@ -162,17 +162,19 @@ namespace Volund
             f.Data = f.Payload = Array.Empty<byte>();
             return f;
         }
-        private void Reply(PeerConnection to, HoldFrame frame, HoldOp kind, string reason, double deadline)
+        private double ReplyKeepSeconds => Math.Min(ChannelOptions.MaxKeepSeconds, 3 * prepare + confirm);
+        private void Reply(PeerConnection to, HoldFrame frame, HoldOp kind, string reason, double deadline, bool keep = false)
         {
             if (!Peers.IsCurrent(to)) return;
             var reply = frame.Copy(kind);
             reply.Reason = reason; reply.Deadline = deadline;
             reply.Data = reply.Payload = Array.Empty<byte>();
-            channel.ToPeer(to.Peer, reply.Encode());
+            if (keep) channel.ToPeerKept(to, reply.Encode(), ReplyKeepSeconds);
+            else channel.ToPeer(to, reply.Encode());
         }
         private void AbortRequest(PeerConnection from, HoldFrame f, string reason)
         {
-            Reply(from, f, HoldOp.Aborted, reason, 0);
+            Reply(from, f, HoldOp.Aborted, reason, 0, keep: true);
         }
 
         private void Admit(PeerConnection from, HoldFrame f)
@@ -353,7 +355,7 @@ namespace Volund
             var current = Current(op);
             emptyRecords[f.Target] = (empty, World.Now + Math.Max(max, confirm), current);
             service.Dispatch.Track(f.Target, current, World.Now, resend, source);
-            Reply(op.Payer, ForPayer(op), finished ? HoldOp.Ended : HoldOp.Aborted, reason, f.Deadline);
+            Reply(op.Payer, ForPayer(op), finished ? HoldOp.Ended : HoldOp.Aborted, reason, f.Deadline, keep: !finished);
         }
 
         private void QueueEnding(Operation op, string reason) =>

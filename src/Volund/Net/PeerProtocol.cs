@@ -39,10 +39,27 @@ namespace Volund.Net
         internal const int QueueLimit = 8192 - SocketOverhead;
         internal const int MaxFrame = Header + MaxKey + MaxPayload + 8;
         private enum Kind : byte { Hello, Ack, Data, Relay, Delivered, Ask, Answer, Joined, Left }
+        private sealed class KeptFrame
+        {
+            internal Channel Channel;
+            internal PeerConnection Connection;
+            internal byte[] Payload;
+            internal int Size;
+            internal double Deadline;
+        }
         private sealed class Link
         {
             internal int? Version;
             internal long Generation;
+            internal List<KeptFrame> Kept;
+            internal int KeptBytes;
+            internal bool HasKeptFor(Channel channel)
+            {
+                if (Kept == null) return false;
+                for (int i = 0; i < Kept.Count; i++)
+                    if (ReferenceEquals(Kept[i].Channel, channel)) return true;
+                return false;
+            }
             private const int RelayFrameLimit = 100, RelayByteLimit = 16384;
             private readonly Queue<(double Time, int Size, long Sender)> Relays = new Queue<(double, int, long)>();
             private int relayBytes;
@@ -95,6 +112,10 @@ namespace Volund.Net
             new Dictionary<long, (double, long, ConsumerAction<bool?>)>();
         private readonly Queue<(long Order, Channel Channel, long Hop, ChannelMessage Message)> inbox =
             new Queue<(long, Channel, long, ChannelMessage)>();
+        private readonly Queue<(Channel Channel, KeptSendDrop Drop)> dropped = new Queue<(Channel, KeptSendDrop)>();
+        private readonly HashSet<Channel> blockedChannels = new HashSet<Channel>();
+        private int keptTotal;
+        internal int KeptCount => keptTotal;
         private long nextQuery, generation;
         private readonly object scope = new object();
         private readonly Dictionary<long, PeerConnection> indirect = new Dictionary<long, PeerConnection>();
@@ -156,6 +177,8 @@ namespace Volund.Net
         private double nextWarning;
         internal long SuppressedWarnings { get; private set; }
         internal long RelayDrops { get; private set; }
+        internal long QueueRefusals { get; private set; }
+        internal long KeptDrops { get; private set; }
         internal long Local, Server;
         private long LocalGeneration => -1 - session;
         internal bool HasQueries => queries.Count != 0;
@@ -173,13 +196,16 @@ namespace Volund.Net
         internal PeerProtocol(IPeerTransport transport, CallbackGuard guard, int version = Version)
         { this.transport = transport; this.guard = guard; this.version = version; }
 
-        internal Channel Open(Source source, int maximum, Action<ChannelMessage> handler)
+        internal Channel Open(Source source, int maximum, Action<ChannelMessage> handler, ChannelOptions options = null)
         {
             if (!source.IsValid) throw new ArgumentException("A channel needs a valid source.", nameof(source));
             if (maximum < 0 || maximum > MaxPayload) throw new ArgumentOutOfRangeException(nameof(maximum));
+            double keepSeconds = options?.KeepSeconds ?? 0;
+            if (double.IsNaN(keepSeconds) || keepSeconds < 0 || keepSeconds > ChannelOptions.MaxKeepSeconds)
+                throw new ArgumentOutOfRangeException(nameof(options), "KeepSeconds must be between 0 and 30.");
             string key = source.PluginGuid.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + source.PluginGuid + source.Name;
             if (KeyEncoding.GetByteCount(key) > MaxKey) throw new ArgumentException("Channel key exceeds 512 bytes.", nameof(source));
-            var channel = new Channel(this, key, maximum, handler);
+            var channel = new Channel(this, key, maximum, handler, keepSeconds, options?.Dropped);
             if (registrations.ContainsKey(key)) throw new ArgumentException("This source already has an open channel.", nameof(source));
             registrations.Add(key, channel);
             guard.DeferRegistration(() => channels.Add(key, channel), () => registrations.Remove(key));
@@ -190,7 +216,45 @@ namespace Volund.Net
         {
             if (!registrations.TryGetValue(channel.Key, out var registered) || registered != channel) return;
             registrations.Remove(channel.Key);
-            guard.Defer(() => channels.Remove(channel.Key));
+            guard.Defer(() =>
+            {
+                channels.Remove(channel.Key);
+                DropChannelKept(channel);
+            });
+        }
+
+        private void DropKept(KeptFrame item, KeptDropReason reason)
+        {
+            KeptDrops++;
+            if (item.Channel.OnDropped != null)
+                dropped.Enqueue((item.Channel, new KeptSendDrop(item.Connection, item.Payload, reason)));
+        }
+
+        private void DropLinkKept(Link link, KeptDropReason reason)
+        {
+            if (link.Kept == null || link.Kept.Count == 0) return;
+            for (int i = 0; i < link.Kept.Count; i++) DropKept(link.Kept[i], reason);
+            keptTotal -= link.Kept.Count;
+            link.Kept.Clear();
+            link.KeptBytes = 0;
+        }
+
+        private void DropChannelKept(Channel channel)
+        {
+            if (keptTotal == 0) return;
+            foreach (var link in links.Values)
+            {
+                if (link.Kept == null || link.Kept.Count == 0) continue;
+                for (int i = 0; i < link.Kept.Count;)
+                {
+                    var item = link.Kept[i];
+                    if (!ReferenceEquals(item.Channel, channel)) { i++; continue; }
+                    link.Kept.RemoveAt(i);
+                    link.KeptBytes -= item.Size;
+                    keptTotal--;
+                    DropKept(item, KeptDropReason.ChannelClosed);
+                }
+            }
         }
 
         private bool Current(Channel channel) => channels.TryGetValue(channel.Key, out var c) && c == channel;
@@ -204,6 +268,7 @@ namespace Volund.Net
         internal void Disconnect(long peer)
         {
             if (!links.TryGetValue(peer, out var previous)) return;
+            DropLinkKept(previous, KeptDropReason.Disconnected);
             links.Remove(peer);
             if (previous.Version == version) changes.Enqueue((false, Handle(peer, previous.Generation)));
             if (IsServer)
@@ -221,6 +286,7 @@ namespace Volund.Net
         {
             foreach (var pair in links.Where(p => p.Value.Version == version))
                 changes.Enqueue((false, Handle(pair.Key, pair.Value.Generation)));
+            foreach (var link in links.Values) DropLinkKept(link, KeptDropReason.SessionEnded);
             links.Clear(); ForgetMembership(); inbox.Clear();
             loopback = new Link();
             Local = Server = 0;
@@ -264,15 +330,17 @@ namespace Volund.Net
             if (!IsServer || !transport.Available || !Current(channel)) return SendResult.Unavailable;
             if (bytes == null || bytes.Length > channel.Maximum) return SendResult.TooLarge;
             SendResult failure = SendResult.Sent;
-            bool reached = false;
+            bool sentAny = false, queuedAny = false;
             foreach (long peer in Ready)
             {
                 var result = Send(channel, peer, bytes);
                 if (results != null) results.Add(peer, result);
-                if (result == SendResult.Sent) reached = true;
+                if (result == SendResult.Sent) sentAny = true;
+                else if (result == SendResult.Queued) queuedAny = true;
                 else if (failure == SendResult.Sent) failure = result;
             }
-            return reached && failure != SendResult.Sent ? SendResult.Partial : failure;
+            if (failure != SendResult.Sent) return (sentAny || queuedAny) ? SendResult.Partial : failure;
+            return queuedAny ? SendResult.Queued : SendResult.Sent;
         }
 
         internal int OutboundSpace(long dest) => IsServer && dest != Local
@@ -280,7 +348,7 @@ namespace Volund.Net
 
         internal int FrameSize(Channel channel, int payload) => Header + KeyEncoding.GetByteCount(channel.Key) + payload;
 
-        internal SendResult Send(Channel channel, long dest, byte[] bytes, bool queueChecked = false)
+        internal SendResult Send(Channel channel, long dest, byte[] bytes, bool queueChecked = false, double keepSeconds = 0)
         {
             if (!transport.Available || !Current(channel)) return SendResult.Unavailable;
             if (bytes == null || bytes.Length > channel.Maximum) return SendResult.TooLarge;
@@ -296,8 +364,41 @@ namespace Volund.Net
             if (!links.TryGetValue(hop, out var link)) return SendResult.NotConnected;
             if (link.Version != version) return SendResult.NoPeerSupport;
             if (!IsServer && dest != Local && dest != Server && !members.ContainsKey(dest)) return SendResult.NoPeerSupport;
-            if (!queueChecked && IsServer && OutboundSpace(hop) < FrameSize(channel, bytes.Length))
-                return SendResult.RateLimited;
+            if (IsServer)
+            {
+                int size = FrameSize(channel, bytes.Length);
+                if (size > QueueLimit) { QueueRefusals++; return SendResult.RateLimited; }
+                double keep = keepSeconds > 0 ? keepSeconds : channel.KeepSeconds;
+                bool behindKept = link.HasKeptFor(channel);
+                bool noRoom = !queueChecked && OutboundSpace(hop) < size;
+                if (behindKept || noRoom)
+                {
+                    if (keep <= 0)
+                    {
+                        QueueRefusals++;
+                        return SendResult.RateLimited;
+                    }
+                    int keptCount = link.Kept?.Count ?? 0;
+                    if (keptCount >= ChannelOptions.MaxKeptFramesPerConnection ||
+                        link.KeptBytes + size > ChannelOptions.MaxKeptBytesPerConnection)
+                    {
+                        QueueRefusals++;
+                        return SendResult.RateLimited;
+                    }
+                    link.Kept ??= new List<KeptFrame>();
+                    link.Kept.Add(new KeptFrame
+                    {
+                        Channel = channel,
+                        Connection = Handle(hop, link.Generation),
+                        Payload = (byte[])bytes.Clone(),
+                        Size = size,
+                        Deadline = transport.Now + Math.Min(keep, ChannelOptions.MaxKeepSeconds)
+                    });
+                    link.KeptBytes += size;
+                    keptTotal++;
+                    return SendResult.Queued;
+                }
+            }
             Kind route = !IsServer && dest != Server ? Kind.Relay : Kind.Data;
             // The server forwards a relay only while the destination's queue has room for it, so a larger one could
             // never arrive.
@@ -442,11 +543,71 @@ namespace Volund.Net
             if (!answers.ContainsKey(id)) answers.Add(id, transport.Now >= query.Deadline ? null : answer);
         }
 
+        private void FlushKept()
+        {
+            if (keptTotal == 0) return;
+            if (!transport.Available || !IsServer)
+            {
+                foreach (var link in links.Values) DropLinkKept(link, KeptDropReason.SessionEnded);
+                return;
+            }
+            foreach (var pair in links)
+            {
+                var link = pair.Value;
+                if (link.Kept == null || link.Kept.Count == 0) continue;
+                if (link.Version != version) { DropLinkKept(link, KeptDropReason.Disconnected); continue; }
+                long peer = pair.Key;
+                blockedChannels.Clear();
+                int initialRoom = OutboundSpace(peer);
+                int room = initialRoom;
+                int flushed = 0;
+                for (int i = 0; i < link.Kept.Count;)
+                {
+                    var item = link.Kept[i];
+                    if (!Current(item.Channel))
+                    {
+                        link.Kept.RemoveAt(i);
+                        link.KeptBytes -= item.Size;
+                        keptTotal--;
+                        DropKept(item, KeptDropReason.ChannelClosed);
+                        continue;
+                    }
+                    if (item.Deadline <= transport.Now)
+                    {
+                        link.Kept.RemoveAt(i);
+                        link.KeptBytes -= item.Size;
+                        keptTotal--;
+                        DropKept(item, KeptDropReason.Expired);
+                        continue;
+                    }
+                    if (blockedChannels.Contains(item.Channel)) { i++; continue; }
+                    if (item.Size > room)
+                    {
+                        blockedChannels.Add(item.Channel);
+                        i++;
+                        continue;
+                    }
+                    link.Kept.RemoveAt(i);
+                    link.KeptBytes -= item.Size;
+                    keptTotal--;
+                    if (Data(peer, Kind.Data, peer, item.Channel.Key, item.Payload))
+                    {
+                        flushed += item.Size + SocketOverhead;
+                        room = Math.Min(OutboundSpace(peer), Math.Max(0, initialRoom - flushed));
+                    }
+                    else
+                        DropKept(item, transport.Available ? KeptDropReason.Disconnected : KeptDropReason.SessionEnded);
+                }
+                blockedChannels.Clear();
+            }
+        }
+
         internal void Update()
         {
             if (guard.InCallback) return;
             long through = nextDelivery;
             ExpireQueries();
+            FlushKept();
             for (int i = changes.Count; i > 0 && changes.Count > 0; i--)
             {
                 var change = changes.Dequeue();
@@ -455,6 +616,13 @@ namespace Volund.Net
                     if (!listener.Call<object>(guard, change.Connection, null, null, out string error)) return;
                     if (error != null) Warn(error);
                 }
+            }
+            for (int i = dropped.Count; i > 0 && dropped.Count > 0 && !guard.ShutdownPending; i--)
+            {
+                var item = dropped.Dequeue();
+                bool go = item.Channel.OnDropped.Call<object>(guard, item.Drop, null, null, out string error);
+                if (error != null) Warn(error, ref item.Channel.NextWarning);
+                if (!go) return;
             }
             while (inbox.Count > 0 && inbox.Peek().Order <= through && !guard.ShutdownPending)
             {

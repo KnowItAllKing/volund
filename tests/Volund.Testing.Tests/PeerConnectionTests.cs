@@ -344,12 +344,15 @@ public class PeerConnectionTests
         int size = Convert.FromBase64String(kit.Trace.Last().Data).Length;
         link.QueuedBytes = 8128 - size;
         Assert.Equal(SendResult.Sent, server.ToPeer(b.Peer, One));
+        Assert.Equal(0, kit.Server.QueueRefusals);
         link.QueuedBytes++;
         Assert.Equal(SendResult.RateLimited, server.ToPeer(b.Peer, One));
+        Assert.Equal(1, kit.Server.QueueRefusals);
         link.QueuedBytes = 8192;
         send.ToPeer(b.Peer, One);
         kit.Step(); kit.Step();
         Assert.Equal(1, kit.Server.RelayDrops);
+        Assert.Equal(1, kit.Server.QueueRefusals);
     }
 
     [Fact]

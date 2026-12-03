@@ -5,12 +5,23 @@ These are manual steps for the maintainer. For a newly verified game build that 
 1. Set `VolundRefs` to the target build's reference directory. Run `scripts/volund-check.sh` and `scripts/volund-check.sh --role server`. If dependencies or fingerprints moved, follow the [game update runbook](volund-update-runbook.md) to review the changes and update the baseline.
 2. Bump the release version in `Directory.Build.props`, `src/Volund/PluginIdentity.cs` and `thunderstore/manifest.json`. Keep the contract major separate. Write a changelog entry headed `## <version> (Valheim <game version>)`.
 3. Add the release row to both compatibility tables before tagging. Record Unity and the BepInEx pack from the verified environment. Mark superseded rows as kept for older game versions.
-4. Run the following from the repository root and inspect both archives and the generated release notes.
+4. Check that the plugin has not moved since the gated drop, then build from an export of the release commit, never inside a checkout: in a checkout the build stamps the commit into the version, and the bytes differ. Run it with the release commit checked out. `gated` is the commit of the drop the in-game gates ran on, `bump` the commit that changes the version.
 
    ```sh
+   gated=<gated drop commit>; bump=<version bump commit>
+   git diff --quiet "$gated" "$bump^" -- src/Volund src/Volund.Contracts Directory.Build.props \
+     || { echo "plugin sources changed after the gated drop"; exit 1; }
+   test "$(git diff --name-only "$bump^" "$bump" -- src/Volund src/Volund.Contracts Directory.Build.props | sort | tr '\n' ' ')" = \
+     "Directory.Build.props src/Volund/PluginIdentity.cs " \
+     || { echo "the version bump changes more of the plugin than its version"; exit 1; }
+   git diff --quiet "$bump" HEAD -- src/Volund src/Volund.Contracts Directory.Build.props \
+     || { echo "plugin sources changed after the version bump"; exit 1; }
+   out=$(mktemp -d); git archive HEAD | tar -x -C "$out"; cd "$out"
    dotnet test Volund.slnx -c Release
    scripts/package.sh
    ```
+
+   Nothing under `src/Volund`, `src/Volund.Contracts` or `Directory.Build.props` may change after the gated drop, comments included: a comment that shifts lines changes the plugin's debug ID and so its bytes. Kit, test, scenario and documentation commits may land. Inspect both archives and the generated release notes.
 
    The release guard scans every DLL staged for either archive and rejects P/Invoke declarations. The archiver checks that every DLL it writes has the bytes the guard inspected.
 

@@ -224,8 +224,18 @@ namespace Volund.Net
         // announced. The same condition the send path checks before returning NoPeerSupport.
         internal bool TryConnection(long peer, out PeerConnection connection)
         {
+            connection = default;
+            if (peer == 0 || Local == 0 || Server == 0) return false;
+            // Step for step as Send: the server reaches itself by loopback; everything else goes over the hop's link,
+            // which must have announced the matching version. A client's own frames also travel through the server.
+            if (!(IsServer && peer == Local))
+            {
+                long hop = IsServer ? peer : Server;
+                if (!links.TryGetValue(hop, out var link) || link.Version != version) return false;
+                if (!IsServer && peer != Local && peer != Server && !members.ContainsKey(peer)) return false;
+            }
             connection = Connection(peer);
-            if (peer != 0 && connection.Peer == peer) return true;
+            if (connection.Peer == peer) return true;
             connection = default;
             return false;
         }

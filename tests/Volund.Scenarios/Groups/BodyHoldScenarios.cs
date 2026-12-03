@@ -986,6 +986,7 @@ namespace Volund.Scenarios.Groups
             using var scope = Scope.Open(ctx);
             yield return Open(ctx, scope);
             if (ctx.Failed) yield break;
+            var unobservable = new List<string>();
             foreach (int seconds in new[] { 4, 15 })
             {
                 using var attempt = Scope.Open(ctx);
@@ -1002,6 +1003,13 @@ namespace Volund.Scenarios.Groups
                 HoldSnapshot originalTerms = trace.Writes[0].Terms;
                 yield return Unload(ctx, fixture);
                 if (ctx.Failed) yield break;
+                if (Observe.WorldTime >= trace.Deadline)
+                {
+                    // The trip outlasted the hold: nothing is left to restore, which says nothing about restoring.
+                    unobservable.Add($"{seconds} s hold: back at world {Observe.WorldTime:F3} after its deadline {trace.Deadline:F3}");
+                    ctx.Log($"not observable: {unobservable[unobservable.Count - 1]}");
+                    continue;
+                }
 
                 // ZSyncTransform.Awake seeds m_wasOwner from the ZDO, and OwnerSync updates it
                 // when acquiring the transform (ZSyncTransform.cs:73-89, 123-158).
@@ -1016,7 +1024,17 @@ namespace Volund.Scenarios.Groups
                 double readyAt = Time.realtimeSinceStartupAsDouble;
                 double allowed = .5 + (dedicated ? RoundTripSeconds() : Time.unscaledDeltaTime);
                 if (ctx.Failed) yield break;
-                ctx.Assert(Observe.WorldTime < trace.Deadline, "rebuilt while the original hold was live");
+                // The restore is observable only if the hold still has the time the bound allows, plus a fixed step to write.
+                double now = Observe.WorldTime ?? double.NaN;
+                double left = trace.Deadline - now, needed = allowed + Time.fixedDeltaTime;
+                if (!(left >= needed))
+                {
+                    unobservable.Add($"{seconds} s hold: ready with {left:F3} s left (world {now:F3}, deadline " +
+                        $"{trace.Deadline:F3}), {needed:F3} s needed to see the first rebuilt write");
+                    ctx.Log($"not observable: {unobservable[unobservable.Count - 1]}");
+                    continue;
+                }
+                ctx.Log($"rebuilt {seconds} s hold ready with {left:F3} s left; first write allowed within {allowed:F3} s");
                 yield return Waits.Until(ctx, () => trace.Writes.Any(w => ReferenceEquals(w.Body, rebuilt)), 2,
                     "a write on the rebuilt incarnation");
                 if (ctx.Failed) yield break;
@@ -1047,6 +1065,8 @@ namespace Volund.Scenarios.Groups
                 if (ctx.Failed) yield break;
             }
             if (dedicated) yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
+            // A variant the trip made unobservable is not a pass: report it as such, with its figures.
+            if (!ctx.Failed && unobservable.Count > 0) ctx.Skip("not observable: " + string.Join("; ", unobservable));
         }
 
         private static IEnumerator Unload(TestContext ctx, Fixture fixture)

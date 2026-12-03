@@ -1477,6 +1477,14 @@ namespace Volund.Scenarios.Groups
             return probe;
         }
 
+        // A rejoining client's world sync can hold back the server's frames to it that are not kept: the answers to a
+        // payer's repeated queries, and a hold's grants and renewals to its owner. The kit's model of the game puts that
+        // wait at up to 1.7 s for 1 MB of join sync with 20 ms of acknowledgement jitter, and up to 17.8 s for the same
+        // 1 MB with perfectly regular acknowledgements (guide, "The library's own services handle queue congestion").
+        // The relog rows assume at most 1 MB of world sync to the rejoining client and allow the regular-acknowledgement
+        // figure.
+        private const double JoinSyncWait = 17.8;
+
         private static IEnumerator RelogPayer(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -1512,11 +1520,15 @@ namespace Volund.Scenarios.Groups
             {
                 ctx.Assert(paidFrame >= 0 && logoutFrame == paidFrame && probe.Disconnected,
                     "logout began in the paying frame and the original connection went away");
-                yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady) && trace.Finished, 12,
+                // The decision answers a query the payer repeats every 0.25 s; that answer is not kept, so it can wait
+                // out the join's world sync (JoinSyncWait, assuming at most 1 MB of sync).
+                double allowed = .25 + probe.RoundTrip + JoinSyncWait;
+                yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady) && trace.Finished, (float)(allowed + 5),
                     "peer became ready and original ticket ended");
+                ctx.Log($"decision {trace.DecidedAt - probe.ServerReady:R} s after peer readiness (allowed {allowed:R} s)");
                 ctx.Assert(trace.DecidedAt >= probe.ServerReady &&
-                    trace.DecidedAt - probe.ServerReady <= .25 + probe.RoundTrip,
-                    "payer received its decision within 0.25 s plus one round trip of peer readiness");
+                    trace.DecidedAt - probe.ServerReady <= allowed,
+                    $"payer received its decision within 0.25 s plus one round trip plus {JoinSyncWait:R} s of join sync after peer readiness");
                 ctx.AssertEqual(trace.Debits, 1, "tryPay ran once");
                 var kinds = trace.Outcomes.Select(o => o.Kind);
                 bool committed = kinds.SequenceEqual(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended });
@@ -1555,15 +1567,24 @@ namespace Volund.Scenarios.Groups
                     yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady), 5, "server peer ready again");
                     ctx.Assert(probe.Disconnected && probe.ServerReady - left <= 5,
                         "client left and rejoined within five real seconds");
-                    yield return Waits.Until(ctx, () => trace.Finished, 22, "the original ticket ended");
+                    yield return Waits.Until(ctx, () => trace.Finished, (float)(22 + JoinSyncWait), "the original ticket ended");
                     ctx.Assert(trace.Writes.All(w => w.Frame <= leftFrame ||
                         !ReferenceEquals(w.Body, original) && w.Real >= probe.ServerReady),
                         "no writes on the departed instance or while disconnected");
+                    // The resumed grant and renewals are not kept, so they can wait out the join's world sync
+                    // (JoinSyncWait, assuming at most 1 MB of sync). A hold whose deadline comes first ends without a write.
                     var resumed = trace.Writes.FirstOrDefault(w => w.Frame > leftFrame);
-                    if (resumed != null || probe.WorldAtBodyReady < trace.Deadline)
+                    double allowed = .5 + probe.RoundTrip + JoinSyncWait;
+                    if (resumed != null)
                     {
-                        ctx.Assert(resumed != null && resumed.Real - probe.BodyReady <= .5 + probe.RoundTrip,
-                            "the ready and owned incarnation resumed within 0.5 s plus one round trip");
+                        ctx.Log($"resumed {resumed.Real - probe.BodyReady:R} s after the body was ready (allowed {allowed:R} s)");
+                        ctx.Assert(resumed.Real - probe.BodyReady <= allowed,
+                            $"the ready and owned incarnation resumed within 0.5 s plus one round trip plus {JoinSyncWait:R} s of join sync");
+                    }
+                    else
+                    {
+                        ctx.Assert(probe.WorldAtBodyReady >= trace.Deadline || trace.Deadline - probe.WorldAtBodyReady <= allowed,
+                            "no resumed write, and the deadline came before the resume bound ran out");
                     }
                     EndedAtDeadline(ctx, trace);
                 }

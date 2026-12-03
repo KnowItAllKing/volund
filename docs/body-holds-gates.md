@@ -60,7 +60,7 @@ Rules for every run:
 
 7. **`server.holds.relog-payer`**
    - The client requests a hold and leaves the server in the frame its `tryPay` returns true, then rejoins.
-   - Within 0.25 s plus one round trip of `Peers.Ready` listing the server again, the payer receives exactly one decision for the original hold ID. It is one of:
+   - Within 0.25 s plus one round trip plus 17.8 s of `Peers.Ready` listing the server again, the payer receives exactly one decision for the original hold ID. The decision answers a query the payer repeats every 0.25 s, and that answer is not kept, so it can wait out the join's world sync. The bound assumes at most 1 MB of world sync to the rejoining client: the kit's model of the game puts the wait at up to 1.7 s for 1 MB with 20 ms of acknowledgement jitter, and up to 17.8 s with perfectly regular acknowledgements. The decision is one of:
      - `Committed`, followed by `Ended`, with one debit and no refund;
      - `Aborted`, with one debit and one refund.
    - `tryPay` never runs a second time.
@@ -68,7 +68,7 @@ Rules for every run:
 8. **`server.holds.owner-relog`**
    - The client holds a creature it owns with a 15 s hold, then leaves the server and rejoins within 5 s.
    - No write happens on the client after the frame in which it left.
-   - After the rejoin, while the deadline has not passed and the client owns the creature and it is ready, the first write comes within 0.5 s plus one round trip. Otherwise the hold ends with `Reason == "Deadline reached"`.
+   - After the rejoin, while the deadline has not passed and the client owns the creature and it is ready, the first write comes within 0.5 s plus one round trip plus 17.8 s. The grant and renewals are not kept, so they can wait out the join's world sync; the bound assumes at most 1 MB of world sync to the rejoining client (the kit's model: up to 1.7 s with 20 ms of acknowledgement jitter, up to 17.8 s with perfectly regular acknowledgements). If the deadline comes first, the hold ends with `Reason == "Deadline reached"` and no write.
    - There is one debit and no refund. The payer's `outcome` reports `Ended` once.
 
 9. **`server.holds.slow-payer`**

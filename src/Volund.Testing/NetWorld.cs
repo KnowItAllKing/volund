@@ -13,7 +13,7 @@ namespace Volund.Testing
         {
             Record = record; Generation = generation;
             Health = machine.CreateHealth(record);
-            Motion = machine.CreateBody();
+            Motion = machine.CreateBody(record.BodyKind);
             Motion.Owned = record.OwnerSeenBy(machine) == machine.Peer;
         }
         /// <summary>Owner health and attribution for this simulated incarnation.</summary>
@@ -46,8 +46,13 @@ namespace Volund.Testing
         internal readonly Dictionary<KitMachine, View> Views = new();
         internal readonly Dictionary<KitMachine, double> ReceivedSummaryExpiry = new();
         internal int RevisionSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Revision : 0;
-        internal KitObject(ObjectKey key, string prefab, Vector3 at, bool persistent, KitMachine owner)
-        { Key = key; Prefab = prefab; Position = at; Persistent = persistent; Owner = owner?.Peer ?? 0; }
+        internal readonly BodyKit.Kind BodyKind;
+
+        internal KitObject(ObjectKey key, string prefab, Vector3 at, bool persistent, KitMachine owner, BodyKit.Kind bodyKind)
+        {
+            Key = key; Prefab = prefab; Position = at; Persistent = persistent; Owner = owner?.Peer ?? 0;
+            BodyKind = bodyKind;
+        }
         /// <summary>Owner in this machine's copy of the record, including while its scene instance is unloaded.</summary>
         public long OwnerSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Owner : 0;
         /// <summary>Position in the machine’s last received record, or null before its first sync.</summary>
@@ -115,7 +120,7 @@ namespace Volund.Testing
             AttachHealth(health,record);
             return health;
         }
-        internal BodyKit CreateBody() => new BodyKit(guard);
+        internal BodyKit CreateBody(BodyKit.Kind kind) => new BodyKit(guard, kind);
         /// <summary>Append the server's latest contribution data, including records in unloaded zones.</summary>
         public int ReadContributions(ObjectKey key, List<Contribution> into)
         {
@@ -183,11 +188,14 @@ namespace Volund.Testing
         /// <summary>Spawn a record and load its body on a simulating owner. A record a client spawns exists at first only
         /// on that client: as in the game, the server receives it through object sync, after any frame the client already
         /// sent on that link. Use <see cref="RunUntilServerHas"/> before work that needs the server to know it.</summary>
-        public KitObject Spawn(string prefab, Vector3 at, KitMachine owner, bool persistent = true)
+        public KitObject Spawn(string prefab, Vector3 at, KitMachine owner, bool persistent = true) =>
+            Spawn(prefab, at, owner, BodyKit.Kind.Both, persistent);
+
+        internal KitObject Spawn(string prefab, Vector3 at, KitMachine owner, BodyKit.Kind bodyKind, bool persistent = true)
         {
             if (string.IsNullOrEmpty(prefab)) throw new ArgumentException(nameof(prefab));
             CheckMachine(owner, true);
-            var record = new KitObject(new ObjectKey(owner?.Peer ?? Server.Peer, ++nextObject), prefab, at, persistent, owner);
+            var record = new KitObject(new ObjectKey(owner?.Peer ?? Server.Peer, ++nextObject), prefab, at, persistent, owner, bodyKind);
             objects.Add(record.Key, record);
             var initial = new KitObject.View(1, record.Owner, 1, at, new());
             if (owner == null || owner == Server)

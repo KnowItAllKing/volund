@@ -649,4 +649,29 @@ public class RecordProtocolBoundaryTests
         Remove();
         Assert.Equal(new long[] { 2, 0, 1 }, seen);
     }
+
+    [Fact]
+    public void AClientIgnoresRecordFramesRelayedByAnotherClient()
+    {
+        var kit = new NetKit(2);
+        var receiver = kit.Clients[0];
+        var scope = receiver.Records(Source);
+        var name = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes("6/samplerows")));
+        using var relay = kit.Server.Open(new Source("volund.records", name), 8192, _ => { });
+        using var sender = kit.Clients[1].Open(new Source("volund.records", name), 8192, _ => { });
+        Assert.True(kit.RunUntil(() => kit.Server.Ready.Count == 2 && kit.Clients.All(c => c.Ready.Count != 0), 2));
+        var pushes = new List<RecordView>();
+        scope.OwnChanged += pushes.Add;
+        var message = Session.Message(kit, Operation.Data, -5, w =>
+        {
+            w.Write(receiver.ReportedPlayerId); w.Write(9L); w.Write(1); w.Write(0); w.Write((byte)66);
+        });
+        Assert.Equal(SendResult.Sent, sender.ToPeer(receiver.Peer, message));
+        kit.RunUntil(() => false, 0.5f);
+        Assert.Empty(pushes);
+
+        Assert.Equal(SendResult.Sent, relay.ToPeer(receiver.Peer, message));
+        Assert.True(kit.RunUntil(() => pushes.Count == 1, 1));
+        Assert.Equal(9, Assert.Single(pushes).Revision);
+    }
 }

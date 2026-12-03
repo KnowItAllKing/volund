@@ -7,7 +7,9 @@ namespace Volund.Testing
     /// <summary>Scripted body with the provider's claim and fixed-step rules.</summary>
     public sealed class BodyKit
     {
-        private sealed class Adapter : IBodyAdapter, IBodySpin, IBodyLocomotion
+        internal enum Kind { Both, Creature, Loose }
+
+        private abstract class Adapter : IBodyAdapter
         {
             internal bool Owned = true, Present = true;
             internal BodyPathKit Path;
@@ -25,20 +27,31 @@ namespace Volund.Testing
             public void End(bool successor) { }
         }
 
-        private readonly Adapter _adapter = new Adapter();
+        private sealed class MixedAdapter : Adapter, IBodySpin, IBodyLocomotion { }
+        private sealed class CreatureAdapter : Adapter, IBodyLocomotion { }
+        private sealed class LooseAdapter : Adapter, IBodySpin { }
+
+        private readonly Adapter _adapter;
         private readonly CallbackGuard _guard;
         private readonly System.Collections.Generic.List<BodySubject> _subjects;
         /// <summary>Create an owned, present body with no active lease.</summary>
         public BodyKit() : this(new CallbackGuard(null), new System.Collections.Generic.List<BodySubject>()) { }
-        private BodyKit(CallbackGuard guard, System.Collections.Generic.List<BodySubject> subjects)
+        private BodyKit(CallbackGuard guard, System.Collections.Generic.List<BodySubject> subjects, Kind kind = Kind.Both)
         {
+            _adapter = kind switch
+            {
+                Kind.Creature => new CreatureAdapter(),
+                Kind.Loose => new LooseAdapter(),
+                _ => new MixedAdapter()
+            };
             _guard = guard;
             _subjects = subjects;
             Subject = new BodySubject(_adapter, guard, null);
             subjects.Add(Subject);
         }
 
-        internal BodyKit(CallbackGuard guard) : this(guard, new System.Collections.Generic.List<BodySubject>()) { }
+        internal BodyKit(CallbackGuard guard, Kind kind = Kind.Both)
+            : this(guard, new System.Collections.Generic.List<BodySubject>(), kind) { }
         /// <summary>Create another body sharing the same callback guard and shutdown.</summary>
         public BodyKit AnotherBody() => new BodyKit(_guard, _subjects);
         /// <summary>Create a loose body with the supplied scene queries.</summary>

@@ -230,6 +230,21 @@ public partial class BodyHoldTests
         Assert.Equal(stopSpin ? body.Writes : 0, body.SpinStops);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BothHoldSettingsRespectTheBodysCapabilities(bool loose)
+    {
+        var s = new Setup(pause: true, stopSpin: true, bodyKind: loose ? BodyKit.Kind.Loose : BodyKit.Kind.Creature);
+        var body = s.Body.Loaded(s.Owner).Motion;
+        s.Start();
+        Assert.True(s.Kit.RunUntil(() => body.Writes > 10, 1));
+        Assert.Equal(!loose, body.SuppressesAi);
+        Assert.Equal(loose ? 0 : 1, body.LocomotionStops);
+        Assert.Equal(loose ? body.Writes : 0, body.SpinStops);
+        Assert.True(s.Body.PositionSeenBy(s.Owner)?.X > 0);
+    }
+
     // Both settings are local to the owner: with them on and every claim available, every frame and the note on the
     // body are byte for byte the same as with them off.
     [Fact]
@@ -250,5 +265,16 @@ public partial class BodyHoldTests
         Assert.Equal(HoldNote.Size, on.Note.Length);
         Assert.Equal(off.Note, on.Note);
         Assert.Equal(off.Frames, on.Frames);
+    }
+
+    [Fact]
+    public void AServerAdmitRefusalWithTheReservedTextIsRewritten()
+    {
+        var s = new Setup(admitRefusal: HoldOutcome.PauseRefused);
+        var ticket = s.Request();
+        Assert.True(s.Kit.RunUntil(() => !ticket.Pending, 4));
+        var outcome = Assert.Single(s.Results);
+        Assert.Equal((HoldOutcomeKind.Aborted, "Ineligible"), (outcome.Kind, outcome.Reason));
+        Assert.Equal(0, s.Debits);
     }
 }

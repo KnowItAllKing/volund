@@ -50,7 +50,10 @@ namespace Volund
             return network.Protocol.IsCurrent(connection) && network.HasRoute(connection.Peer) && TryIdentify(connection.Peer, out who);
         }
         /// <summary>Use the game's admin check. On backends that take the list ID from the client, this answer has the same assurance as the game's own admin system.
-        /// While the <c>admin-list-guard</c> service is not usable, every remote peer's answer is false; the host's own stays true.</summary>
+        /// While the <c>admin-list-guard</c> service is unavailable, remote answers are false. This machine's own ID
+        /// answers true only on a server with a local player. Use a Volund ID from <see cref="ChannelMessage.Sender"/>
+        /// or <see cref="PeerConnection"/>. Never pass a routed call's sender because the game forwards it unchecked.
+        /// The <see cref="IsAdmin(PeerConnection)"/> overload is safe against peer ID reuse.</summary>
         public static bool IsAdmin(long peer) => Game.PeerNetwork.Instance.IsAdmin(peer);
         /// <summary>The admin answer for this connection while it is current on this machine: the host's own handle answers
         /// for the host, a remote handle for that connection only.</summary>
@@ -123,6 +126,7 @@ namespace Volund.Game
         private readonly GameMethod<Func<ZNetPeer, bool>> ready = Bind.Method<Func<ZNetPeer, bool>>(D.Ready);
         private readonly GameField<ZNetPeer, ZRpc> rpc = Bind.Field<ZNetPeer, ZRpc>(BodyDependencies.Connection);
         private readonly GameField<ZNetPeer, long> id = Bind.Field<ZNetPeer, long>(BodyDependencies.PeerId);
+        private readonly GameStaticField<Player> localPlayer = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
         private readonly GameStaticField<OnlineBackendType> backend = Bind.StaticField<OnlineBackendType>(D.Backend);
         private readonly GameStaticField<OnlineBackendType> steamBackend = Bind.StaticField<OnlineBackendType>(D.SteamBackend);
         private readonly GameMethod<Func<ZSteamSocket, string>> steamHost = Bind.Method<Func<ZSteamSocket, string>>(D.SteamHost);
@@ -299,9 +303,10 @@ namespace Volund.Game
         // The host answers for itself only on its own server world.
         public bool HostAdmin() => ServiceGate.Run(ServiceNames.PeerChannel, "checking host admin", () => InServerWorld, false);
 
-        // A number naming a remote connection is answered for that connection; only this machine's own number is the host.
         internal bool IsAdmin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>
-            peer == Protocol.Local ? HostAdmin() : Admin(peer), false);
+            peer == Protocol.Local
+                ? InServerWorld && MotionDependencies.LocalPlayer.Resolved != null && localPlayer.Get() != null
+                : Admin(peer), false);
 
         internal bool IsAdmin(PeerConnection connection) =>
             Protocol.IsLocalHandle(connection) ? HostAdmin() : Protocol.IsCurrent(connection) && HasRoute(connection.Peer) && Admin(connection.Peer);

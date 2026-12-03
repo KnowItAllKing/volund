@@ -6,11 +6,11 @@ Rules for every run:
 - Use a throwaway world made for the run. Record the Valheim version of every machine.
 - A test plugin registers one `BodyHoldRules` subclass with `BodyHolds.Register(new Source("volund.test", "hold"), rules)` on the server and on each client. It keeps the default timing: `ResendSeconds` 0.5, `ConfirmSeconds` 2, `PrepareSeconds` 1, `MaxSeconds` 60, `MaxPerPayer` 4.
   - `ServerAdmit` returns null.
-  - `OwnerPrepare` returns `HoldPrepare.Ready(ownerData)`, where the owner data records a contact point in the creature's local frame.
+  - `OwnerPrepare` returns `HoldPrepare.Ready(ownerData)`, where the owner data records a contact point in the body's local frame.
   - `OwnerRestore` rebuilds the contact point from `OwnerData` and returns true when it is within 0.1 m of the recorded one.
   - `Step` returns a small fixed velocity.
-- The test plugin logs every callback with real time, world time (`ZNet.instance.GetTimeSeconds()`), the machine, the hold ID and the creature's `ZDOID`. A "write" is one `Step` call on the owner. A "debit" is a `tryPay` call that returns true. A "refund" is one call of the refund callback.
-- The target is an ordinary creature that is not dead, flying, swimming, attacking or asleep. Get its key with `Peers.KeyOf(character)`. "Ready" means `CreatureBodies.HandoffReady(character, out _)` returns true.
+- The test plugin logs every callback with real time, world time (`ZNet.instance.GetTimeSeconds()`), the machine, the hold ID and the body's `ZDOID`. A "write" is one `Step` call on the owner. A "debit" is a `tryPay` call that returns true. A "refund" is one call of the refund callback.
+- Unless a scenario specifies a dropped item, use an ordinary creature that is not dead, flying, swimming, attacking or asleep. Get its key with `Peers.KeyOf(character)`. "Ready" means `CreatureBodies.HandoffReady(character, out _)` returns true.
 - "The note" is the byte-array field `"volund.body.hold-note.v1".GetStableHashCode()` on the creature's `ZDO`. "No note" means `zdo.GetByteArray(thatHash, null)` returns null.
 - A test-only fixture plugin may act as a requester on the dedicated server, measure `ZDO.Serialize` output, change an object's owner on the server, or send forged frames from a client. It never ships.
 - After each run, collect `BepInEx/LogOutput.log` and `BepInEx/volund-selfcheck.json` from every machine. Assert that the logs contain no Volund exception and no `Volund: body-holds disabled after a fault` line, and that `Api.GetStatus(ServiceNames.BodyHolds).IsUsable` is true at the start.
@@ -131,6 +131,17 @@ These need a second account and cannot run today. Synchronize the machines' cloc
     - No fixed step has writes from both A and B for that creature.
     - Repeat with more than 25 paid holds handed to one owner, some of whose transfers snap back. No hold ends with `Owner renewal capacity reached` because of a transfer that snapped back. A hold outside the first 25 on one owner, ordered by deadline, ends once with that reason only after 2.5 uninterrupted seconds outside them, and with no refund.
 
+## Hold settings on a single player or listen host
+
+19. **`holds.local.pause-locomotion`**
+    - Pick a creature actively following a reachable target on level ground. Run with `PauseLocomotion` enabled and return zero velocity from `Step`. Keep the target in place and reachable.
+    - Sample the creature's position every fixed step. It stands still from successful prepare through payment and for the entire hold.
+    - Repeat for payment refusal and setup timeout after prepare, deadline expiry, explicit release, scope disposal, service stop, and disconnect or world exit. In each run the creature resumes native locomotion after the hold or reservation ends. If the creature unloads or the world closes, check after it next loads. If an active hold is restored on that load or after a handoff, check that the restored hold keeps the creature still and that it resumes on the current owner after that hold ends.
+
+20. **`holds.local.loose-spin`**
+    - Give a dropped item a nonzero angular velocity. Use `Peers.KeyOf(itemDrop)` and run with both `PauseLocomotion` and `SuppressSpinWhileDriven` enabled. Return a nonzero velocity into clear space from `Step`.
+    - The hold reports `Committed` once. Check that the item moves in the commanded direction and its rigidbody has zero angular velocity after every applied command while driven.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -153,3 +164,5 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 | `pair.holds.observer` | two clients | no |
 | `pair.holds.forged` | two clients | no |
 | `pair.holds.moving-handoff` | two clients | no |
+| `holds.local.pause-locomotion` | single player or host | yes |
+| `holds.local.loose-spin` | single player or host | yes |

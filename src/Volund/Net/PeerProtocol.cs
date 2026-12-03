@@ -225,7 +225,7 @@ namespace Volund.Net
         internal bool TryConnection(long peer, out PeerConnection connection)
         {
             connection = default;
-            if (peer == 0 || Local == 0 || Server == 0) return false;
+            if (!transport.Available || peer == 0 || Local == 0 || Server == 0) return false;
             // Step for step as Send: the server reaches itself by loopback; everything else goes over the hop's link,
             // which must have announced the matching version. A client's own frames also travel through the server.
             if (!(IsServer && peer == Local))

@@ -115,6 +115,7 @@ namespace Volund.Net
         private readonly Queue<(Channel Channel, KeptSendDrop Drop)> dropped = new Queue<(Channel, KeptSendDrop)>();
         private readonly HashSet<Channel> blockedChannels = new HashSet<Channel>();
         private int keptTotal;
+        internal int KeptCount => keptTotal;
         private long nextQuery, generation;
         private readonly object scope = new object();
         private readonly Dictionary<long, PeerConnection> indirect = new Dictionary<long, PeerConnection>();

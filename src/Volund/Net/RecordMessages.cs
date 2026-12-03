@@ -121,7 +121,7 @@ namespace Volund
             if (id == 0 || reader.ReadInt64() != endpoint.World || reader.ReadInt64() != endpoint.Peers.Server) return;
             try
             {
-                if (op <= Op.Take && Ready && id > 0) Serve(message.Sender, op, id, reader);
+                if (op <= Op.Take && Ready && id > 0) Serve(message.Connection, op, id, reader);
                 else if (message.FromServer && op > Op.Take) Reply(op, id, reader);
             }
             catch (EndOfStreamException) { }
@@ -131,8 +131,9 @@ namespace Volund
         private bool Allowed(PeerIdentity identity, long player, RecordBook.Row row) =>
             player == 0 ? publicWorld : identity.ReportedPlayerId == player && Bound(row.Platform, Platform(identity));
 
-        private void Serve(long peer, Op op, long id, BinaryReader reader)
+        private void Serve(PeerConnection connection, Op op, long id, BinaryReader reader)
         {
+            long peer = connection.Peer;
             if (!endpoint.Identify(peer, out var identity)) return;
             if (op == Op.Own || op == Op.World)
             {
@@ -144,7 +145,7 @@ namespace Volund
                 else
                 {
                     using var writer = Header(Op.Missing, id, Book.World, Book.Session);
-                    channel.ToPeer(peer, Frame(writer));
+                    channel.ToPeerKept(connection, Frame(writer), 5);
                 }
                 return;
             }
@@ -169,7 +170,7 @@ namespace Volund
             answer.Write((byte)result.State);
             answer.Write(result.Holder);
             answer.Write(result.RemainingAt(endpoint.Now));
-            channel.ToPeer(peer, Frame(answer));
+            channel.ToPeerKept(connection, Frame(answer), 5);
         }
 
         private void SendRecord(long peer, long id, long player, RecordBook.Row row)

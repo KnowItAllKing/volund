@@ -40,6 +40,8 @@ public class HealthAnchorTests
             && i.Operand is MethodReference m && m.FullName == apply.FullName && m.Resolve() == apply;
         int anchor = HealthRewrite.CallIndex(code, CallsApply, HealthDependencies.Apply, 1);
         code.RemoveAt(anchor);
+        // Publishing check results no longer clears a recorded fault, so start from a reset.
+        ServiceStates.Reset(Registry.Catalog.Main.Services.Select(s => s.Id));
         ServiceStates.Publish(new[] { new ServiceStatus(ServiceNames.Health, ServiceState.Available, null, ""),
             new ServiceStatus(ServiceNames.Motion, ServiceState.Available, null, "") });
         try

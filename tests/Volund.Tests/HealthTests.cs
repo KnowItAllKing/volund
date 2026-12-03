@@ -116,17 +116,22 @@ public class HealthFailureTests
         ServiceStates.Reset(new[] { health });
         ServiceStates.Publish(new[] { new ServiceStatus(health, ServiceState.Available, null, "available") });
         var fault = new InvalidOperationException("missing game member");
-        switch (hook)
+        try
         {
-            case "early": Assert.True(HealthBoundary.BeforeResistance(() => throw fault)); break;
-            case "final": Assert.Equal(17, HealthBoundary.Final(17, () => throw fault)); break;
-            case "heal":
-                float requested = 6, afterShield = 2;
-                Assert.Equal(requested, HealAdmission.Amount(HealScaling.Exact, requested, afterShield));
-                Assert.Equal(afterShield, HealthBoundary.AdmitHeal(afterShield, () => throw fault));
-                break;
+            switch (hook)
+            {
+                case "early": Assert.True(HealthBoundary.BeforeResistance(() => throw fault)); break;
+                case "final": Assert.Equal(17, HealthBoundary.Final(17, () => throw fault)); break;
+                case "heal":
+                    float requested = 6, afterShield = 2;
+                    Assert.Equal(requested, HealAdmission.Amount(HealScaling.Exact, requested, afterShield));
+                    Assert.Equal(afterShield, HealthBoundary.AdmitHeal(afterShield, () => throw fault));
+                    break;
+            }
+            Assert.Equal(ServiceState.Disabled, Api.GetState(health));
         }
-        Assert.Equal(ServiceState.Disabled, Api.GetState(health));
+        // A recorded fault lasts for the session; leave none behind for the next test.
+        finally { ServiceStates.Reset(Volund.Registry.Catalog.Main.Services.Select(s => s.Id)); }
     }
 }
 

@@ -178,6 +178,18 @@ The last section maps each part of the game adapter that only a game can exercis
     - On the server, `TryRead` returns false immediately. Save and restart the world. The character's backing object is absent from the storage sector and `TryRead` still returns false. The latch's holder is unchanged. Restore the save made before removal and verify revision 2 returns.
     - In a separate run, remove the revision 2 record and reapply one of its old grant IDs before the next update. The client gets the removal once and then gets the new revision 1 with `Exists == true` and the new bytes.
 
+## A removal that empties storage
+
+The game saves the world by chunk and writes no chunk left without objects, even one that changed; the next load reads that chunk's last file again. Every record object lives in one storage sector, a chunk nothing else uses, so the store keeps one keeper object there. These two rows run early in the first session, on a fresh throwaway world, with a restart each.
+
+28. **`server.records.remove-last`**
+    - Write the world record of a new scope, save and restart. Read it back at revision 1. Remove it: `Remove` returns true and `TryRead` false at once. Note how many other record objects stay in storage. Save: exactly one keeper is in storage. Restart.
+    - `TryRead` still returns false, and exactly one keeper is in storage.
+    - When other record objects stayed in storage, the storage chunk never emptied and the row cannot show this case: it ends skipped with the count.
+
+29. **`server.records.update-loaded`**
+    - Write the world record of a new scope, save and restart. Read it at revision 1, change it, save and restart. It reads at revision 2 with the changed bytes.
+
 ## What each scenario catches
 
 | What a broken or missing part removes or adds | Scenario |
@@ -217,3 +229,5 @@ The last section maps each part of the game adapter that only a game can exercis
 | indexing in a world loaded after a fault | 18, the faulted state |
 | save repair only for the world and manager that are loaded | 18, a host switching worlds |
 | the load log's byte and line limits | 19 |
+| the keeper that keeps the storage chunk from emptying | 28 |
+| an update to a record loaded from the save | 29 |

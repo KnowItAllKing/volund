@@ -86,6 +86,15 @@ These need a second account and cannot run today.
    - B's claim ends with `MotionEnd.OwnershipLost`. B calls `NotifyEnded(request, "moved")`. The server's `ended` runs once, with `Ended`, `Reason == "moved"` and `OwnerSeen == B`.
    - A runs no handler for that request ID. No fixed step has claim writes from both A and B for that creature.
 
+## Outages on a single player or a listen host
+
+10. **`owner-request.local-outage`**
+    - Run in a game started with `--volund-test-outages`. Register a handler for the test source and spawn a creature the host owns.
+    - `TestOutages.Inject(source, "owner-requests", reason)`, then `TestOutages.Deliver()`. During the outage `Api.IsUsable("owner-requests")` is false, `OwnerRequests.Handle` throws `ServiceUnavailableException`, and a request to the creature answers `Unavailable` once. Let one frame pass so a Volund update runs.
+    - Dispose the handle. `owner-requests` is usable at once, and `OwnerRequests.Handle` with the same source succeeds at once. A request to the creature answers `Admitted` from the handler registered after the outage. The handler from before never runs.
+    - Inject and dispose again in the same frame, before any Volund update. `OwnerRequests.Handle` then throws `ServiceUnavailableException`, never `NullReferenceException`. Two frames later it succeeds.
+    - The log has no Volund exception and no `owner-requests disabled after a fault` line.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -99,3 +108,4 @@ These need a second account and cannot run today.
 | `pair.owner-request.remote` | two clients | no |
 | `pair.owner-request.owner-moves` | two clients | no |
 | `pair.owner-request.effect-handoff` | two clients | no |
+| `owner-request.local-outage` | single player or host, test outages on | no |

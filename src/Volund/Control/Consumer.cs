@@ -121,6 +121,7 @@ namespace Volund.Control
         private readonly Action<T> _fn;
 
         internal ConsumerAction(Action<T> fn) => _fn = fn ?? throw new ArgumentNullException(nameof(fn));
+        internal Action<T> Delegate => _fn;
 
         /// <summary>True when this wraps <paramref name="fn"/> (unsubscribing by the original delegate).</summary>
         internal bool Wraps(Action<T> fn) => Equals(_fn, fn);

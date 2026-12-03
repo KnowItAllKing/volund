@@ -149,8 +149,14 @@ namespace Volund
         /// <summary>Keep direct server-to-client frames refused only for socket queue room for up to this many monotonic seconds.
         /// Zero (the default) disables keeping. A positive value must be finite and at most <see cref="MaxKeepSeconds"/>.</summary>
         public double KeepSeconds { get; set; }
+        private ConsumerAction<KeptSendDrop> dropped;
+        internal ConsumerAction<KeptSendDrop> Dropped => dropped;
         /// <summary>Optional callback invoked inside Volund's callback guard on a Volund update when a kept frame on this channel is dropped.</summary>
-        public Action<KeptSendDrop> OnDropped { get; set; }
+        public Action<KeptSendDrop> OnDropped
+        {
+            get => dropped?.Delegate;
+            set => dropped = value == null ? null : new ConsumerAction<KeptSendDrop>(value);
+        }
     }
 
     /// <summary>A source-keyed registration. Use on the game thread.</summary>
@@ -164,11 +170,11 @@ namespace Volund
         internal readonly ConsumerAction<ChannelMessage> Handler;
         internal readonly ConsumerAction<KeptSendDrop> OnDropped;
         internal Channel(Net.PeerProtocol protocol, string key, int maximum, Action<ChannelMessage> handler,
-            double keepSeconds = 0, Action<KeptSendDrop> onDropped = null)
+            double keepSeconds = 0, ConsumerAction<KeptSendDrop> onDropped = null)
         {
             Protocol = protocol; Key = key; Maximum = maximum; KeepSeconds = keepSeconds;
             Handler = new ConsumerAction<ChannelMessage>(handler);
-            OnDropped = onDropped == null ? null : new ConsumerAction<KeptSendDrop>(onDropped);
+            OnDropped = onDropped;
         }
         /// <summary>Send to the world server.</summary>
         public SendResult ToServer(byte[] payload) => Protocol.Send(this, Protocol.Server, payload);

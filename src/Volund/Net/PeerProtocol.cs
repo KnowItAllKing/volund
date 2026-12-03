@@ -205,7 +205,7 @@ namespace Volund.Net
                 throw new ArgumentOutOfRangeException(nameof(options), "KeepSeconds must be between 0 and 30.");
             string key = source.PluginGuid.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + source.PluginGuid + source.Name;
             if (KeyEncoding.GetByteCount(key) > MaxKey) throw new ArgumentException("Channel key exceeds 512 bytes.", nameof(source));
-            var channel = new Channel(this, key, maximum, handler, keepSeconds, options?.OnDropped);
+            var channel = new Channel(this, key, maximum, handler, keepSeconds, options?.Dropped);
             if (registrations.ContainsKey(key)) throw new ArgumentException("This source already has an open channel.", nameof(source));
             registrations.Add(key, channel);
             guard.DeferRegistration(() => channels.Add(key, channel), () => registrations.Remove(key));

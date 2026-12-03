@@ -861,6 +861,8 @@ After either world loader finishes, the server makes one call to Valheim's byte-
 
 A host has both roles. In `NetKit`, `machine.Holds.IsClosing(source)` answers the same question.
 
+Both refusals of `Register`, a scope still closing and a live scope under the same name, are `ArgumentException`. Tell them apart by `BodyHolds.IsClosing(source)` at the time of the call, true for the first and false for the second, and not by the message, which is written for people and can change.
+
 **Time and capacity.** Configure the rules before registration. The defaults are 0.5 seconds between offers, 2 seconds for confirmation, 1 second for each setup phase, 60 seconds maximum duration, four concurrent operations per payer and 512 on the server. A second hold on an occupied body is refused before payment. Reservations consume capacity. A scope can lower the duration, per-payer and total operation limits. The payer limit follows the reported player ID across scopes, falling back to the peer ID when the player ID is unavailable. One hold reserves a target across all scopes. Accordingly, `Step` receives one snapshot. These limits belong to Volund.
 
 Use the same timing settings on all participating machines. For a resend interval `R` between 0.2 and 2 seconds, registration requires `ConfirmSeconds >= max(R + max(1, R) + 0.5, 2 × R + 1)`. The first term allows for the rolling one-second frame budget under load. The second allows two resend intervals after a single lost renewal, plus one second for the age of the echoed probe, transit in both directions and the next update. Each owner measures elapsed time against its own probe. A fixed offset between clocks cancels.

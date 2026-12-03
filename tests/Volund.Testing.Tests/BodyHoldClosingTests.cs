@@ -18,7 +18,7 @@ public partial class BodyHoldTests
         double longest = service.LongestConfirm;
         var e = Assert.Throws<ArgumentException>(() => machine.Holds.Register(Source, new Rules { ConfirmSeconds = longest + 5 }));
         Assert.Equal($"A body hold scope for {Source.PluginGuid}/{Source.Name} was disposed and is still closing; " +
-            "register again once BodyHolds.IsClosing(source) is false. (Parameter 'source')", e.Message);
+            "register again once BodyHolds.IsClosing(source) is false. (Parameter 'scope')", e.Message);
         Assert.Equal((scopes, channels, longest), (service.ScopeCount, machine.Protocol.ChannelCount, service.LongestConfirm));
     }
 

@@ -1061,6 +1061,12 @@ namespace Volund.Scenarios.Groups
                 double readyAt = Time.realtimeSinceStartupAsDouble;
                 double allowed = .5 + (dedicated ? RoundTripSeconds() : Time.unscaledDeltaTime);
                 if (ctx.Failed) yield break;
+                // A clock that vanished during the wait also ends it; that is neither readiness nor the hold running out.
+                if (Observe.WorldTime == null)
+                {
+                    ctx.Fail("the world clock reading disappeared while waiting for the rebuilt creature");
+                    yield break;
+                }
                 if (!ready)
                 {
                     unobservable.Add($"{seconds} s hold: ran out at world {Observe.WorldTime:F3} (deadline {trace.Deadline:F3}) before the rebuilt creature was ready");

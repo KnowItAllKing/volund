@@ -901,24 +901,19 @@ namespace Volund.Scenarios.Groups
         private static bool IsKeeper(ZDO z) => z.GetPrefab() == VehicleHash && z.Persistent && z.GetPosition() == Storage &&
             z.GetString(ScopeKey, "") == KeeperScope;
 
-        // In one call, so nothing can change between them: every persistent object in the largest chunk that can hold the
-        // storage sector (64 x 64 sectors, as the game may merge sparse chunks), apart from keepers, then a save, then the
-        // keepers left. Any other occupant keeps that chunk from emptying.
+        // In one call, so nothing can change between them: a save, then every persistent object in the largest chunk that can
+        // hold the storage sector (64 x 64 sectors, as the game may merge sparse chunks). Counting after the save sees what
+        // the save itself saw, including anything a save-start handler added. Any occupant other than a correctly placed
+        // keeper keeps that chunk from emptying.
         private static string QuerySaveStorage(ServerAnswer a)
         {
-            int others = 0, keepersBefore = 0;
-            void Count(Action<ZDO> each)
-            {
-                for (int y = 448; y < 512; y++)
-                    for (int x = 448; x < 512; x++)
-                        foreach (var z in SectorList(y * 512 + x))
-                            if (z != null && z.Persistent) each(z);
-            }
-            Count(z => { if (IsKeeper(z)) keepersBefore++; else others++; });
             ZNet.instance.Save(sync: true);
-            int keepersAfter = 0;
-            Count(z => { if (IsKeeper(z)) keepersAfter++; });
-            a.Put("others", others).Put("keepersBefore", keepersBefore).Put("keepersAfter", keepersAfter);
+            int others = 0, keepers = 0;
+            for (int y = 448; y < 512; y++)
+                for (int x = 448; x < 512; x++)
+                    foreach (var z in SectorList(y * 512 + x))
+                        if (z != null && z.Persistent) { if (IsKeeper(z)) keepers++; else others++; }
+            a.Put("others", others).Put("keepersAfter", keepers);
             return null;
         }
 

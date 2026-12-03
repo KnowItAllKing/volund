@@ -29,6 +29,7 @@ namespace Volund.Net
         internal HoldDispatch Dispatch = new HoldDispatch();
         internal readonly Dictionary<ObjectKey, BodyHoldScope> Targets = new Dictionary<ObjectKey, BodyHoldScope>();
         private readonly Dictionary<Source, BodyHoldScope> scopes = new Dictionary<Source, BodyHoldScope>();
+        private readonly Queue<(BodyHoldScope Scope, HoldEnding Ending)> endings = new();
         internal long Revision, NextRequest;
         private long session;
         internal Guid ProbeEpoch { get; private set; }
@@ -173,28 +174,45 @@ namespace Volund.Net
             Peers.Connection(Peers.Server).Peer != 0 && HoldNote.Live(bytes, World.WorldUid, Peers.Server, World.WorldTime) &&
             (!Peers.IsServer || Targets.TryGetValue(key, out var scope) && scope.MatchesNote(key, bytes));
 
+        internal void ResetSession()
+        {
+            session = Peers.Session;
+            foreach (var scope in scopes.Values.ToArray()) scope.Reset("Body hold session ended");
+            probes.Clear(); ProbeEpoch = Guid.Empty; LastProbe = -1; nextProbe = 0;
+            Authority.Clear();
+            Targets.Clear(); overflow.Clear(); waitingForSlot.Clear();
+            Dispatch = new HoldDispatch();
+        }
+
         internal void Update()
         {
-            if (session != Peers.Session)
-            {
-                session = Peers.Session;
-                foreach (var scope in scopes.Values.ToArray()) scope.Reset();
-                probes.Clear(); ProbeEpoch = Guid.Empty; LastProbe = -1; nextProbe = 0;
-                Authority.Clear();
-                Targets.Clear(); overflow.Clear(); waitingForSlot.Clear();
-                Dispatch = new HoldDispatch();
-            }
+            if (session != Peers.Session) ResetSession();
             SendProbe();
             updating.Clear();
             foreach (var scope in scopes.Values) updating.Add(scope);
             foreach (var scope in updating) scope.Update();
             updating.Clear();
-            if (!Peers.IsServer) return;
-            Sweep.Departed(probes, Peers, departed);
-            EndOverflow();
-            Authority.Update(World.Now);
-            Dispatch.Tick(World.Now, snapshot ??= (key, target, owner) => scopes.TryGetValue(key, out var scope) && scope.Snapshot(target, owner),
-                renew ??= SendRenewals);
+            if (Peers.IsServer)
+            {
+                Sweep.Departed(probes, Peers, departed);
+                EndOverflow();
+                Authority.Update(World.Now);
+                Dispatch.Tick(World.Now, snapshot ??= (key, target, owner) => scopes.TryGetValue(key, out var scope) && scope.Snapshot(target, owner),
+                    renew ??= SendRenewals);
+            }
+            DeliverEndings();
+        }
+
+        internal void QueueEnding(BodyHoldScope scope, HoldEnding ending) => endings.Enqueue((scope, ending));
+        internal bool HasEndings => endings.Count != 0;
+        internal void DeliverEndings()
+        {
+            if (Guard.InCallback) return;
+            for (int i = endings.Count; i > 0; i--)
+            {
+                var (scope, ending) = endings.Dequeue();
+                scope.NotifyEnding(ending);
+            }
         }
         // Kept between frames so an idle update allocates nothing.
         private readonly List<BodyHoldScope> updating = new();

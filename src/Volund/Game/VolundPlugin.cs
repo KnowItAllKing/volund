@@ -215,7 +215,7 @@ namespace Volund.Game
             Items.Shutdown();
             Health.Shutdown();
             RecordService.Stop();
-            HoldNetwork.Stop();
+            HoldNetwork.Stop(quitting);
             Health.CloseRequests();
             Kills.Stop();
             OwnerNetwork.Stop();

@@ -36,6 +36,8 @@ public partial class BodyHoldTests
     public void TheServerStartsOrEndsAnOperationWithinThreeSetupPhases(string stall, double prepare)
     {
         var s = new Setup(stationary: true, prepare: prepare);
+        var reports = new List<HoldEnding>();
+        s.ServerScope.OperationEnded += reports.Add;
         var server = s.Kit.Server.Holds.Service;
         if (stall == "owner silent") s.Kit.Link(s.Owner, s.Kit.Server).Hold();
         if (stall == "payer silent") s.Paying = () => s.Kit.Link(s.Payer, s.Kit.Server).Hold();
@@ -50,6 +52,8 @@ public partial class BodyHoldTests
         Assert.InRange(s.Kit.Elapsed - asked, 0, 3 * prepare + wait + Slack);
         Assert.Equal(stall == "owner silent" ? 0 : 1, s.Debits);
         Assert.Equal(s.Debits, s.Refunds);
+        bool started = stall == "no start receipt";
+        AssertEnding(reports, t, "Deadline reached", started, started);
     }
 
     // W is the time left on the previous grant for the same body, from any scope; the server waits for it before offering.
@@ -142,6 +146,8 @@ public partial class BodyHoldTests
     public void TheServerSendsNoGrantOrRenewalAfterAnOperationEnds(string ending)
     {
         var s = new Setup();
+        var reports = new List<HoldEnding>();
+        s.ServerScope.OperationEnded += reports.Add;
         var t = ending == "deadline" ? StartFor(s, 2) : s.Start();
         var body = s.Body.Loaded(s.Owner).Motion;
         Assert.True(s.Kit.RunUntil(() => false, 1.2f) || true);
@@ -155,6 +161,13 @@ public partial class BodyHoldTests
         double ended = s.Kit.Elapsed;
         Assert.Contains(ServerGrants(s.Kit), g => g.Id == t.Id);
         s.Kit.RunUntil(() => false, 4);
+        AssertEnding(reports, t, ending switch
+        {
+            "release" => "Released",
+            "deadline" => "Deadline reached",
+            "server scope disposed" => "Scope closed",
+            _ => "Body hold service stopped"
+        }, true, true);
         Assert.DoesNotContain(ServerGrants(s.Kit), g => g.Id == t.Id && g.Time > ended);
         double lastGrant = ServerGrants(s.Kit).Where(g => g.Id == t.Id).Max(g => g.Time);
         int writes = body.Writes;

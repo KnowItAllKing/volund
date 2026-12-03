@@ -389,6 +389,7 @@ namespace Volund.Testing
             Requests = new KitOwnerRequests(this);
             Holds = new KitBodyHolds(this);
             Kills = OpenKills();
+            HoldsStopped = RequestsStopped = false;
         }
         /// <summary>Matching direct connections joining on this machine's update.</summary>
         public event Action<PeerConnection> Joined
@@ -882,13 +883,13 @@ namespace Volund.Testing
             foreach (var client in Clients) client.TickRecords();
             Server.Kills.Delivery.Update();
             foreach (var client in Clients) client.Kills.Delivery.Update();
-            Server.Requests.Router.Update();
-            foreach (var client in Clients) client.Requests.Router.Update();
+            if (!Server.RequestsStopped) Server.Requests.Router.Update();
+            foreach (var client in Clients) if (!client.RequestsStopped) client.Requests.Router.Update();
             ObserveClocks();
             Server.Clock.Update();
             foreach (var c in Clients) c.Clock.Update();
-            Server.Holds.Service.Update();
-            foreach (var client in Clients) client.Holds.Service.Update();
+            if (!Server.HoldsStopped) Server.Holds.Service.Update();
+            foreach (var client in Clients) if (!client.HoldsStopped) client.Holds.Service.Update();
             foreach (var old in retiredHolds.ToArray())
             {
                 old.DeliverEndings();

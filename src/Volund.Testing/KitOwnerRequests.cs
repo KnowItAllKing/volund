@@ -37,7 +37,23 @@ namespace Volund.Testing
                 machine.TryIdentify(peer, out var who) ? who : default;
             public void Warn(string text) => machine.kit.Record(text);
         }
-        internal OwnerRouter OpenRequests() => new OwnerRouter(new OwnerWorld(this), Protocol, guard);
+        internal OwnerRouter OpenRequests(OwnerRouter previous = null) => new OwnerRouter(new OwnerWorld(this), Protocol, guard, null, previous);
+        // The plugin's response to an outage on this machine alone: the router closes, and nothing runs until
+        // StartRequests builds a fresh one from it, with the library's requested-hit operation registered again.
+        internal bool RequestsStopped { get; private set; }
+        internal void StopRequests()
+        {
+            if (RequestsStopped) return;
+            RequestsStopped = true;
+            Requests.Router.Close();
+        }
+        internal void StartRequests()
+        {
+            if (!RequestsStopped) throw new InvalidOperationException("Stop the owner router first.");
+            Requests.Restart(this);
+            Kills.Reopen(Requests.Router);
+            RequestsStopped = false;
+        }
         internal int GuardedOwnerCalls { get; private set; }
         internal void CheckOwnerGuard() { GuardedOwnerCalls++; kit.CheckGuard(guard); }
         /// <summary>Owner request registration and submission on this machine.</summary>
@@ -47,9 +63,10 @@ namespace Volund.Testing
     /// <summary>The same owner router and wire protocol used in game.</summary>
     public sealed class KitOwnerRequests
     {
-        internal readonly OwnerRouter Router;
+        internal OwnerRouter Router { get; private set; }
         private readonly KitMachine machine;
         internal KitOwnerRequests(KitMachine machine) { this.machine = machine; Router = machine.OpenRequests(); }
+        internal void Restart(KitMachine machine) => Router = machine.OpenRequests(Router);
         /// <summary>Register a guarded handler.</summary>
         public IDisposable Handle(Source key, Func<OwnerRequest, OwnerVerdict> handler)
         {

@@ -69,6 +69,29 @@ namespace Volund.Scenarios.Framework
             }, timeoutSeconds));
         }
 
+        /// <summary>
+        /// A scenario that puts a Volund service into an outage through <see cref="TestOutages"/>: on a client or host, in a
+        /// game started with <see cref="TestOutages.Argument"/> (the bench passes it when the flavour's test_args name it).
+        /// Registered as an ordinary scenario in such a game; otherwise explicit-only, naming the argument, and it fails when
+        /// run without it.
+        /// </summary>
+        public void WithTestOutages(string name, Func<TestContext, IEnumerator> body, float timeoutSeconds = TestRegistry.DefaultTimeoutSeconds)
+        {
+            Func<TestContext, IEnumerator> needs = ctx => NeedsTestOutages(ctx, body);
+            if (TestOutages.Enabled) Scenario(name, needs, timeoutSeconds);
+            else Explicit(name, $"the game argument {TestOutages.Argument} (Volund.TestOutages; a flavour's test_args)", needs, timeoutSeconds);
+        }
+
+        private static IEnumerator NeedsTestOutages(TestContext ctx, Func<TestContext, IEnumerator> body)
+        {
+            if (!TestOutages.Enabled)
+            {
+                ctx.Fail($"this game was not started with {TestOutages.Argument}: Volund.TestOutages refuses every outage");
+                yield break;
+            }
+            yield return body(ctx);
+        }
+
         /// <summary>A server check: runs only on a client joined to the dedicated test server. Its name starts with volund.server.</summary>
         public void ServerCheck(string name, Func<TestContext, IEnumerator> body, float timeoutSeconds = TestRegistry.DefaultTimeoutSeconds)
         {

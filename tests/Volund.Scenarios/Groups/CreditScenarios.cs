@@ -56,7 +56,7 @@ namespace Volund.Scenarios.Groups
                 SyncCost, 300f);
             r.RestartsServer("volund.credit.sync-cost");
             r.Scenario("volund.health.floor.paths", FloorPaths, 420f);
-            r.Explicit("volund.health.floor.callbacks", "health made unavailable and disabled in a running game", FloorCallbacks, 240f);
+            r.WithTestOutages("volund.health.floor.callbacks", FloorCallbacks, 240f);
             r.Explicit("volund.credit.mass-kill", "per-send ragdoll counts and bytes on the wire", MassKill, 240f);
             r.ServerCheck("volund.server.health.floor", ServerFloor, 480f);
             r.Explicit("volund.server.credit.report", "a second client (spectator) and control over the server's lookup, forwarding and restart timing",
@@ -1672,8 +1672,33 @@ namespace Volund.Scenarios.Groups
                 yield return Fire(() => Nested(replica));
                 ctx.AssertEqual(replica ? replica.GetHealth() : -1f, 10f, "the replica's first nested hit honours its floor");
 
-                ctx.Fail("missing: registering a floor while health is unavailable, and disabling health afterwards to see its status change " +
-                    "(no public way to make health unavailable in a running game)");
+                // Health made unavailable as a genuine fault would (Volund.TestOutages, client or host only).
+                var heard = new List<ServiceStatus>();
+                Action<ServiceStatus> hear = status => { if (status.Service == ServiceNames.Health) heard.Add(status); };
+                scope.Subscribe("health status changes", () => Api.StatusChanged += hear, () => Api.StatusChanged -= hear);
+                using (TestOutages.Inject(Src("outage-before"), ServiceNames.Health, "health.floor.callbacks registers while health is out"))
+                {
+                    TestOutages.Deliver();
+                    Exception refused = null;
+                    try { Health.Floor(Src("floor-cb-unavailable"), _ => true, 10f).Dispose(); }
+                    catch (Exception e) { refused = e; }
+                    ctx.Assert(refused is ServiceUnavailableException, "registering a floor with unavailable health fails: " + refused?.GetType().Name);
+                }
+                TestOutages.Deliver();
+                yield return ctx.WaitFrames(2);
+                if (!Api.GetStatus(ServiceNames.Health).IsUsable)
+                {
+                    ctx.Fail("health did not come back after its test outage was undone: " + Api.GetStatus(ServiceNames.Health).Summary);
+                    yield break;
+                }
+                heard.Clear();
+                using (Health.Floor(Src("floor-cb-before-outage"), _ => false, 10f))
+                using (TestOutages.Inject(Src("outage-after"), ServiceNames.Health, "health.floor.callbacks disables health after registering"))
+                {
+                    TestOutages.Deliver();
+                    ctx.Assert(heard.Any(status => !status.IsUsable), "disabling health afterwards raises its status change");
+                }
+                TestOutages.Deliver();
             }
         }
 
@@ -2122,6 +2147,18 @@ namespace Volund.Scenarios.Groups
                 Submit(ctx, kept, Plain(kept, Blunt(5f)), new CreditTag(PlayerB, Src("vanilla")), "a hit that publishes a summary");
                 ctx.Assert(Summary(kept) != null, "the creature has a live summary");
                 Vector3 at = kept.transform.position;
+                string sent = Sha256(Summary(kept));
+                ZDOID keptId = Zdo(kept)?.m_uid ?? ZDOID.None;
+                // The vanilla server's own copy (the harness's zdo_value reads a byte array as presence, length and SHA-256).
+                ServerLink.Reply stored = null;
+                float until = Time.realtimeSinceStartup + 10f;
+                do
+                {
+                    yield return ctx.WaitRealtime(0.5f);
+                    yield return StoredSummary(keptId, r => stored = r);
+                } while ((stored == null || !stored.Ok || stored.Get("sha256") != sent) && Time.realtimeSinceStartup < until);
+                ctx.Assert(stored != null && stored.Ok && stored.Get("present") == "true" && stored.Get("sha256") == sent,
+                    "the vanilla server stores the summary bytes the owner sent: " + stored);
                 yield return ctx.WaitRealtime(3f);
                 Run.ExpectDisconnect();
                 ServerLink.Reply restart = null;
@@ -2138,10 +2175,32 @@ namespace Volund.Scenarios.Groups
                 yield return ctx.WaitRealtime(1f);
                 ctx.AssertEqual(Rows(reloaded).Count, 0, "a Volund reader returns no contribution from the expired summary");
                 ctx.Assert(Summary(reloaded) == null, "a Volund reader removes the expired bytes");
-                ctx.Fail("missing: reading the vanilla server's stored byte array (the harness's zdo_value reads bool, int, long and zdoid only), " +
-                    "so the server's stale value and the omitted-key case cannot be inspected");
+                // The owner has now sent a snapshot omitting the key: the server may keep the stale value, and holds nothing else.
+                var reloadedView = reloaded.GetComponent<ZNetView>();
+                yield return Waits.Until(ctx, () => reloaded && reloadedView.IsValid() && reloadedView.IsOwner(), 10f, "this client owns the reloaded creature");
+                yield return ctx.WaitRealtime(4f);
+                ServerLink.Reply after = null;
+                yield return StoredSummary(Zdo(reloaded)?.m_uid ?? keptId, r => after = r);
+                ctx.Log("the vanilla server's summary after the omitting snapshot: " + after);
+                ctx.Assert(after != null && after.Ok && after.Get("exists") == "true"
+                        && (after.Get("present") == "false" || after.Get("sha256") == sent),
+                    "after a snapshot omitting the key the server holds the stale summary or none");
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }
+        }
+
+        /// <summary>The server's stored summary of <paramref name="id"/>: zdo_value's present, length and sha256.</summary>
+        private static IEnumerator StoredSummary(ZDOID id, Action<ServerLink.Reply> got) =>
+            ServerLink.Query("zdo_value", new[]
+            {
+                id.UserID.ToString(CultureInfo.InvariantCulture), id.ID.ToString(CultureInfo.InvariantCulture), "bytes", SummaryKey,
+            }, got);
+
+        private static string Sha256(byte[] data)
+        {
+            if (data == null) return null;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return string.Concat(sha.ComputeHash(data).Select(b => b.ToString("x2", CultureInfo.InvariantCulture)));
         }
 
         // ---------------------------------------------------------------- the server's side (volund-credit)

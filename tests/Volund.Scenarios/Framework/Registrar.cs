@@ -33,11 +33,12 @@ namespace Volund.Scenarios.Framework
         private readonly HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> queries = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> groups = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> fixturePrefabs = new HashSet<string>(StringComparer.Ordinal);
 
         // The group being registered: merged into the committed sets only when it registers without an error.
         private string group;
         private List<Action> staged;
-        private HashSet<string> stagedHooks, stagedNames, stagedQueries;
+        private HashSet<string> stagedHooks, stagedNames, stagedQueries, stagedFixturePrefabs;
 
         internal Registrar(string owner) => this.owner = owner;
 
@@ -137,7 +138,14 @@ namespace Volund.Scenarios.Framework
         public void StateNote(Func<Player, string> note) => Hook("stateNotes", () => Hooks.AddStateNote(owner, note));
         public void RunStartStep(Func<IEnumerator> step) => Hook("runStartSteps", () => Hooks.AddRunStartStep(owner, step));
         public void SessionStartStep(Func<Action<string>, IEnumerator> step) => Hook("sessionStartSteps", () => Hooks.AddSessionStartStep(owner, step));
-        public void FixturePrefab(string prefab) => Hook("fixturePrefabs", () => Hooks.AddFixturePrefab(owner, prefab));
+        public void FixturePrefab(string prefab)
+        {
+            RequireGroup();
+            if (string.IsNullOrEmpty(prefab)) throw new ArgumentException("fixture prefab name is empty", nameof(prefab));
+            stagedHooks.Add("fixturePrefabs");
+            if (fixturePrefabs.Contains(prefab) || !stagedFixturePrefabs.Add(prefab)) return;
+            Stage(() => Hooks.AddFixturePrefab(owner, prefab));
+        }
         public void FixtureKeep(Func<ZDO, bool> keep) => Hook("fixtureKeep", () => Hooks.AddFixtureKeep(owner, keep));
         public void ServerStatus(Action<List<KeyValuePair<string, string>>> add) => Hook("serverStatus", () => Hooks.AddServerStatus(owner, add));
         public void ZdoQueryExtra(Action<ZDO, string[], List<KeyValuePair<string, string>>> add) => Hook("zdoQueryExtras", () => Hooks.AddZdoQueryExtra(owner, add));
@@ -172,6 +180,7 @@ namespace Volund.Scenarios.Framework
             stagedHooks = new HashSet<string>(StringComparer.Ordinal);
             stagedNames = new HashSet<string>(StringComparer.Ordinal);
             stagedQueries = new HashSet<string>(StringComparer.Ordinal);
+            stagedFixturePrefabs = new HashSet<string>(StringComparer.Ordinal);
         }
 
         internal void End(bool keep)
@@ -182,10 +191,11 @@ namespace Volund.Scenarios.Framework
                 hooks.UnionWith(stagedHooks);
                 names.UnionWith(stagedNames);
                 queries.UnionWith(stagedQueries);
+                fixturePrefabs.UnionWith(stagedFixturePrefabs);
             }
             group = null;
             staged = null;
-            stagedHooks = stagedNames = stagedQueries = null;
+            stagedHooks = stagedNames = stagedQueries = stagedFixturePrefabs = null;
         }
 
         /// <summary>The hooks the committed groups use, for the plugin's single declaration.</summary>

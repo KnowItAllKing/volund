@@ -18,10 +18,13 @@ public class RecordSaveCostTests
         private Action save;
         public event Action SaveStarted { add => save += value; remove => save -= value; }
         internal void Fire() => save?.Invoke();
+        // The world already holds the store's keeper, as any world saved since the keeper exists does.
+        private readonly object keeper = new();
         public IEnumerable<(object Handle, string Scope, long Player, string Latch, byte[] Data)> Scan()
         {
             foreach (var s in Saved) live[s.Handle] = (0, s.Data);
-            return Saved;
+            live[keeper] = (0, Array.Empty<byte>());
+            return Saved.Append((keeper, RecordBook.KeeperScope, 0L, "", Array.Empty<byte>()));
         }
         public void Sweep(HashSet<object> owned, HashSet<object> quarantine) { }
         public bool Exists(object handle) => true;

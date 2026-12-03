@@ -124,10 +124,13 @@ public class RecordHardeningTests
         private Action save;
         public event Action SaveStarted { add => save += value; remove => save -= value; }
         internal void Fire() => save?.Invoke();
+        // The world already holds the store's keeper, as any world saved since the keeper exists does.
+        internal readonly object Keeper = new();
         public IEnumerable<(object Handle, string Scope, long Player, string Latch, byte[] Data)> Scan()
         {
             foreach (var saved in Saved) payloads[saved.Handle] = saved.Data;
-            return Saved;
+            payloads[Keeper] = Array.Empty<byte>();
+            return Saved.Append((Keeper, RecordBook.KeeperScope, 0L, "", Array.Empty<byte>()));
         }
         public void Sweep(HashSet<object> owned, HashSet<object> quarantine) { SweptOwned = new(owned); SweptQuarantine = new(quarantine); }
         public bool Exists(object handle) => true;
@@ -187,9 +190,11 @@ public class RecordHardeningTests
         Assert.Single(dumped, w => w.Contains("(undecodable)") && w.Contains("player 45") && w.Contains("base64 /w==."));
         Assert.Single(dumped, w => w.Contains("player 42") && w.Contains("base64 " + Convert.ToBase64String(older) + "."));
         var kept = new HashSet<object>(fake.Reowned);
+        // The store also owns its keeper, which is never a row.
+        Assert.True(kept.Remove(fake.Keeper));
         Assert.Equal(4, kept.Count);
         fake.Fire();
-        Assert.Equal(kept, fake.SweptOwned);
+        Assert.Equal(new HashSet<object>(kept) { fake.Keeper }, fake.SweptOwned);
         Assert.Equal(10, fake.SweptQuarantine.Count);
         fake.Fire();
         Assert.Empty(fake.SweptQuarantine);
@@ -636,7 +641,7 @@ public class RecordHardeningTests
             "binding does not match subject", "binding does not match subject" }.OrderBy(r => r),
             warnings.Skip(1).Select(w => w.Substring(w.IndexOf('(') + 1, w.IndexOf(')') - w.IndexOf('(') - 1)).OrderBy(r => r));
         fake.Fire();
-        Assert.Equal(new HashSet<object> { sound }, fake.SweptOwned);
+        Assert.Equal(new HashSet<object> { sound, fake.Keeper }, fake.SweptOwned);
         Assert.Equal(bad.Length, fake.SweptQuarantine.Count);
     }
 

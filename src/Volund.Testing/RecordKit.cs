@@ -226,8 +226,12 @@ namespace Volund.Testing
         internal RecordBook Book;
         /// <summary>Whether record replication protection can install on the next server start.</summary>
         public bool RecordProtectionAvailable { get; set; } = true;
-        /// <summary>Number of record vehicles present in the live world.</summary>
-        public int RecordVehicleCount => objects.Values.Count(v => v.Prefab == VehicleName || bookVehicles.Contains(v));
+        /// <summary>Number of record vehicles present in the live world, not counting the store's keeper.</summary>
+        public int RecordVehicleCount => objects.Values.Count(v => (v.Prefab == VehicleName || bookVehicles.Contains(v)) && !IsKeeper(v));
+        /// <summary>Number of keeper objects the record store holds in its storage sector (one once a save has run).</summary>
+        public int RecordKeeperCount => objects.Values.Count(IsKeeper);
+        private static bool IsKeeper(KitObject v) => v.Prefab == VehicleName && v.Data.TryGetValue("scope", out var scope) &&
+            scope != null && Encoding.UTF8.GetString(scope) == RecordBook.KeeperScope;
         /// <summary>Save after all records have been rewritten, with the world clock. Returns the zero-based backup index.</summary>
         public int SaveWorld()
         {
@@ -283,7 +287,7 @@ namespace Volund.Testing
         }
         /// <summary>Inspect a live vehicle using the same object and per-machine owner views as ordinary world objects.</summary>
         public KitObject RecordVehicle(int index) =>
-            objects.Values.Where(v => v.Prefab == VehicleName || bookVehicles.Contains(v)).ElementAt(index);
+            objects.Values.Where(v => (v.Prefab == VehicleName || bookVehicles.Contains(v)) && !IsKeeper(v)).ElementAt(index);
         /// <summary>Remove one backing object between world saves.</summary>
         public void DeleteRecordVehicle(int index) => RemoveObject(RecordVehicle(index));
         /// <summary>Apply a peer's newer data to a backing object between saves, as the server does for any object ID.</summary>

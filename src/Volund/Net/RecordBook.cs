@@ -226,6 +226,12 @@ namespace Volund.Net
         internal readonly long World, Session;
         private readonly HashSet<object> owned = new HashSet<object>();
         private readonly HashSet<object> quarantine = new HashSet<object>();
+        // The game writes no chunk left without objects (ZDOMan.AddObjectsPerChunk), and the next load reads that chunk's
+        // last file again, so removing the last record object would come back. One keeper object always stays in the
+        // storage sector. Its scope has no slash, so no record scope can equal it.
+        internal const string KeeperScope = "volund.keeper";
+        private object keeper;
+        internal object Keeper => keeper;
         internal static RecordBook Open(bool protectedReplication, IRecordVehicles vehicles, long world, long session, Action<string> warn = null) =>
             protectedReplication ? new RecordBook(vehicles, world, session, warn) : null;
 
@@ -248,7 +254,21 @@ namespace Volund.Net
             var aside = new List<(object Handle, string Scope, long Player, string Latch, byte[] Data, string Reason)>();
             var conflicts = new List<string>();
             // Group by durable keys. A latch's holder is a value, not part of its key.
-            var groups = vehicles.Scan().GroupBy(v => (v.Scope, Player: v.Latch == "" ? v.Player : 0, v.Latch))
+            var scanned = vehicles.Scan().ToList();
+            foreach (var saved in scanned)
+            {
+                if (saved.Scope != KeeperScope) continue;
+                // One keeper is kept; another one is removed at the next save, after which the first still holds the chunk.
+                if (keeper == null && saved.Player == 0 && saved.Latch == "" && saved.Data.Length == 0)
+                {
+                    keeper = saved.Handle;
+                    owned.Add(keeper);
+                    vehicles.Reown(keeper);
+                    stamps[keeper] = vehicles.Stamp(keeper);
+                }
+                else quarantine.Add(saved.Handle);
+            }
+            var groups = scanned.Where(v => v.Scope != KeeperScope).GroupBy(v => (v.Scope, Player: v.Latch == "" ? v.Player : 0, v.Latch))
                 .OrderBy(g => g.Key.Scope, StringComparer.Ordinal).ThenBy(g => g.Key.Player).ThenBy(g => g.Key.Latch, StringComparer.Ordinal);
             foreach (var group in groups)
             {
@@ -442,6 +462,7 @@ namespace Volund.Net
         {
             vehicles.Sweep(owned, quarantine);
             quarantine.Clear();
+            if (!Intact(keeper)) keeper = Rewrite(keeper, KeeperScope, 0, "", Array.Empty<byte>());
             foreach (var scope in scopes)
             {
                 foreach (var pair in scope.Value.Rows)

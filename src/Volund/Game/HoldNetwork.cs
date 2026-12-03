@@ -24,7 +24,7 @@ namespace Volund
 
         /// <summary>The longest <see cref="BodyHoldRules.ConfirmSeconds"/> of any scope registered on this machine since
         /// body holds started, disposed scopes included, whichever plugin registered them; zero before the first. It never
-        /// decreases while the service runs. On the server it bounds the fence wait W in the latest-start guarantee
+        /// decreases, also across the fresh start after an outage. On the server it bounds the fence wait W in the latest-start guarantee
         /// (<see cref="BodyHoldRules"/>): a body's previous grant, from any scope, has at most this long left.</summary>
         public static double LongestConfirmSeconds => Game.HoldNetwork.LongestConfirm;
     }

@@ -38,16 +38,21 @@ namespace Volund.Testing
             public void Warn(string text) => machine.kit.Record(text);
         }
         internal OwnerRouter OpenRequests(OwnerRouter previous = null) => new OwnerRouter(new OwnerWorld(this), Protocol, guard, null, previous);
-        // The plugin's response to an outage on this machine alone: the router closes, and nothing runs until
-        // StartRequests builds a fresh one from it, with the library's requested-hit operation registered again.
-        internal bool RequestsStopped { get; private set; }
-        internal void StopRequests()
+        /// <summary>True between <see cref="StopRequests"/> and <see cref="StartRequests"/>.</summary>
+        public bool RequestsStopped { get; private set; }
+        /// <summary>Do what the plugin does when owner requests have an outage on this machine alone, as
+        /// <c>Volund.TestOutages</c> causes in a game: the router closes, and nothing runs on this machine until
+        /// <see cref="StartRequests"/>. Other machines carry on.</summary>
+        public void StopRequests()
         {
             if (RequestsStopped) return;
             RequestsStopped = true;
             Requests.Router.Close();
         }
-        internal void StartRequests()
+        /// <summary>Start owner requests afresh on this machine after <see cref="StopRequests"/>, as the plugin does when
+        /// the outage ends, with the library's requested-hit operation registered again. Handlers registered before the
+        /// stop are gone: register them again. Throws <see cref="InvalidOperationException"/> without a preceding stop.</summary>
+        public void StartRequests()
         {
             if (!RequestsStopped) throw new InvalidOperationException("Stop the owner router first.");
             Requests.Restart(this);

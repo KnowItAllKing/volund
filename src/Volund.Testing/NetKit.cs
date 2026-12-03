@@ -440,8 +440,13 @@ namespace Volund.Testing
         public PeerBackend Backend { get; set; } = PeerBackend.Steam;
         /// <summary>Server-side fixture admin list.</summary>
         public ISet<string> AdminList { get; } = new HashSet<string>(StringComparer.Ordinal);
-        /// <summary>Direct peers that announced a matching version.</summary>
+        /// <summary>Direct peers that announced a matching version. On a client this is the server alone.</summary>
         public IReadOnlyList<long> Ready => Protocol.Ready;
+        /// <summary>True when this machine may send to <paramref name="peer"/> now: itself; a direct peer that announced a
+        /// matching version; on a client, another client only once the server has told it that client joined, which takes
+        /// a round trip after both are ready on the server. A client-to-client send before then returns
+        /// <see cref="SendResult.NoPeerSupport"/>, as in a game.</summary>
+        public bool Knows(long peer) => peer != 0 && Protocol.Connection(peer).Peer == peer;
         /// <summary>True while the endpoint has joined this world.</summary>
         public bool Connected { get; internal set; }
         /// <summary>Offset from the fixture world clock.</summary>
@@ -989,6 +994,15 @@ namespace Volund.Testing
             }
             nextSyncPeer++;
             if (nextSyncPeer >= count) nextSyncPeer = -1;
+        }
+
+        /// <summary>Advance until <paramref name="from"/> may send to <paramref name="to"/> (<see cref="KitMachine.Knows"/>),
+        /// or the deadline passes. Use it before a client-to-client send instead of waiting for <c>Ready</c> on the server.</summary>
+        public bool RunUntilKnown(KitMachine from, KitMachine to, float timeoutSeconds = 2)
+        {
+            if (from == null) throw new ArgumentNullException(nameof(from));
+            if (to == null) throw new ArgumentNullException(nameof(to));
+            return RunUntil(() => from.Knows(to.Peer), timeoutSeconds);
         }
 
         /// <summary>Advance by default steps until the condition holds or the deadline passes.</summary>

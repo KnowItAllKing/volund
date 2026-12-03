@@ -52,12 +52,14 @@ namespace Volund.Testing
             public void Observed(Guid id, double deadline) => machine.kit.MonitorDeadline(id, deadline);
         }
         internal HoldService OpenHolds(HoldService previous = null) => new HoldService(new HoldWorld(this), Protocol, guard, previous);
-        // The plugin's response to an outage on this machine alone: the service closes and delivers its endings at once,
-        // and nothing runs until StartHolds builds a fresh one from it.
-        internal bool HoldsStopped { get; private set; }
+        /// <summary>True between <see cref="StopHolds"/> and <see cref="StartHolds"/>.</summary>
+        public bool HoldsStopped { get; private set; }
         // For tests of a client with no world loaded (the main menu): the hold world's world members throw.
         internal bool WorldGone { get; set; }
-        internal void StopHolds()
+        /// <summary>Do what the plugin does when body holds have an outage on this machine alone, as
+        /// <c>Volund.TestOutages</c> causes in a game: the hold service closes and delivers its endings at once, and
+        /// nothing runs on this machine until <see cref="StartHolds"/>. Other machines carry on.</summary>
+        public void StopHolds()
         {
             if (HoldsStopped) return;
             HoldsStopped = true;
@@ -65,7 +67,10 @@ namespace Volund.Testing
             Holds.Service.DeliverEndings();
             kit.Retire(Holds.Service);
         }
-        internal void StartHolds()
+        /// <summary>Start body holds afresh on this machine after <see cref="StopHolds"/>, as the plugin does when the
+        /// outage ends. Scopes registered before the stop are gone: register them again. Throws
+        /// <see cref="InvalidOperationException"/> without a preceding stop.</summary>
+        public void StartHolds()
         {
             if (!HoldsStopped) throw new InvalidOperationException("Stop the hold service first.");
             Holds.Restart(this);

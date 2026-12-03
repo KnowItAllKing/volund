@@ -891,6 +891,8 @@ namespace Volund.Testing
             foreach (var client in Clients) client.Kills.Delivery.Update();
             if (!Server.RequestsStopped) Server.Requests.Router.Update();
             foreach (var client in Clients) if (!client.RequestsStopped) client.Requests.Router.Update();
+            Server.AnswerRejected();
+            foreach (var client in Clients) client.AnswerRejected();
             ObserveClocks();
             Server.Clock.Update();
             foreach (var c in Clients) c.Clock.Update();

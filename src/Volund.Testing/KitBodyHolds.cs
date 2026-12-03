@@ -82,12 +82,17 @@ namespace Volund.Testing
     public sealed class KitBodyHolds
     {
         internal HoldService Service { get; private set; }
-        internal KitBodyHolds(KitMachine machine) => Service = machine.OpenHolds();
+        private readonly KitMachine machine;
+        internal KitBodyHolds(KitMachine machine) { this.machine = machine; Service = machine.OpenHolds(); }
         internal void Restart(KitMachine machine) => Service = machine.OpenHolds(Service);
-        /// <summary>Register one mechanic for this machine.</summary>
-        public BodyHoldScope Register(Source source, BodyHoldRules rules) => Service.Register(source, rules);
-        /// <summary>As <c>BodyHolds.IsClosing</c>, for this machine: true while a disposed scope for the source still drains.</summary>
-        public bool IsClosing(Source source) => Service.IsClosing(source);
+        /// <summary>Register one mechanic for this machine. Throws <see cref="InvalidOperationException"/> while body holds are
+        /// stopped on this machine, as <c>BodyHolds.Register</c> does during an outage (there, <c>ServiceUnavailableException</c>).</summary>
+        public BodyHoldScope Register(Source source, BodyHoldRules rules) => machine.HoldsStopped
+            ? throw new InvalidOperationException("Body holds are stopped on this machine.")
+            : Service.Register(source, rules);
+        /// <summary>As <c>BodyHolds.IsClosing</c>, for this machine: true while a disposed scope for the source still drains;
+        /// false while body holds are stopped.</summary>
+        public bool IsClosing(Source source) => !machine.HoldsStopped && Service.IsClosing(source);
         /// <summary>As <c>BodyHolds.LongestConfirmSeconds</c>, for this machine.</summary>
         public double LongestConfirmSeconds => Service.LongestConfirm;
     }

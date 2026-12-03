@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Volund.Contracts;
 using Volund.Net;
 
@@ -59,6 +60,20 @@ namespace Volund.Testing
             Kills.Reopen(Requests.Router);
             RequestsStopped = false;
         }
+        // Requests made while owner requests were stopped, answered Unavailable on the next step, as the plugin does.
+        internal readonly Queue<OwnerRequestTicket> Rejected = new Queue<OwnerRequestTicket>();
+        internal void AnswerRejected()
+        {
+            for (int n = Rejected.Count; n > 0; n--)
+            {
+                var t = Rejected.Dequeue();
+                t.Pending = false;
+                string error = null;
+                t.Answered?.Notify(guard, new OwnerAnswer(t.Id, OwnerAnswerKind.Unavailable), out error);
+                t.Answered = null;
+                if (error != null) kit.Record(error);
+            }
+        }
         internal int GuardedOwnerCalls { get; private set; }
         internal void CheckOwnerGuard() { GuardedOwnerCalls++; kit.CheckGuard(guard); }
         /// <summary>Owner request registration and submission on this machine.</summary>
@@ -72,16 +87,25 @@ namespace Volund.Testing
         private readonly KitMachine machine;
         internal KitOwnerRequests(KitMachine machine) { this.machine = machine; Router = machine.OpenRequests(); }
         internal void Restart(KitMachine machine) => Router = machine.OpenRequests(Router);
-        /// <summary>Register a guarded handler.</summary>
+        /// <summary>Register a guarded handler. Throws <see cref="InvalidOperationException"/> while owner requests are stopped
+        /// on this machine, as <c>OwnerRequests.Handle</c> does during an outage (there, <c>ServiceUnavailableException</c>).</summary>
         public IDisposable Handle(Source key, Func<OwnerRequest, OwnerVerdict> handler)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
+            if (machine.RequestsStopped) throw new InvalidOperationException("Owner requests are stopped on this machine.");
             return Router.Handle(key, r => { machine.CheckOwnerGuard(); return handler(r); });
         }
-        /// <summary>Send using the machine's local or network path.</summary>
+        /// <summary>Send using the machine's local or network path. While owner requests are stopped on this machine the
+        /// ticket is answered <see cref="OwnerAnswerKind.Unavailable"/> on the next kit step, as in a game, even if the
+        /// service starts again before then.</summary>
         public OwnerRequestTicket Send(Source key, ObjectKey target, byte[] payload, float timeoutSeconds,
-            Action<OwnerAnswer> answered, Action<OwnerAnswer> ended = null) =>
-            Router.Send(key, target, payload, timeoutSeconds, answered, ended);
+            Action<OwnerAnswer> answered, Action<OwnerAnswer> ended = null)
+        {
+            if (!machine.RequestsStopped) return Router.Send(key, target, payload, timeoutSeconds, answered, ended);
+            var ticket = new OwnerRequestTicket(Guid.NewGuid(), null, answered, null) { Pending = true };
+            machine.Rejected.Enqueue(ticket);
+            return ticket;
+        }
         /// <summary>Report an admitted effect ending on this owner.</summary>
         public void NotifyEnded(OwnerRequest admitted, string reason) => Router.NotifyEnded(admitted, reason);
     }

@@ -61,6 +61,7 @@
 
 ### Tooling and tests
 
+- A held body's frame in `NetKit` reports the object's position, which moves as the hold drives it; `BodyKit.AddContact` reports contacts on a creature's frame (never on an item's, as in a game); a standalone `BodyKit` can `Integrate` its `Center`.
 - `KitMachine.Knows(peer)` and `NetKit.RunUntilKnown(from, to)` say when a machine may send to another, the wait before a client-to-client send. `KitMachine.StopHolds`/`StartHolds`, `StopRequests`/`StartRequests` and `StopRecords`/`StartRecords` are public: each does what a body-holds, owner-requests or server-records outage on that machine alone does (for records, every record scope there is disposed and must be registered again).
 
 - `TestOutages` puts one Volund service into an outage in a running game for a mod's test runs, only when the game was started with `--volund-test-outages`; it behaves and notifies like a genuine fault, ends on disposal without ever clearing a real fault, and is refused on dedicated servers.

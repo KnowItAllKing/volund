@@ -355,7 +355,7 @@ namespace Volund
             var current = Current(op);
             emptyRecords[f.Target] = (empty, World.Now + Math.Max(max, confirm), current);
             service.Dispatch.Track(f.Target, current, World.Now, resend, source);
-            Reply(op.Payer, ForPayer(op), finished ? HoldOp.Ended : HoldOp.Aborted, reason, f.Deadline, keep: !finished);
+            Reply(op.Payer, ForPayer(op), finished ? HoldOp.Ended : HoldOp.Aborted, reason, f.Deadline, keep: true);
         }
 
         private void QueueEnding(Operation op, string reason) =>

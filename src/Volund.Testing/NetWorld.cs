@@ -433,7 +433,11 @@ namespace Volund.Testing
                 }
                 if (u.To == Server || ownerMoved)
                     Publish(u.Record, u.To, received);
-                else u.Record.Views[u.To] = received;
+                else
+                {
+                    u.Record.Views[u.To] = received;
+                    if (u.Record.Instances.TryGetValue(u.To, out var instance)) instance.Motion.Center = received.Position;
+                }
                 RefreshAuthority(u.Record);
             }
         }

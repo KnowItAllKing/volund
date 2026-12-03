@@ -66,7 +66,8 @@ namespace Volund.Testing
         internal int RejectedBeforeStep;
         internal void AnswerRejected()
         {
-            for (int n = Math.Min(RejectedBeforeStep, Rejected.Count); n > 0; n--)
+            // A callback may run a nested step that drains the queue first; stop when nothing is left.
+            for (int n = Math.Min(RejectedBeforeStep, Rejected.Count); n > 0 && Rejected.Count > 0; n--)
             {
                 var t = Rejected.Dequeue();
                 t.Pending = false;

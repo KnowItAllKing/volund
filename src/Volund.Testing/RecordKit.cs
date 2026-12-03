@@ -138,13 +138,25 @@ namespace Volund.Testing
             // copy and its original compare equal; a null field differs from an empty one.
             internal string ContentKey()
             {
+                // Every variable-length part is length-prefixed and null is tagged apart from bytes, so no two different
+                // contents can share a key.
                 var text = new StringBuilder();
-                text.Append(prefab).Append('|').Append(position.X.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
-                    .Append(',').Append(position.Y.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
-                    .Append(',').Append(position.Z.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
-                    .Append('|').Append(distant ? '1' : '0');
+                void Part(string value)
+                {
+                    if (value == null) text.Append('~');
+                    else text.Append(value.Length).Append(':').Append(value);
+                }
+                Part(prefab);
+                text.Append(position.X.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(position.Y.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(position.Z.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(distant ? '1' : '0').Append(data.Count).Append(';');
                 foreach (var pair in data.OrderBy(p => p.Key, StringComparer.Ordinal))
-                    text.Append('|').Append(pair.Key).Append('=').Append(pair.Value == null ? "null" : Convert.ToBase64String(pair.Value));
+                {
+                    Part(pair.Key);
+                    if (pair.Value == null) text.Append('-');
+                    else text.Append('+').Append(pair.Value.Length).Append(':').Append(Convert.ToBase64String(pair.Value));
+                }
                 return text.ToString();
             }
         }

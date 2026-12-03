@@ -180,6 +180,17 @@ namespace Volund.Tests
             Assert.True(Assert.Single(clock.Failures).Required);
         }
 
+        // The peer channel reads the local player only to answer admin for its own number: without it the channel is
+        // degraded, not disabled.
+        [Fact]
+        public void ThePeerChannelOnlyDegradesWithoutTheLocalPlayer()
+        {
+            var entry = Assert.Single(Catalog.Main.Entries, e => e.Id == "player.local-player");
+            var channel = ServiceStatusRules.Evaluate(ServiceCatalog.PeerChannel, new[] { new EntryResult(entry, EntryOutcome.Missing) });
+            Assert.Equal(ServiceState.Degraded, channel.State);
+            Assert.False(Assert.Single(channel.Failures).Required);
+        }
+
         // The real credit-on-health link: health.rpcdamage is reached by credit's own code and listed for both,
         // health.damage is listed for health only, so only the link can take credit down with it.
         [Theory]

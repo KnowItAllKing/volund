@@ -179,6 +179,7 @@ namespace Volund
 
         private void Admit(PeerConnection from, HoldFrame f)
         {
+            service.Know(f.Id, RetireSeconds);
             var who = World.Identity(from.Peer);
             var payer = who.ReportedPlayerId == 0 ? (false, from.Peer) : (true, who.ReportedPlayerId);
             if (closing || !(f.Seconds > 0 && f.Seconds <= max) || !f.Target.IsValid ||

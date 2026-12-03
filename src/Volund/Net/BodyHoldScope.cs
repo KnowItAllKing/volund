@@ -90,6 +90,7 @@ namespace Volund
             frame.WorldUid = World.WorldUid;
             frame.Payload = (byte[])payload.Clone();
             tickets.Add(t.Id, t);
+            service.Know(t.Id, RetireSeconds);
             t.Next = World.Now + .25;
             t.ConfirmBy = World.Now + 3 * prepare + confirm;
             channel.ToServer(frame.Encode());
@@ -207,9 +208,25 @@ namespace Volund
         internal void Receive(PeerConnection connection, bool fromServer, HoldFrame f)
         {
             if (!Peers.IsCurrent(connection) || f == null || f.Session != Peers.Server || f.WorldUid != World.WorldUid) return;
+            if (service.Retired(f.Id)) { Retired(connection, fromServer, f); return; }
             if (fromServer) { Payer(f); if (!closing || f.Op == HoldOp.Empty || f.Op == HoldOp.Revoke) Owner(f); }
             if (Peers.IsServer) Server(connection, f);
         }
+
+        // A frame for an operation that a stopped service on this machine took part in, now arriving at a scope of the
+        // service that replaced it, perhaps one registered with the same source. Nothing of it resumes here: no payment,
+        // outcome, receipt, admission, preparation or drive. A revocation or a clear only stops and clears, so the owner
+        // still applies and acknowledges it, and a payer asking the server about it hears that it is no longer active.
+        private void Retired(PeerConnection connection, bool fromServer, HoldFrame f)
+        {
+            if (fromServer && (f.Op == HoldOp.Revoke || f.Op == HoldOp.Empty)) Owner(f);
+            if (Peers.IsServer && f.Receipt != Guid.Empty && (f.Op == HoldOp.Request || f.Op == HoldOp.Query || f.Op == HoldOp.Release))
+                Reply(connection, f, HoldOp.Missing, "Operation is no longer active", 0);
+        }
+
+        // How long frames for one operation of this scope can keep arriving: a payer's ticket stays pending at most
+        // S + 3P + C + 60 seconds, and nothing of the operation outlives its ticket or the server's fence.
+        private double RetireSeconds => max + 3 * prepare + Math.Max(confirm, service.LongestConfirm) + ReceiptSeconds;
 
         internal void Update()
         {

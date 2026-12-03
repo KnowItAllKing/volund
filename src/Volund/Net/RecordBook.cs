@@ -259,7 +259,7 @@ namespace Volund.Net
             {
                 if (saved.Scope != KeeperScope) continue;
                 // One keeper is kept; another one is removed at the next save, after which the first still holds the chunk.
-                if (keeper == null && saved.Player == 0 && saved.Latch == "" && saved.Data.Length == 0)
+                if (keeper == null && saved.Player == 0 && saved.Latch == "" && saved.Data != null && saved.Data.Length == 0)
                 {
                     keeper = saved.Handle;
                     owned.Add(keeper);

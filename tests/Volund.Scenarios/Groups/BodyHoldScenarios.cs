@@ -1,0 +1,1310 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Bench.Harness;
+using HarmonyLib;
+using UnityEngine;
+using Volund.Bodies;
+using Volund.Contracts;
+using Volund.Game;
+using Volund.Scenarios.Framework;
+using ValheimGame = global::Game;
+using Velocity = System.Numerics.Vector3;
+
+[assembly: ScenarioGroup(typeof(Volund.Scenarios.Groups.BodyHoldScenarios))]
+
+namespace Volund.Scenarios.Groups
+{
+    public sealed class BodyHoldScenarios : ScenarioGroup
+    {
+        private const string Local = "volund.holds.local.";
+        private const string Server = "volund.server.holds.";
+        private const string DeadlineReached = "Deadline reached";
+        private const string FixtureKey = "volund.test.hold-fixture";
+        private const string StopKey = "volund.test.hold-stop";
+        private static readonly int NoteKey = "volund.body.hold-note.v1".GetStableHashCode();
+        private static readonly Source Source = new Source("volund.test", "hold");
+        private static readonly byte[] Contact = Encode(new Vector3(.125f, .25f, 0));
+        private static readonly Dictionary<ObjectKey, Trace> Traces = new Dictionary<ObjectKey, Trace>();
+        private static readonly Rules HoldRules = new Rules();
+        private static BodyHoldScope s_holds;
+        private static ServerQuery s_query;
+        private static List<Trace> s_serverRequests;
+        private static RejoinProbe s_rejoin;
+        private static int s_notesAtLoad = -1;
+        private static Harmony s_shutdownProbe;
+        private static string s_restartFixture;
+
+        public override string Name => "holds";
+
+        public override void Register(Registrar r)
+        {
+            Host(r, "rebuild", ctx => Rebuild(ctx, false));
+            Host(r, "expiry", Expiry);
+            Host(r, "save-load", ctx => ReloadHost(ctx, false), 180f);
+            Host(r, "sleep", Sleep);
+            r.ServerCheck(Server + "rebuild-alive", ctx => Rebuild(ctx, true));
+            r.ServerCheck(Server + "from-server", FromServer);
+            r.ServerCheck(Server + "relog-payer", RelogPayer, 240f);
+            r.ServerCheck(Server + "owner-relog", RelogOwner, 240f);
+            MissingServer(r, "slow-payer", "controlled round-trip delay and a public observation of both payment confirmations and replies");
+            r.ServerCheck(Server + "restart", ctx => Restart(ctx, false), 240f);
+            r.RestartsServer(Server + "restart");
+            r.ServerCheck(Server + "note-wire", NoteWire);
+            MissingServer(r, "revoke-no-pullback", "a public observation of revocation receipt, acknowledgement, and the rebuilt body's in-flight full terms");
+            r.ServerAndHostCheck(Server + "world-load-sweep",
+                ctx => HarnessMode.ClientOfServer ? Restart(ctx, true) : ReloadHost(ctx, true), 240f);
+            r.RestartsServer(Server + "world-load-sweep");
+
+            r.FixturePrefab(Creatures.Boar);
+            r.FixturePrefab("piece_bed02");
+            s_requests = r.Query("volund-hold", Answer);
+            s_query = r.Query("volund-hold-state", State);
+            r.RecoverStep(Recover);
+            r.RestartCheck(ArmShutdownProbe);
+            r.RestartAborted(RemoveShutdownProbe);
+            r.EveryFrame("hold reconnect samples", () => s_rejoin?.Sample());
+            // ZNet.OnWorldSaveLoaded emits this after both loaders and after prefixes (client ZNet.cs:1991, 2049, 2693;
+            // dedicated ZNet.cs:1945, 2007, 2645). Observe before outbound Serialize can also remove stale notes.
+            ZNet.HistoricalPlayersLoaded += _ =>
+            {
+                if (!HarnessMode.ServerSession && !HarnessMode.Boot && !Observe.IsServer) return;
+                try { s_notesAtLoad = Records().Count(zdo => Note(zdo) != null); }
+                catch (Exception e)
+                {
+                    s_notesAtLoad = -1;
+                    ScenarioPlugin.Log.LogError("Hold load observation failed: " + e);
+                }
+            };
+        }
+
+        private static void Host(Registrar r, string row, Func<TestContext, IEnumerator> run, float timeout = 60f)
+        {
+            r.Scenario(Local + row, run, timeout);
+            r.HostOnly(Local + row, "requires the local world's clock and loaded creatures");
+        }
+
+        private static void MissingServer(Registrar r, string row, string missing) =>
+            r.Explicit(Server + row, missing, ctx => Missing(ctx, missing));
+
+        private static IEnumerator Missing(TestContext ctx, string missing)
+        {
+            if (HarnessMode.ClientOfServer) ctx.Fail("Cannot assert the gate without " + missing);
+            else ctx.Skip("requires a dedicated server");
+            yield break;
+        }
+
+        private static BodyHoldScope Holds => s_holds ??= BodyHolds.Register(Source, HoldRules);
+
+        private static byte[] Encode(Vector3 point) => BitConverter.GetBytes(point.x)
+            .Concat(BitConverter.GetBytes(point.y)).Concat(BitConverter.GetBytes(point.z)).ToArray();
+
+        private static Vector3 Decode(byte[] bytes) => new Vector3(
+            BitConverter.ToSingle(bytes, 0), BitConverter.ToSingle(bytes, 4), BitConverter.ToSingle(bytes, 8));
+
+        private static void Log(string what, Guid id, ObjectKey target) => ScenarioPlugin.Log.LogInfo(
+            $"holds {what} real={Time.realtimeSinceStartupAsDouble:R} world={Observe.WorldTime:R} " +
+            $"role={Observe.Role ?? "menu"} peer={Peers.Local} hold={id} ZDOID={target}");
+
+        private sealed class Rules : BodyHoldRules
+        {
+            public override string ServerAdmit(HoldRequest request)
+            {
+                Log($"admit from={request.From.Peer}/{request.From.ReportedPlayerId}", request.HoldId, request.Target);
+                if (Traces.TryGetValue(request.Target, out var trace)) trace.Admissions.Add(request);
+                return null;
+            }
+
+            public override HoldPrepare OwnerPrepare(HoldRequest request, object body)
+            {
+                Log("prepare", request.HoldId, request.Target);
+                if (!(body is Character creature) || request.Payload.Length != 12)
+                    return HoldPrepare.Refuse("Expected a creature and contact point");
+                Vector3 point = Decode(request.Payload);
+                byte[] data = Encode(creature.transform.InverseTransformPoint(creature.transform.TransformPoint(point)));
+                if (Traces.TryGetValue(request.Target, out var trace)) trace.Prepared = data;
+                return HoldPrepare.Ready(data);
+            }
+
+            public override bool OwnerRestore(HoldSnapshot snapshot, object body)
+            {
+                Log("restore", snapshot.HoldId, snapshot.Target);
+                if (!(body is Character creature) || snapshot.OwnerData.Length != 12 || snapshot.Payload.Length != 12)
+                    return false;
+                Vector3 ownerPoint = creature.transform.TransformPoint(Decode(snapshot.OwnerData));
+                Vector3 expected = creature.transform.TransformPoint(Decode(snapshot.Payload));
+                float error = Vector3.Distance(ownerPoint, expected);
+                if (Traces.TryGetValue(snapshot.Target, out var trace))
+                    trace.Restores.Add((creature, snapshot, error));
+                return error <= .1f;
+            }
+
+            public override Velocity Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds)
+            {
+                foreach (HoldSnapshot snapshot in holds)
+                {
+                    Log("step", snapshot.HoldId, snapshot.Target);
+                    if (Traces.TryGetValue(snapshot.Target, out var trace))
+                        trace.Writes.Add(new Write(snapshot, trace.Fixture.Body));
+                }
+                return new Velocity(.1f, 0, 0);
+            }
+        }
+
+        private sealed class Write
+        {
+            internal readonly HoldSnapshot Terms;
+            internal readonly Character Body;
+            internal readonly double Real = Time.realtimeSinceStartupAsDouble;
+            internal readonly double Fixed = Time.fixedTimeAsDouble;
+            internal readonly double World = ZNet.instance.GetTimeSeconds();
+            internal readonly long Utc = DateTime.UtcNow.Ticks;
+            internal readonly int Frame = Time.frameCount;
+
+            internal Write(HoldSnapshot terms, Character body) { Terms = terms; Body = body; }
+        }
+
+        private sealed class Trace
+        {
+            internal readonly ObjectKey Key;
+            internal readonly Fixture Fixture;
+            internal readonly List<HoldRequest> Admissions = new List<HoldRequest>();
+            internal readonly List<HoldOutcome> Outcomes = new List<HoldOutcome>();
+            internal readonly List<Write> Writes = new List<Write>();
+            internal readonly List<(Character Body, HoldSnapshot Terms, float Error)> Restores =
+                new List<(Character, HoldSnapshot, float)>();
+            internal byte[] Prepared;
+            internal int Debits, Refunds;
+            internal double DecidedAt;
+            internal long DecisionServer;
+            internal HoldTicket Ticket;
+
+            internal Trace(ObjectKey key, Fixture fixture = null) { Key = key; Fixture = fixture; }
+
+            internal void Request(double seconds, Action onPay = null)
+            {
+                Ticket = Holds.Request(Key, Contact, seconds, () =>
+                {
+                    Debits++;
+                    Log("debit", Ticket.Id, Key);
+                    onPay?.Invoke();
+                    return true;
+                }, refund =>
+                {
+                    Refunds++;
+                    Log("refund", refund.HoldId, Key);
+                }, outcome =>
+                {
+                    Outcomes.Add(outcome);
+                    if (Outcomes.Count == 1)
+                    {
+                        DecidedAt = Time.realtimeSinceStartupAsDouble;
+                        DecisionServer = ServerPeer();
+                    }
+                    Log($"{outcome.Kind} reason={outcome.Reason} deadline={outcome.Deadline:R}", outcome.HoldId, Key);
+                });
+            }
+
+            internal bool Committed => Outcomes.Count > 0 && Outcomes[0].Kind == HoldOutcomeKind.Committed;
+            internal double Deadline => Committed ? Outcomes[0].Deadline : double.NaN;
+            internal bool Finished => Outcomes.Any(o => o.Kind != HoldOutcomeKind.Committed);
+        }
+
+        private sealed class Fixture
+        {
+            internal readonly string Marker;
+            private ObjectKey identity;
+            internal readonly Vector3 Position;
+
+            // ZDOMan's constructor resets the user index backing ZDOID (client ZDOMan.cs:194-206,
+            // dedicated ZDOMan.cs:190-204; both ZDOID.cs:27-54). Keep the full ID across relog.
+            internal ZDOID Id
+            {
+                get => new ZDOID(identity.User, identity.Id);
+                set => identity = new ObjectKey(value.UserID, value.ID);
+            }
+
+            internal Fixture(Character body, string marker)
+            {
+                Marker = marker;
+                Id = body.GetComponent<ZNetView>().GetZDO().m_uid;
+                Position = body.transform.position;
+            }
+
+            // ZNetScene.FindInstance (client ZNetScene.cs:321-346) reads the loaded incarnation of a retained ZDO.
+            internal Character Body => ZNetScene.instance?.FindInstance(Id)?.GetComponent<Character>();
+            internal ObjectKey Key => Peers.KeyOf(Body);
+            internal ZDO Data => ZDOMan.instance?.GetZDO(Id);
+        }
+
+        private static byte[] Note(ZDO zdo) => zdo?.GetByteArray(NoteKey, null);
+
+        private static int Size(ZDO zdo)
+        {
+            // ZDO.Serialize writes the regular transport format on both builds (ZDO.cs:867-931).
+            var package = new ZPackage();
+            zdo.Serialize(package);
+            return package.Size();
+        }
+
+        private static IEnumerable<ZDO> Records()
+        {
+            // Both ZDOMan builds index all loaded records by ID, including unloaded scene objects (ZDOMan.cs:91,
+            // LoadChunks:537-546 and Load:641-650). Byte arrays are unsupported by GetAllZDOIDsWithHash.
+            var all = Traverse.Create(ZDOMan.instance).Field("m_objectsByID").GetValue<Dictionary<ZDOID, ZDO>>();
+            return all?.Values.AsEnumerable() ?? throw new InvalidOperationException("ZDOMan record index unavailable");
+        }
+
+        private static ZDO FindFixture(string marker)
+        {
+            // The fixture marker is a string stored in the world save. Old loaders can reassign object IDs
+            // (ZDOMan.cs:605-647; ZDOID.cs:70-74). The marker remains the same.
+            return ZDOExtraData.GetAllZDOIDsWithHash(ZDOExtraData.Type.String, FixtureKey.GetStableHashCode())
+                .Select(id => ZDOMan.instance.GetZDO(id))
+                .SingleOrDefault(zdo => zdo != null && zdo.GetString(FixtureKey) == marker);
+        }
+
+        // The walking path excludes swimming, flying and sleeping (Character.cs:1416-1438).
+        private static bool Ready(Character body) => body && body.IsOnGround() &&
+            CreatureBodies.HandoffReady(body, out _) && CreatureBodies.CanClaim(body, Source);
+
+        private static void Quiet(Character body)
+        {
+            // BaseAI.OnDisable removes it from AI updates (BaseAI.cs:259-268). Character.UpdateMotion still
+            // runs walking for an awake, non-flying, non-swimming body (Character.cs:1416-1438).
+            if (body.GetBaseAI() is BaseAI ai) ai.enabled = false;
+        }
+
+        private static IEnumerator Open(TestContext ctx, Scope scope)
+        {
+            ctx.Log("Valheim " + global::Version.GetVersionString());
+            CheckProcess(ctx);
+            if (ctx.Failed) yield break;
+            var capture = LogCapture.VolundProblems(scope);
+            scope.Undo("check hold diagnostics", () =>
+            {
+                foreach (string line in capture.Lines.Where(HoldFault))
+                    ctx.Fail(line);
+            });
+            if (HarnessMode.ClientOfServer)
+                yield return s_query.Ask(ctx, new[] { "open" }, reply =>
+                {
+                    if (reply != null) ctx.Log("Dedicated Valheim " + reply.Text("version"));
+                });
+            else _ = Holds;
+            yield return Waits.Until(ctx, () => ServerReady(),
+                5, "Volund peer channel is ready");
+            if (!ctx.Failed) _ = Holds;
+        }
+
+        private static bool HoldFault(string line) => line.IndexOf("Exception", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            line.IndexOf("body-holds disabled after a fault", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private static void CheckProcess(TestContext ctx)
+        {
+            string problem = ProcessProblem();
+            if (problem != null) ctx.Fail(problem);
+        }
+
+        private static string ProcessProblem()
+        {
+            if (!Api.GetStatus(ServiceNames.BodyHolds).IsUsable) return "body-holds is unusable";
+            if (SelfCheckReport.Read(out var problem) == null) return problem;
+            var lines = LogFile.ReadLines();
+            if (lines == null) return "cannot read the BepInEx log";
+            return lines.FirstOrDefault(line => line.IndexOf("Volund", StringComparison.OrdinalIgnoreCase) >= 0 && HoldFault(line));
+        }
+
+        private static IEnumerator Spawn(TestContext ctx, Action<Fixture> got, float degrees = 90f, bool survivesSession = false)
+        {
+            var go = ctx.SpawnPrefab(Creatures.Boar, Creatures.Beside(ctx, 8f, degrees));
+            if (!go) yield break;
+            var creature = go.GetComponent<Character>();
+            var view = go.GetComponent<ZNetView>();
+            if (!creature || !view || !view.IsValid() || !view.IsOwner())
+            {
+                ctx.Fail("spawn did not produce a locally owned creature record");
+                yield break;
+            }
+            // Scene unload drops an owned nonpersistent ZDO (ZNetScene.cs:308-317). Keep this fixture until cleanup.
+            ZDO data = view.GetZDO();
+            data.Persistent = true;
+            string marker = survivesSession ? Guid.NewGuid().ToString("N") : null;
+            if (survivesSession) data.Set(FixtureKey, marker);
+            else FixtureScenery.Track(ctx, go, Creatures.Boar);
+            Quiet(creature);
+            yield return Waits.Until(ctx, () => Ready(creature), 5f, "creature is eligible and transform-ready");
+            if (ctx.Failed) yield break;
+            var fixture = new Fixture(creature, marker);
+            if (HarnessMode.ClientOfServer)
+            {
+                // The client sends newly spawned records on a later object send (client ZDOMan.cs:882-913).
+                // Ask the server until it sees this exact record and owner.
+                double end = Time.realtimeSinceStartupAsDouble + 5;
+                bool known = false;
+                do
+                {
+                    yield return s_query.Ask(ctx, Args("record", fixture.Key), reply =>
+                        known = reply?.Long("owner") == Peers.Local && reply.Long("owner") != 0);
+                    if (ctx.Failed || known) break;
+                    yield return null;
+                } while (Time.realtimeSinceStartupAsDouble < end);
+                ctx.Assert(known, "server has the spawned creature and sees this client as its owner");
+            }
+            if (!ctx.Failed) got(fixture);
+        }
+
+        private static Trace Watch(Scope scope, Fixture fixture)
+        {
+            var trace = new Trace(fixture.Key, fixture);
+            Traces.Add(trace.Key, trace);
+            scope.Undo("hold ticket and callback trace", () =>
+            {
+                Traces.Remove(trace.Key);
+                if (trace.Ticket != null && !trace.Finished) Holds.Release(trace.Ticket.Id);
+            });
+            return trace;
+        }
+
+        private static IEnumerator Committed(TestContext ctx, Trace trace)
+        {
+            yield return Waits.Until(ctx, () => trace.Outcomes.Count != 0, 5, "requester received a decision");
+            ctx.Assert(trace.Committed, "decision is Committed");
+        }
+
+        private static void EndedAtDeadline(TestContext ctx, Trace trace)
+        {
+            ctx.AssertEqual(trace.Debits, 1, "one debit");
+            ctx.AssertEqual(trace.Refunds, 0, "no refund");
+            ctx.Assert(trace.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended }),
+                "exactly Committed then Ended");
+            ctx.Assert(trace.Outcomes.All(o => o.HoldId == trace.Ticket.Id), "same hold ID in every outcome");
+            if (trace.Outcomes.Count == 2)
+            {
+                ctx.AssertEqual(trace.Outcomes[1].Reason, DeadlineReached, "end reason");
+                ctx.AssertEqual(trace.Outcomes[1].Deadline, trace.Deadline, "unchanged outcome deadline");
+            }
+        }
+
+        private static void LastWrite(TestContext ctx, Trace trace, double deadline, double allowance = 0)
+        {
+            ctx.Assert(trace.Writes.Count != 0, "saw a real owner Step callback");
+            if (trace.Writes.Count == 0) return;
+            double last = trace.Writes.Last().World;
+            ctx.Assert(last <= deadline && deadline - last <= Time.fixedDeltaTime + allowance,
+                $"last write {last:R} within one fixed step (+{allowance:R}s) of deadline {deadline:R}");
+        }
+
+        private static IEnumerator Expiry(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            Fixture fixture = null;
+            yield return Spawn(ctx, found => fixture = found);
+            if (fixture == null) yield break;
+            FreezeTransform(scope, fixture.Body);
+            int baseline = Size(fixture.Data);
+            var trace = Watch(scope, fixture);
+            trace.Request(4);
+            yield return Committed(ctx, trace);
+            if (ctx.Failed) yield break;
+            ctx.Assert(Note(fixture.Data) != null, "a live note was published");
+            yield return Waits.Until(ctx, () => Observe.WorldTime >= trace.Deadline, 6, "world clock reached the deadline");
+            yield return null;
+            LastWrite(ctx, trace, trace.Deadline);
+            ctx.Assert(Note(fixture.Data) == null, "raw note absent one frame after the deadline, before Serialize");
+            ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "no observation after expiry");
+            ctx.AssertEqual(Size(fixture.Data), baseline, "serialized size restored");
+        }
+
+        private static IEnumerator Sleep(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            Fixture fixture = null;
+            yield return Spawn(ctx, found => fixture = found);
+            if (fixture == null) yield break;
+
+            var bedObject = ctx.SpawnPrefab("piece_bed02", Creatures.Beside(ctx, 4f));
+            if (!bedObject) yield break;
+            FixtureScenery.Track(ctx, bedObject, "piece_bed02");
+            var bed = bedObject.GetComponent<Bed>();
+            if (!bed || !bed.m_spawnPoint)
+            {
+                ctx.Fail("bed prefab has no sleep attachment");
+                yield break;
+            }
+            var player = ctx.Player;
+            double before = ZNet.instance.GetTimeSeconds();
+            double real = Time.realtimeSinceStartupAsDouble;
+            // The harness locks mid-morning. Sleep uses the smoothed fraction and actual net clock
+            // (EnvMan.cs:353-361, 955-1001; Game.cs:945-983). Restore time and the last-sleep cooldown.
+            var game = Traverse.Create(ValheimGame.instance);
+            var sleepCooldown = game.Field("m_lastSleepTime");
+            var gameSleeping = game.Field("m_sleeping");
+            var skip = Traverse.Create(EnvMan.instance).Field("m_skipTime");
+            double savedCooldown = sleepCooldown.GetValue<double>();
+            bool savedSleeping = gameSleeping.GetValue<bool>();
+            bool savedSkip = skip.GetValue<bool>();
+            scope.Undo("sleep time, cooldown and attachment", () =>
+            {
+                if (player && player.InBed())
+                {
+                    player.SetSleeping(false);
+                    player.AttachStop();
+                }
+                sleepCooldown.SetValue(savedCooldown);
+                gameSleeping.SetValue(savedSleeping);
+                skip.SetValue(savedSkip);
+                ctx.SetWorldTime(before + (Time.realtimeSinceStartupAsDouble - real));
+                ctx.SetTimeOfDay(.375f);
+            });
+            var env = EnvMan.instance;
+            double day = env.m_dayLengthSec;
+            ctx.SetWorldTime((env.GetDay() + 1.9) * day);
+            ctx.SetTimeOfDay(.9f);
+            int planned = TimeObservations.SkipPlans().Length;
+
+            var trace = Watch(scope, fixture);
+            trace.Request(30);
+            yield return Committed(ctx, trace);
+            if (ctx.Failed) yield break;
+            // Bed.Interact ends in this same attachment after its shelter/spawn checks (Bed.cs:63-110).
+            // Attach directly so the fixture needs no edits to the player's saved spawn point.
+            player.AttachStart(bed.m_spawnPoint, bedObject, false, true, false, "attach_bed", new Vector3(0, .5f, 0));
+            yield return Waits.Until(ctx, () => TimeObservations.SkipPlans().Length > planned, 5, "the game began a sleep skip");
+            if (ctx.Failed) yield break;
+            ctx.Assert(TimeObservations.SkipPlans().Last().NativeTarget > trace.Deadline, "the game planned a skip past the deadline");
+            yield return Waits.Until(ctx, () => Observe.WorldTime >= trace.Deadline, 10, "sleep crossed the hold deadline");
+            int crossing = Time.frameCount;
+            yield return Waits.Until(ctx, () => trace.Finished && !env.IsTimeSkipping(), 20, "hold ended and the native sleep skip finished");
+            int writes = trace.Writes.Count;
+            yield return Waits.Never(ctx, () => trace.Writes.Count != writes || trace.Restores.Count != 0, 2,
+                "no later Step or OwnerRestore for the hold");
+            ctx.Assert(trace.Writes.Count > 0 && trace.Writes.All(w => w.Frame <= crossing && w.World < trace.Deadline),
+                "no write at or after the skipped deadline");
+            EndedAtDeadline(ctx, trace);
+            ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "no observation after sleep");
+        }
+
+        private static IEnumerator Rebuild(TestContext ctx, bool dedicated)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            foreach (int seconds in new[] { 4, 15 })
+            {
+                using var attempt = Scope.Open(ctx);
+                Fixture fixture = null;
+                yield return Spawn(ctx, got => fixture = got, seconds == 4 ? 90 : 270);
+                if (fixture == null) yield break;
+                var trace = Watch(attempt, fixture);
+                Character original = fixture.Body;
+                trace.Request(seconds);
+                yield return Committed(ctx, trace);
+                if (ctx.Failed) yield break;
+                yield return Waits.Until(ctx, () => trace.Writes.Count > 0, 1, "original instance wrote");
+                if (ctx.Failed) yield break;
+                HoldSnapshot originalTerms = trace.Writes[0].Terms;
+                yield return Unload(ctx, fixture);
+                if (ctx.Failed) yield break;
+
+                // ZSyncTransform.Awake seeds m_wasOwner from the ZDO, and OwnerSync updates it
+                // when acquiring the transform (ZSyncTransform.cs:73-89, 123-158).
+                Character rebuilt = null;
+                yield return Waits.Until(ctx, () =>
+                {
+                    rebuilt = fixture.Body;
+                    if (!rebuilt || ReferenceEquals(rebuilt, original)) return false;
+                    Quiet(rebuilt);
+                    return CreatureBodies.HandoffReady(rebuilt, out _);
+                }, 2, "the new incarnation is ready and locally owned");
+                double readyAt = Time.realtimeSinceStartupAsDouble;
+                double allowed = .5 + (dedicated ? RoundTripSeconds() : Time.unscaledDeltaTime);
+                if (ctx.Failed) yield break;
+                ctx.Assert(Observe.WorldTime < trace.Deadline, "rebuilt while the original hold was live");
+                yield return Waits.Until(ctx, () => trace.Writes.Any(w => ReferenceEquals(w.Body, rebuilt)), 2,
+                    "a write on the rebuilt incarnation");
+                if (ctx.Failed) yield break;
+                var first = trace.Writes.First(w => ReferenceEquals(w.Body, rebuilt));
+                ctx.Assert(first.Real - readyAt <= allowed, $"first rebuilt write within {allowed:R}s of readiness");
+
+                yield return Waits.Until(ctx, () => trace.Finished && Observe.WorldTime >= trace.Deadline, seconds + 5,
+                    "ticket ended and owner's clock reached the deadline");
+                yield return Waits.FixedSteps(2);
+                ctx.AssertEqual(trace.Restores.Count, 1, "OwnerRestore ran once");
+                if (trace.Restores.Count == 1)
+                {
+                    var restore = trace.Restores[0];
+                    ctx.Assert(ReferenceEquals(restore.Body, rebuilt), "OwnerRestore ran on the rebuilt creature");
+                    ctx.AssertEqual(restore.Terms.HoldId, originalTerms.HoldId, "original hold ID restored");
+                    ctx.AssertEqual(restore.Terms.Start, originalTerms.Start, "original start restored");
+                    ctx.AssertEqual(restore.Terms.Deadline, originalTerms.Deadline, "original deadline restored");
+                    ctx.Assert(restore.Terms.Payload.SequenceEqual(Contact), "original payload restored");
+                    ctx.Assert(trace.Prepared != null && restore.Terms.OwnerData.SequenceEqual(trace.Prepared),
+                        "original preparation bytes restored");
+                    ctx.Assert(restore.Error <= .1f, "restored contact is within 0.1 m");
+                }
+
+                ctx.Assert(trace.Writes.All(w => w.Terms.HoldId == trace.Ticket.Id), "all writes used the original hold ID");
+                if (dedicated) AssertConsecutiveWrites(ctx, trace.Writes.Where(w => ReferenceEquals(w.Body, rebuilt)));
+                LastWrite(ctx, trace, trace.Deadline, dedicated ? .001 : 0);
+                EndedAtDeadline(ctx, trace);
+                if (ctx.Failed) yield break;
+            }
+            if (dedicated) yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
+        }
+
+        private static IEnumerator Unload(TestContext ctx, Fixture fixture)
+        {
+            var player = ctx.Player;
+            var net = ZNet.instance;
+            var body = player.GetComponent<Rigidbody>();
+            Vector3 position = player.transform.position;
+            Vector3 reference = net.GetReferencePosition();
+            Vector3 velocity = body.linearVelocity;
+            Vector3 spin = body.angularVelocity;
+            bool gravity = body.useGravity;
+            // The load set follows the local player's reference position (Player.cs:1663,
+            // ZNetScene.cs:349-367). Move past the near and distant sets, then return as
+            // soon as the scene removes the instance. No need to wait for a distant landing.
+            float distance = (net.GetSyncedSimulationDistance().TotalSimulationDistance + 2) * ZoneSystem.instance.m_zoneSize;
+            try
+            {
+                Vector3 away = position + new Vector3(distance, 10, 0);
+                body.useGravity = false;
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+                body.position = player.transform.position = away;
+                net.SetReferencePosition(away);
+                Physics.SyncTransforms();
+                yield return Waits.Until(ctx, () => !fixture.Body && fixture.Data != null, 1f,
+                    "original creature unloaded and its persistent ZDO survived");
+            }
+            finally
+            {
+                if (player && net && body)
+                {
+                    body.position = player.transform.position = position;
+                    body.linearVelocity = velocity;
+                    body.angularVelocity = spin;
+                    body.useGravity = gravity;
+                    net.SetReferencePosition(reference);
+                    Physics.SyncTransforms();
+                }
+            }
+        }
+
+        private static void AssertConsecutiveWrites(TestContext ctx, IEnumerable<Write> writes)
+        {
+            var times = writes.Select(w => w.Fixed).ToArray();
+            ctx.Assert(times.Length > 1 && times.Skip(1).Select((now, i) => now - times[i])
+                .All(delta => Math.Abs(delta - Time.fixedDeltaTime) < .000001),
+                "wrote exactly once on each fixed step after rebuilding");
+        }
+
+        // The connected client's ready peer is the server (client ZNet.cs:2870-2895,
+        // dedicated ZNet.cs:2784-2809). A host routes to its own local peer.
+        private static long ServerPeer() => Observe.IsServer ? Peers.Local : ZNet.instance?.GetServerPeer()?.m_uid ?? 0;
+
+        private static bool ServerReady()
+        {
+            long server = ServerPeer();
+            return server != 0 && (Observe.IsServer || Peers.Ready.Contains(server));
+        }
+
+        private static double RoundTripSeconds()
+        {
+            // ISocket.GetConnectionQuality reports the connection's ping in milliseconds
+            // (client ISocket.cs:27, ZSteamSocket.GetConnectionQuality).
+            var socket = ZNet.instance.GetServerRPC()?.GetSocket();
+            if (socket == null) return double.NaN;
+            socket.GetConnectionQuality(out _, out _, out int ping, out _, out _);
+            return ping >= 0 ? ping / 1000.0 : double.NaN;
+        }
+
+        private static string[] Args(string verb, ObjectKey key) => new[]
+        {
+            verb, key.User.ToString(CultureInfo.InvariantCulture), key.Id.ToString(CultureInfo.InvariantCulture)
+        };
+
+        private static bool ReadKey(string[] args, int offset, out ObjectKey key)
+        {
+            key = default;
+            if (offset + 1 >= args.Length || !long.TryParse(args[offset], out long user) ||
+                !uint.TryParse(args[offset + 1], out uint id)) return false;
+            key = new ObjectKey(user, id);
+            return key.IsValid;
+        }
+
+        private static ZDO Record(ObjectKey key) => ZDOMan.instance.GetZDO(new ZDOID(key.User, key.Id));
+
+        private static string State(long sender, string[] args, ServerAnswer answer)
+        {
+            if (args.Length == 1 && args[0] == "diagnostics") return ProcessProblem();
+            if (args.Length == 1 && args[0] == "open")
+            {
+                string problem = ProcessProblem();
+                if (problem != null) return problem;
+                _ = Holds;
+                answer.Put("version", global::Version.GetVersionString());
+                return null;
+            }
+            if (args.Length == 2 && args[0] == "loaded")
+            {
+                var record = FindFixture(args[1]);
+                if (record == null) return "persistent hold fixture did not survive the load";
+                answer.Put("user", record.m_uid.UserID).Put("id", (long)record.m_uid.ID)
+                    .Put("hasNote", Note(record) != null).Put("notesAtLoad", s_notesAtLoad)
+                    .Put("stopTicks", record.GetLong(StopKey)).Put("savedLiveNote", record.GetBool(StopKey + ".live"));
+                return ProcessProblem();
+            }
+            if (args.Length != 3 || (args[0] != "record" && args[0] != "wire") || !ReadKey(args, 1, out var key))
+                return "usage: open | diagnostics | loaded <fixture> | record/wire <user> <id>";
+            ZDO data = Record(key);
+            answer.Put("owner", data?.GetOwner() ?? 0);
+            if (data == null) return null;
+            answer.Put("hasNote", Note(data) != null).Put("revision", (long)data.DataRevision);
+            if (args[0] == "wire")
+            {
+                var package = new ZPackage();
+                data.Serialize(package);
+                answer.Put("size", package.Size());
+
+                // ZDOExtraData.RemoveByteArray and Set edit only the field store, without
+                // marking the object dirty (both builds, ZDOExtraData.cs:214-217, 419-422).
+                // Restore synchronously so no outbound update can see this comparison edit.
+                byte[] note = Note(data);
+                if (note != null) ZDOExtraData.RemoveByteArray(data.m_uid, NoteKey);
+                try
+                {
+                    var without = new ZPackage();
+                    data.Serialize(without);
+                    answer.Put("withoutNote", Convert.ToBase64String(without.GetArray()));
+                }
+                finally
+                {
+                    if (note != null) ZDOExtraData.Set(data.m_uid, NoteKey, note);
+                }
+            }
+            return null;
+        }
+
+        private sealed class ServerTickets : IDisposable
+        {
+            private readonly List<Trace> traces;
+            internal ServerTickets(List<Trace> traces) => this.traces = traces;
+
+            public void Dispose()
+            {
+                foreach (var trace in traces)
+                {
+                    Traces.Remove(trace.Key);
+                    if (trace.Ticket != null && !trace.Finished) Holds.Release(trace.Ticket.Id);
+                }
+                if (ReferenceEquals(s_serverRequests, traces)) s_serverRequests = null;
+            }
+        }
+
+        private static string Answer(long sender, string[] args, ServerAnswer answer)
+        {
+            if (args.Length == 0) return "missing hold command";
+            switch (args[0])
+            {
+                case "start":
+                    if (args.Length != 11 || s_serverRequests != null) return "expected five new server-request targets";
+                    var traces = new List<Trace>();
+                    for (int i = 1; i < args.Length; i += 2)
+                    {
+                        if (!ReadKey(args, i, out var key) || Record(key)?.GetOwner() != sender ||
+                            traces.Any(trace => trace.Key == key)) return "every target must be distinct and owned by the asking client";
+                        traces.Add(new Trace(key));
+                    }
+                    s_serverRequests = traces;
+                    answer.Put("fixture", ServerFixtures.Hold("dedicated hold requests", new ServerTickets(traces)));
+                    foreach (var trace in traces) Traces.Add(trace.Key, trace);
+                    foreach (var trace in traces.Take(4)) trace.Request(8);
+                    break;
+                case "fifth":
+                    if (s_serverRequests == null || s_serverRequests.Take(4).Any(trace => !trace.Committed || trace.Finished))
+                        return "four committed server holds must still be live";
+                    if (s_serverRequests[4].Ticket != null) return "fifth request already sent";
+                    s_serverRequests[4].Request(8);
+                    break;
+                case "result":
+                    if (s_serverRequests == null) return "no server tickets";
+                    answer.Put("local", Peers.Local);
+                    for (int i = 0; i < s_serverRequests.Count; i++)
+                    {
+                        Trace trace = s_serverRequests[i];
+                        string n = i.ToString(CultureInfo.InvariantCulture);
+                        answer.Put("id" + n, trace.Ticket?.Id.ToString())
+                            .Put("debits" + n, trace.Debits).Put("refunds" + n, trace.Refunds)
+                            .Put("admissions" + n, trace.Admissions.Count)
+                            .Put("from" + n, trace.Admissions.FirstOrDefault()?.From.Peer ?? 0)
+                            .Put("player" + n, trace.Admissions.FirstOrDefault()?.From.ReportedPlayerId ?? -1)
+                            .Put("outcomes" + n, string.Join(",", trace.Outcomes.Select(o => o.Kind)))
+                            .Put("deadline" + n, trace.Committed ? trace.Deadline : 0)
+                            .Put("reason" + n, trace.Outcomes.LastOrDefault().Reason);
+                    }
+                    break;
+                case "clean":
+                    return CleanFixtures(args.Length == 2 ? args[1] : null, answer);
+                default: return "unknown hold command";
+            }
+            return null;
+        }
+
+        private static IEnumerator FromServer(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            var traces = new List<Trace>();
+            for (int i = 0; i < 5; i++)
+            {
+                Fixture fixture = null;
+                yield return Spawn(ctx, got => fixture = got, i * 72);
+                if (fixture == null) yield break;
+                traces.Add(Watch(scope, fixture));
+            }
+
+            // A dedicated server can address the owner's ZDO without a Character (dedicated Game.cs:667-675).
+            var args = new[] { "start" }.Concat(traces.SelectMany(t => Args("", t.Key).Skip(1))).ToArray();
+            ServerReply began = null;
+            yield return RequestQuery(ctx, args, reply => began = reply);
+            if (began == null) yield break;
+            string registration = began.Text("fixture");
+            ServerReply state = null;
+            yield return UntilServer(ctx, reply => Enumerable.Range(0, 4).All(i => reply.Text("outcomes" + i) == "Committed"),
+                5, "four server-requested holds committed", reply => state = reply);
+            if (!ctx.Failed)
+                yield return RequestQuery(ctx, new[] { "fifth" }, _ => { });
+            if (!ctx.Failed)
+                yield return UntilServer(ctx, reply => Enumerable.Range(0, 4).All(i => reply.Text("outcomes" + i).Contains("Ended")) &&
+                    reply.Text("outcomes4").Length > 0, 12, "all four holds ended and the fifth decided", reply => state = reply);
+            if (state != null && !ctx.Failed)
+            {
+                long? local = state.Long("local");
+                ctx.Assert(local.HasValue && local.Value != 0, "server has a peer ID");
+                for (int i = 0; i < 4; i++)
+                {
+                    ctx.AssertEqual(state.Long("admissions" + i), (long?)1, $"request {i + 1} reached ServerAdmit once");
+                    ctx.AssertEqual(state.Long("from" + i), local, $"request {i + 1} comes from the local server peer");
+                    ctx.AssertEqual(state.Long("player" + i), (long?)0, $"request {i + 1} reports player ID zero");
+                    ctx.AssertEqual(state.Long("debits" + i), (long?)1, $"request {i + 1} debited on server once");
+                    ctx.AssertEqual(state.Long("refunds" + i), (long?)0, $"request {i + 1} never refunded");
+                    ctx.AssertEqual(state.Text("outcomes" + i), "Committed,Ended", $"request {i + 1} committed then ended");
+                    ctx.AssertEqual(state.Text("reason" + i), DeadlineReached, $"request {i + 1} ended at its deadline");
+                    string id = state.Text("id" + i);
+                    ctx.Assert(traces[i].Writes.All(w => w.Terms.HoldId.ToString() == id), "client drove the server's ticket");
+                    AssertConsecutiveWrites(ctx, traces[i].Writes);
+                    LastWrite(ctx, traces[i], state.Double("deadline" + i) ?? double.NaN, .001);
+                }
+                ctx.AssertEqual(state.Text("outcomes4"), "Aborted", "fifth request aborted");
+                ctx.AssertEqual(state.Text("reason4"), "Invalid request, occupied body or capacity reached", "capacity refusal");
+                ctx.AssertEqual(state.Long("debits4"), (long?)0, "fifth request refused before payment");
+            }
+            yield return ServerFixtures.Release(ctx, registration);
+            yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
+        }
+
+        private static ServerQuery s_requests;
+        private static IEnumerator RequestQuery(TestContext ctx, string[] args, Action<ServerReply> got) =>
+            s_requests.Ask(ctx, args, got);
+
+        private static IEnumerator UntilServer(TestContext ctx, Func<ServerReply, bool> condition,
+            double timeout, string description, Action<ServerReply> got)
+        {
+            double end = Time.realtimeSinceStartupAsDouble + timeout;
+            do
+            {
+                ServerReply reply = null;
+                yield return RequestQuery(ctx, new[] { "result" }, value => reply = value);
+                if (reply == null) yield break;
+                if (condition(reply))
+                {
+                    got(reply);
+                    yield break;
+                }
+                yield return null;
+            } while (Time.realtimeSinceStartupAsDouble < end);
+            ctx.Fail(description + " was not observed");
+        }
+
+        private static void FreezeTransform(Scope scope, Character body)
+        {
+            // Leave unrelated transform fields as they were at the readiness check. Disabling the sync
+            // component removes it from its update list (ZSyncTransform.cs:91-100), while Character still
+            // reaches its walking callback (Character.cs:1416-1438).
+            var sync = body.GetComponent<ZSyncTransform>();
+            bool enabled = sync.enabled;
+            sync.enabled = false;
+            scope.Undo("fixture transform updates", () => { if (sync) sync.enabled = enabled; });
+        }
+
+        private static IEnumerator NoteWire(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            Fixture fixture = null;
+            yield return Spawn(ctx, got => fixture = got);
+            if (fixture == null) yield break;
+
+            FreezeTransform(scope, fixture.Body);
+
+            ServerReply sample = null;
+            string[] args = Args("wire", fixture.Key);
+            double until = Time.realtimeSinceStartupAsDouble + 5;
+            do
+            {
+                yield return s_query.Ask(ctx, args, got => sample = got);
+                if (sample == null || ctx.Failed) yield break;
+                if (sample.Long("revision") == fixture.Data.DataRevision) break;
+                yield return null;
+            } while (Time.realtimeSinceStartupAsDouble < until);
+            ctx.AssertEqual(sample.Long("revision"), (long?)fixture.Data.DataRevision, "server received the settled fixture fields");
+            if (ctx.Failed) yield break;
+            long? baseline = sample.Long("size");
+            string baselineFields = sample.Text("withoutNote");
+            ctx.AssertEqual(sample.Bool("hasNote"), (bool?)false, "server baseline has no note");
+
+            var trace = Watch(scope, fixture);
+            trace.Request(8);
+            yield return Committed(ctx, trace);
+            if (ctx.Failed) yield break;
+            double start = trace.Deadline - 8;
+            for (int second = 1; second < 8; second++)
+            {
+                int at = second;
+                yield return Waits.Until(ctx, () => Observe.WorldTime >= start + at, 3, "next live serialization sample");
+                yield return s_query.Ask(ctx, args, got => sample = got);
+                if (sample == null || ctx.Failed) yield break;
+                ctx.AssertEqual(sample.Bool("hasNote"), (bool?)true, $"live sample {second} has the note");
+                ctx.AssertEqual(sample.Text("withoutNote"), baselineFields, $"live sample {second} kept other serialized fields unchanged");
+                long? extra = sample.Long("size") - baseline;
+                ctx.Assert(extra == 80 || extra == 81, $"live sample {second} grew by {extra} bytes (80 or 81 expected)");
+            }
+
+            yield return Waits.Until(ctx, () => trace.Finished && Observe.WorldTime >= trace.Deadline + 1, 4,
+                "one world second after the end");
+            yield return s_query.Ask(ctx, args, got => sample = got);
+            if (sample == null) yield break;
+            ctx.AssertEqual(sample.Long("size"), baseline, "server serialization size returned to baseline");
+            ctx.AssertEqual(sample.Text("withoutNote"), baselineFields, "post-hold serialized fields match the baseline");
+            yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
+        }
+
+        private static string CleanFixtures(string marker, ServerAnswer answer)
+        {
+            if (marker != null && !Guid.TryParseExact(marker, "N", out _)) return "invalid hold fixture marker";
+            // Only remove the scenario's own persistent fixtures. DestroyZDO queues deletion on
+            // the owner (client ZDOMan.cs:981-1000, dedicated ZDOMan.cs:964-983).
+            var fixtures = ZDOExtraData.GetAllZDOIDsWithHash(ZDOExtraData.Type.String, FixtureKey.GetStableHashCode())
+                .Select(id => ZDOMan.instance.GetZDO(id))
+                .Where(zdo => zdo != null && (marker == null || zdo.GetString(FixtureKey) == marker)).ToArray();
+            foreach (ZDO record in fixtures)
+            {
+                record.SetOwner(ZDOMan.GetSessionID());
+                ZDOMan.instance.DestroyZDO(record);
+            }
+            answer.Put("remaining", fixtures.Length);
+            return null;
+        }
+
+        private static IEnumerator Clean(TestContext ctx, string marker)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + 5;
+            do
+            {
+                ServerReply result = null;
+                yield return RequestQuery(ctx, new[] { "clean", marker }, reply => result = reply);
+                if (result == null || result.Long("remaining") == 0) yield break;
+                yield return null;
+            } while (Time.realtimeSinceStartupAsDouble < until);
+            ctx.Fail("persistent hold fixture survived cleanup");
+        }
+
+        private static IEnumerator Recover(List<string> actions, Action<string> fatal)
+        {
+            if (ZDOMan.instance == null || !Observe.IsServer && !ServerLink.Connected) yield break;
+            ServerReply result = null;
+            yield return s_requests.Send(new[] { "clean" }, reply => result = reply);
+            if (result.Error != null) actions.Add("hold fixture recovery: " + result.Error);
+            else if (result.Values.TryGetValue("remaining", out string count) && count != "0")
+                actions.Add($"removed {count} persistent hold fixtures from an interrupted scenario");
+        }
+
+        private sealed class RejoinProbe
+        {
+            internal readonly Fixture Fixture;
+            internal double ServerReady = double.NaN;
+            internal double BodyReady = double.NaN;
+            internal double WorldAtBodyReady = double.NaN;
+            internal double RoundTrip = double.NaN;
+            internal bool Disconnected;
+
+            internal RejoinProbe(Fixture fixture) => Fixture = fixture;
+
+            internal void Sample()
+            {
+                if (!BodyHoldScenarios.ServerReady())
+                {
+                    Disconnected = true;
+                    return;
+                }
+                if (!Disconnected) return;
+                if (double.IsNaN(ServerReady)) ServerReady = Time.realtimeSinceStartupAsDouble;
+                if (double.IsNaN(RoundTrip)) RoundTrip = RoundTripSeconds();
+                var body = Fixture.Body;
+                if (body) Quiet(body);
+                if (double.IsNaN(BodyReady) && body && CreatureBodies.HandoffReady(body, out _))
+                {
+                    BodyReady = Time.realtimeSinceStartupAsDouble;
+                    WorldAtBodyReady = ZNet.instance.GetTimeSeconds();
+                }
+            }
+        }
+
+        private static RejoinProbe WatchRejoin(Scope scope, Fixture fixture)
+        {
+            var probe = new RejoinProbe(fixture);
+            s_rejoin = probe;
+            void Left(PeerConnection connection) => probe.Disconnected = true;
+            void Joined(PeerConnection connection)
+            {
+                if (connection.Peer == ServerPeer()) probe.Sample();
+            }
+            scope.Subscribe("peer loss and readiness",
+                () => { Peers.Left += Left; Peers.Joined += Joined; },
+                () => { Peers.Left -= Left; Peers.Joined -= Joined; });
+            scope.Undo("rejoin probe", () => s_rejoin = null);
+            return probe;
+        }
+
+        private static IEnumerator RelogPayer(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            Fixture fixture = null;
+            yield return Spawn(ctx, got => fixture = got, survivesSession: true);
+            if (fixture == null) yield break;
+            var probe = WatchRejoin(scope, fixture);
+            var trace = Watch(scope, fixture);
+            int paidFrame = -1;
+            int logoutFrame = -1;
+            IEnumerator rejoin = null;
+            bool started = false;
+            trace.Request(4, () =>
+            {
+                paidFrame = Time.frameCount;
+                rejoin = AutoLoader.Rejoin(ctx.Fail);
+                // Rejoin calls Game.Logout before its first yield (AutoLoader.cs:98-111).
+                // Game.Logout normally closes this connection synchronously (Game.cs:355-420).
+                started = rejoin.MoveNext();
+                logoutFrame = Time.frameCount;
+            });
+            scope.Undo("pending rejoin", () => (rejoin as IDisposable)?.Dispose());
+            yield return Waits.Until(ctx, () => rejoin != null || trace.Finished, 5, "payer reached tryPay");
+            if (rejoin != null && started)
+            {
+                yield return rejoin.Current;
+                yield return rejoin;
+                rejoin = null;
+            }
+            if (!ctx.Failed)
+            {
+                ctx.Assert(paidFrame >= 0 && logoutFrame == paidFrame && probe.Disconnected,
+                    "logout began in the paying frame and the original connection went away");
+                yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady) && trace.Finished, 12,
+                    "peer became ready and original ticket ended");
+                ctx.Assert(trace.DecidedAt >= probe.ServerReady &&
+                    trace.DecidedAt - probe.ServerReady <= .25 + probe.RoundTrip,
+                    "payer received its decision within 0.25 s plus one round trip of peer readiness");
+                ctx.AssertEqual(trace.Debits, 1, "tryPay ran once");
+                var kinds = trace.Outcomes.Select(o => o.Kind);
+                bool committed = kinds.SequenceEqual(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended });
+                bool aborted = kinds.SequenceEqual(new[] { HoldOutcomeKind.Aborted });
+                ctx.Assert(committed || aborted, "one decision and an Ended only if committed");
+                ctx.AssertEqual(trace.Refunds, aborted ? 1 : 0, "only an abort refunds the one debit");
+                ctx.Assert(trace.Outcomes.All(o => o.HoldId == trace.Ticket.Id), "every outcome is for the original ticket");
+            }
+            if (ServerLink.Connected)
+            {
+                yield return Clean(ctx, fixture.Marker);
+                yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
+            }
+        }
+
+        private static IEnumerator RelogOwner(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            Fixture fixture = null;
+            yield return Spawn(ctx, got => fixture = got, survivesSession: true);
+            if (fixture == null) yield break;
+            var probe = WatchRejoin(scope, fixture);
+            var trace = Watch(scope, fixture);
+            var original = fixture.Body;
+            trace.Request(15);
+            yield return Committed(ctx, trace);
+            if (!ctx.Failed)
+            {
+                int leftFrame = Time.frameCount;
+                double left = Time.realtimeSinceStartupAsDouble;
+                yield return AutoLoader.Rejoin(ctx.Fail);
+                if (!ctx.Failed)
+                {
+                    yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady), 5, "server peer ready again");
+                    ctx.Assert(probe.Disconnected && probe.ServerReady - left <= 5,
+                        "client left and rejoined within five real seconds");
+                    yield return Waits.Until(ctx, () => trace.Finished, 22, "the original ticket ended");
+                    ctx.Assert(trace.Writes.All(w => w.Frame <= leftFrame ||
+                        !ReferenceEquals(w.Body, original) && w.Real >= probe.ServerReady),
+                        "no writes on the departed instance or while disconnected");
+                    var resumed = trace.Writes.FirstOrDefault(w => w.Frame > leftFrame);
+                    if (resumed != null || probe.WorldAtBodyReady < trace.Deadline)
+                    {
+                        ctx.Assert(resumed != null && resumed.Real - probe.BodyReady <= .5 + probe.RoundTrip,
+                            "the ready and owned incarnation resumed within 0.5 s plus one round trip");
+                    }
+                    EndedAtDeadline(ctx, trace);
+                }
+            }
+            if (ServerLink.Connected)
+            {
+                yield return Clean(ctx, fixture.Marker);
+                yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
+            }
+        }
+
+        private const string RestartVerb = "volund-hold-restart";
+
+        private static string ArmShutdownProbe(long sender, string[] args)
+        {
+            if (args.Length == 0 || args[0] != RestartVerb) return null;
+            if (args.Length != 2 || !Guid.TryParseExact(args[1], "N", out _)) return "invalid hold restart marker";
+            var fixture = FindFixture(args[1]);
+            if (fixture == null || fixture.GetOwner() != sender || Note(fixture) == null)
+                return "the requesting client must own a live hold fixture";
+            string problem = ProcessProblem();
+            if (problem != null) return problem;
+            RemoveShutdownProbe();
+            s_restartFixture = args[1];
+            s_shutdownProbe = new Harmony(ScenarioPlugin.Guid + ".hold-stop");
+            try
+            {
+                // Game.OnApplicationQuit calls ZNet.Shutdown, which saves synchronously before disconnecting
+                // (dedicated Game.cs:387-411; dedicated ZNet.cs:639-651).
+                s_shutdownProbe.Patch(AccessTools.Method(typeof(ZNet), nameof(ZNet.Shutdown)),
+                    prefix: new HarmonyMethod(typeof(BodyHoldScenarios), nameof(StampShutdown)));
+            }
+            catch
+            {
+                RemoveShutdownProbe();
+                throw;
+            }
+            return null;
+        }
+
+        private static void StampShutdown()
+        {
+            string marker = s_restartFixture;
+            try
+            {
+                if (FindFixture(marker) is ZDO fixture)
+                {
+                    // Timestamp the beginning of normal shutdown in the fixture's save record. The local
+                    // client and server share the system clock. The fixture is deleted after the scenario.
+                    fixture.Set(StopKey, DateTime.UtcNow.Ticks);
+                    fixture.Set(StopKey + ".live", Note(fixture) != null);
+                }
+            }
+            finally
+            {
+                RemoveShutdownProbe();
+            }
+        }
+
+        private static void RemoveShutdownProbe()
+        {
+            s_shutdownProbe?.UnpatchSelf();
+            s_shutdownProbe = null;
+            s_restartFixture = null;
+        }
+
+        private static IEnumerator Restart(TestContext ctx, bool sweep)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            Fixture fixture = null;
+            yield return Spawn(ctx, got => fixture = got, survivesSession: true);
+            if (fixture == null) yield break;
+            var trace = Watch(scope, fixture);
+            trace.Request(50);
+            var record = Args("record", fixture.Key);
+            bool note = false;
+            double limit = Time.realtimeSinceStartupAsDouble + 4;
+            do
+            {
+                yield return s_query.Ask(ctx, record, reply => note = reply?.Bool("hasNote") == true);
+                if (note || ctx.Failed) break;
+                yield return null;
+            } while (Time.realtimeSinceStartupAsDouble < limit);
+            ctx.Assert(note, "dedicated server received the live note before restart");
+            if (ctx.Failed) yield break;
+
+            long originalServer = ServerPeer();
+            Run.ExpectDisconnect();
+            ServerLink.Reply restart = null;
+            yield return ServerLink.Query("restart", new[] { RestartVerb, fixture.Marker }, reply => restart = reply);
+            ctx.Assert(restart?.Ok == true, "normal server restart accepted (" + restart?.Error + ")");
+            if (ctx.Failed) yield break;
+            yield return AutoLoader.RejoinAfterLoss(ctx.Fail, 180);
+            if (ctx.Failed) yield break;
+            yield return Waits.Until(ctx, () => ServerReady(), 5,
+                "restarted server is peer-ready");
+            ctx.Assert(ServerPeer() != originalServer, "a new server session loaded the saved world");
+            ServerReply loaded = null;
+            yield return s_query.Ask(ctx, new[] { "loaded", fixture.Marker }, reply => loaded = reply);
+            if (loaded == null) yield break;
+            ctx.AssertEqual(loaded.Bool("savedLiveNote"), (bool?)true, "the normal shutdown save started with a live note");
+            ctx.AssertEqual(loaded.Bool("hasNote"), (bool?)false, "the server's matching record has no note");
+
+            if (sweep)
+                ctx.AssertEqual(loaded.Long("notesAtLoad"), (long?)0, "no loaded ZDO had the note at the server's load event");
+            else
+            {
+                long stop = loaded.Long("stopTicks") ?? 0;
+                ctx.Assert(stop > 0 && trace.Writes.Count > 0 && trace.Writes.All(w => w.Utc <= stop + 2 * TimeSpan.TicksPerSecond),
+                    "no writes more than two seconds after the server started normal shutdown");
+                yield return Waits.Until(ctx, () => trace.Finished, 5, "original ticket ended after restart");
+                bool committedOnOldServer = trace.Committed && trace.DecisionServer == originalServer;
+                var expected = committedOnOldServer
+                    ? new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended } : new[] { HoldOutcomeKind.Aborted };
+                ctx.Assert(trace.Outcomes.Select(o => o.Kind).SequenceEqual(expected),
+                    "original ticket ended once if committed on the old server, otherwise aborted");
+                ctx.AssertEqual(trace.Debits, 1, "the live ticket had one debit");
+                ctx.AssertEqual(trace.Refunds, committedOnOldServer ? 0 : 1, "only an aborted restart ticket refunded");
+                ctx.Assert(trace.Outcomes.All(o => o.HoldId == trace.Ticket.Id), "restart outcomes kept the original ID");
+
+                if (loaded.Long("user") is long user && loaded.Long("id") is long id && id > 0 && id <= uint.MaxValue)
+                {
+                    fixture.Id = new ZDOID(user, (uint)id);
+                    yield return ctx.TeleportTo(fixture.Position);
+                    yield return Waits.Until(ctx, () =>
+                    {
+                        if (fixture.Body) Quiet(fixture.Body);
+                        return Ready(fixture.Body);
+                    }, 8, "reloaded creature became owned and ready");
+                    if (!ctx.Failed)
+                    {
+                        ctx.Assert(Note(fixture.Data) == null, "client's matching record has no note");
+                        ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "client scope reads no note");
+                        // A loader can retain the ID. Detach the first trace before recording the new ticket.
+                        Traces.Remove(trace.Key);
+                        yield return s_query.Ask(ctx, new[] { "open" }, _ => { });
+                        if (!ctx.Failed)
+                        {
+                            var fresh = Watch(scope, fixture);
+                            fresh.Request(4);
+                            yield return Committed(ctx, fresh);
+                            if (fresh.Committed)
+                            {
+                                Holds.Release(fresh.Ticket.Id);
+                                yield return Waits.Until(ctx, () => fresh.Finished, 5, "new ticket released before fixture cleanup");
+                            }
+                        }
+                    }
+                }
+            }
+            yield return Clean(ctx, fixture.Marker);
+            yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
+        }
+
+        private static IEnumerator ReloadHost(TestContext ctx, bool sweep)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            Fixture fixture = null;
+            yield return Spawn(ctx, got => fixture = got, survivesSession: true);
+            if (fixture == null) yield break;
+            var trace = Watch(scope, fixture);
+            trace.Request(60);
+            yield return Committed(ctx, trace);
+            if (ctx.Failed) yield break;
+            ctx.Assert(Note(fixture.Data) != null, "live fixture carries a note before saving");
+            var oldNet = ZNet.instance;
+            long uid = oldNet.GetWorldUID();
+            var world = ZNet.World;
+            ctx.Assert(world.m_name == HarnessMode.WorldName && world.m_fileSource == FileHelpers.FileSource.Local &&
+                ValheimGame.instance.GetPlayerProfile().GetFilename() == HarnessMode.CharacterName,
+                "save and reload only the harness's local test character and world");
+            if (ctx.Failed) yield break;
+            // Game.Logout saves before transitioning to the menu (Game.cs:355-420). The save is
+            // deliberate and cannot be undone; the fixture is removed and only the test world is used.
+            oldNet.Save(sync: true);
+            Run.ExpectDisconnect();
+            s_notesAtLoad = -1;
+            ValheimGame.instance.Logout();
+            yield return Waits.Until(ctx, () => !ValheimGame.instance && FejdStartup.instance, 60, "returned to the menu");
+            if (ctx.Failed) yield break;
+
+            // Reload the existing local world header, then enter the menu's actual main scene
+            // (World.cs:184-206, FejdStartup.cs:1739-1743, 2977-2983).
+            if (!SaveSystem.TryGetSaveByName(world.m_name, SaveDataType.World, out var save) || save.IsDeleted)
+            {
+                ctx.Fail("the existing test world could not be found after logout");
+                yield break;
+            }
+            world = World.LoadWorld(save);
+            ctx.Assert(world != null && world.m_uid == uid && world.m_fileSource == FileHelpers.FileSource.Local,
+                "reload resolved the same local test world");
+            if (ctx.Failed) yield break;
+            var menu = FejdStartup.instance;
+            ValheimGame.SetProfile(HarnessMode.CharacterName, FileHelpers.FileSource.Local);
+            ZNet.SetServer(server: true, openServer: false, publicServer: false, world.m_name, "", world);
+            ZNet.ResetServerHost();
+            var startup = Traverse.Create(menu);
+            startup.Field("m_world").SetValue(world);
+            startup.Field("m_startingWorld").SetValue(true);
+            startup.Method("TransitionToMainScene").GetValue();
+            yield return Waits.Until(ctx, () => ZNet.instance && ZNet.instance != oldNet && Player.m_localPlayer &&
+                ServerReady(), 70, "loaded the same world in a new host session");
+            if (ctx.Failed) yield break;
+            ctx.SetTimeOfDay(.375f);
+            // A fresh scene recreates SpawnSystem (SpawnSystem.cs:122, 284-287); keep the harness's no-natural-spawns setting.
+            SpawnSystem.m_nospawn = true;
+            ctx.AssertEqual(ZNet.instance.GetWorldUID(), uid, "same world UID after reload");
+            var loaded = FindFixture(fixture.Marker);
+            ctx.Assert(loaded != null, "the saved creature was loaded");
+            if (loaded != null)
+            {
+                fixture.Id = loaded.m_uid;
+                ctx.Assert(Note(loaded) == null, "saved creature has no raw note");
+                if (sweep) ctx.AssertEqual(s_notesAtLoad, 0, "no loaded ZDO carried the note at the world-load event");
+                else
+                {
+                    yield return ctx.TeleportTo(fixture.Position);
+                    yield return Waits.Until(ctx, () => fixture.Key.IsValid, 10, "saved creature's scene object loaded");
+                    yield return Waits.Until(ctx, () => trace.Finished, 5, "old ticket ended after the reload");
+                    ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "scope reads no note on reloaded creature");
+                    ctx.Assert(trace.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended }),
+                        "requester's outcome reported Ended once");
+                    ctx.AssertEqual(trace.Refunds, 0, "no refund on host reload");
+                }
+            }
+            CheckProcess(ctx);
+            yield return Clean(ctx, fixture.Marker);
+        }
+    }
+}

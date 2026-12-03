@@ -75,6 +75,13 @@ namespace Volund.Scenarios.Framework
             Stage(() => TestRegistry.RegisterServerCheck(name, ctx => Guarded(ctx, body), timeoutSeconds));
         }
 
+        /// <summary>A server gate whose matrix also requires running the same named check on a local host.</summary>
+        public void ServerAndHostCheck(string name, Func<TestContext, IEnumerator> body, float timeoutSeconds = TestRegistry.DefaultTimeoutSeconds)
+        {
+            Name(name, server: true);
+            Stage(() => TestRegistry.Register(name, ctx => Guarded(ctx, body), timeoutSeconds));
+        }
+
         /// <summary>Marks a scenario registered above as one that runs only on a host (single player).</summary>
         public void HostOnly(string name, string reason)
         {

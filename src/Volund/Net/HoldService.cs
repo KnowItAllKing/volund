@@ -114,6 +114,13 @@ namespace Volund.Net
         }
         internal BodyHoldScope Register(Source source, BodyHoldRules rules)
         {
+            // Before anything is built: a refused registration opens no channel and adds nothing.
+            var existing = Find(source);
+            if (existing != null && existing.Closing)
+                throw new ArgumentException($"A body hold scope for {Name(source)} was disposed and is still closing; " +
+                    "register again once BodyHolds.IsClosing(source) is false.", nameof(source));
+            if (existing != null)
+                throw new ArgumentException($"A body hold scope for {Name(source)} is already registered on this machine; dispose it first.", nameof(source));
             var scope = new BodyHoldScope(this, source, rules);
             scopes.Add(source, scope);
             // Grants are shared per body across scopes, so the fence wait is bounded by the longest confirmation any
@@ -123,6 +130,17 @@ namespace Volund.Net
             renewalScopes.Add(scope.ScopeId, scope);
             return scope;
         }
+        /// <summary>True while a disposed scope for this source (plugin GUID and name) still drains on this machine.</summary>
+        internal bool IsClosing(Source source) => Find(source)?.Closing == true;
+        internal int ScopeCount => scopes.Count;
+        // The channel is per plugin GUID and name, so that is what makes two registrations the same.
+        private BodyHoldScope Find(Source source)
+        {
+            foreach (var scope in scopes.Values)
+                if (scope.Source.PluginGuid == source.PluginGuid && scope.Source.Name == source.Name) return scope;
+            return null;
+        }
+        private static string Name(Source source) => source.PluginGuid + "/" + source.Name;
         internal int Count((bool Player, long Id) payer) => scopes.Values.Sum(s => s.Count(payer));
         internal int CountOwner(PeerConnection owner) => scopes.Values.Sum(s => s.CountOwner(owner));
         internal double LongestConfirm { get; private set; }

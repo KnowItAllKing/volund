@@ -11,8 +11,16 @@ namespace Volund
     /// <summary>Timed effects driven by the machine simulating the target.</summary>
     public static class BodyHolds
     {
-        /// <summary>Register on the server and on each client.</summary>
+        /// <summary>Register on the server and on each client. Throws <see cref="ArgumentException"/> when a scope for the
+        /// same plugin GUID and name is registered on this machine, or was disposed and is still closing
+        /// (<see cref="IsClosing"/>; the window is given on <see cref="BodyHoldScope.Dispose"/>); a refused call leaves
+        /// nothing behind. After a body-holds outage ends, scopes registered before it are closed: register again.</summary>
         public static BodyHoldScope Register(Source scope, BodyHoldRules rules) => Game.HoldNetwork.Running().Register(scope, rules);
+
+        /// <summary>True while a scope for <paramref name="scope"/> (its plugin GUID and name) was disposed on this machine
+        /// and is still closing; false otherwise, also when body holds are not running. Register that source again only
+        /// once this is false. For the closing window in each role see <see cref="BodyHoldScope.Dispose"/>.</summary>
+        public static bool IsClosing(Source scope) => Game.HoldNetwork.Service?.IsClosing(scope) ?? false;
 
         /// <summary>The longest <see cref="BodyHoldRules.ConfirmSeconds"/> of any scope registered on this machine since
         /// body holds started, disposed scopes included, whichever plugin registered them; zero before the first. It never

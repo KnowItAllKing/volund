@@ -29,6 +29,9 @@ namespace Volund
         private readonly Queue<ChannelMessage> inbox = new Queue<ChannelMessage>();
         private readonly List<ConsumerAction<HoldEnding>> endingListeners = new();
         private bool disposed, closing;
+        internal Source Source => source;
+        // Disposed by its consumer and still draining: Close has not run yet.
+        internal bool Closing => closing && !disposed;
         internal BodyHoldScope(HoldService service, Source source, BodyHoldRules rules)
         {
             this.service = service; this.source = source; this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
@@ -278,7 +281,21 @@ namespace Volund
             drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); emptyRecords.Clear(); requests.Clear();
             operations.Clear(); byTarget.Clear(); receipts.Clear(); inbox.Clear();
         }
-        /// <summary>Close this scope and release its local claims.</summary>
+        /// <summary>Close this scope and release its local claims. Its local claims go at once, but the scope can stay
+        /// closing for a while: until then <c>BodyHolds.IsClosing(source)</c> is true and registering the same source
+        /// again throws <see cref="ArgumentException"/>. With S the requested seconds and P, C as registered, it closes:
+        /// <list type="bullet">
+        /// <item>on the server or host, once each operation it ended here has its clear acknowledged by the body's owner
+        /// (about a round trip), at the latest max(<see cref="BodyHoldRules.MaxSeconds"/>, C) after this call
+        /// (60 seconds at the defaults);</item>
+        /// <item>on a payer, once each of its tickets has its final outcome: a ticket not yet paid at most 3P + C after
+        /// its request (5 seconds at the defaults), and at once if the server connection ends; a paid ticket not yet
+        /// committed at most S + 3P + C + 60 seconds after payment; a committed ticket when the server answers its release,
+        /// or with no server connection at most the world seconds it had left at commit plus C after commit (S + C at
+        /// most, 62 seconds at the defaults), and at once on joining a different server.</item>
+        /// </list>
+        /// A host has both roles. While connected, a disposed payer's tickets are released and the server answers within
+        /// about a round trip.</summary>
         public void Dispose()
         {
             if (closing || disposed) return;

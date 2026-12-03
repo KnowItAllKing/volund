@@ -43,7 +43,7 @@ namespace Volund.Scenarios.Groups
         public override void Register(Registrar r)
         {
             r.Explicit("volund.server.all.idle-cost", IdleMissing, IdleCost, 150f);
-            r.Explicit("volund.server.all.busy", BusyMissing, Busy, 150f);
+            r.Explicit("volund.server.all.busy", BusyMissing, Busy, 210f);
             r.Explicit("volund.credit.receive-parity", ParityMissing, ReceiveParity, 150f);
             r.FixturePrefab(Fighter);
             r.FixturePrefab(Building);
@@ -387,8 +387,8 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(own.HasValue && own.Value.Revision == 60 &&
                     own.Value.Bytes.SequenceEqual(RecordPayload(60)), "RequestOwn returned the whole last revision");
 
-                // Give the server's batched self-check report time to publish its final counters.
-                yield return ctx.WaitRealtime(11f);
+                // Give the server's self-check report time to publish its final counters (at most once a minute).
+                yield return ctx.WaitRealtime(61f);
                 ServerReply result = null;
                 yield return Ask(ctx, r => result = r, "busy-result");
                 if (result != null)

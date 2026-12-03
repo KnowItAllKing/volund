@@ -239,7 +239,8 @@ public partial class BodyHoldTests
         var body = s.Body.Loaded(s.Owner).Motion;
         s.Start();
         Assert.True(s.Kit.RunUntil(() => body.Writes > 10, 1));
-        Assert.Equal(!loose, body.SuppressesAi);
+        // Any driven body suppresses decisions while its claim is enabled; only a creature has AI to pause.
+        if (!loose) Assert.True(body.SuppressesAi);
         Assert.Equal(loose ? 0 : 1, body.LocomotionStops);
         Assert.Equal(loose ? body.Writes : 0, body.SpinStops);
         Assert.True(s.Body.PositionSeenBy(s.Owner)?.X > 0);

@@ -17,6 +17,12 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency Invoke = Declare.Method("net.rpc-invoke",
             "Send a frame on a direct connection.", Assemblies.Valheim, "ZRpc", "Invoke", Scope.Instance, "void", new[] { "string", "object[]" }, new[] { Need.Required(ServiceCatalog.PeerChannel) });
 
+        internal static readonly MethodDependency ObjectSync = Declare.Method("net.object-sync",
+            "Offer kept frames just before world sync fills a peer's queue.", Assemblies.Valheim, "ZDOMan", "SendZDOs", Scope.Instance, "bool", new[] { "ZDOMan+ZDOPeer", "bool" }, new[] { Need.Required(ServiceCatalog.PeerChannel) });
+
+        internal static readonly FieldDependency SyncPeer = Declare.Field("net.object-sync-peer",
+            "Name the connection world sync is about to fill.", Assemblies.Valheim, "ZDOMan+ZDOPeer", "m_peer", Scope.Instance, "ZNetPeer", new[] { Need.Required(ServiceCatalog.PeerChannel) });
+
         internal static readonly MethodDependency Ready = Declare.Method("net.peer-ready",
             "Wait for peer-info admission.", Assemblies.Valheim, "ZNetPeer", "IsReady", Scope.Instance, "bool", System.Array.Empty<string>(), new[] { Need.Required(ServiceCatalog.PeerChannel) });
 

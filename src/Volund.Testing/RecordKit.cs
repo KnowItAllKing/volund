@@ -120,6 +120,7 @@ namespace Volund.Testing
                 // Data is the server copy, including direct fixture edits to the saved fields.
                 data = record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value?.Clone());
             }
+            internal Vector3 Position => position;
             internal KitObject Restore()
             {
                 record.Prefab = prefab;
@@ -217,6 +218,11 @@ namespace Volund.Testing
         private readonly List<double> timeSaves = new List<double>();
         private readonly List<ObjectSnapshot[]> saves = new List<ObjectSnapshot[]>();
         private int selectedSave = -1;
+        // The storage chunk's contents as last written by a save.
+        private ObjectSnapshot[] storageChunk;
+        /// <summary>Whether the last <see cref="SaveWorld"/> wrote the record storage chunk. A game save skips a chunk with
+        /// no objects, so a save after the last record object there is removed leaves the old chunk to be loaded again.</summary>
+        public bool StorageChunkWritten { get; private set; }
         internal RecordBook Book;
         /// <summary>Whether record replication protection can install on the next server start.</summary>
         public bool RecordProtectionAvailable { get; set; } = true;
@@ -233,6 +239,13 @@ namespace Volund.Testing
             foreach (var record in objects.Values)
                 if (record.Persistent && record.Views.TryGetValue(Server, out var view))
                     snapshots.Add(new ObjectSnapshot(record, view));
+            // As the game saves by chunk (ZDOMan.AddObjectsPerChunk): a chunk left with no objects is not written, even
+            // when it changed, and the next load reads the chunk file of the last save that wrote it. The record
+            // storage sector is a chunk nothing else occupies, so it is modelled here.
+            var storage = snapshots.Where(s => InStorage(s.Position)).ToArray();
+            StorageChunkWritten = storage.Length != 0;
+            if (StorageChunkWritten) storageChunk = storage;
+            else if (storageChunk != null) snapshots.AddRange(storageChunk);
             saves.Add(snapshots.ToArray());
             return selectedSave = saves.Count - 1;
         }
@@ -250,6 +263,7 @@ namespace Volund.Testing
         {
             WorldUid = worldUid;
             saves.Clear();
+            storageChunk = null;
             keySaves.Clear();
             timeSaves.Clear();
             selectedSave = -1;

@@ -187,33 +187,7 @@ namespace Volund.Scenarios.Groups
             public void Dispose() => BepInEx.Logging.Logger.Listeners.Remove(this);
         }
 
-        private static List<string> ReadProcessLog()
-        {
-            string relative = HarnessMode.LogFile;
-            if (!string.IsNullOrEmpty(relative))
-            {
-                try
-                {
-                    string profile = Directory.GetParent(Paths.BepInExRootPath)?.FullName;
-                    if (!string.IsNullOrEmpty(profile))
-                    {
-                        string full = Path.Combine(profile, relative.Replace('/', Path.DirectorySeparatorChar));
-                        if (File.Exists(full))
-                        {
-                            using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                            using var reader = new StreamReader(stream);
-                            var lines = new List<string>();
-                            string line;
-                            while ((line = reader.ReadLine()) != null) lines.Add(line);
-                            return lines;
-                        }
-                    }
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-            return LogFile.ReadLines();
-        }
+        private static List<string> ReadProcessLog() => LogFile.ReadLines();
 
         private static string FindLogFault()
         {

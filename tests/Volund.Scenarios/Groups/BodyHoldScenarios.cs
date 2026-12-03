@@ -1040,17 +1040,33 @@ namespace Volund.Scenarios.Groups
 
                 // ZSyncTransform.Awake seeds m_wasOwner from the ZDO, and OwnerSync updates it
                 // when acquiring the transform (ZSyncTransform.cs:73-89, 123-158).
+                if (Observe.WorldTime == null)
+                {
+                    ctx.Fail("this machine has no world clock reading, so the hold's deadline cannot be compared");
+                    yield break;
+                }
                 Character rebuilt = null;
+                bool ready = false;
+                // Ends on readiness or on the hold running out; only neither within the limit is a failure.
                 yield return Waits.Until(ctx, () =>
                 {
                     rebuilt = fixture.Body;
-                    if (!rebuilt || ReferenceEquals(rebuilt, original)) return false;
-                    Quiet(rebuilt);
-                    return CreatureBodies.HandoffReady(rebuilt, out _);
-                }, 2, "the new incarnation is ready and locally owned");
+                    if (rebuilt && !ReferenceEquals(rebuilt, original))
+                    {
+                        Quiet(rebuilt);
+                        ready = CreatureBodies.HandoffReady(rebuilt, out _);
+                    }
+                    return ready || !(Observe.WorldTime < trace.Deadline);
+                }, 2, "the new incarnation is ready and locally owned, or the hold ran out");
                 double readyAt = Time.realtimeSinceStartupAsDouble;
                 double allowed = .5 + (dedicated ? RoundTripSeconds() : Time.unscaledDeltaTime);
                 if (ctx.Failed) yield break;
+                if (!ready)
+                {
+                    unobservable.Add($"{seconds} s hold: ran out at world {Observe.WorldTime:F3} (deadline {trace.Deadline:F3}) before the rebuilt creature was ready");
+                    ctx.Log($"not observable: {unobservable[unobservable.Count - 1]}");
+                    continue;
+                }
                 // The restore is observable only if the hold still has the time the bound allows, plus a fixed step to write.
                 double now = Observe.WorldTime ?? double.NaN;
                 double left = trace.Deadline - now, needed = allowed + Time.fixedDeltaTime;

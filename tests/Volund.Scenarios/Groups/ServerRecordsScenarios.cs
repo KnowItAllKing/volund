@@ -753,6 +753,7 @@ namespace Volund.Scenarios.Groups
                         return null;
                     case "save-measured" when args.Length == 1: return QuerySaveMeasured(a);
                     case "vehicles" when args.Length == 1: return QueryVehicles(a, null, null);
+                    case "save-storage" when args.Length == 1: return QuerySaveStorage(a);
                     case "vehicles" when args.Length == 2: return QueryVehicles(a, args[1], null);
                     case "vehicles" when args.Length == 3: return QueryVehicles(a, args[1], L(args[2]));
                     case "peer-check" when args.Length == 1: return QueryPeerCheck(sender, a);
@@ -884,13 +885,40 @@ namespace Volund.Scenarios.Groups
         {
             if (!s_serverScopes.TryGetValue(scopeName, out var scope)) return $"scope '{scopeName}' not open";
             var subject = playerId == 0 ? RecordSubject.World : RecordSubject.Character(playerId);
+            bool ready = scope.Ready;
             bool found = scope.TryRead(subject, out var view);
-            a.Put("found", found)
+            a.Put("ready", ready)
+                .Put("found", found)
                 .Put("exists", found && view.Exists)
                 .Put("rev", found ? view.Revision : 0L)
                 .Put("bytes", found ? Convert.ToBase64String(view.Bytes) : "")
                 .Put("worldUid", found ? view.WorldUid : 0L)
                 .Put("session", found ? view.Session : 0L);
+            return null;
+        }
+
+        // The store's keeper as the library places it: the record prefab, exactly at Storage, persistent, keeper scope.
+        private static bool IsKeeper(ZDO z) => z.GetPrefab() == VehicleHash && z.Persistent && z.GetPosition() == Storage &&
+            z.GetString(ScopeKey, "") == KeeperScope;
+
+        // In one call, so nothing can change between them: every persistent object in the largest chunk that can hold the
+        // storage sector (64 x 64 sectors, as the game may merge sparse chunks), apart from keepers, then a save, then the
+        // keepers left. Any other occupant keeps that chunk from emptying.
+        private static string QuerySaveStorage(ServerAnswer a)
+        {
+            int others = 0, keepersBefore = 0;
+            void Count(Action<ZDO> each)
+            {
+                for (int y = 448; y < 512; y++)
+                    for (int x = 448; x < 512; x++)
+                        foreach (var z in SectorList(y * 512 + x))
+                            if (z != null && z.Persistent) each(z);
+            }
+            Count(z => { if (IsKeeper(z)) keepersBefore++; else others++; });
+            ZNet.instance.Save(sync: true);
+            int keepersAfter = 0;
+            Count(z => { if (IsKeeper(z)) keepersAfter++; });
+            a.Put("others", others).Put("keepersBefore", keepersBefore).Put("keepersAfter", keepersAfter);
             return null;
         }
 
@@ -1012,7 +1040,7 @@ namespace Volund.Scenarios.Groups
             var idsSource = scopeFilter == null && !playerFilter.HasValue ? allVehicles : allVehicles.Where(Matches).ToList();
             a.Put("storageCount", inStorage.Count)
                 .Put("totalCount", allVehicles.Count)
-                .Put("keeperCount", everyVehicle.Count - allVehicles.Count)
+                .Put("keeperCount", everyVehicle.Count(IsKeeper))
                 .Put("sector0VehicleCount", sec0.Count(z => z != null && z.GetPrefab() == VehicleHash))
                 .Put("ids", idsSource.Count <= 256 ? string.Join(",", idsSource.Select(z => FormatZdoId(z.m_uid))) : "");
             int limit = Math.Min(filteredStorage.Count, 40);
@@ -2828,10 +2856,17 @@ namespace Volund.Scenarios.Groups
                 yield return OpenBoth(ctx, scope, held, scopeName, _ => { });
                 yield return AssertServerRead(ctx, scopeName, 0, 1L, payload, "loaded after the first restart");
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("removed"), true, "world record removed"), "remove", scopeName, "0");
-                yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("found"), false, "absent straight after the removal"), "read", scopeName, "0");
-                yield return Ask(ctx, r => others = r?.Long("storageCount") ?? -1, "vehicles");
-                yield return Ask(ctx, _ => { }, "save");
-                yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("keeperCount"), 1L, "exactly one keeper in storage after the save"), "vehicles");
+                yield return Ask(ctx, r =>
+                {
+                    ctx.AssertEqual(r?.Bool("ready"), true, "the scope is ready straight after the removal");
+                    ctx.AssertEqual(r?.Bool("found"), false, "absent straight after the removal");
+                }, "read", scopeName, "0");
+                // The occupants are counted and the world saved in one server call, so nothing can slip in between.
+                yield return Ask(ctx, r =>
+                {
+                    others = r?.Long("others") ?? -1;
+                    ctx.AssertEqual(r?.Long("keepersAfter"), 1L, "exactly one keeper in storage after the save");
+                }, "save-storage");
                 yield return ReleaseAll(ctx, held);
             }
             if (ctx.Failed) yield break;
@@ -2841,12 +2876,18 @@ namespace Volund.Scenarios.Groups
             using (var scope = Scope.Open(ctx))
             {
                 yield return OpenBoth(ctx, scope, held, scopeName, _ => { });
-                yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("found"), false, "still absent after the second restart"), "read", scopeName, "0");
+                // Readiness and the read come back together: a false read from a scope that is not ready says nothing.
+                yield return Ask(ctx, r =>
+                {
+                    ctx.AssertEqual(r?.Bool("ready"), true, "the scope is ready at the decisive read");
+                    ctx.AssertEqual(r?.Bool("found"), false, "still absent after the second restart: the removal was saved");
+                }, "read", scopeName, "0");
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("keeperCount"), 1L, "one keeper after the restart"), "vehicles");
                 yield return ReleaseAll(ctx, held);
             }
+            // A resurrected row has already failed above. Only a passing run can be unobservable.
             if (!ctx.Failed && others != 0)
-                ctx.Skip($"not observable: {others} other record objects stayed in storage after the removal, so the storage chunk never emptied");
+                ctx.Skip($"not observable: {others} other persistent objects shared the storage chunk at the save, so it never emptied");
         }
 
         // Write, save and restart; change the loaded record, save and restart; the change is there.

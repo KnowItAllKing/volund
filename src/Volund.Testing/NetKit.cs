@@ -46,6 +46,10 @@ namespace Volund.Testing
         /// <summary>Game mode: maximum random extra seconds added to each acknowledgement (default 0.02). Acknowledgements
         /// stay in send order.</summary>
         public double RoundTripJitterSeconds { get; set; } = 0.02;
+        /// <summary>Game mode: run the library's update before world sync's check in the same frame. The game sets no order
+        /// between ZNet.Update and the plugin's Update. The default (false) lets the check go first, the harsher order:
+        /// with very regular acknowledgements the queue can then fall below the library's cap only in check frames.</summary>
+        public bool LibraryUpdatesFirst { get; set; }
     }
 
     /// <summary>How the kit refills a joining client's server socket queue with simulated world sync.</summary>
@@ -55,10 +59,11 @@ namespace Volund.Testing
         /// queue is at or below 8,192 bytes; Steam counts sent bytes until they are acknowledged. Between checks the queue
         /// drains, and library frames pass in those gaps.</summary>
         Game,
-        /// <summary>A deliberately harsh worst case that the game does not produce: the queue is refilled to 10,240 bytes
-        /// the instant it reaches 8,192 and drains with no acknowledgement delay, so no library frame finds room until the
-        /// whole sync has drained.</summary>
-        InstantWorstCase
+        /// <summary>Harsher than the game, for routine use beside <see cref="Game"/>: the queue is refilled to 10,240 bytes
+        /// the instant it reaches 8,192 and drains with no acknowledgement delay, so no server-to-client frame finds room
+        /// until the whole sync has drained. It finds code that assumes a send goes through; the game mode gives the
+        /// timing a consumer can expect.</summary>
+        Instant
     }
 
     /// <summary>One deterministic transport or diagnostic event.</summary>
@@ -137,7 +142,7 @@ namespace Volund.Testing
             }
         }
         /// <summary>Start simulated world sync on this link with the kit's <see cref="NetKitOptions.SyncRefill"/> mode. In
-        /// the game mode the sync sends its first package at its next check of this peer; in the instant worst case it
+        /// the game mode the sync sends its first package at its next check of this peer; in the instant mode it
         /// refills <see cref="QueuedBytes"/> to 10,240 at once and whenever it is at or below 8,192.</summary>
         public void StartSyncRefill(int backlogBytes, double drainBytesPerSecond = 153600)
         {
@@ -257,7 +262,7 @@ namespace Volund.Testing
             QueuedBytes += add;
             syncBacklogBytes -= add;
         }
-        // The instant worst case: refills the moment the queue reaches 8,192 and drains with no acknowledgement delay.
+        // The instant mode: refills the moment the queue reaches 8,192 and drains with no acknowledgement delay.
         internal void AdvanceQueue(float seconds)
         {
             if (Game || drainBytesPerSecond <= 0 && syncBacklogBytes <= 0) return;
@@ -603,7 +608,8 @@ namespace Volund.Testing
         internal int SyncObjectBytes { get; }
         private readonly double syncFrameSeconds;
         private readonly int syncPeers;
-        private double syncCarry;
+        private readonly bool libraryFirst;
+        private double syncCarry, deferredFrame = -1;
         private float syncTimer;
         private int nextSyncPeer = -1;
         internal void Retire(PeerProtocol protocol) => retired.Add(protocol);
@@ -671,7 +677,7 @@ namespace Volund.Testing
             if ((options.JoinSyncBytes > 0 || options.JoinRoutedBytes > 0) &&
                 (!double.IsFinite(options.QueueDrainBytesPerSecond) || options.QueueDrainBytesPerSecond <= 0))
                 throw new ArgumentOutOfRangeException(nameof(options), "QueueDrainBytesPerSecond must be finite and positive.");
-            if (options.SyncRefill != SyncRefillMode.Game && options.SyncRefill != SyncRefillMode.InstantWorstCase)
+            if (options.SyncRefill != SyncRefillMode.Game && options.SyncRefill != SyncRefillMode.Instant)
                 throw new ArgumentOutOfRangeException(nameof(options), "SyncRefill is not a defined mode.");
             if (!double.IsFinite(options.SyncFrameSeconds) || options.SyncFrameSeconds <= 0)
                 throw new ArgumentOutOfRangeException(nameof(options), "SyncFrameSeconds must be finite and positive.");
@@ -687,6 +693,7 @@ namespace Volund.Testing
             SyncMode = options.SyncRefill;
             syncFrameSeconds = options.SyncFrameSeconds;
             syncPeers = options.SyncPeers;
+            libraryFirst = options.LibraryUpdatesFirst;
             SyncObjectBytes = options.SyncObjectBytes;
             RoundTrip = options.RoundTripSeconds;
             RoundTripJitter = options.RoundTripJitterSeconds;
@@ -898,10 +905,16 @@ namespace Volund.Testing
             foreach (var old in retired.ToArray()) { retired.Remove(old); old.Update(); }
             Server.Protocol.Update();
             foreach (var client in Clients) client.Protocol.Update();
+            if (deferredFrame >= 0)
+            {
+                SyncFrame(deferredFrame);
+                deferredFrame = -1;
+            }
         }
 
         // Runs the server frames that fall in this step, each after the sockets have advanced to its time. The library
-        // updates after them, so a check and the library's update in the same frame see the check first.
+        // updates at the end of the step: by default after the frame that ends there, so a check in that frame goes
+        // first; with LibraryUpdatesFirst that frame's check runs after the library's update.
         private void AdvanceWorldSync(float seconds)
         {
             syncCarry += seconds;
@@ -911,7 +924,8 @@ namespace Volund.Testing
                 double at = Elapsed - Math.Max(0, syncCarry);
                 foreach (var client in Clients)
                     if (client.Connected) Link(Server, client).AdvanceSocket(at);
-                SyncFrame(at);
+                if (libraryFirst && syncCarry < syncFrameSeconds * 1e-3) deferredFrame = at;
+                else SyncFrame(at);
             }
             foreach (var client in Clients)
                 if (client.Connected) Link(Server, client).AdvanceSocket(Elapsed);

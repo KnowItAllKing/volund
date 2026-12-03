@@ -24,7 +24,7 @@ public class SingleShotRefillTests
 
     [Theory]
     [InlineData(SyncRefillMode.Game)]
-    [InlineData(SyncRefillMode.InstantWorstCase)]
+    [InlineData(SyncRefillMode.Instant)]
     public void RecordMissingReadAnswerSurvivesJoinRefill(SyncRefillMode mode)
     {
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
@@ -47,7 +47,7 @@ public class SingleShotRefillTests
 
     [Theory]
     [InlineData(SyncRefillMode.Game)]
-    [InlineData(SyncRefillMode.InstantWorstCase)]
+    [InlineData(SyncRefillMode.Instant)]
     public void RecordReadAnswerForExistingRecordSurvivesJoinRefill(SyncRefillMode mode)
     {
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
@@ -72,7 +72,7 @@ public class SingleShotRefillTests
 
     [Theory]
     [InlineData(SyncRefillMode.Game)]
-    [InlineData(SyncRefillMode.InstantWorstCase)]
+    [InlineData(SyncRefillMode.Instant)]
     public void LatchAnswerSurvivesJoinRefill(SyncRefillMode mode)
     {
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
@@ -96,7 +96,7 @@ public class SingleShotRefillTests
 
     [Theory]
     [InlineData(SyncRefillMode.Game)]
-    [InlineData(SyncRefillMode.InstantWorstCase)]
+    [InlineData(SyncRefillMode.Instant)]
     public void ConsumerKeptFramesDoNotStarveLatchAnswersDuringJoin(SyncRefillMode mode)
     {
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
@@ -124,7 +124,7 @@ public class SingleShotRefillTests
 
     [Theory]
     [InlineData(SyncRefillMode.Game)]
-    [InlineData(SyncRefillMode.InstantWorstCase)]
+    [InlineData(SyncRefillMode.Instant)]
     public void HoldAbortedReplyFromAdmitAndEndSurvivesJoinRefill(SyncRefillMode mode)
     {
         // Case 1: refusal in ServerAdmit (AbortRequest) during join refill preserves the refusal reason.
@@ -178,7 +178,7 @@ public class SingleShotRefillTests
 
     [Theory]
     [InlineData(SyncRefillMode.Game)]
-    [InlineData(SyncRefillMode.InstantWorstCase)]
+    [InlineData(SyncRefillMode.Instant)]
     public void HoldCommittedReplySurvivesRefillWithoutClientQueryRetry(SyncRefillMode mode)
     {
         var kit = new NetKit(2, options: new NetKitOptions { SyncRefill = mode });

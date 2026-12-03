@@ -368,13 +368,13 @@ public class KeptSendTests
     }
 
     [Fact]
-    public void InstantWorstCaseRefillsTo10240AtOrBelow8192AndDrainsAtStatedRate()
+    public void InstantRefillsTo10240AtOrBelow8192AndDrainsAtStatedRate()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new NetKit(1, options: new NetKitOptions { JoinSyncBytes = -1 }));
         Assert.Throws<ArgumentOutOfRangeException>(() => new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 10240, QueueDrainBytesPerSecond = 0 }));
 
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480,
-            SyncRefill = SyncRefillMode.InstantWorstCase });
+            SyncRefill = SyncRefillMode.Instant });
         var client = kit.Clients[0];
         var link = kit.Link(kit.Server, client);
         // Join starts world-sync refill to 10,240 plus the server's 9-byte Hello (+ 64-byte RPC envelope).
@@ -394,7 +394,7 @@ public class KeptSendTests
 
     [Theory]
     [InlineData(SyncRefillMode.Game)]
-    [InlineData(SyncRefillMode.InstantWorstCase)]
+    [InlineData(SyncRefillMode.Instant)]
     public void RefillModeRefusesUnkeptSendsAndDeliversKeptSendsAfterSyncDrains(SyncRefillMode mode)
     {
         // ~1.5 s of world-sync backlog after join at 20,480 B/s.
@@ -437,7 +437,7 @@ public class KeptSendTests
 
     [Theory]
     [InlineData(SyncRefillMode.Game)]
-    [InlineData(SyncRefillMode.InstantWorstCase)]
+    [InlineData(SyncRefillMode.Instant)]
     public void RefillModeEnforcesOrderBoundsDeadlineLeaveAndRestart(SyncRefillMode mode)
     {
         // Continuous refill for testing order, bounds, deadline, leave and restart.
@@ -509,7 +509,7 @@ public class KeptSendTests
         Assert.Equal(3, seenA.Count);
     }
 
-    // Steps until world sync holds the queue above 8,192. The instant worst case is already there; in the game mode the
+    // Steps until world sync holds the queue above 8,192. The instant mode is already there; in the game mode the
     // queue dips between checks, so a test that needs a full queue waits for one.
     internal static void Busy(NetKit kit, KitLink link) =>
         Assert.True(kit.RunUntil(() => link.QueuedBytes > KitLink.SyncRefillThreshold, 1));
@@ -633,9 +633,9 @@ public class KeptSendTests
     }
 
     [Fact]
-    public void InstantWorstCaseRefillsAtExactly8192To10240()
+    public void InstantRefillsAtExactly8192To10240()
     {
-        var kit = Ready(options: new NetKitOptions { SyncRefill = SyncRefillMode.InstantWorstCase });
+        var kit = Ready(options: new NetKitOptions { SyncRefill = SyncRefillMode.Instant });
         var link = kit.Link(kit.Server, kit.Clients[0]);
         link.QueuedBytes = 8192;
         link.StartSyncRefill(5000, 1000);

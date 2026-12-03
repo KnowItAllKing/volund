@@ -83,7 +83,7 @@ Rules for every run:
      - how many frames had the queue below 8,128 bytes;
      - how many gaps there were and how long they lasted (median and longest);
      - the longest stretch at or above 8,128 bytes, and the largest queue.
-   - Record `peerQueueRefusals` and `peerKeptDrops` from the server's report before the rejoin and after it. The report writes a change in the counters alone at most once a minute, so wait up to 70 s for it.
+   - Record `peerQueueRefusals` and `peerKeptDrops` from the server's report before the rejoin and after it. The report is rewritten at most every 10 s, so wait for the change, for up to 70 s.
    - The row measures and asserts only that the data came. Compare it with the off-game kit's model of the game (`NetKit`'s default refill mode) at 153,600 B/s, a 0.1 s round trip and 50 fps. In the model, 70% of frames during a sync have no room for a 200-byte frame, the longest stretch without room is 0.16 s, and a reply waits at most 0.26 s. A trace with no gaps during the sync means the kit's model is kinder than the game.
 
 ## Two clients

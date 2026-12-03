@@ -1837,7 +1837,7 @@ namespace Volund.Scenarios.Groups
                 ctx.Log(FormattableString.Invariant(
                     $"join sync {times[end]:0.###} s over {end + 1} frames; below {QueueLine} B in {below} frames ({100.0 * below / Math.Max(1, end):0.#}%), {gaps} gaps, median gap {median:0.###} s, longest gap {longestGap:0.###} s, longest stretch at or above {longestFull:0.###} s; max queue {sizes.Take(end + 1).Max()} B"));
 
-                // The report writes counter-only changes at most once a minute: wait for one past the join.
+                // The report rewrites changed counters at most every 10 s (PeerNetwork.ReportDrops): wait for a change.
                 ServerReply after = null;
                 float limit = Time.realtimeSinceStartup + 70f;
                 do

@@ -436,6 +436,39 @@ public class KeptPerSendTests
         Assert.Equal((2L, 1L), (kit.Server.KeptDrops, kit.Server.LibraryKeptDrops));
     }
 
+    [Theory]
+    [InlineData(SyncRefillMode.Game)]
+    [InlineData(SyncRefillMode.Instant)]
+    public void TheCountersSnapshotMatchesTheMachineAndAllocatesNothing(SyncRefillMode mode)
+    {
+        var kit = Ready(mode);
+        var client = kit.Clients[0];
+        using var channel = kit.Server.Open(Source, 64, _ => { }, new ChannelOptions { KeepSeconds = 0.5 });
+        using var library = kit.Server.Open(Other, 64, _ => { });
+        var link = kit.Link(kit.Server, client);
+        var c = Handle(kit, client);
+        link.QueuedBytes = 10240;
+        Assert.Equal(SendResult.Queued, channel.ToPeer(c, One, 0.5));
+        Assert.Equal(SendResult.Queued, library.ToPeerKept(c, One, 5));
+        Assert.Equal(SendResult.RateLimited, library.ToPeer(c, One));
+        kit.Step(0.6f);
+        link.QueuedBytes = 0;
+        kit.Step();
+        var server = kit.Server.Counters;
+        Assert.Equal((kit.Server.RateDrops, kit.Server.RelayDrops, kit.Server.SuppressedWarnings, kit.Server.QueueRefusals),
+            (server.RateDrops, server.RelayDrops, server.WarningsSuppressed, server.QueueRefusals));
+        Assert.Equal((kit.Server.KeptSent, kit.Server.KeptDrops, kit.Server.LibraryKeptSent, kit.Server.LibraryKeptDrops),
+            (server.KeptSent, server.KeptDrops, server.LibraryKeptSent, server.LibraryKeptDrops));
+        Assert.Equal((0L, 1L, 1L, 0L), (server.ChannelKeptSent, server.ChannelKeptDrops, server.LibraryKeptSent, server.LibraryKeptDrops));
+        // A client's snapshot is its own.
+        Assert.Equal(default, client.Counters);
+        long total = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 1000; i++) total += kit.Server.Counters.KeptSent;
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(1000, total);
+    }
+
     private sealed class QueueTransport : IPeerTransport
     {
         public double Now { get; set; }

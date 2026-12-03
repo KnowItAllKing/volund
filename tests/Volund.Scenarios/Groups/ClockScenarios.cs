@@ -19,7 +19,8 @@ namespace Volund.Scenarios.Groups
         private const string ClockPatches = ScenarioPlugin.Guid + ".clock";
         private const string VolundPatches = Api.PluginGuid + "." + ServiceNames.WorldClock;
         private static ServerQuery s_server;
-        private static string s_probeError;
+        private static int s_patchSerial;
+        private static BootSample s_boot;
         private static readonly List<Session> s_sessions = new List<Session>();
         private static Session s_session;
         private static SleepTrace s_sleep;
@@ -39,27 +40,23 @@ namespace Volund.Scenarios.Groups
         public override void Register(Registrar r)
         {
             r.EveryFrame("clock observations", Tick);
-            r.Explicit("volund.clock.ready", "listen-host, saved reload and failed-load fixtures", Ready);
+            r.Explicit("volund.clock.ready", "a listen host and a failed world load (the harness starts neither)", Ready, 300f);
             r.HostOnly("volund.clock.ready", "needs a local world load");
-            r.Explicit("volund.clock.second-load", "two host worlds in one process", SecondLoad);
+            r.Scenario("volund.clock.second-load", SecondLoad, 240f);
             r.HostOnly("volund.clock.second-load", "needs local world loads");
             r.Scenario("volund.clock.sleep-limit", SleepLimit);
             r.HostOnly("volund.clock.sleep-limit", "measures host sleep");
             r.Scenario("volund.clock.sleep-limit.edges", SleepEdges);
             r.HostOnly("volund.clock.sleep-limit.edges", "measures host sleep");
             r.ServerCheck("volund.server.clock.sleep-limit", ServerSleepLimit, 90f);
-            r.ServerCheck("volund.server.clock.validity", Validity, 120f);
+            r.ServerCheck("volund.server.clock.validity", Validity, 240f);
             r.ServerCheck("volund.server.clock.corrections", Corrections, 180f);
             r.ServerCheck("volund.server.clock.headless", Headless);
-            r.Explicit("volund.server.clock.vanilla", "mixed flavours", Vanilla);
+            r.Explicit("volund.server.clock.vanilla", "mixed flavours", Vanilla, 120f);
             s_server = r.Query("volund-clock", Answer);
-            // Install observers before native scene startup. Registration never reads or writes live game state.
-            try { Install(); }
-            catch (Exception e)
-            {
-                s_probeError = e.ToString();
-                new Harmony(ClockPatches).UnpatchSelf();
-            }
+            // No patch is installed here: each scenario (and each server fixture) installs the probes it reads and removes
+            // them when it ends. What happens before any scenario (the dedicated server's empty boot) is read through the
+            // harness's own load records and this plugin's per-frame watcher.
         }
 
         private static FieldInfo Field<T>(string name) => typeof(T).GetField(name,
@@ -69,53 +66,128 @@ namespace Volund.Scenarios.Groups
 
         private static Source Owner(string name, int priority = 0) => new Source(ScenarioPlugin.Guid, "clock-" + name, priority);
 
-        private static void Install()
+        /// <summary>
+        /// This group's own patches of one scenario or server fixture, under a Harmony ID of their own, removed together on
+        /// dispose. They read what the harness's time observations do not record: Volund's readings at a native boundary,
+        /// the game's target before Volund's postfix, the target at the first skip step, per-correction samples (the
+        /// harness merges consecutive corrections), wakes and sends; or they are fixtures (a suppressed save or snow, a
+        /// later shortening postfix, a cheat flag lifted for one remote command).
+        /// </summary>
+        private sealed class Patches : IDisposable
         {
-            var harmony = new Harmony(ClockPatches);
-            void Patch(Type type, string name, string prefix = null, string postfix = null,
+            private readonly Harmony harmony;
+
+            private Patches(string what) => harmony = new Harmony($"{ClockPatches}.{what}.{++s_patchSerial}");
+
+            /// <summary>Installs what <paramref name="add"/> patches; on any failure removes what was installed and throws.</summary>
+            internal static Patches Install(string what, Action<Patches> add)
+            {
+                var patches = new Patches(what);
+                try { add(patches); }
+                catch
+                {
+                    patches.Dispose();
+                    throw;
+                }
+                return patches;
+            }
+
+            internal Patches Patch(Type type, string name, string prefix = null, string postfix = null,
                 int priority = Priority.Normal, string after = null, string finalizer = null)
             {
                 HarmonyMethod Hook(string method) => method == null ? null : new HarmonyMethod(
-                    typeof(ClockScenarios).GetMethod(method, BindingFlags.Static | BindingFlags.NonPublic))
+                    typeof(ClockScenarios).GetMethod(method, BindingFlags.Static | BindingFlags.NonPublic)
+                        ?? throw new MissingMethodException(nameof(ClockScenarios), method))
                 {
                     priority = priority,
                     after = after == null ? Array.Empty<string>() : new[] { after },
                 };
                 var original = AccessTools.DeclaredMethod(type, name) ?? throw new MissingMethodException(type.Name, name);
                 harmony.Patch(original, Hook(prefix), Hook(postfix), finalizer: Hook(finalizer));
+                return this;
             }
 
-            // ZNet.cs:333-474, server ZNet.cs:333-470. Both load paths go through ServerLoadWorld.
-            Patch(typeof(ZNet), "Awake", postfix: nameof(NetAwake));
-            Patch(typeof(ZNet), "ServerLoadWorld", nameof(BeforeLoad), nameof(AfterLoad), after: VolundPatches);
-            // ZNet.cs:980-1160, 1595-1609 and server ZNet.cs:931-1111, 1546-1560.
-            Patch(typeof(ZNet), "RPC_PeerInfo", nameof(BeforePeerInfo), nameof(AfterPeerInfo));
-            Patch(typeof(ZNet), "RPC_NetTime", nameof(BeforeCorrection), nameof(AfterCorrection));
-            // ZNet.cs:644-713 and server ZNet.cs:639-708. The native session stops before scene destruction.
-            Patch(typeof(ZNet), "StopAll", postfix: nameof(NetStopped));
-            // EnvMan.cs:970-1001 in both builds. The terminal write is last in UpdateTimeSkip.
-            Patch(typeof(EnvMan), "SkipToMorning", nameof(PrepareSkip), nameof(BeforeClamp), priority: Priority.First);
-            // Replace the target observations with the harness's ordered skip-target helper when available.
-            Patch(typeof(EnvMan), "SkipToMorning", postfix: nameof(AfterClamp), priority: Priority.Last, after: VolundPatches);
-            Patch(typeof(EnvMan), "UpdateTimeSkip", nameof(BeforeSkipStep), nameof(AfterSkipStep));
-            // Game.cs:994-1012, server Game.cs:970-988. Observe receipt, and suppress the sleep-triggered save.
-            Patch(typeof(ValheimGame), "SleepStop", nameof(BeforeWake), nameof(AfterWake));
-            // Game.cs:985-992, server Game.cs:961-968. Bed sleep alone broadcasts this RPC.
-            Patch(typeof(ValheimGame), "SleepStart", postfix: nameof(OnBedStart));
-            // Game.cs:1016-1022 and WearNTear.cs:1151-1162. Exclude the test wake's unrelated snow mutation.
-            Patch(typeof(WearNTear), nameof(WearNTear.OnSleep), prefix: nameof(AllowSleepSnow));
-            Patch(typeof(ZNet), "SendNetTime", prefix: nameof(FirstSend));
-            // Terminal.cs:984-991 and ZNet.cs:2798-2801. Measure the remote command's write synchronously.
-            Patch(typeof(ZNet), nameof(ZNet.SetNetTime), nameof(BeforeSetTime), nameof(AfterSetTime));
-            // Server ZNet.cs:3061-3076. Isolate the write made inside the actual native remote command.
-            Patch(typeof(ZNet), "RPC_RemoteCommand", nameof(BeforeRemoteCommand), finalizer: nameof(AfterRemoteCommand));
-
-            WorldClock.ReadyChanged += RecordReady;
-            WorldClock.Jumped += RecordJump;
+            public void Dispose() => harmony.UnpatchSelf();
         }
+
+        /// <summary>Installs a scenario's probes into <paramref name="scope"/>; a failure fails the scenario.</summary>
+        private static bool Probe(TestContext ctx, Scope scope, string what, Action<Patches> add)
+        {
+            try
+            {
+                scope.Add(what, Patches.Install(what, add));
+                return true;
+            }
+            catch (Exception e)
+            {
+                ctx.Fail($"native clock probes ({what}) could not be installed: {e}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// A client or host session's boundaries, from this scenario on: the ZNet's awake, the world load, admission, each
+        /// correction and the stop, with Volund's readings at each (the harness's records hold the game's clock only). The
+        /// session in progress when they are installed is recorded as it stands (<see cref="Session.Seeded"/>).
+        /// </summary>
+        private static bool SessionProbes(TestContext ctx, Scope scope)
+        {
+            s_sessions.Clear();
+            s_session = null;
+            scope.Undo("observed sessions", () =>
+            {
+                s_session = null;
+                s_sessions.Clear();
+            });
+            if (!Probe(ctx, scope, "session", p => p
+                    // ZNet.cs:333-474, server ZNet.cs:333-470. Both load paths go through ServerLoadWorld.
+                    .Patch(typeof(ZNet), "Awake", postfix: nameof(NetAwake))
+                    .Patch(typeof(ZNet), "ServerLoadWorld", nameof(BeforeLoad), nameof(AfterLoad), after: VolundPatches)
+                    // ZNet.cs:980-1160, 1595-1609 and server ZNet.cs:931-1111, 1546-1560.
+                    .Patch(typeof(ZNet), "RPC_PeerInfo", nameof(BeforePeerInfo), nameof(AfterPeerInfo))
+                    .Patch(typeof(ZNet), "RPC_NetTime", nameof(BeforeCorrection), nameof(AfterCorrection))
+                    // ZNet.cs:644-713 and server ZNet.cs:639-708. The native session stops before scene destruction.
+                    .Patch(typeof(ZNet), "StopAll", postfix: nameof(NetStopped))))
+                return false;
+            scope.Subscribe("session readiness", () => WorldClock.ReadyChanged += RecordReady, () => WorldClock.ReadyChanged -= RecordReady);
+            scope.Subscribe("session jumps", () => WorldClock.Jumped += SessionJump, () => WorldClock.Jumped -= SessionJump);
+            var net = ZNet.instance;
+            if (net)
+            {
+                var world = net.GetWorld();
+                s_session = new Session(net)
+                {
+                    Seeded = true,
+                    Loaded = true,
+                    FileSeed = world?.m_seed,
+                    FileUid = world?.m_uid,
+                };
+                if (WorldClock.Ready) s_session.Readiness.Add(true);
+                s_sessions.Add(s_session);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The skip's native boundaries a sleep trace reads (the host, or the dedicated server's fixture): the game's target
+        /// before Volund's postfix and the published time at the call, the target at the first skip step and Volund's
+        /// Active at the terminal step, the wakes, the first time send after the skip; and the fixtures that keep a test
+        /// wake from saving the world or moving snow. The postfix target is the harness's own plan record.
+        /// </summary>
+        private static Action<Patches> SleepProbes => p => p
+            // EnvMan.cs:970-1001 in both builds. The terminal write is last in UpdateTimeSkip.
+            .Patch(typeof(EnvMan), "SkipToMorning", nameof(PrepareSkip), nameof(BeforeClamp), priority: Priority.First)
+            .Patch(typeof(EnvMan), "UpdateTimeSkip", nameof(BeforeSkipStep), nameof(AfterSkipStep))
+            // Game.cs:994-1012, server Game.cs:970-988. Observe receipt, and suppress the sleep-triggered save.
+            .Patch(typeof(ValheimGame), "SleepStop", nameof(BeforeWake), nameof(AfterWake))
+            // Game.cs:1016-1022 and WearNTear.cs:1151-1162. Exclude the test wake's unrelated snow mutation.
+            .Patch(typeof(WearNTear), nameof(WearNTear.OnSleep), prefix: nameof(AllowSleepSnow))
+            // ZNet.cs:1595-1604 and server ZNet.cs:1546-1555: a server's outbound clock, which the harness does not record.
+            .Patch(typeof(ZNet), "SendNetTime", prefix: nameof(FirstSend));
 
         private static void Tick()
         {
+            SampleBoot();
             var session = s_session;
             if (session != null && session.Net == ZNet.instance)
             {
@@ -123,26 +195,6 @@ namespace Volund.Scenarios.Groups
                     session.FirstEnvironmentFrame = Time.frameCount;
                 if (session.Host && session.Loaded && Time.frameCount == session.LoadFrame + 1)
                     session.AfterLoadFrame = new Reading(session.Net);
-
-                // ZNet.cs:1283-1296 and server ZNet.cs:1234-1247. The empty dedicated world does not tick.
-                if (session.Loaded && session.Net.IsDedicated() && !session.HadPlayers)
-                {
-                    session.HadPlayers = session.Net.GetPeerConnections() != 0 || session.Net.GetNrOfPlayers() != 0;
-                    if (!session.HadPlayers && EnvMan.instance != null)
-                    {
-                        if (session.EmptyBoot == null)
-                        {
-                            session.EmptyBoot = new Reading(session.Net);
-                            session.EmptyBootStatus = Api.GetStatus(ServiceNames.WorldClock).State;
-                            session.EmptyBootTiming = Timing(session.Net);
-                        }
-                        session.EmptyBootSamples++;
-                        session.EmptyBootMoved |= WorldClock.RawNow != session.EmptyBoot.Raw
-                            || session.Net.GetTimeSeconds() != session.EmptyBoot.Native;
-                        session.EmptyBootFault |= Api.GetStatus(ServiceNames.WorldClock).Failures.Count != 0;
-                    }
-                }
-
                 if (session.LoadFailed) session.FailedExposed |= !new Reading(session.Net).TimeEmpty;
                 if (session.Stopped != null) ObserveDisconnect(session);
             }
@@ -159,18 +211,67 @@ namespace Volund.Scenarios.Groups
                 run.RestoreCommand();
         }
 
+        /// <summary>The dedicated server's world before any client: one per world session (the harness's generation).</summary>
+        private sealed class BootSample
+        {
+            internal readonly int Generation;
+            internal readonly ZNet Net;
+            internal bool Loaded, HadPlayers, Moved, Fault;
+            internal int Samples;
+            internal int? FileSeed;
+            internal long? FileUid;
+            internal Reading Empty;
+            internal ServiceState Status;
+            internal string Timing;
+
+            internal BootSample(int generation, ZNet net)
+            {
+                Generation = generation;
+                Net = net;
+            }
+        }
+
+        private static void SampleBoot()
+        {
+            var net = ZNet.instance;
+            if (!net || !net.IsDedicated()) return;
+            int generation = TimeObservations.CurrentGeneration;
+            if (s_boot == null || s_boot.Generation != generation || s_boot.Net != net) s_boot = new BootSample(generation, net);
+            var boot = s_boot;
+            if (boot.HadPlayers) return;
+            // Loaded: the harness recorded this world session's load (ZNet.LoadWorld or LoadOldWorld, one of which
+            // ServerLoadWorld always calls, ZNet.cs:454-470) and the game reported no load error.
+            if (!boot.Loaded)
+            {
+                boot.Loaded = !ZNet.m_loadError && Array.Exists(TimeObservations.WorldTimeWrites(),
+                    w => w.Generation == generation && (w.Source == "load" || w.Source == "load-old"));
+                if (!boot.Loaded) return;
+            }
+            // ZNet.cs:1283-1296 and server ZNet.cs:1234-1247. The empty dedicated world does not tick.
+            boot.HadPlayers = net.GetPeerConnections() != 0 || net.GetNrOfPlayers() != 0;
+            if (boot.HadPlayers || EnvMan.instance == null) return;
+            if (boot.Empty == null)
+            {
+                boot.Empty = new Reading(net);
+                boot.Status = Api.GetStatus(ServiceNames.WorldClock).State;
+                boot.Timing = Timing(net);
+                // World.cs:303-309: the selected world's metadata, which the server's ZNet holds from before its load
+                // (the load reads the save into it and never replaces it, ZNet.cs:454-470, 1999-2004).
+                var world = net.GetWorld();
+                boot.FileSeed = world?.m_seed;
+                boot.FileUid = world?.m_uid;
+            }
+            boot.Samples++;
+            boot.Moved |= WorldClock.RawNow != boot.Empty.Raw || net.GetTimeSeconds() != boot.Empty.Native;
+            boot.Fault |= Api.GetStatus(ServiceNames.WorldClock).Failures.Count != 0;
+        }
+
         private static void ObserveDisconnect(Session session)
         {
             if (Time.frameCount <= session.StopFrame + 1 && !session.ClearedInFrame)
                 session.ClearedInFrame = new Reading(null).Empty;
             if (session.AfterEnvironment == null && EnvMan.instance == null)
                 session.AfterEnvironment = new Reading(null);
-        }
-
-        private static bool Probes(TestContext ctx)
-        {
-            ctx.Assert(s_probeError == null, "native clock probes installed: " + s_probeError);
-            return !ctx.Failed;
         }
 
         private sealed class Reading
@@ -206,12 +307,12 @@ namespace Volund.Scenarios.Groups
             internal readonly bool Host, OpenHost;
             internal int? FileSeed;
             internal long? FileUid;
-            internal bool Loaded, LoadFailed, FailedExposed, ClearedInFrame, HadPlayers, EmptyBootMoved, EmptyBootFault;
-            internal int FirstEnvironmentFrame = -1, ReadyFrame = -1, LoadFrame, StopFrame, EmptyBootSamples;
-            internal Reading AtAwake, Before, AtLoad, AfterLoadFrame, AtAdmission, AtReady, Stopped, AfterEnvironment, EmptyBoot;
+            /// <summary>In progress when the probes were installed: its awake, load and admission were not observed.</summary>
+            internal bool Seeded;
+            internal bool Loaded, LoadFailed, FailedExposed, ClearedInFrame;
+            internal int FirstEnvironmentFrame = -1, ReadyFrame = -1, LoadFrame, StopFrame;
+            internal Reading AtAwake, Before, AtLoad, AfterLoadFrame, AtAdmission, AtReady, Stopped, AfterEnvironment;
             internal Correction FirstCorrection;
-            internal ServiceState EmptyBootStatus;
-            internal string EmptyBootTiming;
             internal readonly List<bool> Readiness = new List<bool>();
             internal bool JumpBeforeReady;
 
@@ -253,8 +354,7 @@ namespace Volund.Scenarios.Groups
         private static void BeforePeerInfo(ZNet __instance)
         {
             if (s_session?.Net != __instance) return;
-            if (s_session.Host) s_session.HadPlayers = true;
-            else if (!s_session.Loaded) s_session.Before = new Reading(__instance);
+            if (!s_session.Host && !s_session.Loaded) s_session.Before = new Reading(__instance);
         }
 
         private static void AfterPeerInfo(ZNet __instance)
@@ -282,13 +382,18 @@ namespace Volund.Scenarios.Groups
             s_session.AtReady = new Reading(s_session.Net);
         }
 
-        private static void RecordJump((double Old, double New) jump)
+        private static void SessionJump((double Old, double New) jump)
         {
             var session = s_session;
-            if (session != null && (session.Host ? session.ReadyFrame < 0 || session.ReadyFrame == Time.frameCount
+            if (session != null && !session.Seeded && (session.Host ? session.ReadyFrame < 0 || session.ReadyFrame == Time.frameCount
                 : session.FirstCorrection == null))
                 session.JumpBeforeReady = true;
-            s_sleep?.Jumps.Add(jump);
+        }
+
+        private static void TraceJump((double Old, double New) jump) => s_sleep?.Jumps.Add(jump);
+
+        private static void ServerRunJump((double Old, double New) jump)
+        {
             if (s_run != null && (s_run.Bed == null || s_sleep?.Starts > 0))
                 s_run.Jumps.Add((Time.frameCount, jump.Old, jump.New));
         }
@@ -305,10 +410,31 @@ namespace Volund.Scenarios.Groups
             ctx.AssertEqual(reading.Day, reading.NativeDay, when + " day length");
         }
 
+        /// <summary>
+        /// Single player with a second test world: switches to it and back (AutoLoader.SwitchWorld), so the probes this
+        /// scenario installs see two native host loads, the second a reload of a saved world. Ends in the first world.
+        /// </summary>
+        private static IEnumerator SwitchAndBack(TestContext ctx)
+        {
+            if (HarnessMode.SecondWorldName == null) yield break;
+            foreach (string to in new[] { "the second test world", "the first test world again" })
+            {
+                var from = s_session;
+                yield return AutoLoader.SwitchWorld(ctx.Fail);
+                if (ctx.Failed) yield break;
+                yield return Waits.Until(ctx, () => s_session != from && s_session?.AtReady != null, 30f, "ready in " + to);
+                if (ctx.Failed) yield break;
+            }
+        }
+
         private static IEnumerator Ready(TestContext ctx)
         {
-            if (!Probes(ctx)) yield break;
-            var loads = s_sessions.Where(s => s.Host && s.Loaded).ToArray();
+            using var scope = Scope.Open(ctx);
+            if (!SessionProbes(ctx, scope)) yield break;
+            yield return SwitchAndBack(ctx);
+            if (ctx.Failed) yield break;
+            // Only the loads these probes saw from the ZNet's awake; the seeded session counts as an earlier load of its world.
+            var loads = s_sessions.Where(s => s.Host && s.Loaded && !s.Seeded).ToArray();
             ctx.Assert(loads.Length > 0, "observed a native host world load");
             if (loads.Length == 0) yield break;
             foreach (var load in loads)
@@ -322,7 +448,7 @@ namespace Volund.Scenarios.Groups
             LogTiming(ctx, ZNet.instance);
             if (!loads.Any(s => s.OpenHost)) ctx.Fail("missing a listen-host world load");
             if (!loads.Any(s => !s.OpenHost)) ctx.Fail("missing a single-player world load");
-            var reload = loads.Skip(1).FirstOrDefault(s => loads.TakeWhile(prior => prior != s).Any(prior => prior.FileUid == s.FileUid));
+            var reload = loads.FirstOrDefault(s => s_sessions.TakeWhile(prior => prior != s).Any(prior => prior.Host && prior.FileUid == s.FileUid));
             if (reload == null) ctx.Fail("missing a same-process reload of a saved test world");
             else
             {
@@ -342,11 +468,28 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator SecondLoad(TestContext ctx)
         {
-            if (!Probes(ctx)) yield break;
+            if (HarnessMode.SecondWorldName == null)
+            {
+                ctx.Skip("the manifest names no second test world ([names] second_world): AutoLoader.SwitchWorld needs one");
+                yield break;
+            }
+            using var scope = Scope.Open(ctx);
+            if (!SessionProbes(ctx, scope)) yield break;
+            // A is the world the session is in (seeded: its readiness is its state now); B is loaded by the harness's switch.
+            var a = s_session;
+            if (a == null || !a.Host)
+            {
+                ctx.Fail("missing the host world A before the switch");
+                yield break;
+            }
+            yield return AutoLoader.SwitchWorld(ctx.Fail);
+            if (ctx.Failed) yield break;
+            yield return Waits.Until(ctx, () => s_session != a && s_session?.AtReady != null, 30f, "B announced ready");
+            if (ctx.Failed) yield break;
             var loads = s_sessions.Where(s => s.Host && s.Loaded).ToArray();
             if (loads.Length != 2 || loads[0].FileUid == loads[1].FileUid)
             {
-                ctx.Fail("missing two distinct disposable host worlds loaded in sequence in this process");
+                ctx.Fail("missing two distinct test host worlds loaded in sequence in this process");
                 yield break;
             }
             var first = loads[0];
@@ -412,11 +555,29 @@ namespace Volund.Scenarios.Groups
                 "first correction matches the native server's time payload at send within RTT + 0.1 s");
         }
 
+        /// <summary>
+        /// Rejoins once with this scenario's probes installed so the session it checks is observed from its ZNet's awake
+        /// (the session start's admission happens before any scenario), then rejoins again for the disconnect and the
+        /// second admission.
+        /// </summary>
+        private static IEnumerator AdmittedSession(TestContext ctx, Scope scope, Action<Session> got)
+        {
+            if (!SessionProbes(ctx, scope)) yield break;
+            Run.ExpectDisconnect();
+            yield return AutoLoader.Rejoin(ctx.Fail);
+            if (ctx.Failed) yield break;
+            var session = s_session;
+            if (session == null || session.Host || session.Seeded) yield break;
+            got(session);
+        }
+
         private static IEnumerator Validity(TestContext ctx)
         {
-            if (!Probes(ctx)) yield break;
-            var first = s_session;
-            if (first == null || first.Host)
+            using var scope = Scope.Open(ctx);
+            Session first = null;
+            yield return AdmittedSession(ctx, scope, s => first = s);
+            if (ctx.Failed) yield break;
+            if (first == null)
             {
                 ctx.Fail("missing native client admission");
                 yield break;
@@ -447,9 +608,11 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator Vanilla(TestContext ctx)
         {
-            if (!Probes(ctx)) yield break;
-            var session = s_session;
-            if (session == null || session.Host)
+            using var scope = Scope.Open(ctx);
+            Session session = null;
+            yield return AdmittedSession(ctx, scope, s => session = s);
+            if (ctx.Failed) yield break;
+            if (session == null)
             {
                 ctx.Fail("missing native admission to the vanilla server");
                 yield break;
@@ -481,12 +644,31 @@ namespace Volund.Scenarios.Groups
         private sealed class SleepTrace
         {
             internal int Starts, Steps, Wakes;
-            internal double Start, Vanilla, Target, PostfixTarget, Speed, FirstSent, FirstSendDelay;
+            internal double Start, Vanilla, Target, Speed, FirstSent, FirstSendDelay;
             internal double? Terminal, LastPublished, PublishedStart;
             internal double EndAt;
             internal bool Active, Ended, Decreased, MissingPublished, StartWithCorrection;
             internal Action<EnvMan> AfterVolund;
             internal readonly List<(double Old, double New)> Jumps = new List<(double, double)>();
+
+            // The harness's skip plans are a bounded buffer whose ids restart with each world: this trace's plan is the
+            // first of this world recorded after the cursor taken when the trace began.
+            private readonly long planCursor = SkipPlanCursor();
+
+            /// <summary>
+            /// The target after every postfix of the trace's first SkipToMorning call (Volund's limit and any later
+            /// postfix), as the harness's innermost postfix recorded it; NaN before the call.
+            /// </summary>
+            internal double PostfixTarget
+            {
+                get
+                {
+                    int generation = TimeObservations.CurrentGeneration;
+                    foreach (var plan in TimeObservations.SkipPlans())
+                        if (plan.Seq > planCursor && plan.Generation == generation) return plan.Target;
+                    return double.NaN;
+                }
+            }
 
             internal void Sample()
             {
@@ -521,14 +703,14 @@ namespace Volund.Scenarios.Groups
             trace.Sample();
         }
 
-        private static void AfterClamp(EnvMan __instance)
+        private static long SkipPlanCursor()
         {
-            var trace = s_sleep;
-            if (trace == null) return;
-            trace.AfterVolund?.Invoke(__instance);
-            trace.PostfixTarget = Read<double>(Target, __instance);
-            trace.Sample();
+            var plans = TimeObservations.SkipPlans();
+            return plans.Length == 0 ? 0 : plans[plans.Length - 1].Seq;
         }
+
+        /// <summary>A fixture: another plugin's postfix after Volund's limit (the shortened-target edge).</summary>
+        private static void ShortenAfterVolund(EnvMan __instance) => s_sleep?.AfterVolund?.Invoke(__instance);
 
         private static void BeforeSkipStep(EnvMan __instance, out bool __state)
         {
@@ -623,7 +805,8 @@ namespace Volund.Scenarios.Groups
             var env = EnvMan.instance;
             var net = ZNet.instance;
             long day = env.m_dayLengthSec;
-            // Replace the direct time write and environment setup with the harness's world-time helpers.
+            // Direct writes, not the harness's SetWorldTime and SetTimeOfDay: the dedicated server's fixture has no context,
+            // and the skip needs the day fraction unlocked so it follows world time (the harness's lock holds it).
             // EnvMan.cs:353-361, 965-999, 1117-1125. Start at 90% of a live day with an unambiguously night fraction.
             net.SetNetTime(Math.Max(2, Math.Floor(net.GetTimeSeconds() / day)) * day + 0.9 * day);
             env.m_debugTimeOfDay = false;
@@ -668,11 +851,14 @@ namespace Volund.Scenarios.Groups
             return data;
         }
 
-        private static SleepTrace Trace(Scope scope)
+        /// <summary>A host sleep trace and its probes, for the scope; null (the scenario failed) when they cannot be installed.</summary>
+        private static SleepTrace Trace(TestContext ctx, Scope scope)
         {
+            if (!Probe(ctx, scope, "sleep", SleepProbes)) return null;
             var trace = new SleepTrace();
             s_sleep = trace;
             scope.Undo("sleep trace", () => s_sleep = null);
+            scope.Subscribe("sleep jumps", () => WorldClock.Jumped += TraceJump, () => WorldClock.Jumped -= TraceJump);
             return trace;
         }
 
@@ -696,7 +882,7 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator SleepLimit(TestContext ctx)
         {
-            if (!Probes(ctx) || !QuietWorld(ctx)) yield break;
+            if (!QuietWorld(ctx)) yield break;
             using (var scope = Scope.Open(ctx))
             {
                 scope.Add("world time and sleep", new WorldRestore());
@@ -706,7 +892,8 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, EnvMan.IsNight, 5f, "native environment reports night");
                 if (ctx.Failed) yield break;
 
-                var trace = Trace(scope);
+                var trace = Trace(ctx, scope);
+                if (trace == null) yield break;
                 trace.StartWithCorrection = true;
                 int calls = 0;
                 double rawStart = double.NaN;
@@ -736,13 +923,14 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator SleepEdges(TestContext ctx)
         {
-            if (!Probes(ctx) || !QuietWorld(ctx)) yield break;
+            if (!QuietWorld(ctx)) yield break;
 
             using (var scope = Scope.Open(ctx))
             {
                 scope.Add("world time and sleep", new WorldRestore());
                 SetNight();
-                var trace = Trace(scope);
+                var trace = Trace(ctx, scope);
+                if (trace == null) yield break;
                 scope.Add("past bound", SleepSkip.Limit(Owner("past"), now => now - 100));
                 double start = ZNet.instance.GetTimeSeconds();
                 EnvMan.instance.SkipToMorning(); // EnvMan.cs:990-1001.
@@ -771,7 +959,8 @@ namespace Volund.Scenarios.Groups
                     using (var attempt = Scope.Open(ctx))
                     {
                         attempt.Add("cancel native skip", new WorldRestore());
-                        var trace = Trace(attempt);
+                        var trace = Trace(ctx, attempt);
+                        if (trace == null) yield break;
                         int calls = 0;
                         attempt.Add("non-finite limit", SleepSkip.Limit(Owner("nonfinite"), _ =>
                         {
@@ -795,7 +984,8 @@ namespace Volund.Scenarios.Groups
             {
                 scope.Add("world time and sleep", new WorldRestore());
                 SetNight();
-                var trace = Trace(scope);
+                var trace = Trace(ctx, scope);
+                if (trace == null) yield break;
                 var order = new List<string>();
                 scope.Add("abstention", SleepSkip.Limit(Owner("abstain", 10), _ =>
                 {
@@ -825,10 +1015,14 @@ namespace Volund.Scenarios.Groups
             {
                 scope.Add("world time and sleep", new WorldRestore());
                 SetNight();
-                var trace = Trace(scope);
+                var trace = Trace(ctx, scope);
+                if (trace == null) yield break;
                 if (shorten)
                 {
                     // EnvMan.cs:976-981. A later postfix shortens the pending target while the channel callback is active.
+                    if (!Probe(ctx, scope, "shortening postfix", p => p.Patch(typeof(EnvMan), "SkipToMorning",
+                            postfix: nameof(ShortenAfterVolund), priority: Priority.Last, after: VolundPatches)))
+                        yield break;
                     trace.AfterVolund = env => Target.SetValue(env, trace.Start + (trace.Vanilla - trace.Start) / 8);
                 }
                 int calls = 0;
@@ -861,7 +1055,9 @@ namespace Volund.Scenarios.Groups
             internal readonly ZNet Net = ZNet.instance;
             internal readonly List<(int Frame, double Old, double New)> Jumps = new List<(int, double, double)>();
             internal SleepTrace Bed;
-            internal IDisposable Limit;
+            internal IDisposable Limit, Probes;
+            internal bool Subscribed;
+            internal long SetCursor;
             internal int Calls;
             internal bool SawCommand;
             internal bool WatchWrites, InsideCommand, CommandWasCheat;
@@ -892,6 +1088,9 @@ namespace Volund.Scenarios.Groups
                 try { Limit?.Dispose(); }
                 finally
                 {
+                    if (Subscribed) WorldClock.Jumped -= ServerRunJump;
+                    try { Probes?.Dispose(); }
+                    catch (Exception e) { ScenarioPlugin.Log?.LogError("clock fixture probes could not be removed: " + e); }
                     s_sleep = null;
                     try { RestoreCommand(); }
                     finally
@@ -921,32 +1120,37 @@ namespace Volund.Scenarios.Groups
             run.CommandWasCheat = run.ArmedCommand.IsCheat;
             run.ArmedCommand.IsCheat = false;
             run.InsideCommand = true;
+            run.SetCursor = LastSeq(TimeObservations.WorldTimeWrites());
         }
 
         private static void AfterRemoteCommand(bool __state)
         {
-            if (!__state || s_run == null) return;
-            s_run.RestoreCommand();
+            var run = s_run;
+            if (!__state || run == null) return;
+            // Terminal.cs:984-991 and ZNet.cs:2798-2801: the command's write is a ZNet.SetNetTime call, which the harness
+            // records ("set", the clock in its outermost prefix and innermost postfix). The first made inside this command.
+            if (run.InsideCommand && run.WatchWrites)
+            {
+                int generation = TimeObservations.CurrentGeneration;
+                foreach (var write in TimeObservations.WorldTimeWrites())
+                {
+                    if (write.Seq <= run.SetCursor || write.Source != "set" || write.Generation != generation) continue;
+                    run.SawCommand = true;
+                    run.CommandFrame = write.FirstFrame;
+                    run.CommandDelta = write.After - write.Before;
+                    break;
+                }
+            }
+            run.RestoreCommand();
         }
+
+        private static long LastSeq(TimeObservations.TimeWrite[] writes) => writes.Length == 0 ? 0 : writes.Max(w => w.Seq);
 
         private static Terminal.ConsoleCommand Command(string name) =>
             ((Dictionary<string, Terminal.ConsoleCommand>)Commands.GetValue(null))[name];
 
-        private static void BeforeSetTime(ZNet __instance, out double __state) => __state = __instance.GetTimeSeconds();
-
-        private static void AfterSetTime(ZNet __instance, double __state)
-        {
-            var run = s_run;
-            if (run == null || !run.InsideCommand || !run.WatchWrites) return;
-            run.SawCommand = true;
-            run.WatchWrites = false;
-            run.CommandFrame = Time.frameCount;
-            run.CommandDelta = __instance.GetTimeSeconds() - __state;
-        }
-
         private static string Answer(long sender, string[] args, ServerAnswer answer)
         {
-            if (s_probeError != null) return "native clock probes unavailable: " + s_probeError;
             if (args.Length != 1) return "expected one clock operation";
             var net = ZNet.instance;
             if (!net || !net.IsDedicated() || !HarnessMode.ServerSession) return "expected a dedicated test server";
@@ -960,16 +1164,15 @@ namespace Volund.Scenarios.Groups
                         .Put("nativeDay", EnvMan.instance.m_dayLengthSec).Put("timing", Timing(net));
                     return null;
                 case "boot":
-                    var session = s_session;
-                    var boot = session?.EmptyBoot;
-                    if (boot == null || session.FileSeed == null || session.FileUid == null)
+                    var sample = s_boot;
+                    var boot = sample?.Net == net ? sample.Empty : null;
+                    if (boot == null || sample.FileSeed == null || sample.FileUid == null)
                         return "missing a pre-client sample of the loaded dedicated world";
-                    // World.cs:303-309 reads the selected world's metadata. BeforeLoad captures that native input.
-                    answer.Put("samples", session.EmptyBootSamples).Put("status", session.EmptyBootStatus.ToString())
-                        .Put("fault", session.EmptyBootFault).Put("ready", boot.Ready).Put("moved", session.EmptyBootMoved)
+                    answer.Put("samples", sample.Samples).Put("status", sample.Status.ToString())
+                        .Put("fault", sample.Fault).Put("ready", boot.Ready).Put("moved", sample.Moved)
                         .Put("seed", (long?)boot.Seed).Put("uid", boot.Uid)
-                        .Put("fileSeed", session.FileSeed.Value).Put("fileUid", session.FileUid.Value)
-                        .Put("timing", session.EmptyBootTiming);
+                        .Put("fileSeed", sample.FileSeed.Value).Put("fileUid", sample.FileUid.Value)
+                        .Put("timing", sample.Timing);
                     return null;
                 case "bed":
                 case "corrections":
@@ -1003,8 +1206,8 @@ namespace Volund.Scenarios.Groups
                         return "the bed skip must wake before console sleep";
                     run.Jumps.Clear();
                     s_sleep = new SleepTrace();
-                    // Use the harness's console helper once it can run locally on the server.
-                    // Server Terminal.cs:805-808 invokes SkipToMorning from this command.
+                    // The harness's RunConsoleCommand belongs to a scenario's context, on a client: the dedicated server runs
+                    // the game's own console. Server Terminal.cs:805-808 invokes SkipToMorning from this command.
                     var sleep = Command("sleep");
                     bool wasCheat = sleep.IsCheat;
                     try
@@ -1054,6 +1257,22 @@ namespace Volund.Scenarios.Groups
             s_run = run;
             try
             {
+                // This fixture's own probes, removed with it (ServerRun.End): the sleep probes for a bed run, the remote
+                // command's window for the corrections run.
+                try
+                {
+                    run.Probes = operation == "bed"
+                        ? Patches.Install("server sleep", SleepProbes)
+                        : Patches.Install("server command", p => p.Patch(typeof(ZNet), "RPC_RemoteCommand",
+                            nameof(BeforeRemoteCommand), finalizer: nameof(AfterRemoteCommand)));
+                }
+                catch (Exception e)
+                {
+                    run.Dispose();
+                    return "native clock probes could not be installed: " + e;
+                }
+                WorldClock.Jumped += ServerRunJump;
+                run.Subscribed = true;
                 if (operation == "bed")
                 {
                     SetNight();
@@ -1106,12 +1325,18 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator ServerSleepLimit(TestContext ctx)
         {
-            if (!Probes(ctx)) yield break;
             using (var scope = Scope.Open(ctx))
             {
+                // The client's bed signals (Game.cs:985-1012) and the test wake's save and snow, suppressed.
+                if (!Probe(ctx, scope, "client sleep", p => p
+                        .Patch(typeof(ValheimGame), "SleepStart", postfix: nameof(OnBedStart))
+                        .Patch(typeof(ValheimGame), "SleepStop", nameof(BeforeWake), nameof(AfterWake))
+                        .Patch(typeof(WearNTear), nameof(WearNTear.OnSleep), prefix: nameof(AllowSleepSnow))))
+                    yield break;
                 var player = ArmPlayer(ctx, scope);
                 if (player == null) yield break;
-                var corrections = WatchCorrections(scope);
+                var corrections = WatchCorrections(ctx, scope);
+                if (corrections == null) yield break;
                 var jumps = new List<(double Old, double New)>();
                 Action<(double Old, double New)> count = jump => jumps.Add(jump);
                 scope.Subscribe("client jumps", () => WorldClock.Jumped += count, () => WorldClock.Jumped -= count);
@@ -1211,8 +1436,15 @@ namespace Volund.Scenarios.Groups
 
         private static Action s_observeClientSleep;
 
-        private static List<Correction> WatchCorrections(Scope scope)
+        /// <summary>
+        /// Every native correction from now until the scope closes, one sample each: the harness merges consecutive
+        /// corrections into one record and holds no Volund reading.
+        /// </summary>
+        private static List<Correction> WatchCorrections(TestContext ctx, Scope scope)
         {
+            if (!Probe(ctx, scope, "corrections",
+                    p => p.Patch(typeof(ZNet), "RPC_NetTime", nameof(BeforeCorrection), nameof(AfterCorrection))))
+                return null;
             var corrections = new List<Correction>();
             s_corrections = corrections;
             scope.Undo("native correction probe", () => s_corrections = null);
@@ -1242,14 +1474,14 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator Corrections(TestContext ctx)
         {
-            if (!Probes(ctx)) yield break;
             using (var scope = Scope.Open(ctx))
             {
                 ServerReply reply = null;
                 yield return s_server.Ask(ctx, new[] { "corrections" }, r => reply = r);
                 if (reply == null) yield break;
                 string id = reply.Text("id");
-                var corrections = WatchCorrections(scope);
+                var corrections = WatchCorrections(ctx, scope);
+                if (corrections == null) yield break;
                 var jumps = new List<(double Old, double New)>();
                 Action<(double Old, double New)> count = jump => jumps.Add(jump);
                 scope.Subscribe("client jumps", () => WorldClock.Jumped += count, () => WorldClock.Jumped -= count);
@@ -1278,7 +1510,8 @@ namespace Volund.Scenarios.Groups
                 yield return s_server.Ask(ctx, new[] { "arm-command" }, _ => { });
                 if (ctx.Failed) yield break;
                 corrections.Clear();
-                // Replace with the harness remote-console helper. ZNet.cs:3137-3164 sends native RPC_RemoteCommand.
+                // ZNet.cs:3137-3164 sends native RPC_RemoteCommand. The harness's RunConsoleCommand runs a command in this
+                // process and refuses one the server decides, so the game's own remote command is sent directly.
                 ZNet.instance.RemoteCommand("skiptime 240");
                 yield return Poll(ctx, "command", r => r.Bool("wrote") == true && r.Long("jumpFrame") >= 0,
                     10f, "remote skiptime write and server jump", r => reply = r);

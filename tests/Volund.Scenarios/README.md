@@ -65,8 +65,13 @@ Rules the registrar enforces:
   only when named, and logs what it needs.
 - A row that joins a server with a different plugin set (a server without Volund: `server.clock.vanilla`,
   `credit.vanilla-server`) is written in full and registered with `Explicit`, its missing part given as
-  `"mixed flavours"`: the harness will pair such a client and server later. That server runs neither Volund nor this
-  plugin, so such a scenario asks it none of this plugin's queries.
+  `"mixed flavours"`. The harness pairs a client flavour with another server flavour when the manifest allows the pair
+  (`[server] pairs`); `bench.toml` declares no flavour without Volund and no pair yet. That server runs neither Volund
+  nor this plugin, so such a scenario asks it none of this plugin's queries.
+- A row that puts a Volund service into an outage (`Volund.TestOutages`, client or host only) is registered with
+  `WithTestOutages(name, body)`: an ordinary scenario in a game started with `--volund-test-outages`, explicit-only
+  (naming the argument) otherwise. The bench passes the argument when the flavour's `test_args` name it; `bench.toml`
+  does not yet.
 - A server query's name starts with `volund-` and is not one of the harness's own.
 - `Register` only registers: no game state is touched, because the plugin also loads on a server with no player,
   camera or graphics device.
@@ -82,8 +87,8 @@ Rules the registrar enforces:
 | `Observe` | Game state read the game's way: world time, role, server or client. |
 | `ServerQuery` | `Registrar.Query` gives a typed query: the handler fills a `ServerAnswer`; `Ask` gives a `ServerReply` whose typed reads fail the scenario on a missing value. In single player the host is the server and the handler runs in-process, so one scenario serves both modes. |
 | `ServerFixtures` | A registration made on the server for a scenario (`Hold`, then `Release`). Anything left is released before the next scenario and listed in the recovery's actions. |
-| `Registrar.EveryFrame` | A watcher from the plugin's load, outside any scenario: for what happens before a scenario can run (a world loading, a server before its first client). |
-| `LogCapture`, `LogFile` | Log lines while a scenario runs; this process's `BepInEx/LogOutput.log` for earlier ones. |
+| `Registrar.EveryFrame` | A watcher from the plugin's load, outside any scenario: for what happens before a scenario can run (a server before its first client). It installs no patch: a group's game patches are installed by the scenario (or server fixture) that reads them and removed when it ends. |
+| `LogCapture`, `LogFile` | Log lines while a scenario runs; for earlier ones, the log file BepInEx opened for this process as the harness names it (`HarnessMode.LogFile`, `LogOutput.log.1` when another process took `LogOutput.log`). |
 | `SelfCheckReport`, `MiniJson` | Volund's self-check report file, read as a mod reads it. |
 
 ## The self-check gate
@@ -110,43 +115,53 @@ Steps of the gate a tester still does by hand, with the harness's scripts from t
    entries count in the summary line each scenario logs.
 
 What the harness does not give the gate: a profile with only BepInEx and Volund (a harness profile always adds the
-harness and its preloader), the packaged Release plugin (it deploys this checkout's Debug build), a boot run on the
-dedicated server, and a session kept open for `compare-live` while the client is in the world.
+harness and its preloader) and the packaged Release plugin (it deploys this checkout's Debug build). It now has a
+dedicated server boot run (`scripts/server.sh boot`, `state/boot.json`) and a test argument that keeps the session open
+(`--bench-test-keep-open`); the steps above do not use them yet.
 
 ## Notes for scenario authors
 
 Facts the later groups rest on, checked in the harness's source and the game's decompiled code (Valheim 1.0.32). The
 harness's files are named as in its own source tree.
 
-**The harness**
+**The harness** (its contract is `docs/project/harness-api.md` and `harness-members.md` in its own tree)
 
-- Before each scenario the harness recovers the session, then resets the player (`TestEnvironment.cs:280-347`,
-  `350-437`): this plugin's recovery steps, a respawn if dead, god, ghost and debug fly off, inventory, food and every
-  status effect cleared, creatures within 60 m of the player destroyed, the player healed to its food-less maximum
-  and taken home. World time, global keys and anything on the server are **not** reset.
-- Every session sets `SpawnSystem.m_nospawn = true` (`TestEnvironment.cs:204`): no natural spawns.
-- The reset unlocks and relocks the time of day at noon (`TestEnvironment.cs:396-397`, `451-463`): it sets
-  `EnvMan.m_debugTimeOfDay`, `m_debugTime = 0.5` and the smoothed day fraction. Spawning and rejoining lock it too
-  (`AutoLoader.cs:87`, `122`, `181`). World time keeps running. The dedicated server's harness does not lock it.
-- `TestContext.SpawnPrefab` instantiates and nothing more (`TestContext.cs:284-298`): track the object with
-  `FixtureScenery.Track` (or use `Creatures.Spawn`).
-- `TestContext.WaitUntil` checks once per frame against real time and records a failure on timeout
-  (`TestContext.cs:133-158`); `TestContext.Wait` counts scaled game time (`126-130`).
+- Before each scenario the harness recovers the session, then resets the player (`TestEnvironment`): this plugin's
+  recovery steps, a respawn if dead, god, ghost and debug fly off, inventory, food and every status effect cleared,
+  creatures within 60 m of the player destroyed, the player healed to its food-less maximum and taken home. World
+  time, global keys and anything on the server are **not** reset.
+- Every session sets `SpawnSystem.m_nospawn = true`: no natural spawns.
+- The reset locks the time of day at mid-morning (day fraction 0.375); spawning, rejoining and a world switch lock it
+  too. At 0.375 no bed accepts a sleep and, in single player, the game's own sleep decision cannot start a skip; a
+  direct `EnvMan.SkipToMorning` call still can. World time keeps running. The dedicated server's harness does not lock it.
+- `TestContext.SetTimeOfDay` and `ReleaseTimeOfDay` lock (refreshing the game's day, afternoon, night and sleep flags at
+  once) and unlock it; a non-finite fraction throws. `SetWorldTime` sets world time on the local host only, with the
+  `settime` query's range check: it throws on a client of a server, with no hosted world, and on a time the clock
+  refuses. `WorldTime` reads it (NaN before a world). The harness never rewinds world time.
+- `TestContext.RunConsoleCommand` runs a command in this process and returns its lines; it throws when the command did
+  not run or reported a failure (a cheat without cheats, a command the server decides). A handler's own refusal without
+  the game's error line comes back as output.
+- `TestContext.SetWorldKey` sets or clears a world key where the world keeps it and restores it after the scenario; a key
+  a plugin owns goes through its owner (`Hooks.SetWorldKeyOwner`, the `worldKeyOwners` hook).
+- `TestContext.SpawnPrefab` instantiates and nothing more: track the object with `FixtureScenery.Track` (or use
+  `Creatures.Spawn`).
+- `TestContext.WaitUntil` checks once per frame against real time and records a failure on timeout; `TestContext.Wait`
+  counts scaled game time.
 - A scenario stopped by a failure, an exception, its time limit or a lost connection has its iterators disposed,
-  innermost first (`TestRunner.cs:603-630`): `using` and `finally` run, but cannot yield. Undo on the server through
-  `ServerFixtures`, which the recovery clears.
-- The context's time, console and creature helpers are internal (`TestContext.cs:216-260`, `299`): a scenario sets
-  world time itself (`ZNet.SetNetTime` is public, `ZNet.cs:2798`) or, on the dedicated server, through the harness's
-  `settime` query.
-- `settime <seconds>` refuses a non-finite or unusable time and refuses while a time skip runs; it calls
-  `ZNet.SetNetTime` and answers `time` (`ServerHarness.cs:476-489`). `sleep_state` answers `time`, `sleeping`,
-  `timeSkipping`, `skipToTime`, `isNight`, `isAfternoon`, `dayFraction`, `everybodyInBed`, `characters`,
-  `sleepStarts`, `sleepStops` and the last skip's `lastSkipCalledAt`, `lastSkipVanillaMorning`, `lastSkipTarget`,
-  `lastSkipStarted`, `lastSkipPlan` (`491-515`). Both exist on the dedicated server only.
-- The server harness records the last skip in a `SkipToMorning` postfix at `Priority.Last` (`ServerHarness.cs:788-806`),
-  the same priority as Volund's own postfix, so `lastSkipTarget` is not known to be read after Volund's limit. It counts
-  `SleepStart` and `SleepStop` broadcasts in a prefix on `ZRoutedRpc.InvokeRoutedRPC` (`821-833`).
-- `AutoLoader.Rejoin` logs out, waits for the menu, joins again and relocks the time of day (`AutoLoader.cs:98-123`).
+  innermost first: `using` and `finally` run, but cannot yield. Undo on the server through `ServerFixtures`, which the
+  recovery clears.
+- `TimeObservations` records, from the harness's load on every role, each call of the game's clock writers (`load`,
+  `load-old`, `join`, `net`, `set`, `skip-step`), with the clock in its outermost prefix and innermost postfix, a world
+  generation and a cursor (`Seq`), and each `SkipToMorning` call as a skip plan (its target after every postfix). The
+  buffers keep 256 records per kind and plan ids restart with each world: find a new record by `Seq` and the current
+  generation, never by count or id. Consecutive `net` (and `skip-step`) calls merge into one record.
+- On the dedicated server, `settime <seconds>` refuses a non-finite or unusable time; `sleep_state` answers the sleep and
+  skip state and the last skip's `lastSkip...` keys: the plan's own record (`lastSkipId`, `lastSkipPlanTarget`,
+  `lastSkipPlanRan`) and a sample of EnvMan's skip state taken on a later frame than the call (`lastSkipTarget`,
+  `lastSkipStarted`, `lastSkipSampleFrame`). `zdo_value` reads `bool`, `int`, `long`, `zdoid` and `bytes` (presence,
+  length, SHA-256, and the bytes as hex up to 256).
+- `AutoLoader.Rejoin` logs out, waits for the menu, joins again and relocks the time of day. `AutoLoader.SwitchWorld`
+  (single player) logs out and loads the manifest's second test world (`[names] second_world`, none declared yet).
 
 **The game**
 
@@ -154,9 +169,9 @@ harness's files are named as in its own source tree.
   does (`ZNet.UpdateNetTime`, `ZNet.cs:1283-1296`). The server sends `NetTime` to ready peers every two seconds
   (`ZNet.SendPeriodicData`, `ZNet.cs:1553-1563`, `1595-1604`) and the client overwrites its time with it (`RPC_NetTime`, `ZNet.cs:1606-1609`).
 - `EnvMan.IsNight` and `IsAfternoon` come from the smoothed day fraction (`EnvMan.cs:390-395`, `1107-1125`), which
-  follows world time slowly (`EnvMan.cs:353-361`) unless the time of day is locked. At the harness's noon lock the day
-  fraction is 0.5, which `CalculateAfternoon` counts as afternoon (`EnvMan.cs:1107-1115`): the lock alone does not keep a
-  bed sleep from starting, so a scenario that must not start one keeps every character out of bed.
+  follows world time slowly (`EnvMan.cs:353-361`) unless the time of day is locked. The harness's mid-morning lock
+  (0.375) is neither afternoon nor night, so on a host it keeps a bed sleep from starting; a scenario that sleeps locks
+  the time of day elsewhere (or unlocks it) first. On a dedicated server nothing is locked.
 - The host or server checks for sleep every two seconds (`Game.cs:295`). It starts a skip when not skipping, in the
   afternoon or at night, with every character's object `inBed`, and ten seconds after the last sleep; it calls
   `EnvMan.SkipToMorning` and broadcasts `SleepStart`, and broadcasts `SleepStop` once the skip ends
@@ -176,12 +191,10 @@ harness's files are named as in its own source tree.
 
 Found while writing these helpers; each is worked around here or listed as missing:
 
-- No way to read or set world time, lock or unlock the time of day, or run a console command from a scenario in
-  single player (the context's helpers are internal; the `settime` and `sleep_state` queries exist only on the
-  dedicated server).
-- `worldKeyOwners` is a declarable hook with no public method to register it.
 - No hook for a scenario plugin's own per-frame work on the dedicated server, or for state before the first client
   joins: this plugin uses its own `Update` (`Registrar.EveryFrame`).
 - No server-side cleanup a scenario can yield to from `finally`: server registrations are released by a recovery step.
-- No log access: this plugin reads `LogOutput.log` itself and cannot learn which file BepInEx actually opened.
-- No way to keep a run's session open for a command outside the game, and no boot run on the dedicated server.
+- `RunConsoleCommand` and the world-time helpers belong to a scenario's context, on a client or host: a server fixture
+  runs the game's console and writes world time itself.
+- No listen host, no failed world load, and no second process within a run: `clock.ready`'s listen-host and failed-load
+  parts and `holds.local.unload-ending` stay explicit-only.

@@ -19,7 +19,7 @@ namespace Volund.Scenarios.Framework
         private static readonly HashSet<string> ReservedQueries = new HashSet<string>(StringComparer.Ordinal)
         {
             "admin", "config", "count_prefab", "edit_settings_file", "fixture-scenery", "info", "log_issues", "mark",
-            "restart", "restore_settings_file", "settime", "settings-backup", "sleep_state", "wall-scenery",
+            "quit_unsaved", "restart", "restore_settings_file", "settime", "settings-backup", "sleep_state", "wall-scenery",
             "world-keys", "zdo", "zdo_value",
         };
 
@@ -67,6 +67,29 @@ namespace Volund.Scenarios.Framework
                 ctx.Log("explicit only: needs " + missing);
                 return Guarded(ctx, body);
             }, timeoutSeconds));
+        }
+
+        /// <summary>
+        /// A scenario that puts a Volund service into an outage through <see cref="TestOutages"/>: on a client or host, in a
+        /// game started with <see cref="TestOutages.Argument"/> (the bench passes it when the flavour's test_args name it).
+        /// Registered as an ordinary scenario in such a game; otherwise explicit-only, naming the argument, and it fails when
+        /// run without it.
+        /// </summary>
+        public void WithTestOutages(string name, Func<TestContext, IEnumerator> body, float timeoutSeconds = TestRegistry.DefaultTimeoutSeconds)
+        {
+            Func<TestContext, IEnumerator> needs = ctx => NeedsTestOutages(ctx, body);
+            if (TestOutages.Enabled) Scenario(name, needs, timeoutSeconds);
+            else Explicit(name, $"the game argument {TestOutages.Argument} (Volund.TestOutages; a flavour's test_args)", needs, timeoutSeconds);
+        }
+
+        private static IEnumerator NeedsTestOutages(TestContext ctx, Func<TestContext, IEnumerator> body)
+        {
+            if (!TestOutages.Enabled)
+            {
+                ctx.Fail($"this game was not started with {TestOutages.Argument}: Volund.TestOutages refuses every outage");
+                yield break;
+            }
+            yield return body(ctx);
         }
 
         /// <summary>A server check: runs only on a client joined to the dedicated test server. Its name starts with volund.server.</summary>
@@ -162,11 +185,12 @@ namespace Volund.Scenarios.Framework
         }
 
         /// <summary>The server's sleep-skip plan note. One per plugin: a second group setting it is refused.</summary>
-        public void SkipPlan(Func<double, double, string> plan)
+        public void SkipPlanDescriber(Func<double, double, string> describe)
         {
             RequireGroup();
-            if (hooks.Contains("skipPlan") || stagedHooks.Contains("skipPlan")) throw new InvalidOperationException("skipPlan is already set by another group");
-            Hook("skipPlan", () => Hooks.SetSkipPlanDescriber(owner, plan));
+            if (hooks.Contains("skipPlanDescriber") || stagedHooks.Contains("skipPlanDescriber"))
+                throw new InvalidOperationException("skipPlanDescriber is already set by another group");
+            Hook("skipPlanDescriber", () => Hooks.SetSkipPlanDescriber(owner, describe));
         }
 
         // ---------------------------------------------------------------- the plugin's side

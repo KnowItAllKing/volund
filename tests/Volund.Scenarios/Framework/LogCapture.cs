@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Bench.Harness;
 using BepInEx;
 using BepInEx.Logging;
 
@@ -50,20 +51,25 @@ namespace Volund.Scenarios.Framework
     }
 
     /// <summary>
-    /// BepInEx's own log file of this process (BepInEx/LogOutput.log), read while the game writes it, for lines logged
-    /// before this plugin loaded. BepInEx flushes it on a timer, so a line can arrive a few seconds late: wait on it.
+    /// BepInEx's own log file of this process, read while the game writes it, for lines logged before this plugin loaded.
+    /// The file is the one the harness names (<see cref="HarnessMode.LogFile"/>: BepInEx's own disk listener's file, which
+    /// is LogOutput.log.1 when another process took LogOutput.log); never guessed. BepInEx flushes it on a timer, so a line
+    /// can arrive a few seconds late: wait on it.
     /// </summary>
     public static class LogFile
     {
         /// <summary>The file's path relative to the profile folder, as scenarios name it in messages.</summary>
-        public const string RelativePath = "BepInEx/LogOutput.log";
+        public static string RelativePath => HarnessMode.LogFile ?? "the BepInEx log (the harness does not name it)";
 
-        /// <summary>The file's lines, or null when it cannot be read.</summary>
+        /// <summary>The file's lines, or null when the harness does not name it or it cannot be read.</summary>
         public static List<string> ReadLines()
         {
             try
             {
-                string path = Path.Combine(Paths.BepInExRootPath, "LogOutput.log");
+                string relative = HarnessMode.LogFile;
+                string profile = Directory.GetParent(Paths.BepInExRootPath)?.FullName;
+                if (string.IsNullOrEmpty(relative) || string.IsNullOrEmpty(profile)) return null;
+                string path = Path.Combine(profile, relative.Replace('/', Path.DirectorySeparatorChar));
                 if (!File.Exists(path)) return null;
                 using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 using (var reader = new StreamReader(stream))

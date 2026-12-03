@@ -359,6 +359,6 @@ namespace Volund
         }
 
         private void QueueEnding(Operation op, string reason) =>
-            service.QueueEnding(this, new HoldEnding(op.Frame, reason, op.Phase >= Phase.Starting, op.DriveGrantSent));
+            service.QueueEnding(this, new HoldEnding(op.Frame, reason, op.Phase >= Phase.Starting, op.DriveGrantSent, op.Phase == Phase.Running));
     }
 }

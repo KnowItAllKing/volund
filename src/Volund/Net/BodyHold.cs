@@ -152,13 +152,14 @@ namespace Volund
     /// that would otherwise depend on a payer's report of its outcome.</summary>
     public readonly struct HoldEnding
     {
-        internal HoldEnding(HoldFrame frame, string reason, bool paymentConfirmed, bool driveGrantSent)
+        internal HoldEnding(HoldFrame frame, string reason, bool paymentConfirmed, bool driveGrantSent, bool payerCharged)
         {
             HoldId = frame.Id;
             Target = frame.Target;
             Reason = HoldFrame.ReplyReason(reason);
             PaymentConfirmed = paymentConfirmed;
             DriveGrantSent = driveGrantSent;
+            PayerCharged = payerCharged;
         }
 
         /// <summary>Original operation identifier.</summary>
@@ -166,13 +167,22 @@ namespace Volund
         /// <summary>Target key in the operation's world session.</summary>
         public ObjectKey Target { get; }
         /// <summary>The reason used in the server's reply to the payer. After the owner declines or refuses, this is the owner's
-        /// own text, so it is that machine's claim; the two flags are the server's own knowledge.</summary>
+        /// own text, so it is that machine's claim; the flags are the server's own knowledge.</summary>
         public string Reason { get; }
-        /// <summary>Whether the server accepted the payer's payment confirmation before the operation ended.</summary>
+        /// <summary>Whether the server accepted the payer's payment confirmation before the operation ended. This does not
+        /// say the payer was charged: an operation that ends after payment but before the owner's start receipt reaches the
+        /// server refunds the payer, with this flag still true. Read <see cref="PayerCharged"/> for the charge.</summary>
         public bool PaymentConfirmed { get; }
         /// <summary>Whether the server sent or queued a drive grant for this operation to any owner.
         /// A send can succeed without the owner receiving or acting on the grant.</summary>
         public bool DriveGrantSent { get; }
+        /// <summary>Whether the payer keeps its payment: true when the operation ended after the server accepted the owner's
+        /// start receipt, and the server's reply to the payer is <see cref="HoldOutcomeKind.Ended"/>. False when it ended
+        /// before that point: the reply is <see cref="HoldOutcomeKind.Aborted"/>, and a payer that had paid is refunded.
+        /// This is the server's decision, and the payer applies it when that reply arrives. When the server's own hold service
+        /// stops or its session ends while the operation is live, no reply is sent: the payer then settles by its own cutoff,
+        /// and this flag is the server's view only.</summary>
+        public bool PayerCharged { get; }
     }
 
     /// <summary>In-memory payer ticket.</summary>

@@ -563,7 +563,7 @@ public class PeerProtocolTests
     }
 
     [Fact]
-    public void TransportLossDropsKeptFramesAsSessionEnded()
+    public void TransportLossDropsKeptFramesAsUnavailable()
     {
         var transport = new FakeTransport { QueueBytes = 10240 };
         var protocol = ConnectedServer(transport, new CallbackGuard(_ => { }));
@@ -579,7 +579,7 @@ public class PeerProtocolTests
         protocol.Update();
         protocol.Update();
         Assert.Equal(sent, transport.Sent.Count);
-        Assert.Equal(KeptDropReason.SessionEnded, Assert.Single(drops).Reason);
+        Assert.Equal(KeptDropReason.Unavailable, Assert.Single(drops).Reason);
         Assert.Equal(1, protocol.KeptDrops);
     }
 

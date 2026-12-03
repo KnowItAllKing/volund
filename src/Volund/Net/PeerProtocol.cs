@@ -698,9 +698,14 @@ namespace Volund.Net
         private void FlushKept()
         {
             if (keptTotal == 0) return;
-            if (!transport.Available || !IsServer)
+            if (!IsServer)
             {
                 foreach (var link in links.Values) DropLinkKept(link, KeptDropReason.SessionEnded);
+                return;
+            }
+            if (!transport.Available)
+            {
+                DropAllKept(KeptDropReason.Unavailable);
                 return;
             }
             foreach (var pair in links)
@@ -766,8 +771,14 @@ namespace Volund.Net
                     flushed += item.Size + SocketOverhead;
                     room = Math.Min(OutboundSpace(peer), Math.Max(0, initialRoom - flushed));
                 }
+                else if (transport.Available)
+                    DropKept(item, KeptDropReason.Disconnected);
                 else
-                    DropKept(item, transport.Available ? KeptDropReason.Disconnected : KeptDropReason.SessionEnded);
+                {
+                    DropKept(item, KeptDropReason.Unavailable);
+                    DropAllKept(KeptDropReason.Unavailable);
+                    break;
+                }
             }
             blockedChannels.Clear();
         }

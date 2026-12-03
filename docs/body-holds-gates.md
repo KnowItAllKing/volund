@@ -142,6 +142,12 @@ These need a second account and cannot run today. Synchronize the machines' cloc
     - Give a dropped item a nonzero angular velocity. Use `Peers.KeyOf(itemDrop)` and run with both `PauseLocomotion` and `SuppressSpinWhileDriven` enabled. Return a nonzero velocity into clear space from `Step`.
     - The hold reports `Committed` once. Check that the item moves in the commanded direction and its rigidbody has zero angular velocity after every applied command while driven.
 
+21. **`holds.local.unload-ending`**
+    - On a listen host, register the test scope on the host and subscribe to `scope.OperationEnded` there. Start a 30 s hold on a creature and wait for `Committed`.
+    - While the hold is live, destroy the Volund plugin object without quitting the game, so that `VolundPlugin.OnDestroy` stops body holds.
+    - Exactly one `HoldEnding` arrives for that hold ID, on a frame after the unload and not inside a Volund callback. `PaymentConfirmed` and `DriveGrantSent` are both true.
+    - Repeat with the plugin object destroyed from inside the hold's `Step` on the host. The ending still arrives once, on a later frame, not inside that `Step`.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -166,3 +172,4 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 | `pair.holds.moving-handoff` | two clients | no |
 | `holds.local.pause-locomotion` | single player or host | yes |
 | `holds.local.loose-spin` | single player or host | yes |
+| `holds.local.unload-ending` | single player or host | no |

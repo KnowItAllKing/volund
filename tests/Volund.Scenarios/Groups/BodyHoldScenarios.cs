@@ -24,6 +24,9 @@ namespace Volund.Scenarios.Groups
         private const string DeadlineReached = "Deadline reached";
         private const string FixtureKey = "volund.test.hold-fixture";
         private const string StopKey = "volund.test.hold-stop";
+        private const string SpinPrefab = "Stone";
+        private const string PauseGaps = "a controllable post-prepare setup timeout, a public service stop, and " +
+            "locomotion observations across world exit, reload, or owner handoff";
         private static readonly int NoteKey = "volund.body.hold-note.v1".GetStableHashCode();
         private static readonly Source Source = new Source("volund.test", "hold");
         private static readonly byte[] Contact = Encode(new Vector3(.125f, .25f, 0));
@@ -45,6 +48,9 @@ namespace Volund.Scenarios.Groups
             Host(r, "expiry", Expiry);
             Host(r, "save-load", ctx => ReloadHost(ctx, false), 180f);
             Host(r, "sleep", Sleep);
+            r.Explicit(Local + "pause-locomotion", PauseGaps, PauseLocomotion);
+            r.HostOnly(Local + "pause-locomotion", "requires a local creature and follow target");
+            Host(r, "loose-spin", LooseSpin);
             r.ServerCheck(Server + "rebuild-alive", ctx => Rebuild(ctx, true));
             r.ServerCheck(Server + "from-server", FromServer);
             r.ServerCheck(Server + "relog-payer", RelogPayer, 240f);
@@ -60,6 +66,7 @@ namespace Volund.Scenarios.Groups
 
             r.FixturePrefab(Creatures.Boar);
             r.FixturePrefab("piece_bed02");
+            r.FixturePrefab(SpinPrefab);
             s_requests = r.Query("volund-hold", Answer);
             s_query = r.Query("volund-hold-state", State);
             r.RecoverStep(Recover);
@@ -277,6 +284,327 @@ namespace Volund.Scenarios.Groups
             if (body.GetBaseAI() is BaseAI ai) ai.enabled = false;
         }
 
+        private sealed class SettingsRules : BodyHoldRules
+        {
+            private readonly Component body;
+            private readonly Func<HoldPrepare> prepare;
+            private readonly Func<Velocity> step;
+
+            internal SettingsRules(Component body, Func<HoldPrepare> prepare, Func<Velocity> step)
+            {
+                this.body = body;
+                this.prepare = prepare;
+                this.step = step;
+                PauseLocomotion = true;
+            }
+
+            public override string ServerAdmit(HoldRequest request) => null;
+            public override HoldPrepare OwnerPrepare(HoldRequest request, object candidate) =>
+                ReferenceEquals(candidate, body) ? prepare() : HoldPrepare.Refuse("Expected the scenario fixture");
+            public override bool OwnerRestore(HoldSnapshot snapshot, object candidate) => ReferenceEquals(candidate, body);
+            public override Velocity Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds) => step();
+        }
+
+        private enum PauseEnd { Refusal, Expiry, Release, Disposal }
+
+        private sealed class FollowProbe
+        {
+            internal MonsterAI Ai;
+            internal GameObject Target;
+            internal int Calls;
+        }
+
+        private static FollowProbe s_followProbe;
+
+        private static void Followed(BaseAI __instance, GameObject __0)
+        {
+            if (s_followProbe is FollowProbe probe && __instance == probe.Ai && __0 == probe.Target)
+                probe.Calls++;
+        }
+
+        private static IEnumerator PauseLocomotion(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+
+            // BaseAI.Follow is the native move-to-target branch beyond 3 m (BaseAI.cs:425-436).
+            var harmony = new Harmony(ScenarioPlugin.Guid + ".hold-follow");
+            scope.Undo("follow observation", () =>
+            {
+                s_followProbe = null;
+                harmony.UnpatchSelf();
+            });
+            var follow = AccessTools.Method(typeof(BaseAI), "Follow", new[] { typeof(GameObject), typeof(float) });
+            if (follow == null)
+            {
+                ctx.Fail("Cannot observe the creature's native BaseAI.Follow call");
+                yield break;
+            }
+            harmony.Patch(follow, postfix: new HarmonyMethod(typeof(BodyHoldScenarios), nameof(Followed)));
+            foreach (PauseEnd end in new[] { PauseEnd.Refusal, PauseEnd.Expiry, PauseEnd.Release, PauseEnd.Disposal })
+            {
+                yield return PauseRun(ctx, end);
+                if (ctx.Failed) break;
+                yield return null;
+            }
+            ctx.Fail("Cannot assert pause recovery without " + PauseGaps);
+        }
+
+        private static bool FindFollowLane(TestContext ctx, out Vector3 start, out Vector3 goal)
+        {
+            // The harness points use ZoneSystem.GetGroundHeight, which rays against terrain (ZoneSystem.cs:2747-2756).
+            // Sample the whole lane for grade. The fixture must also demonstrate native progress along it.
+            for (int degrees = 0; degrees < 360; degrees += 30)
+            {
+                start = Creatures.Beside(ctx, 16f, degrees);
+                goal = Creatures.Beside(ctx, 25f, degrees);
+                float height = start.y;
+                bool level = true;
+                for (int distance = 17; distance <= 25; distance++)
+                {
+                    float next = distance == 25 ? goal.y : Creatures.Beside(ctx, distance, degrees).y;
+                    if (Mathf.Abs(next - height) > .05f)
+                    {
+                        level = false;
+                        break;
+                    }
+                    height = next;
+                }
+                if (level) return true;
+            }
+            start = goal = default;
+            return false;
+        }
+
+        private static Vector3 Horizontal(Vector3 value) => new Vector3(value.x, 0f, value.z);
+
+        private static IEnumerator PauseRun(TestContext ctx, PauseEnd end)
+        {
+            using var scope = Scope.Open(ctx);
+            ctx.Log("Pause locomotion ending by " + end);
+            if (!FindFollowLane(ctx, out Vector3 start, out Vector3 goal))
+            {
+                ctx.Fail("Cannot observe native locomotion without a level follow lane near home");
+                yield break;
+            }
+            Character creature = null;
+            yield return Creatures.Spawn(ctx, Creatures.Boar, start, body => creature = body);
+            if (!creature) yield break;
+            // Destroy this run's owned fixture before the next one uses the lane. ZNetView.Destroy
+            // delegates to ZNetScene.Destroy, which removes the owned record (ZNetView.cs:222-225;
+            // ZNetScene.cs:116-129). The harness still tracks it if the view is lost during the run.
+            var view = creature.GetComponent<ZNetView>();
+            scope.Undo("remove the follow creature", () =>
+            {
+                if (view && ZNetScene.instance && view.IsValid() && view.IsOwner()) view.Destroy();
+            });
+
+            // Character caches the Rigidbody in Awake and exposes its BaseAI (Character.cs:666, 4309-4312).
+            var rigidbody = creature.GetComponent<Rigidbody>();
+            if (!rigidbody || !(creature.GetBaseAI() is MonsterAI ai))
+            {
+                ctx.Fail("The follow fixture needs a Rigidbody and MonsterAI");
+                yield break;
+            }
+
+            var target = new GameObject("Hold follow target");
+            scope.Undo("follow target", () => UnityEngine.Object.Destroy(target));
+            target.transform.position = goal;
+            var follow = new FollowProbe { Ai = ai, Target = target };
+            s_followProbe = follow;
+            scope.Undo("follow fixture observation", () => s_followProbe = null);
+            // MakeTame clears combat targets. SetFollowTarget stores the object's reference, and the
+            // no-combat-target branch calls Follow (MonsterAI.cs:225-231, 482-493, 945-953).
+            ai.MakeTame();
+            ai.SetFollowTarget(target);
+            // BaseAI.OnEnable puts the fixture back in the native AI update list (BaseAI.cs:259-268).
+            ai.enabled = true;
+
+            var source = new Source("volund.test", "hold-pause-" + end.ToString().ToLowerInvariant());
+            var lowerRank = new Source("volund.test", "hold-pause-observer", priority: -1);
+            var key = Peers.KeyOf(creature);
+            Vector3 direction = Horizontal(goal - start).normalized;
+            Vector3 initial = rigidbody.position;
+            // IsOnGround uses recent ground contact or a sleeping Rigidbody (Character.cs:2860-2867).
+            bool Following() => follow.Calls != 0 && creature && creature.IsOnGround() &&
+                CreatureBodies.HandoffReady(creature, out _) && ai.GetFollowTarget() == target &&
+                Vector3.Dot(rigidbody.linearVelocity, direction) > .2f &&
+                Vector3.Distance(rigidbody.position, goal) > 3.5f;
+            yield return Waits.Until(ctx, () => Following() && CreatureBodies.CanClaim(creature, lowerRank) &&
+                Vector3.Dot(rigidbody.position - initial, direction) > .15f, 6, "native locomotion toward the fixed target");
+            if (ctx.Failed) yield break;
+
+            const float stillTolerance = .02f;
+            Vector3 preparedAt = default;
+            bool prepared = false;
+            int commands = 0, paymentCalls = 0;
+            var outcomes = new List<HoldOutcome>();
+            var rules = new SettingsRules(creature, () =>
+            {
+                if (!Following()) return HoldPrepare.Refuse("Fixture was no longer following at prepare");
+                preparedAt = rigidbody.position;
+                prepared = true;
+                return HoldPrepare.Ready();
+            }, () =>
+            {
+                commands++;
+                return Velocity.Zero;
+            });
+            var holds = scope.Add("pause hold scope", BodyHolds.Register(source, rules));
+            // Mutation check: make BodyHoldScope.Pause return true without pausing. Payment sees native velocity.
+            var ticket = holds.Request(key, Array.Empty<byte>(), 2, () =>
+            {
+                paymentCalls++;
+                // An enabled zero-velocity command would also stop the fixture. Check payment before the first Step.
+                ctx.Assert(prepared && commands == 0 && Vector3.Distance(rigidbody.position, preparedAt) <= stillTolerance &&
+                    Horizontal(rigidbody.linearVelocity).magnitude <= .02f,
+                    "creature stopped after successful prepare and before payment completed");
+                return end != PauseEnd.Refusal;
+            }, _ => { }, outcomes.Add);
+
+            int heldSamples = 0;
+            float maxDrift = 0f;
+            bool requestedEnd = false;
+            bool committed = false;
+            double deadline = double.PositiveInfinity;
+            double limit = Time.realtimeSinceStartupAsDouble + 9;
+            while (!ctx.Failed && Time.realtimeSinceStartupAsDouble < limit)
+            {
+                yield return new WaitForFixedUpdate();
+                if (!creature || !CreatureBodies.HandoffReady(creature, out _))
+                {
+                    ctx.Fail("Lost the locally owned pause fixture while sampling");
+                    yield break;
+                }
+                // A lower-ranked source is refused while the hold's claim is reserved or driving.
+                bool claimed = !CreatureBodies.CanClaim(creature, lowerRank);
+                if (prepared && claimed)
+                {
+                    heldSamples++;
+                    maxDrift = Mathf.Max(maxDrift, Vector3.Distance(rigidbody.position, preparedAt));
+                }
+                if (outcomes.Count > 0 && outcomes[0].Kind == HoldOutcomeKind.Committed)
+                {
+                    committed = true;
+                    deadline = outcomes[0].Deadline;
+                }
+                bool finished = outcomes.Any(o => o.Kind != HoldOutcomeKind.Committed);
+                if (committed && !requestedEnd && Observe.WorldTime < deadline && (!claimed || finished))
+                    ctx.Fail("The live creature hold stopped before the selected ending");
+                if (finished && !claimed) break;
+                if (requestedEnd || !committed || commands < 12) continue;
+                if (end == PauseEnd.Release)
+                {
+                    requestedEnd = holds.Release(ticket.Id);
+                    ctx.Assert(requestedEnd, "explicit release accepted");
+                }
+                else if (end == PauseEnd.Disposal)
+                {
+                    requestedEnd = true;
+                    holds.Dispose();
+                }
+            }
+
+            ctx.Assert(prepared && paymentCalls == 1, "successful prepare followed by one payment attempt");
+            ctx.Assert(maxDrift <= stillTolerance,
+                $"creature stayed within {stillTolerance} m of prepare across {heldSamples} reserved or driven fixed steps (max {maxDrift:F3} m)");
+            if (end == PauseEnd.Refusal)
+            {
+                ctx.Assert(commands == 0 && outcomes.Count == 1 && outcomes[0].Kind == HoldOutcomeKind.Aborted &&
+                    outcomes[0].Reason == "Payment declined or reservation expired", "payment refusal aborted the prepared reservation");
+            }
+            else
+            {
+                string expected = end == PauseEnd.Expiry ? DeadlineReached : end == PauseEnd.Release ? "Released" : "Scope closed";
+                ctx.Assert(commands >= 12 && heldSamples >= 12 && outcomes.Count == 2 &&
+                    outcomes[0].Kind == HoldOutcomeKind.Committed && outcomes[1].Kind == HoldOutcomeKind.Ended &&
+                    outcomes[1].Reason == expected, $"the sampled hold committed and ended by {end}");
+            }
+            if (ctx.Failed) yield break;
+            ctx.Assert(CreatureBodies.CanClaim(creature, lowerRank), "reservation or hold released the local claim");
+
+            int calls = follow.Calls;
+            Vector3 stopped = rigidbody.position;
+            yield return Waits.Until(ctx, () => follow.Calls > calls && Following() &&
+                Vector3.Dot(rigidbody.position - stopped, direction) > .15f, 4, "native locomotion resumed toward the same target");
+        }
+
+        private static IEnumerator LooseSpin(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+
+            // Start in open air to keep the physics solve free of ground contacts while the item rises.
+            var go = ctx.SpawnPrefab(SpinPrefab, Creatures.Beside(ctx, 10f) + Vector3.up * 12f);
+            if (!go) yield break;
+            FixtureScenery.Track(ctx, go, SpinPrefab);
+            // ItemDrop caches the prefab's Rigidbody and ZNetView in Awake (ItemDrop.cs:1293-1306).
+            var item = go.GetComponent<ItemDrop>();
+            var rigidbody = go.GetComponent<Rigidbody>();
+            if (!item || !rigidbody)
+            {
+                ctx.Fail("Dropped stone needs an ItemDrop and Rigidbody");
+                yield break;
+            }
+            var source = new Source("volund.test", "hold-loose-spin");
+            var key = Peers.KeyOf(item);
+            ctx.Assert(key.IsValid, "Peers.KeyOf resolved the dropped item");
+            yield return Waits.Until(ctx, () => LooseBodies.HandoffReady(item, out _) &&
+                LooseBodies.CanClaim(item, source), 5, "local item is ready to drive");
+            if (ctx.Failed) yield break;
+            if (rigidbody.SweepTest(Vector3.up, out _, 5f, QueryTriggerInteraction.Ignore))
+            {
+                ctx.Fail("The dropped item needs five metres of clear space above it");
+                yield break;
+            }
+
+            const float upSpeed = 2f;
+            int commands = 0, sampled = 0;
+            double commandTick = 0;
+            bool spunBeforeFirst = false;
+            Vector3 before = default;
+            float minAdvance = float.PositiveInfinity;
+            var outcomes = new List<HoldOutcome>();
+            var rules = new SettingsRules(item, () => HoldPrepare.Ready(), () =>
+            {
+                if (commands == 0) spunBeforeFirst = rigidbody.angularVelocity.sqrMagnitude > .01f;
+                before = rigidbody.position;
+                commandTick = Time.fixedTimeAsDouble;
+                commands++;
+                return new Velocity(0, upSpeed, 0);
+            }) { SuppressSpinWhileDriven = true };
+            var holds = scope.Add("loose spin hold scope", BodyHolds.Register(source, rules));
+            // Mutation check: omit StopSpin from BodySubject.FixedStep. The first applied command leaves visible spin.
+            rigidbody.angularVelocity = Vector3.up * 6f;
+            holds.Request(key, Array.Empty<byte>(), 2, () => true, _ => { }, outcomes.Add);
+
+            int spinningSamples = 0;
+            double limit = Time.realtimeSinceStartupAsDouble + 9;
+            while (!outcomes.Any(o => o.Kind != HoldOutcomeKind.Committed) && Time.realtimeSinceStartupAsDouble < limit)
+            {
+                yield return new WaitForFixedUpdate();
+                if (commands == sampled) continue;
+                if (!rigidbody || commands != sampled + 1 || commandTick != Time.fixedTimeAsDouble)
+                {
+                    ctx.Fail("Cannot match every loose-body command to its own fixed-step physics sample");
+                    yield break;
+                }
+                sampled++;
+                if (!rigidbody.angularVelocity.Equals(Vector3.zero)) spinningSamples++;
+                minAdvance = Mathf.Min(minAdvance, Vector3.Dot(rigidbody.position - before, Vector3.up));
+            }
+
+            ctx.Assert(outcomes.Count == 2 && outcomes[0].Kind == HoldOutcomeKind.Committed &&
+                outcomes[1].Kind == HoldOutcomeKind.Ended && outcomes[1].Reason == DeadlineReached,
+                "the dropped item committed once and ran to its deadline with both settings enabled");
+            ctx.Assert(spunBeforeFirst, "the dropped item was still spinning just before the first command");
+            ctx.Assert(sampled > 1 && sampled == commands && minAdvance > 0f,
+                $"item advanced in the commanded direction in all {sampled} sampled command steps");
+            ctx.AssertEqual(spinningSamples, 0, "the dropped item had zero angular velocity after every sampled command");
+        }
+
         private static IEnumerator Open(TestContext ctx, Scope scope)
         {
             ctx.Log("Valheim " + global::Version.GetVersionString());
@@ -478,7 +806,8 @@ namespace Volund.Scenarios.Groups
             player.AttachStart(bed.m_spawnPoint, bedObject, false, true, false, "attach_bed", new Vector3(0, .5f, 0));
             yield return Waits.Until(ctx, () => TimeObservations.SkipPlans().Length > planned, 5, "the game began a sleep skip");
             if (ctx.Failed) yield break;
-            ctx.Assert(TimeObservations.SkipPlans().Last().NativeTarget > trace.Deadline, "the game planned a skip past the deadline");
+            var plan = TimeObservations.SkipPlans().Last();
+            ctx.Assert(plan.OriginalRan && plan.Target > trace.Deadline, "the game planned a skip past the deadline");
             yield return Waits.Until(ctx, () => Observe.WorldTime >= trace.Deadline, 10, "sleep crossed the hold deadline");
             int crossing = Time.frameCount;
             yield return Waits.Until(ctx, () => trace.Finished && !env.IsTimeSkipping(), 20, "hold ended and the native sleep skip finished");

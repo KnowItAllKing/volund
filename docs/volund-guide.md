@@ -936,7 +936,7 @@ Disposing a scope or handler that the outage already closed does nothing, so "di
 - a Volund update runs while server records are unusable. That happens after a test outage of records or of the peer channel, and after a genuine fault in either, which lasts for the session;
 - Volund unloads.
 
-A world load, unload or change, the end of a session, and a server shutdown with the game still running do not dispose it. The scope resets, reads `Ready` false, and becomes ready again once the next world's records are indexed. If the outage started and ended before any Volund update ran, and `TestOutages.Deliver()` raised both notices, body holds and owner requests start afresh at the next update. Until then `Register` and `Handle` throw `ServiceUnavailableException`. Register again after that update, or treat that exception as "try again on the next update". Genuine faults never come back during a session.
+A world load, unload or change does not dispose it, and neither does a client's session ending by leaving the server or by the server going away. The scope resets, reads `Ready` false, and becomes ready again once the next world's records are indexed. If the outage started and ended before any Volund update ran, and `TestOutages.Deliver()` raised both notices, body holds and owner requests start afresh at the next update. Until then `Register` and `Handle` throw `ServiceUnavailableException`. Register again after that update, or treat that exception as "try again on the next update". Genuine faults never come back during a session.
 
 ## Diagnosing service issues after a game update
 

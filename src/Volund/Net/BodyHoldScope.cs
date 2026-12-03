@@ -197,6 +197,7 @@ namespace Volund
                     Finish(t, f, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
                     break;
                 case HoldOp.Committed:
+                    if (t.Pending) t.EndBy = World.Now + Left(f, t.Frame.Seconds) + confirm;
                     t.Frame.Deadline = f.Deadline;
                     Finish(t, f, HoldOutcomeKind.Committed);
                     break;
@@ -225,6 +226,14 @@ namespace Volund
             if (fromServer && (f.Op == HoldOp.Revoke || f.Op == HoldOp.Empty)) Owner(f);
             if (Peers.IsServer && f.Receipt != Guid.Empty && (f.Op == HoldOp.Request || f.Op == HoldOp.Query || f.Op == HoldOp.Release))
                 Reply(connection, f, HoldOp.Missing, "Operation is no longer active", 0);
+        }
+
+        internal const string ServerGone = "Server connection ended";
+        // World seconds the hold had left when the payer heard Committed, at most the requested seconds.
+        private double Left(HoldFrame committed, double seconds)
+        {
+            double left = committed.Deadline - World.WorldTime;
+            return double.IsFinite(left) ? Math.Min(Math.Max(left, 0), seconds) : seconds;
         }
 
         // How long frames for one operation of this scope can keep arriving: a payer's ticket stays pending at most
@@ -256,7 +265,18 @@ namespace Volund
                     Finish(t, expired, HoldOutcomeKind.Aborted);
                     continue;
                 }
-                if (Peers.Server == 0 || Peers.Connection(Peers.Server).Peer == 0) continue;
+                if (Peers.Server == 0 || Peers.Connection(Peers.Server).Peer == 0)
+                {
+                    // No server, for instance back at the main menu: a committed hold has ended there by now. It ends
+                    // here too, charge kept, on the monotonic clock alone: no world is needed.
+                    if (t.Committed && World.Now >= t.EndBy)
+                    {
+                        var gone = t.Frame.Copy(HoldOp.Ended);
+                        gone.Reason = ServerGone;
+                        Finish(t, gone, HoldOutcomeKind.Ended);
+                    }
+                    continue;
+                }
                 if (t.Frame.Session != Peers.Server)
                 {
                     Finish(t, t.Frame, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);

@@ -126,7 +126,9 @@ namespace Volund
         Committed,
         /// <summary>The operation failed before the server accepted the receipt.</summary>
         Aborted,
-        /// <summary>A committed operation ended.</summary>
+        /// <summary>A committed operation ended; the payer keeps its charge. Usually the server's answer. A payer with no
+        /// server connection ends it itself, with the reason "Server connection ended", once the hold must have ended on
+        /// the server: this can come with no world and no local player loaded, for instance at the main menu.</summary>
         Ended
     }
 
@@ -186,6 +188,8 @@ namespace Volund
         internal readonly ConsumerAction<HoldOutcome> Refund, Outcome;
         internal bool Attempted, Paying, Paid, Committed, Releasing;
         internal double Next, ConfirmBy;
+        // Monotonic time by which a committed hold must have ended on the server: what it had left at commit, plus C.
+        internal double EndBy;
         /// <summary>Original operation ID.</summary>
         public Guid Id => Frame.Id;
         /// <summary>Awaiting a payment decision.</summary>

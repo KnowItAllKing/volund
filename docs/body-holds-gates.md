@@ -148,6 +148,24 @@ These need a second account and cannot run today. Synchronize the machines' cloc
     - Exactly one `HoldEnding` arrives for that hold ID, on a frame after the unload and not inside a Volund callback. `PaymentConfirmed` and `DriveGrantSent` are both true.
     - Repeat with the plugin object destroyed from inside the hold's `Step` on the host. The ending still arrives once, on a later frame, not inside that `Step`.
 
+## A service outage on a single player or listen host
+
+22. **`holds.local.outage-restart`**
+    - Run in a game started with `--volund-test-outages`. Register a scope for `volund.test/hold-outage` with `ConfirmSeconds` 3 and spawn a creature the host owns.
+    - `TestOutages.Inject(source, "body-holds", reason)`, then `TestOutages.Deliver()`. During the outage `Api.IsUsable("body-holds")` is false, `BodyHolds.Register` throws `ServiceUnavailableException`, and a request on the scope from before answers `Aborted` at once, with no debit. Let a frame pass so a Volund update runs.
+    - Dispose the handle. `body-holds` is usable at once, `BodyHolds.LongestConfirmSeconds` is still at least 3, and `BodyHolds.Register` with the same source succeeds at once. A request on the scope from before still answers `Aborted`.
+    - A 2 s hold on the scope registered after the outage reports `Committed`, then `Ended` with `Reason == "Deadline reached"`, with one debit and no refund. That scope drives the creature; the scope from before never prepares, restores or drives.
+    - Inject and dispose again in the same frame, before any Volund update. `BodyHolds.Register` then throws `ServiceUnavailableException`, never `NullReferenceException`. Two frames later it succeeds.
+    - The log has no Volund exception and no `body-holds disabled after a fault` line.
+
+## Disposing and registering again on one client on a dedicated server
+
+23. **`server.holds.re-register`**
+    - In the first session, the client holds a creature it owns with a 4 s hold and waits for `Committed`. It disposes its scope for `volund.test/hold` while the hold runs.
+    - Right after the dispose, `BodyHolds.IsClosing(source)` is true, and `BodyHolds.Register` with the same source throws `ArgumentException` whose message contains "A body hold scope for volund.test/hold was disposed and is still closing; register again once BodyHolds.IsClosing(source) is false."
+    - `IsClosing` turns false within 6 s of the dispose: the ticket's bound is the 4 s it had left at commit plus `ConfirmSeconds`, and with the server connected the release is ordinarily answered within a round trip. Log the measured time.
+    - `BodyHolds.Register` with the same source then succeeds. The ticket reported `Committed`, then `Ended`, with one debit and no refund.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -173,3 +191,5 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 | `holds.local.pause-locomotion` | single player or host | yes |
 | `holds.local.loose-spin` | single player or host | yes |
 | `holds.local.unload-ending` | single player or host | no |
+| `holds.local.outage-restart` | single player or host, test outages on | no |
+| `server.holds.re-register` | one client on a dedicated server | no |

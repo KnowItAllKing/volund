@@ -89,6 +89,88 @@ public partial class BodyHoldTests
         Assert.Contains(s.Kit.Trace, e => e.Kind == "warning" && e.Data.Contains("ending listener fault"));
     }
 
+    [Fact]
+    public void AnUnsubscribedListenerHearsNoEnding()
+    {
+        var s = new Setup(admitRefusal: "Refused here");
+        var removed = new List<HoldEnding>();
+        var kept = new List<HoldEnding>();
+        Action<HoldEnding> listener = removed.Add;
+        s.ServerScope.OperationEnded += listener;
+        s.ServerScope.OperationEnded += kept.Add;
+        s.ServerScope.OperationEnded -= listener;
+        var ticket = s.Request();
+        Assert.True(s.Kit.RunUntil(() => !ticket.Pending, 4));
+        s.Kit.Step();
+        Assert.Empty(removed);
+        AssertEnding(kept, ticket, "Refused here", false, false);
+    }
+
+    // Clients raise no ending, also when their own service stops with live tickets.
+    [Fact]
+    public void ClientsRaiseNoEndingWhenTheirServiceStops()
+    {
+        var s = new Setup(stationary: true);
+        var clientReports = new List<HoldEnding>();
+        s.PayerScope.OperationEnded += clientReports.Add;
+        s.OwnerScope.OperationEnded += clientReports.Add;
+        var ticket = s.Start();
+        s.Payer.Holds.Service.Close();
+        s.Owner.Holds.Service.Close();
+        s.Kit.RunUntil(() => false, .5f);
+        Assert.False(ticket.Pending);
+        Assert.Empty(clientReports);
+    }
+
+    // A renewal is a drive grant too. An owner that reports Started for the paid revision before any full grant reached
+    // it is then driven by renewals alone, and its ending still says a grant was sent.
+    [Fact]
+    public void ARenewalAloneCountsAsADriveGrant()
+    {
+        var s = new Setup(stationary: true);
+        var reports = new List<HoldEnding>();
+        s.ServerScope.OperationEnded += reports.Add;
+        var toOwner = s.Kit.Link(s.Kit.Server, s.Owner);
+        var ticket = s.PayerScope.Request(s.Body.Key, Array.Empty<byte>(), 5, () =>
+        {
+            toOwner.QueuedBytes = int.MaxValue;
+            return true;
+        }, _ => s.Refunds++, s.Results.Add);
+        Assert.True(s.Kit.RunUntil(() => s.Kit.Trace.Any(e => e.Kind == "receive" && e.To == s.Kit.Server.Peer &&
+            Message(e)?.Op == HoldOp.Paid && Message(e).Id == ticket.Id), 2));
+        s.Kit.Step();
+        Assert.Empty(SentToOwner(s, ticket.Id));
+
+        var offer = s.Kit.Trace.Select(Message).First(f => f?.Op == HoldOp.Offer && f.Id == ticket.Id);
+        var started = offer.Copy(HoldOp.Started);
+        started.Revision = s.Kit.Server.Holds.Service.Revision;
+        s.ServerScope.Receive(s.Kit.Server.Protocol.Connection(s.Owner.Peer), false, started);
+        toOwner.QueuedBytes = 0;
+        Assert.True(s.Kit.RunUntil(() => SentToOwner(s, ticket.Id).Count != 0, 2));
+        Assert.Equal(new[] { true }, SentToOwner(s, ticket.Id).Distinct());
+        Assert.True(s.ServerScope.Release(ticket.Id));
+        s.Kit.Step();
+        AssertEnding(reports, ticket, "Released", true, true);
+    }
+
+    // Each drive grant the server sent the body's owner for one operation: true for a renewal, false for a full grant.
+    private static List<bool> SentToOwner(Setup s, Guid id)
+    {
+        var sent = new List<bool>();
+        foreach (var e in s.Kit.Trace.Where(e => e.Kind == "send" && e.From == s.Kit.Server.Peer && e.To == s.Owner.Peer))
+        {
+            var bytes = Convert.FromBase64String(e.Data);
+            if (bytes.Length < 11 || bytes[0] != 2) continue;
+            int length = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(9));
+            var key = System.Text.Encoding.UTF8.GetString(bytes, 11, length);
+            var payload = bytes[(11 + length)..];
+            if (key.EndsWith("holds.renew.1"))
+                HoldRenewals.Read(payload, s.Kit.Server.Peer, s.Kit.WorldUid, (_, f) => { if (f.Id == id) sent.Add(true); });
+            else if (HoldFrame.Decode(payload) is { } f && f.Op == HoldOp.Live && f.Id == id) sent.Add(false);
+        }
+        return sent;
+    }
+
     private static void AssertEnding(List<HoldEnding> reports, HoldTicket ticket,
         string reason, bool paid, bool grantSent)
     {

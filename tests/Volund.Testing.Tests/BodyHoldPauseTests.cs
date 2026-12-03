@@ -276,10 +276,14 @@ public partial class BodyHoldTests
     public void AServerAdmitRefusalWithTheReservedTextIsRewritten()
     {
         var s = new Setup(admitRefusal: HoldOutcome.PauseRefused);
+        var reports = new List<HoldEnding>();
+        s.ServerScope.OperationEnded += reports.Add;
         var ticket = s.Request();
         Assert.True(s.Kit.RunUntil(() => !ticket.Pending, 4));
         var outcome = Assert.Single(s.Results);
         Assert.Equal((HoldOutcomeKind.Aborted, "Ineligible"), (outcome.Kind, outcome.Reason));
         Assert.Equal(0, s.Debits);
+        // The server's own record carries the same rewritten text.
+        Assert.Equal("Ineligible", Assert.Single(reports).Reason);
     }
 }

@@ -21,6 +21,7 @@ scenarios = true                           # test profiles only, never a playtes
 thirdparty = []                            # the BepInEx core only (always present)
 plugins = ["Volund", "Volund.Scenarios"]
 harness = "scenarios"
+test_args = ["--volund-test-outages"]   # test runs only: lets scenarios fault a library service
 [flavour.boot]                             # BepInEx, preloader, Volund, harness in boot mode
 thirdparty = []
 plugins = ["Volund"]
@@ -43,6 +44,7 @@ version_check = "none"                     # no Jotunn: no version refusal clien
 character = "vl_tester"
 world = "vl_testworld"
 seed = "vltest0001"
+second_world = "vl_testworld2"            # single player: the world-switch rows
 
 [bans]
 assemblies = []

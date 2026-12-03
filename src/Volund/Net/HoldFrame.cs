@@ -20,6 +20,7 @@ namespace Volund.Net
         internal double Seconds, Start, Deadline, Probe, ConfirmFor;
         internal byte[] Payload = Array.Empty<byte>(), Data = Array.Empty<byte>();
         internal string Reason = "";
+        internal static string ReplyReason(string reason) => OwnerWire.Fits(reason, 256) ? reason ?? "" : "Refused";
         internal HoldFrame Copy(HoldOp op)
         {
             var f = (HoldFrame)MemberwiseClone();
@@ -45,7 +46,7 @@ namespace Volund.Net
             w.Write(Target.User); w.Write(Target.Id); w.Write(WorldUid); w.Write(Session); w.Write(Player); w.Write(Requester);
             w.Write(Sequence); w.Write(Revision); w.Write(Seconds); w.Write(Start); w.Write(Deadline); w.Write(Probe); w.Write(ConfirmFor);
             Write(w, Payload); Write(w, Data);
-            Write(w, OwnerWire.Utf8.GetBytes(OwnerWire.Fits(Reason, 256) ? Reason ?? "" : "Refused"));
+            Write(w, OwnerWire.Utf8.GetBytes(ReplyReason(Reason)));
             return stream.ToArray();
         }
         private static void Write(BinaryWriter w, byte[] bytes) { w.Write((ushort)bytes.Length); w.Write(bytes); }

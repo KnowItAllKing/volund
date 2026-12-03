@@ -27,6 +27,7 @@ namespace Volund
         private readonly ConsumerFunc<HoldSnapshot, object, bool> restore;
         private readonly Dictionary<Guid, HoldTicket> tickets = new Dictionary<Guid, HoldTicket>();
         private readonly Queue<ChannelMessage> inbox = new Queue<ChannelMessage>();
+        private readonly List<ConsumerAction<HoldEnding>> endingListeners = new();
         private bool disposed, closing;
         internal BodyHoldScope(HoldService service, Source source, BodyHoldRules rules)
         {
@@ -43,6 +44,29 @@ namespace Volund
             string record = "holds.1." + source.PluginGuid.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + source.PluginGuid + source.Name;
             scopeId = HoldNote.Scope(record);
             channel = Peers.Open(new Source("volund", record), 4096, message => inbox.Enqueue(message));
+        }
+
+        /// <summary>Receives the server's own record once when each operation ends, during a Volund update on the
+        /// server or host. Use this event for server-side decisions that would otherwise rely on the payer's report.
+        /// Requests refused before an operation is created do not raise this event.</summary>
+        public event Action<HoldEnding> OperationEnded
+        {
+            add { if (value != null) endingListeners.Add(new ConsumerAction<HoldEnding>(value)); }
+            remove
+            {
+                for (int i = endingListeners.Count - 1; i >= 0; i--)
+                    if (endingListeners[i].Wraps(value)) { endingListeners.RemoveAt(i); break; }
+            }
+        }
+
+        internal void NotifyEnding(HoldEnding ending)
+        {
+            if (endingListeners.Count == 0) return;
+            foreach (var listener in endingListeners.ToArray())
+            {
+                listener.Notify(service.Guard, ending, out var error);
+                if (error != null) World.Warn(error);
+            }
         }
 
         /// <summary>Request a hold. The payer supplies an atomic debit and its matching refund. The ticket leaves
@@ -230,8 +254,9 @@ namespace Volund
             if (closing && tickets.Count == 0 && operations.Count == 0 && emptyRecords.Count == 0) Close();
         }
 
-        internal void Reset()
+        internal void Reset(string reason)
         {
+            foreach (var op in operations.Values) QueueEnding(op, reason);
             foreach (var driver in drivers.Values) driver.Lease.Dispose();
             drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); emptyRecords.Clear(); requests.Clear();
             operations.Clear(); byTarget.Clear(); receipts.Clear(); inbox.Clear();
@@ -254,12 +279,13 @@ namespace Volund
 
         internal void Close()
         {
+            const string reason = "Body hold service stopped";
             disposed = true;
             foreach (var t in tickets.Values.ToArray())
             {
                 if (t.Paying) continue;
                 var end = t.Frame.Copy(HoldOp.Release);
-                end.Reason = "Body hold service stopped";
+                end.Reason = reason;
                 Finish(t, end, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
                 if (Peers.IsCurrent(Peers.Connection(Peers.Server))) channel.ToServer(end.Encode());
             }
@@ -272,12 +298,12 @@ namespace Volund
             foreach (var op in operations.Values)
             {
                 Reply(op.Payer, ForPayer(op), op.Phase == Phase.Running ? HoldOp.Ended : HoldOp.Aborted,
-                    "Body hold service stopped", op.Frame.Deadline);
+                    reason, op.Frame.Deadline);
             }
             foreach (var op in operations.Values) World.Remove(op.Frame.Target, op.Frame.Id, publish: false);
             foreach (var driver in drivers.Values)
                 if (driver.Live != null) World.Remove(driver.Key, driver.Live.Id, publish: false);
-            Reset();
+            Reset(reason);
             channel.Dispose();
             service.Remove(source);
         }

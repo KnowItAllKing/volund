@@ -138,6 +138,8 @@ namespace Volund.Testing
             Requests.Router.Close();
             Protocol.Shutdown();
             kit.Retire(Protocol);
+            Holds.Service.ResetSession();
+            kit.Retire(Holds.Service);
             Protocol = new PeerProtocol(new Adapter(this), guard, Version);
             Requests = new KitOwnerRequests(this);
             Holds = new KitBodyHolds(this);
@@ -333,8 +335,13 @@ namespace Volund.Testing
         private readonly HashSet<(KitMachine, KitMachine)> registered = new HashSet<(KitMachine, KitMachine)>();
         private readonly List<KitMachine> joining = new List<KitMachine>();
         private readonly List<PeerProtocol> retired = new List<PeerProtocol>();
+        private readonly List<HoldService> retiredHolds = new();
         private readonly bool clientFirst;
         internal void Retire(PeerProtocol protocol) => retired.Add(protocol);
+        internal void Retire(HoldService service)
+        {
+            if (service.HasEndings) retiredHolds.Add(service);
+        }
         /// <summary>Register fresh server services here after a restart, before connections rejoin.</summary>
         public event Action<KitMachine> ServerStarted;
         /// <summary>Save, then restart the server protocol and reconnect the clients that were online. World time continues
@@ -548,6 +555,11 @@ namespace Volund.Testing
             foreach (var c in Clients) c.Clock.Update();
             Server.Holds.Service.Update();
             foreach (var client in Clients) client.Holds.Service.Update();
+            foreach (var old in retiredHolds.ToArray())
+            {
+                old.DeliverEndings();
+                if (!old.HasEndings) retiredHolds.Remove(old);
+            }
             TickBodies(seconds);
             if (objectViolation != null) throw new InvalidOperationException(objectViolation);
             if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");

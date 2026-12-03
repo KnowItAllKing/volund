@@ -148,6 +148,32 @@ namespace Volund
         public double Deadline { get; }
     }
 
+    /// <summary>The server's record of how a hold operation ended. Use this information for server-side decisions
+    /// that would otherwise depend on a payer's report of its outcome.</summary>
+    public readonly struct HoldEnding
+    {
+        internal HoldEnding(HoldFrame frame, string reason, bool paymentConfirmed, bool driveGrantSent)
+        {
+            HoldId = frame.Id;
+            Target = frame.Target;
+            Reason = HoldFrame.ReplyReason(reason);
+            PaymentConfirmed = paymentConfirmed;
+            DriveGrantSent = driveGrantSent;
+        }
+
+        /// <summary>Original operation identifier.</summary>
+        public Guid HoldId { get; }
+        /// <summary>Target key in the operation's world session.</summary>
+        public ObjectKey Target { get; }
+        /// <summary>The server's reason for ending the operation, as used in its reply to the payer.</summary>
+        public string Reason { get; }
+        /// <summary>Whether the server accepted the payer's payment confirmation before the operation ended.</summary>
+        public bool PaymentConfirmed { get; }
+        /// <summary>Whether the server sent or queued a drive grant for this operation to any owner.
+        /// A send can succeed without the owner receiving or acting on the grant.</summary>
+        public bool DriveGrantSent { get; }
+    }
+
     /// <summary>In-memory payer ticket.</summary>
     public sealed class HoldTicket
     {

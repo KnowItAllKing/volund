@@ -46,9 +46,24 @@ namespace Volund.Game
         internal static void Update()
         {
             if (Service == null) return;
-            if (!ServiceGate.TryRun(ServiceNames.BodyHolds, "updating body holds", () => Service?.Update())) Stop();
+            if (!ServiceGate.TryRun(ServiceNames.BodyHolds, "updating body holds", () => Service?.Update()))
+                Close()?.DeliverEndings();
         }
-        internal static void Stop() { var old = Service; Service = null; old?.Close(); }
+        private static HoldService Close()
+        {
+            var old = Service;
+            Service = null;
+            old?.Close();
+            return old;
+        }
+        internal static void Stop(bool quitting)
+        {
+            var old = Close();
+            if (quitting || old == null || !old.HasEndings && !old.Guard.InCallback) return;
+            var pending = new UnityEngine.GameObject("Volund hold endings");
+            UnityEngine.Object.DontDestroyOnLoad(pending);
+            pending.AddComponent<HoldEndingDelivery>().Service = old;
+        }
         public Guid NewId() => Guid.NewGuid();
         public bool Available => PeerNetwork.Instance.Available && Api.IsUsable(ServiceNames.BodyHolds);
         public double Now => PeerNetwork.Instance.Now;
@@ -76,5 +91,16 @@ namespace Volund.Game
             Api.IsUsable(ServiceNames.LooseBodies) ? LooseBodies.Claim(item, source, step, null) : null;
         public void Observed(Guid id, double deadline) { }
         public void Paid(Guid id) { }
+    }
+
+    // The plugin's update stops on hot unload.
+    internal sealed class HoldEndingDelivery : UnityEngine.MonoBehaviour
+    {
+        internal HoldService Service;
+        private void Update()
+        {
+            Service.DeliverEndings();
+            if (!Service.HasEndings) Destroy(gameObject);
+        }
     }
 }

@@ -14,7 +14,7 @@ namespace Volund
             internal HoldFrame Frame;
             internal PeerConnection Payer, Owner;
             internal Guid Secret;
-            internal bool Settled, HasSnapshot;
+            internal bool Settled, HasSnapshot, DriveGrantSent;
             internal double LastSent;
             internal (bool Player, long Id) Identity;
             internal Phase Phase;
@@ -188,10 +188,16 @@ namespace Volund
             { AbortRequest(from, f, owner.Peer == 0 ? "No connected body owner" : "Owner admission capacity reached"); return; }
             var original = new HoldFrame { Id = f.Id, Target = f.Target, Session = Peers.Server, WorldUid = World.WorldUid, Player = who.ReportedPlayerId,
                 Requester = from.Peer, Revision = ++service.Revision, Payload = f.Payload, Seconds = f.Seconds };
+            var op = new Operation { Frame = original, Payer = from, Identity = payer, Secret = f.Receipt };
             if (!admit.Call(service.Guard, new HoldRequest(original, who), null, _ => !closing && !disposed, this, out var refusal, out var error) ||
                 error != null || refusal != null)
-            { AbortRequest(from, f, error ?? (refusal == HoldOutcome.PauseRefused ? "Ineligible" : refusal) ?? "Scope closed"); return; }
-            var op = new Operation { Frame = original, Payer = from, Identity = payer, Secret = f.Receipt, Until = World.Now + prepare + service.Authority.Wait(f.Target, World.Now) };
+            {
+                var reason = error ?? (refusal == HoldOutcome.PauseRefused ? "Ineligible" : refusal) ?? "Scope closed";
+                QueueEnding(op, reason);
+                AbortRequest(from, f, reason);
+                return;
+            }
+            op.Until = World.Now + prepare + service.Authority.Wait(f.Target, World.Now);
             op.Owner = Current(op);
             if (emptyRecords.Remove(f.Target, out var oldClear)) service.Authority.Withdraw(this, oldClear.Frame);
             service.Dispatch.Forget(f.Target, source);
@@ -289,6 +295,7 @@ namespace Volund
             f.ConfirmFor = confirm;
             if (!Sent(channel.ToPeer(to.Peer, f.Encode()))) return false;
             op.LastSent = World.Now;
+            op.DriveGrantSent = true;
             service.Authority.Confirm(this, f, to, World.Now);
             return true;
         }
@@ -306,7 +313,9 @@ namespace Volund
         }
         internal void SentRenewal(HoldFrame f, PeerConnection owner)
         {
-            byTarget[f.Target].LastSent = World.Now;
+            var op = byTarget[f.Target];
+            op.LastSent = World.Now;
+            op.DriveGrantSent = true;
             service.Authority.Confirm(this, f, owner, World.Now);
         }
         internal void SendRevocation(PeerConnection to, HoldFrame revoke) => channel.ToPeer(to.Peer, revoke.Encode());
@@ -330,6 +339,7 @@ namespace Volund
         {
             var f = op.Frame;
             if (!operations.Remove(f.Id)) return;
+            QueueEnding(op, reason);
             service.Authority.Withdraw(this, f);
             World.Remove(f.Target, f.Id, publish: false);
             service.Targets.Remove(f.Target);
@@ -345,5 +355,8 @@ namespace Volund
             service.Dispatch.Track(f.Target, current, World.Now, resend, source);
             Reply(op.Payer, ForPayer(op), finished ? HoldOp.Ended : HoldOp.Aborted, reason, f.Deadline);
         }
+
+        private void QueueEnding(Operation op, string reason) =>
+            service.QueueEnding(this, new HoldEnding(op.Frame, reason, op.Phase >= Phase.Starting, op.DriveGrantSent));
     }
 }

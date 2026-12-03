@@ -12,6 +12,7 @@ public partial class BodyHoldTests
         internal readonly KitMachine Destination;
         internal readonly List<KitObject> Bodies = new();
         internal readonly List<(int Index, HoldOutcome Result)> Outcomes = new();
+        internal readonly List<HoldEnding> Endings = new();
         internal int Charges, Refunds;
 
         internal Population(int count, bool distributed, double resend = .5, double confirm = 2, bool moving = false, bool pause = false)
@@ -22,8 +23,8 @@ public partial class BodyHoldTests
             var alternate = new Source("example", "other");
             Rules Configuration() => new Rules { ResendSeconds = resend, ConfirmSeconds = confirm, PauseLocomotion = pause,
                 Velocity = moving ? System.Numerics.Vector3.UnitX : System.Numerics.Vector3.Zero };
-            Kit.Server.Holds.Register(Source, Configuration());
-            Kit.Server.Holds.Register(alternate, Configuration());
+            Kit.Server.Holds.Register(Source, Configuration()).OperationEnded += Endings.Add;
+            Kit.Server.Holds.Register(alternate, Configuration()).OperationEnded += Endings.Add;
             var scopes = Kit.Clients.Select(c => c.Holds.Register(Source, Configuration())).ToArray();
             var other = Kit.Clients.Select(c => c.Holds.Register(alternate, Configuration())).ToArray();
             foreach (var c in Kit.Clients.Where(c => c != Destination)) c.ReferencePosition = new System.Numerics.Vector3(1000, 0, 1000);
@@ -108,6 +109,13 @@ public partial class BodyHoldTests
         var ended = group.Outcomes.Where(o => o.Result.Kind == HoldOutcomeKind.Ended).OrderBy(o => o.Index).ToArray();
         Assert.Equal(Enumerable.Range(25, count - 25), ended.Select(o => o.Index));
         Assert.All(ended, o => Assert.Equal("Owner renewal capacity reached", o.Result.Reason));
+        Assert.Equal(ended.Length, group.Endings.Count);
+        foreach (var (index, outcome) in ended)
+        {
+            var ending = Assert.Single(group.Endings, e => e.HoldId == outcome.HoldId);
+            Assert.Equal((group.Bodies[index].Key, outcome.Reason, true, true),
+                (ending.Target, ending.Reason, ending.PaymentConfirmed, ending.DriveGrantSent));
+        }
         Assert.All(group.Bodies.Skip(25), b => Assert.Equal(0, b.Loaded(group.Destination).Motion.Writes));
         Assert.Equal(count, group.Charges);
         Assert.Equal(0, group.Refunds);

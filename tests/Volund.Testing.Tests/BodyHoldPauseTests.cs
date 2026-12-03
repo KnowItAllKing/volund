@@ -103,6 +103,8 @@ public partial class BodyHoldTests
     public void APauseLostBetweenPrepareAndPaymentIsTakenAgainOrRefunded(bool available)
     {
         var s = new Setup(stationary: true, pause: true);
+        var reports = new List<HoldEnding>();
+        s.ServerScope.OperationEnded += reports.Add;
         var old = s.Body.Loaded(s.Owner).Motion;
         var toPayer = s.Kit.Link(s.Kit.Server, s.Payer);
         toPayer.Hold();
@@ -122,6 +124,7 @@ public partial class BodyHoldTests
         Assert.Equal(1, s.Debits);
         if (available)
         {
+            Assert.Empty(reports);
             Assert.Equal(new[] { HoldOutcomeKind.Committed }, s.Outcomes);
             Assert.Equal(0, s.Refunds);
             Assert.True(rebuilt.Writes > 0);
@@ -132,6 +135,7 @@ public partial class BodyHoldTests
         {
             var outcome = Assert.Single(s.Results);
             Assert.Equal((HoldOutcomeKind.Aborted, HoldOutcome.PauseRefused), (outcome.Kind, outcome.Reason));
+            AssertEnding(reports, t, HoldOutcome.PauseRefused, true, true);
             Assert.Equal(1, s.Refunds);
             Assert.Equal(0, rebuilt.Writes);
             Assert.False(rebuilt.SuppressesAi);

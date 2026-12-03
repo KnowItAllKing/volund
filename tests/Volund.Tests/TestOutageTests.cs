@@ -160,6 +160,68 @@ namespace Volund.Tests
             Assert.DoesNotContain(after.Failures, f => f.EntryId == "test-outage");
         }
 
+        // The self-check report records the real check results and genuine faults, never an injected outage: not while
+        // the outage is active, and so not after it ends either. The log lines stay the record of test use.
+        [Fact]
+        public void TheSelfCheckReportNeverRecordsATestOutage()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "volund-tests", Guid.NewGuid().ToString("N"), "volund-selfcheck.json");
+            try
+            {
+                var (check, view) = BodyCheck(path);
+                var outage = TestOutages.Inject(Owner, ServiceNames.Bodies, "probe");
+                check.CompleteWorldTypes(view, inspectingLocation: false);
+                Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Bodies));
+                AssertNoOutageIn(check, path);
+                Assert.Equal(ServiceState.Degraded, check.Report.Services.Single(s => s.Service == ServiceNames.Bodies).State);
+                outage.Dispose();
+                AssertNoOutageIn(check, path);
+                Assert.Single(lines, l => l.Contains("bodies disabled by an injected test outage (probe, by example.tests)"));
+                Assert.Single(lines, l => l.Contains("test outage (probe, by example.tests) for bodies ended"));
+            }
+            finally { Directory.Delete(Path.GetDirectoryName(path), true); }
+        }
+
+        [Fact]
+        public void AGenuineFaultDuringAnOutageAppearsInTheSelfCheckReport()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "volund-tests", Guid.NewGuid().ToString("N"), "volund-selfcheck.json");
+            try
+            {
+                var (check, view) = BodyCheck(path);
+                using (TestOutages.Inject(Owner, ServiceNames.Bodies, "probe"))
+                {
+                    ServiceStates.Fault(ServiceNames.Bodies, "stepping", new InvalidOperationException("real fault"));
+                    check.CompleteWorldTypes(view, inspectingLocation: false);
+                }
+                AssertNoOutageIn(check, path);
+                var bodies = check.Report.Services.Single(s => s.Service == ServiceNames.Bodies);
+                Assert.Equal(ServiceState.Disabled, bodies.State);
+                Assert.Contains(bodies.Failures, f => f.Outcome == "faulted" && f.Detail.Contains("real fault"));
+                Assert.Contains("real fault", File.ReadAllText(path));
+            }
+            finally { Directory.Delete(Path.GetDirectoryName(path), true); }
+        }
+
+        private static (SelfCheck, ReflectionView) BodyCheck(string reportPath)
+        {
+            var services = new[] { ServiceCatalog.Bodies, ServiceCatalog.LooseBodies, ServiceCatalog.SurfaceFootprints };
+            var catalog = Catalog.Build(services, typeof(Volund.Registry.Dependencies.LocationComponents));
+            var check = new SelfCheck(catalog, null, null) { ReportPath = reportPath };
+            var view = new ReflectionView(Array.Empty<System.Reflection.Assembly>());
+            check.Run(view, null);
+            Assert.True(File.Exists(reportPath));
+            return (check, view);
+        }
+
+        private static void AssertNoOutageIn(SelfCheck check, string reportPath)
+        {
+            Assert.All(check.Report.Services, s => Assert.DoesNotContain(s.Failures, f => f.EntryId == "test-outage"));
+            string json = File.ReadAllText(reportPath);
+            Assert.DoesNotContain("test-outage", json);
+            Assert.DoesNotContain("injected", json);
+        }
+
         // The injection follows the service links and notifies exactly as a genuine fault does.
         [Fact]
         public void AnInjectionChangesAndNotifiesExactlyLikeAGenuineFault()

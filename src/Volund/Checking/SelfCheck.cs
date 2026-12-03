@@ -129,8 +129,8 @@ namespace Volund.Checking
             Report.ServiceDefinitions = _catalog.Services.ToList();
             List<ServiceStatus> own = ServiceStatusRules.EvaluateAll(_catalog.Services, ordered);
             ServiceStates.Publish(own, queue: fromProbe);
-            // The report includes runtime faults and follows this catalog's links.
-            Report.Services = ServiceStatusRules.Follow(own.Select(s => ServiceStates.GetOwn(s.Service)).ToList(), _catalog.Links);
+            // The report includes runtime faults, never a test outage, and follows this catalog's links.
+            Report.Services = ServiceStatusRules.Follow(own.Select(s => ServiceStates.GetChecked(s.Service)).ToList(), _catalog.Links);
             if (deferWrite) _writePending = true;
             else Write();
         }

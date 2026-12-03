@@ -346,7 +346,13 @@ namespace Volund
         }
 
         /// <summary>The service's own status, before following the services it builds on.</summary>
-        internal static ServiceStatus GetOwn(string service)
+        internal static ServiceStatus GetOwn(string service) => Own(service, outages: true);
+
+        /// <summary>The service's own status from check results and genuine faults only, without any test outage: what
+        /// the self-check report records.</summary>
+        internal static ServiceStatus GetChecked(string service) => Own(service, outages: false);
+
+        private static ServiceStatus Own(string service, bool outages)
         {
             lock (s_lock)
             {
@@ -354,7 +360,7 @@ namespace Volund
                 {
                     if (s_faults.TryGetValue(service, out var fault))
                         status = AddFailures(status, fault.State, fault.Failures, fault.Summary);
-                    if (s_outages.TryGetValue(service, out var outage))
+                    if (outages && s_outages.TryGetValue(service, out var outage))
                         status = AddFailures(status, ServiceState.Disabled, new[] { outage }, $"{service}: disabled by an {outage.Detail}.");
                     return status;
                 }

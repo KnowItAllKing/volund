@@ -102,7 +102,7 @@ namespace Volund.Checking
         internal GameIdentity BaselineGame;
         internal string Role;
         internal string ReportPath;
-        internal long PeerRateDrops, RelayDrops, SuppressedWarnings, QueueRefusals, KeptDrops;
+        internal long PeerRateDrops, RelayDrops, SuppressedWarnings, QueueRefusals, KeptDrops, KeptSent, LibraryKeptDrops, LibraryKeptSent;
         internal List<string> VanishedDifferences = new List<string>();
         internal List<string> ObsoleteDifferences = new List<string>();
         internal List<string> UnreviewedDifferences = new List<string>();
@@ -159,7 +159,8 @@ namespace Volund.Checking
             string head = Mode == "offline" ? $"volund-check {Verdict}" : "Volund self-check";
             if (Role != null) head += " | role " + Role;
             string line = $"{head} | Volund {VolundVersion} | game {game} | {Results.Count} entries: {string.Join(", ", counts)} | {services}";
-            if (Mode == "runtime") line += $" | peerQueueRefusals {QueueRefusals}, peerKeptDrops {KeptDrops}";
+            if (Mode == "runtime") line += $" | peerQueueRefusals {QueueRefusals}, peerKeptDrops {KeptDrops} (library {LibraryKeptDrops}, channels {KeptDrops - LibraryKeptDrops}), " +
+                $"peerKeptSent {KeptSent} (library {LibraryKeptSent}, channels {KeptSent - LibraryKeptSent})";
             return line;
         }
 
@@ -273,7 +274,9 @@ namespace Volund.Checking
             w.Name("game");
             WriteGame(w, Game);
             if (Mode == "runtime") w.Prop("peerRateDrops", PeerRateDrops).Prop("peerRelayDrops", RelayDrops).Prop("peerWarningsSuppressed", SuppressedWarnings)
-                .Prop("peerQueueRefusals", QueueRefusals).Prop("peerKeptDrops", KeptDrops);
+                .Prop("peerQueueRefusals", QueueRefusals).Prop("peerKeptDrops", KeptDrops).Prop("peerKeptSent", KeptSent)
+                .Prop("peerKeptDropsLibrary", LibraryKeptDrops).Prop("peerKeptDropsChannels", KeptDrops - LibraryKeptDrops)
+                .Prop("peerKeptSentLibrary", LibraryKeptSent).Prop("peerKeptSentChannels", KeptSent - LibraryKeptSent);
             if (Mode == "offline")
             {
                 w.Name("baseline").BeginObject().Prop("path", BaselinePath).Prop("present", BaselineGame != null);

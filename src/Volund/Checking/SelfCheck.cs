@@ -7,6 +7,32 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Checking
 {
+    /// <summary>The peer channel's cumulative counters, as the self-check report records them.</summary>
+    internal readonly struct PeerCounters : IEquatable<PeerCounters>
+    {
+        internal PeerCounters(long rateDrops, long relayDrops, long suppressedWarnings, long queueRefusals, long keptDrops, long keptSent,
+            long libraryKeptDrops = 0, long libraryKeptSent = 0)
+        {
+            RateDrops = rateDrops; RelayDrops = relayDrops; SuppressedWarnings = suppressedWarnings;
+            QueueRefusals = queueRefusals; KeptDrops = keptDrops; KeptSent = keptSent;
+            LibraryKeptDrops = libraryKeptDrops; LibraryKeptSent = libraryKeptSent;
+        }
+        internal long RateDrops { get; }
+        internal long RelayDrops { get; }
+        internal long SuppressedWarnings { get; }
+        internal long QueueRefusals { get; }
+        internal long KeptDrops { get; }
+        internal long KeptSent { get; }
+        internal long LibraryKeptDrops { get; }
+        internal long LibraryKeptSent { get; }
+        public bool Equals(PeerCounters o) => RateDrops == o.RateDrops && RelayDrops == o.RelayDrops &&
+            SuppressedWarnings == o.SuppressedWarnings && QueueRefusals == o.QueueRefusals && KeptDrops == o.KeptDrops && KeptSent == o.KeptSent &&
+            LibraryKeptDrops == o.LibraryKeptDrops && LibraryKeptSent == o.LibraryKeptSent;
+        public override bool Equals(object o) => o is PeerCounters c && Equals(c);
+        public override int GetHashCode() => HashCode.Combine(RateDrops, RelayDrops, SuppressedWarnings, QueueRefusals, KeptDrops, KeptSent,
+            LibraryKeptDrops, LibraryKeptSent);
+    }
+
     /// <summary>
     /// The start-up self-check, without any game or BepInEx code so it runs in unit tests: checks every entry against
     /// the loaded assemblies, records the resolved members on the entries, computes and publishes service states, and
@@ -15,6 +41,15 @@ namespace Volund.Checking
     /// </summary>
     internal sealed class SelfCheck
     {
+        /// <summary>A change in the counters alone rewrites the report at most this often (seconds). A change of any
+        /// service's status, and shutdown, write it at once.</summary>
+        internal const double CounterWriteSeconds = 60;
+        private double _nextCounterWrite = double.NegativeInfinity;
+        private bool _countersUnwritten;
+        private int _seenFaults = -1;
+        /// <summary>Report file writes, for tests.</summary>
+        internal int Writes { get; private set; }
+
         private readonly Catalog _catalog;
         private readonly Action<string> _info;
         private readonly Action<string> _warn;
@@ -164,9 +199,67 @@ namespace Volund.Checking
             if (_writePending) Write();
         }
 
+        /// <summary>
+        /// Records the peer channel's counters. A change is written at once the first time, then at most once every
+        /// <see cref="CounterWriteSeconds"/>; <paramref name="final"/> (shutdown) writes any change not yet written. A
+        /// write for another reason (a status change) carries the latest counters with it.
+        /// </summary>
+        internal void PeerCounters(PeerCounters counters, double now, bool final)
+        {
+            if (Report == null) return;
+            var current = new PeerCounters(Report.PeerRateDrops, Report.RelayDrops, Report.SuppressedWarnings,
+                Report.QueueRefusals, Report.KeptDrops, Report.KeptSent, Report.LibraryKeptDrops, Report.LibraryKeptSent);
+            if (!counters.Equals(current))
+            {
+                Report.PeerRateDrops = counters.RateDrops;
+                Report.RelayDrops = counters.RelayDrops;
+                Report.SuppressedWarnings = counters.SuppressedWarnings;
+                Report.QueueRefusals = counters.QueueRefusals;
+                Report.KeptDrops = counters.KeptDrops;
+                Report.KeptSent = counters.KeptSent;
+                Report.LibraryKeptDrops = counters.LibraryKeptDrops;
+                Report.LibraryKeptSent = counters.LibraryKeptSent;
+                _countersUnwritten = true;
+            }
+            if (!_countersUnwritten || (!final && now < _nextCounterWrite)) return;
+            Write();
+            _nextCounterWrite = now + CounterWriteSeconds;
+        }
+
+        /// <summary>
+        /// Writes the report at once when a runtime fault changed any service's recorded status since the last call
+        /// (the plugin calls it every update; with no new fault it compares one number). Test outages are never recorded.
+        /// </summary>
+        internal void WriteStatusChanges()
+        {
+            int faults = ServiceStates.FaultCount;
+            if (faults == _seenFaults || Report == null || _catalog == null) return;
+            bool first = _seenFaults < 0;
+            _seenFaults = faults;
+            if (first && faults == 0) return;
+            try
+            {
+                var own = _catalog.Services.Select(s => ServiceStates.GetChecked(s.Id)).ToList();
+                var services = ServiceStatusRules.Follow(own, _catalog.Links);
+                if (SameStatuses(Report.Services, services)) return;
+                Report.Services = services;
+                Write();
+            }
+            catch (Exception e)
+            {
+                _warn("Volund: recording a service status change in the self-check report failed: " + e.Message);
+            }
+        }
+
+        private static bool SameStatuses(List<ServiceStatus> a, List<ServiceStatus> b) =>
+            a != null && a.Count == b.Count && a.Zip(b, (x, y) => x.Service == y.Service && x.State == y.State &&
+                x.Summary == y.Summary && x.Failures.Count == y.Failures.Count).All(same => same);
+
         internal void Write()
         {
             _writePending = false;
+            _countersUnwritten = false;
+            Writes++;
             Report.ReportPath = ReportPath;
             if (ReportPath == null) return;
             try

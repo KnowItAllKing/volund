@@ -406,8 +406,15 @@ namespace Volund.Testing
         public long RelayDrops => Protocol.RelayDrops;
         /// <summary>Direct server-to-client sends refused for outbound socket queue room or kept bounds.</summary>
         public long QueueRefusals => Protocol.QueueRefusals;
-        /// <summary>Kept server-to-client frames dropped before transmission.</summary>
+        /// <summary>Kept server-to-client frames dropped before transmission. A frame replaced by its replace key is
+        /// not counted.</summary>
         public long KeptDrops => Protocol.KeptDrops;
+        /// <summary>Kept server-to-client frames later handed to the transport. A frame sent at once is not counted.</summary>
+        public long KeptSent => Protocol.KeptSent;
+        /// <summary>The part of <see cref="KeptDrops"/> that was the library's own replies (record, latch and hold answers).</summary>
+        public long LibraryKeptDrops => Protocol.LibraryKeptDrops;
+        /// <summary>The part of <see cref="KeptSent"/> that was the library's own replies.</summary>
+        public long LibraryKeptSent => Protocol.LibraryKeptSent;
         /// <summary>Consumer warnings withheld by the log limit.</summary>
         public long SuppressedWarnings => Protocol.SuppressedWarnings;
         /// <summary>Current connection ID.</summary>
@@ -457,6 +464,7 @@ namespace Volund.Testing
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
             var onDropped = options?.OnDropped;
+            var onSent = options?.OnSent;
             ChannelOptions guarded = options == null ? null : new ChannelOptions
             {
                 KeepSeconds = options.KeepSeconds,
@@ -464,6 +472,11 @@ namespace Volund.Testing
                 {
                     kit.CheckGuard(guard);
                     onDropped(drop);
+                },
+                OnSent = onSent == null ? null : done =>
+                {
+                    kit.CheckGuard(guard);
+                    onSent(done);
                 }
             };
             return Protocol.Open(source, maxBytes, message =>
@@ -610,6 +623,11 @@ namespace Volund.Testing
         private readonly int syncPeers;
         private readonly bool libraryFirst;
         private double syncCarry, deferredFrame = -1;
+        // The server's hook before the object sync's per-peer check (PeerNetwork.BeforeObjectSync in the game).
+        private readonly ObjectSyncFlush syncFlush = new ObjectSyncFlush(null);
+        private static readonly Func<KitMachine, long> SyncPeerOf = client => client.Peer;
+        // Tests switch the hook off to show the lock-out it prevents.
+        internal bool SyncFlushOff { get; set; }
         private float syncTimer;
         private int nextSyncPeer = -1;
         internal void Retire(PeerProtocol protocol) => retired.Add(protocol);
@@ -630,6 +648,9 @@ namespace Volund.Testing
         private void RestartFromSave()
         {
             var online = Clients.Where(c => c.Connected).ToArray();
+            // The process ends: kept frames go with the session, as PeerNetwork.Stop -> PeerProtocol.Shutdown -> Reset
+            // drops them in the game, before the clients' connections are seen to close.
+            Server.Protocol.DropAllKept(KeptDropReason.SessionEnded);
             foreach (var c in online) Disconnect(c);
             Server.CloseRecordScopes();
             Skipping = false;
@@ -956,7 +977,12 @@ namespace Volund.Testing
             if (nextSyncPeer >= extra && nextSyncPeer < count)
             {
                 var client = Clients.Where(c => c.Connected).OrderBy(c => c.JoinOrder).ElementAt(nextSyncPeer - extra);
-                Link(Server, client).SyncCheck(at);
+                // The server's prefix on SendZDOs offers this peer's kept frames first, so they take queue room ahead of
+                // the check in the same frame. Only where the kit models the socket (a send rate): a fixed queue does not
+                // count sent bytes, so a second flush in the same step would see room the game's queue no longer has.
+                var down = Link(Server, client);
+                if (!SyncFlushOff && down.DrainBytesPerSecond > 0) syncFlush.Before(Server.Protocol, SyncPeerOf, client);
+                down.SyncCheck(at);
             }
             nextSyncPeer++;
             if (nextSyncPeer >= count) nextSyncPeer = -1;

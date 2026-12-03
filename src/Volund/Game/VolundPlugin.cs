@@ -139,11 +139,17 @@ namespace Volund.Game
 
         private void Update()
         {
-            // Flush the inspection report before subscribers can cause another change.
+            // Flush the inspection report before subscribers can cause another change. A fault since the last update
+            // rewrites it at once.
             _check?.FlushPendingWrite();
+            _check?.WriteStatusChanges();
             // Lambdas without captures: the compiler keeps one delegate, so the frame allocates none.
             if (!ServiceGate.TryRun(ServiceNames.PeerChannel, "updating peer connections", () => PeerNetwork.Instance.Tick()))
+            {
                 PeerNetwork.Instance.Protocol.ExpireQueries();
+                // Frames kept for a service that can no longer run are dropped and reported, never sent later.
+                PeerNetwork.Instance.Protocol.DropKeptWhileUnavailable();
+            }
             if (!ServiceGate.TryRun(ServiceNames.ServerRecords, "updating records", RecordService.Tick))
                 RecordService.CancelRegistrations();
             OwnerNetwork.Update();
@@ -191,6 +197,7 @@ namespace Volund.Game
         private static readonly Action s_shutdown = () =>
         {
             Check?.FlushPendingWrite();
+            Check?.WriteStatusChanges();
             try { LooseBodies.Stop(); CreatureBodies.Shutdown(); }
             catch (Exception e) { Warn("Volund: shutting down creature movement failed: " + e.Message); }
             try

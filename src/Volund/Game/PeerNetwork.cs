@@ -125,7 +125,6 @@ namespace Volund.Game
         private readonly Dictionary<long, ZRpc> connected = new Dictionary<long, ZRpc>();
         private readonly List<long> departed = new List<long>();
         private ZNet world;
-        private double reportAfter;
         private readonly GameStaticGetter<ZNet> net = Bind.StaticGetter<ZNet>(PresentationDependencies.Net);
         private readonly GameMethod<Func<ZNet, bool>> server = Bind.Method<Func<ZNet, bool>>(D.Server);
         private readonly GameMethod<Func<ZNet, List<ZNetPeer>>> peers = Bind.Method<Func<ZNet, List<ZNetPeer>>>(BodyDependencies.Peers);
@@ -164,7 +163,21 @@ namespace Volund.Game
         {
             Instance.register = Bind.GenericMethod<Action<ZRpc, string, Action<ZRpc, ZPackage>>, ZPackage>(D.RpcRegister).Call;
             Instance.package = Bind.Constructor<byte[], ZPackage>(D.Package);
+            SyncPeer.Resolve();
+            SyncPeerId.Resolve();
+            Hooks.Prefix(ServiceCatalog.PeerChannel, D.ObjectSync,
+                typeof(PeerNetwork).GetMethod(nameof(BeforeObjectSync), BindingFlags.NonPublic | BindingFlags.Static));
         }
+
+        // Kept frames go out immediately before world sync checks a peer's queue (ZDOMan.SendZDOs), so they take room
+        // ahead of the sync in the same frame. Unity sets no order between ZNet.Update and the plugin's Update, and with
+        // the sync first a kept frame could otherwise find the queue refilled on every frame it had room. On a client
+        // nothing is ever kept, so the body reads one counter and returns.
+        private static readonly GameField<ZDOMan.ZDOPeer, ZNetPeer> SyncPeer = Bind.Field<ZDOMan.ZDOPeer, ZNetPeer>(D.SyncPeer);
+        private static readonly GameField<ZNetPeer, long> SyncPeerId = Bind.Field<ZNetPeer, long>(BodyDependencies.PeerId);
+        private static readonly Func<ZDOMan.ZDOPeer, long> PeerOf = p => SyncPeerId.Get(SyncPeer.Get(p));
+        private static readonly ObjectSyncFlush SyncFlush = new ObjectSyncFlush(ServiceGate.Degrader(ServiceNames.PeerChannel, D.ObjectSync.Id));
+        private static void BeforeObjectSync(ZDOMan.ZDOPeer __0) => SyncFlush.Before(Instance.Protocol, PeerOf, __0);
 
         internal static void Stop(bool quitting)
         {
@@ -232,18 +245,8 @@ namespace Volund.Game
         private void ReportDrops(bool force)
         {
             var check = VolundPlugin.Check;
-            if (check?.Report != null && (check.Report.PeerRateDrops != Protocol.RateDrops || check.Report.RelayDrops != Protocol.RelayDrops ||
-                check.Report.SuppressedWarnings != Protocol.SuppressedWarnings || check.Report.QueueRefusals != Protocol.QueueRefusals ||
-                check.Report.KeptDrops != Protocol.KeptDrops) && (force || Now >= reportAfter))
-            {
-                check.Report.PeerRateDrops = Protocol.RateDrops;
-                check.Report.RelayDrops = Protocol.RelayDrops;
-                check.Report.SuppressedWarnings = Protocol.SuppressedWarnings;
-                check.Report.QueueRefusals = Protocol.QueueRefusals;
-                check.Report.KeptDrops = Protocol.KeptDrops;
-                check.Write();
-                reportAfter = Now + 10;
-            }
+            check?.PeerCounters(new Checking.PeerCounters(Protocol.RateDrops, Protocol.RelayDrops, Protocol.SuppressedWarnings,
+                Protocol.QueueRefusals, Protocol.KeptDrops, Protocol.KeptSent, Protocol.LibraryKeptDrops, Protocol.LibraryKeptSent), Now, force);
         }
 
         public bool Transmit(long peer, byte[] frame)

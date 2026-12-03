@@ -51,6 +51,11 @@ namespace Volund
             catch (Exception error) { ServiceStates.Fault(service, what, error); }
         }
 
+        /// <summary>A fault reporter that switches off one part of a service and leaves the rest usable
+        /// (<see cref="ServiceStates.Degrade"/>), for a hook body that turns itself off on its first fault.</summary>
+        internal static Action<string, Exception> Degrader(string service, string part) =>
+            (what, e) => ServiceStates.Degrade(service, part, what, e);
+
         /// <summary>
         /// Runs <paramref name="func"/> if the service is usable and returns its result; otherwise, or when it throws
         /// (which disables the service), returns <paramref name="fallback"/>. Use in hook bodies, where the fallback

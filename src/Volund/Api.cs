@@ -523,8 +523,13 @@ namespace Volund
             }
         }
 
+        /// <summary>Genuine runtime faults and degradations recorded since the last reset; the self-check report is
+        /// rewritten when it changes.</summary>
+        internal static int FaultCount { get; private set; }
+
         private static void RecordFault(string service, ServiceState state, DependencyFailure failure, string summary)
         {
+            FaultCount++;
             var failures = new[] { failure };
             s_faults[service] = s_faults.TryGetValue(service, out var previous)
                 ? AddFailures(previous, state, failures, summary)

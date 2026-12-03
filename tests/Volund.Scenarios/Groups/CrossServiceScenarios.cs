@@ -387,8 +387,8 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(own.HasValue && own.Value.Revision == 60 &&
                     own.Value.Bytes.SequenceEqual(RecordPayload(60)), "RequestOwn returned the whole last revision");
 
-                // Give the server's batched self-check report time to publish its final counters.
-                yield return ctx.WaitRealtime(11f);
+                // Let frames still on the way reach the server's live counters (Peers.Counters).
+                yield return ctx.WaitRealtime(3f);
                 ServerReply result = null;
                 yield return Ask(ctx, r => result = r, "busy-result");
                 if (result != null)
@@ -550,13 +550,12 @@ namespace Volund.Scenarios.Groups
             return bytes;
         }
 
+        // Read live in the server process (Peers.Counters), not from the report file, which writes counter-only changes
+        // at most once a minute.
         private static (long Rate, long Relay) ReadDrops()
         {
-            var report = MiniJson.Parse(File.ReadAllText(Api.ReportPath)) as Dictionary<string, object>;
-            if (report != null && report.TryGetValue("peerRateDrops", out object rate) && rate is double r &&
-                report.TryGetValue("peerRelayDrops", out object relay) && relay is double d)
-                return ((long)r, (long)d);
-            throw new InvalidDataException("self-check report has no peerRateDrops or peerRelayDrops");
+            var counters = Peers.Counters;
+            return (counters.RateDrops, counters.RelayDrops);
         }
 
         private static string Answer(long sender, string[] args, ServerAnswer answer)

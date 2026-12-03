@@ -522,9 +522,8 @@ namespace Volund.Scenarios.Groups
                     }
                     case "queue-counters" when args.Length == 1:
                     {
-                        var c = ReadReport(out string problem, "peerQueueRefusals", "peerKeptDrops");
-                        if (c == null) return problem;
-                        a.Put("refusals", c[0]).Put("keptDrops", c[1]);
+                        var c = Peers.Counters;
+                        a.Put("refusals", c.QueueRefusals).Put("keptDrops", c.KeptDrops).Put("keptSent", c.KeptSent);
                         return null;
                     }
                     case "before" when args.Length == 1:
@@ -717,34 +716,15 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        // ---------------------------------------------------------------- counters in the self-check report
+        // ---------------------------------------------------------------- this process's peer-channel counters
 
-        /// <summary>peerRateDrops, peerRelayDrops and peerWarningsSuppressed from this process's self-check report.</summary>
-        private static long[] ReadCounters(out string problem) =>
-            ReadReport(out problem, "peerRateDrops", "peerRelayDrops", "peerWarningsSuppressed");
-
-        /// <summary>Named counters from this process's self-check report.</summary>
-        private static long[] ReadReport(out string problem, params string[] names)
+        /// <summary>The rate drops, relay drops and suppressed warnings, read live from <c>Peers.Counters</c> (the values the
+        /// self-check report records; the file itself is rewritten at most once a minute when only they change).</summary>
+        private static long[] ReadCounters(out string problem)
         {
             problem = null;
-            string path = Api.ReportPath;
-            if (path == null) { problem = "Volund has written no self-check report (Api.ReportPath is null)"; return null; }
-            try
-            {
-                var root = MiniJson.Parse(File.ReadAllText(path)) as Dictionary<string, object>;
-                var values = new long[names.Length];
-                for (int i = 0; i < names.Length; i++)
-                {
-                    if (root == null || !root.TryGetValue(names[i], out object v) || !(v is double d)) { problem = $"no {names[i]} in the self-check report"; return null; }
-                    values[i] = (long)d;
-                }
-                return values;
-            }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is FormatException)
-            {
-                problem = $"the self-check report could not be read: {e.GetType().Name}: {e.Message}";
-                return null;
-            }
+            var c = Peers.Counters;
+            return new[] { c.RateDrops, c.RelayDrops, c.WarningsSuppressed };
         }
 
         private static IEnumerator Counters(TestContext ctx, bool onServer, Action<long[]> got)
@@ -764,13 +744,12 @@ namespace Volund.Scenarios.Groups
         }
 
         /// <summary>
-        /// The counters once the report has stopped changing for 10.5 real seconds. Volund rewrites them at most every 10 s
-        /// and within 10 s of a change (PeerNetwork.ReportDrops; the gate's rule: wait 10 s after the last send), so a
-        /// value unchanged that long includes every drop made before the wait began.
+        /// The counters once they have stopped changing for 3 real seconds. They are read live (<c>Peers.Counters</c>), so
+        /// the wait only covers frames still on the way to the machine that counts them.
         /// </summary>
         private static IEnumerator Settled(TestContext ctx, bool onServer, Action<long[]> got)
         {
-            const float Quiet = 10.5f, Most = 60f;
+            const float Quiet = 3f, Most = 60f;
             float start = Time.realtimeSinceStartup, since = start;
             long[] last = null;
             while (true)
@@ -1837,7 +1816,7 @@ namespace Volund.Scenarios.Groups
                 ctx.Log(FormattableString.Invariant(
                     $"join sync {times[end]:0.###} s over {end + 1} frames; below {QueueLine} B in {below} frames ({100.0 * below / Math.Max(1, end):0.#}%), {gaps} gaps, median gap {median:0.###} s, longest gap {longestGap:0.###} s, longest stretch at or above {longestFull:0.###} s; max queue {sizes.Take(end + 1).Max()} B"));
 
-                // The report rewrites changed counters at most every 10 s (PeerNetwork.ReportDrops): wait for a change.
+                // The counters are read live (Peers.Counters); wait for the refusals the join causes.
                 ServerReply after = null;
                 float limit = Time.realtimeSinceStartup + 70f;
                 do
@@ -1846,7 +1825,7 @@ namespace Volund.Scenarios.Groups
                     yield return Ask(ctx, r => after = r, "queue-counters");
                     if (after == null) yield break;
                 } while (after.Long("refusals") == before.Long("refusals") && Time.realtimeSinceStartup < limit);
-                ctx.Log($"server peerQueueRefusals {before.Long("refusals")} -> {after.Long("refusals")}, peerKeptDrops {before.Long("keptDrops")} -> {after.Long("keptDrops")}");
+                ctx.Log($"server peerQueueRefusals {before.Long("refusals")} -> {after.Long("refusals")}, peerKeptDrops {before.Long("keptDrops")} -> {after.Long("keptDrops")}, peerKeptSent {before.Long("keptSent")} -> {after.Long("keptSent")}");
                 yield return ReleaseAll(ctx, held);
             }
         }

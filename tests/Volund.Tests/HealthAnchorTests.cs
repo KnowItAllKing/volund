@@ -25,6 +25,29 @@ public class HealthAnchorTests
         Assert.Contains(floorFault.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Degrade");
     }
 
+    // The floor hook's fallback rests on this: when Harmony throws for an optional hook, Install hands the exception to
+    // the caller's failure callback.
+    [Fact]
+    public void AnOptionalHookFailureReachesTheCallersFailureCallback()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var install = dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == "Install" && m.Parameters.Any(p => p.Name == "optionalFailure"));
+        var callback = install.Parameters.Single(p => p.Name == "optionalFailure");
+        var handler = Assert.Single(install.Body.ExceptionHandlers, h => h.HandlerType == ExceptionHandlerType.Catch);
+        var caught = handler.HandlerStart;
+        Assert.True(caught.OpCode.Code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or Code.Stloc_3,
+            $"The catch starts with {caught}, not by storing the exception.");
+        var exception = caught.Operand as VariableDefinition ?? install.Body.Variables[caught.OpCode.Code - Code.Stloc_0];
+        var body = new List<Instruction>();
+        for (var i = handler.HandlerStart; i != handler.HandlerEnd; i = i.Next) body.Add(i);
+        var invoke = Assert.Single(body, i => i.Operand is MethodReference m && m.Name == "Invoke" && m.DeclaringType.Name == "Action`1");
+        var argument = invoke.Previous;
+        Assert.True(argument.Operand == exception || argument.OpCode.Code - Code.Ldloc_0 == exception.Index && argument.OpCode.Code is >= Code.Ldloc_0 and <= Code.Ldloc_3,
+            $"The callback receives {argument}, not the caught exception.");
+        Assert.True(argument.Previous.Operand == callback || argument.Previous.OpCode.Code - Code.Ldarg_0 == callback.Sequence && argument.Previous.OpCode.Code is >= Code.Ldarg_0 and <= Code.Ldarg_3,
+            $"Install invokes {argument.Previous}, not its optionalFailure argument.");
+    }
+
     [Theory]
     [ClientBuildData("game")]
     [InlineData("server")]

@@ -73,6 +73,33 @@ public class WeakSpotTests
             m.Body.Instructions.Any(i => i.Operand is MethodReference called && called.Name == "Ready"));
     }
 
+    // Past the next nop or unconditional branch: where control goes from an instruction.
+    private static Instruction Settle(Instruction i)
+    {
+        while (i.OpCode == OpCodes.Nop || i.OpCode == OpCodes.Br || i.OpCode == OpCodes.Br_S)
+            i = i.OpCode == OpCodes.Nop ? i.Next : (Instruction)i.Operand;
+        return i;
+    }
+
+    // The requester resolves the index only on a valid view and sends -1 on any other, not the reverse.
+    [Fact]
+    public void TheRequesterResolvesOnlyOnAValidView()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var resolve = dll.GetType("Volund.Health").NestedTypes.Single(t => t.Name == "RequestedHits").Methods.Single(m => m.Name == "Resolve");
+        var valid = Assert.Single(resolve.Body.Instructions, i => i.OpCode == OpCodes.Ldsfld && ((FieldReference)i.Operand).Name == "Valid");
+        var invoke = valid.Next;
+        while (!(invoke.Operand is MethodReference m && m.Name == "Invoke")) invoke = invoke.Next;
+        var branch = Settle(invoke.Next);
+        bool onTrue = branch.OpCode == OpCodes.Brtrue || branch.OpCode == OpCodes.Brtrue_S;
+        Assert.True(onTrue || branch.OpCode == OpCodes.Brfalse || branch.OpCode == OpCodes.Brfalse_S, $"Resolve tests Valid with {branch}.");
+        var whenValid = Settle(onTrue ? (Instruction)branch.Operand : branch.Next);
+        var whenInvalid = Settle(onTrue ? branch.Next : (Instruction)branch.Operand);
+        Assert.Equal(OpCodes.Ldc_I4_M1, whenInvalid.OpCode);
+        Assert.True(whenValid.OpCode == OpCodes.Ldarg_0 && whenValid.Next.OpCode == OpCodes.Ldfld &&
+            ((FieldReference)whenValid.Next.Operand).Name == "findWeakSpot", $"A valid view goes to {whenValid}, not to the weak spot lookup.");
+    }
+
     // The adapter resolves before it serializes and restores before it submits.
     [Fact]
     public void TheAdapterCarriesAndRestoresTheIndexAroundTheNativeCalls()

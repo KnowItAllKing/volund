@@ -229,6 +229,7 @@ namespace Volund
         }
 
         internal const string ServerGone = "Server connection ended";
+        internal const string NoEndHeard = "No ending heard from the server";
         // World seconds the hold had left when the payer heard Committed, at most the requested seconds.
         private double Left(HoldFrame committed, double seconds)
         {
@@ -282,6 +283,16 @@ namespace Volund
                     Finish(t, t.Frame, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
                     continue;
                 }
+                // Connected to the same server, which no longer answers for this hold (its scope is gone): the hold
+                // has ended there by now, so it ends here too, charge kept, one confirmation after the no-server bound so
+                // that the server's own ending, with its reason, comes first whenever the server can still send it.
+                if (t.Committed && World.Now >= t.EndBy + confirm)
+                {
+                    var unheard = t.Frame.Copy(HoldOp.Ended);
+                    unheard.Reason = NoEndHeard;
+                    Finish(t, unheard, HoldOutcomeKind.Ended);
+                    continue;
+                }
                 if (World.Now < t.Next) continue;
                 t.Next = World.Now + (t.Committed ? 1 : .25);
                 var op = t.Releasing ? HoldOp.Release : t.Attempted || t.Committed ? HoldOp.Query : HoldOp.Request;
@@ -312,7 +323,8 @@ namespace Volund
         /// its request (5 seconds at the defaults), and at once if the server connection ends; a paid ticket not yet
         /// committed at most S + 3P + C + 60 seconds after payment; a committed ticket when the server answers its release,
         /// or with no server connection at most the world seconds it had left at commit plus C after commit (S + C at
-        /// most, 62 seconds at the defaults), and at once on joining a different server.</item>
+        /// most, 62 seconds at the defaults), at once on joining a different server, and, still connected to a server that
+        /// no longer answers for the hold, at most S + 2C after commit (64 seconds at the defaults).</item>
         /// </list>
         /// A host has both roles. While connected, a disposed payer's tickets are released and the server answers within
         /// about a round trip.</summary>

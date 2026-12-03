@@ -157,4 +157,23 @@ public partial class BodyHoldTests
         Assert.NotEqual("Server connection ended", s.Results[1].Reason);
         Assert.Equal((1, 0), (s.Debits, s.Refunds));
     }
+    // Connected to the same server, whose scope has closed without the payer hearing its ending: the server answers
+    // nothing for that hold any more, so the committed ticket ends one confirmation after the no-server bound, charge kept.
+    [Fact]
+    public void ACommittedTicketEndsWhenItsServerNoLongerAnswers()
+    {
+        var s = new Setup();
+        s.Start();
+        double committed = s.Kit.Elapsed;
+        var toPayer = s.Kit.Link(s.Kit.Server, s.Payer);
+        toPayer.QueuedBytes = 10240;
+        s.ServerScope.Dispose();
+        Assert.True(s.Kit.RunUntil(() => !s.Kit.Server.Holds.IsClosing(Source), 8));
+        toPayer.QueuedBytes = 0;
+        Assert.True(s.Kit.RunUntil(() => s.Outcomes.Count == 2, 20));
+        Assert.Equal(HoldOutcomeKind.Ended, s.Outcomes[1]);
+        Assert.Equal("No ending heard from the server", s.Results[1].Reason);
+        Assert.InRange(s.Kit.Elapsed - committed, 13.8, 14.2);
+        Assert.Equal((1, 0), (s.Debits, s.Refunds));
+    }
 }

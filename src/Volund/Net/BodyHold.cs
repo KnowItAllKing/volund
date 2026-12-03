@@ -128,7 +128,9 @@ namespace Volund
         Aborted,
         /// <summary>A committed operation ended; the payer keeps its charge. Usually the server's answer. A payer with no
         /// server connection ends it itself, with the reason "Server connection ended", once the hold must have ended on
-        /// the server: this can come with no world and no local player loaded, for instance at the main menu.</summary>
+        /// the server: this can come with no world and no local player loaded, for instance at the main menu. A payer still
+        /// connected to a server that no longer answers for the hold ends it the same way, with the reason "No ending heard
+        /// from the server", one confirmation later.</summary>
         Ended
     }
 

@@ -6,7 +6,7 @@ Rules for every run:
 - Use a throwaway world made for the run. Record the Valheim version of every machine.
 - A test plugin opens one channel on the server and on each client with `Channels.Open(new Source("volund.test", "peer"), 8192, handler)`. The handler logs the frame number, `Sender`, `Connection`, `FromServer` and the payload length of every message.
 - A test-only fixture plugin may change the server's admin list, send a game RPC that a modified client could send, or make a client report a chosen peer ID. It never ships.
-- Read `peerRateDrops`, `peerRelayDrops` and `peerWarningsSuppressed` from the server's `BepInEx/volund-selfcheck.json`. The report is rewritten at most every 10 seconds, so wait 10 s after the last send before reading it.
+- Read `peerRateDrops`, `peerRelayDrops` and `peerWarningsSuppressed` from the server's `BepInEx/volund-selfcheck.json`. When only the counters change, the report is rewritten at most once a minute (a change of a service's status rewrites it at once), so wait 60 s after the last send before reading it.
 - After each run, collect `BepInEx/LogOutput.log` and `BepInEx/volund-selfcheck.json` from every machine. Assert that the logs contain no Volund exception and no `Volund: peer-channel disabled after a fault` or `Volund: admin-list-guard disabled after a fault` line, unless the scenario says so.
 
 ## Single player or a listen host
@@ -83,7 +83,12 @@ Rules for every run:
      - how many frames had the queue below 8,128 bytes;
      - how many gaps there were and how long they lasted (median and longest);
      - the longest stretch at or above 8,128 bytes, and the largest queue.
-   - Record `peerQueueRefusals` and `peerKeptDrops` from the server's report before the rejoin and after it. The report is rewritten at most every 10 s, so wait for the change, for up to 70 s.
+   - Record `peerQueueRefusals`, `peerKeptDrops` and `peerKeptSent` from the server's report before the rejoin and after it. Counter changes reach the report at most once a minute, so wait for the change, for up to 130 s.
+   - The flush before world sync. Beside the probe above, the client sends a request every 0.5 s from its spawn until the sync ends, and the server answers each on a channel opened with `KeepSeconds = 30`, through the per-send form with the request number as its tag and `OnSent` set. When the flush did its work, the log and counters show:
+     - `peerKeptSent`, and its part `peerKeptSentChannels`, rising during the join, by the number of answers that returned `Queued`, each with one `OnSent` line;
+     - `peerKeptDrops` staying 0, with no `OnDropped` line;
+     - the time from the spawn to the first library frame on the client at most the time to the first request plus 1 s, and every answer within 1 s of its request (the kit's bound; the model's worst at a 0.1 to 0.2 s round trip is 0.38 s);
+     - on the server, no line saying `net.object-sync` was switched off after a fault, and `net.object-sync` ok in the self-check report.
    - The row measures and asserts only that the data came. Compare it with the off-game kit's model of the game (`NetKit`'s default refill mode) at 153,600 B/s, a 0.1 s round trip and 50 fps. In the model, 70% of frames during a sync have no room for a 200-byte frame, the longest stretch without room is 0.16 s, and a reply waits at most 0.26 s. A trace with no gaps during the sync means the kit's model is kinder than the game.
 
 ## Two clients

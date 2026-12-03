@@ -60,8 +60,20 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck("volund.server.channel.relog", Relog, 240f);
             r.Explicit("volund.server.channel.queue-yield",
                 "a second machine moving a creature near the client, and a dense area the client can run into", QueueYield, 300f);
+            // release-gates.md, server.all.peer-fault. The client's run could inject its outage with Volund.TestOutages, but
+            // an injected outage logs "disabled by an injected test outage", not the row's "disabled after a fault in" line;
+            // the server's run and the health floor run have no way in at all.
+            const string peerFault = "a fault forced in peer-channel on the dedicated server (Volund.TestOutages refuses a " +
+                "dedicated server) and in health floor selection; on the client, an outage that logs the row's fault line";
+            r.Explicit("volund.server.all.peer-fault", peerFault, ctx => Missing(ctx, peerFault), 60f);
             s_peer = r.Query("volund-peer", Answer);
             r.EveryFrame("peer channel: join and leave events, the server before its first client, server fixtures", Watch);
+        }
+
+        private static IEnumerator Missing(TestContext ctx, string missing)
+        {
+            ctx.Fail("Cannot assert the gate without " + missing);
+            yield break;
         }
 
         // ---------------------------------------------------------------- payloads, frames, handles

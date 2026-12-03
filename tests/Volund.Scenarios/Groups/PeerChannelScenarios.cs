@@ -60,6 +60,7 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck("volund.server.channel.relog", Relog, 240f);
             r.Explicit("volund.server.channel.queue-yield",
                 "a second machine moving a creature near the client, and a dense area the client can run into", QueueYield, 300f);
+            r.Explicit("volund.server.channel.join-queue", "send_queue query", JoinQueue, 300f);
             // release-gates.md, server.all.peer-fault. The client's run could inject its outage with Volund.TestOutages, but
             // an injected outage logs "disabled by an injected test outage", not the row's "disabled after a fault in" line;
             // the server's run and the health floor run have no way in at all.
@@ -519,6 +520,13 @@ namespace Volund.Scenarios.Groups
                         a.Put("rate", c[0]).Put("relay", c[1]).Put("warn", c[2]);
                         return null;
                     }
+                    case "queue-counters" when args.Length == 1:
+                    {
+                        var c = ReadReport(out string problem, "peerQueueRefusals", "peerKeptDrops");
+                        if (c == null) return problem;
+                        a.Put("refusals", c[0]).Put("keptDrops", c[1]);
+                        return null;
+                    }
                     case "before" when args.Length == 1:
                     {
                         var b = s_before;
@@ -579,7 +587,7 @@ namespace Volund.Scenarios.Groups
             }
             catch (Exception e) { return $"{verb} threw {e.GetType().Name}: {e.Message}"; }
             return "usage: volund-peer open record|throw | got <seq> | send <peer|h<handle>|server> <bytes> <tag> | toall <bytes> <tag> | state" +
-                   " | identify <peer> | identify-handle <handle> | admin <peer> | admin-set true|false <steam id> | counters | before" +
+                   " | identify <peer> | identify-handle <handle> | admin <peer> | admin-set true|false <steam id> | counters | queue-counters | before" +
                    " | logfile <text> | capture | lines <text> | flood <peer> <seconds> <bytes> | flood-result";
         }
 
@@ -712,7 +720,11 @@ namespace Volund.Scenarios.Groups
         // ---------------------------------------------------------------- counters in the self-check report
 
         /// <summary>peerRateDrops, peerRelayDrops and peerWarningsSuppressed from this process's self-check report.</summary>
-        private static long[] ReadCounters(out string problem)
+        private static long[] ReadCounters(out string problem) =>
+            ReadReport(out problem, "peerRateDrops", "peerRelayDrops", "peerWarningsSuppressed");
+
+        /// <summary>Named counters from this process's self-check report.</summary>
+        private static long[] ReadReport(out string problem, params string[] names)
         {
             problem = null;
             string path = Api.ReportPath;
@@ -720,9 +732,8 @@ namespace Volund.Scenarios.Groups
             try
             {
                 var root = MiniJson.Parse(File.ReadAllText(path)) as Dictionary<string, object>;
-                var names = new[] { "peerRateDrops", "peerRelayDrops", "peerWarningsSuppressed" };
-                var values = new long[3];
-                for (int i = 0; i < 3; i++)
+                var values = new long[names.Length];
+                for (int i = 0; i < names.Length; i++)
                 {
                     if (root == null || !root.TryGetValue(names[i], out object v) || !(v is double d)) { problem = $"no {names[i]} in the self-check report"; return null; }
                     values[i] = (long)d;
@@ -1712,6 +1723,130 @@ namespace Volund.Scenarios.Groups
                 // Volund's warning clock and this capture's are both wall clocks: 20 ms of slack for when each is read.
                 ctx.Assert(MaxInWindow(times, 0.98) <= 1, $"at most one per second ({warned.Text("times")})");
                 ctx.AssertEqual(c1[2] - c0[2], 200L - logged, $"peerWarningsSuppressed rises by 200 minus the warnings logged ({logged})");
+                yield return ReleaseAll(ctx, held);
+            }
+        }
+
+        // ---------------------------------------------------------------- server.channel.join-queue
+
+        /// <summary>
+        /// The reply shape assumed for the test tool's coming read-only server query <c>send_queue &lt;peer&gt;</c>: one
+        /// sample per server frame since that peer joined, <c>sizes</c> the socket queue in bytes
+        /// (<c>GetSendQueueSize</c>) and <c>times</c> the seconds since the join, both comma-separated. Adjust here when
+        /// the tool defines it.
+        /// </summary>
+        private static bool ParseSendQueue(ServerLink.Reply reply, out double[] times, out long[] sizes, out string problem)
+        {
+            times = null;
+            sizes = null;
+            problem = null;
+            string t = reply?.Get("times"), q = reply?.Get("sizes");
+            if (reply == null || !reply.Ok) { problem = "send_queue failed: " + (reply?.Error ?? "no reply"); return false; }
+            if (t == null || q == null) { problem = "send_queue gave no times and sizes"; return false; }
+            try
+            {
+                times = t.Split(',').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+                sizes = q.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+            }
+            catch (FormatException e) { problem = "send_queue: " + e.Message; return false; }
+            if (times.Length != sizes.Length || times.Length == 0) { problem = $"send_queue: {times.Length} times and {sizes.Length} sizes"; return false; }
+            return true;
+        }
+
+        /// <summary>
+        /// The client rejoins, so world sync fills its queue on the server. From its spawn the client asks the server for a
+        /// direct 64-byte frame every 0.1 s until one returns <c>Sent</c>. After 45 s it reads the server's per-frame trace of
+        /// that client's send queue and records, over the join sync (the first sample to the last above 8,192 bytes), how
+        /// often and for how long the queue was below 8,128 bytes; then the server's two queue counters.
+        /// Measures, asserts only that the data came: the kit's model predicts dips between the sync's checks.
+        /// </summary>
+        private static IEnumerator JoinQueue(TestContext ctx)
+        {
+            if (!ClientIds(ctx, out long oldId, out long server)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                var held = new List<string>();
+                long? opened = null;
+                yield return OpenServer(ctx, "record", held, s => opened = s);
+                if (opened == null) yield break;
+                var ep = OpenClient(scope);
+                ServerReply before = null;
+                yield return Ask(ctx, r => before = r, "queue-counters");
+                if (before == null) yield break;
+
+                string error = null;
+                Run.ExpectDisconnect();
+                yield return AutoLoader.Rejoin(e => error = e);
+                if (error != null) { ctx.Fail("rejoin: " + error); yield break; }
+                // The harness's rejoin returns once the player has spawned (harness AutoLoader.cs:119).
+                float spawned = Time.realtimeSinceStartup;
+                long me = ZNet.GetUID();
+                ctx.Log($"rejoined as {me} (was {oldId}); spawned");
+
+                // The first direct server-to-client frame the cap lets through after the spawn.
+                int attempts = 0, refused = 0;
+                float firstSent = float.NaN;
+                const int Tag = 7100;
+                while (Time.realtimeSinceStartup - spawned < 30f)
+                {
+                    ServerReply sent = null;
+                    yield return Ask(ctx, r => sent = r, "send", Observe.Text(me), "64", Observe.Text(Tag + attempts));
+                    if (sent == null) yield break;
+                    attempts++;
+                    string result = sent.Text("result");
+                    if (result == nameof(SendResult.Sent)) { firstSent = Time.realtimeSinceStartup; break; }
+                    if (result == nameof(SendResult.RateLimited)) refused++;
+                    yield return ctx.WaitRealtime(0.1f);
+                }
+                yield return Waits.Until(ctx, () => ep.Received.Any(g => g.Tag >= Tag && g.Tag < Tag + attempts), 10f,
+                    "the first frame the server sent arrives");
+                var arrived = ep.Received.FirstOrDefault(g => g.Tag >= Tag && g.Tag < Tag + attempts);
+                ctx.Log(FormattableString.Invariant(
+                    $"spawn to first Sent: {firstSent - spawned:0.###} s after {attempts} attempts ({refused} RateLimited); to arrival: {(arrived == null ? float.NaN : arrived.At - spawned):0.###} s"));
+                ctx.Assert(!float.IsNaN(firstSent), "a direct server-to-client frame went out within 30 s of the spawn");
+
+                while (Time.realtimeSinceStartup - spawned < 45f) yield return ctx.WaitRealtime(0.5f);
+                ServerLink.Reply trace = null;
+                yield return ServerLink.Query("send_queue", new[] { Observe.Text(me) }, r => trace = r);
+                if (!ParseSendQueue(trace, out var times, out var sizes, out string problem)) { ctx.Fail(problem); yield break; }
+                int end = Array.FindLastIndex(sizes, q => q > 8192);
+                ctx.Assert(end >= 0, "world sync filled the queue above 8,192 bytes after the join");
+                if (end < 0) yield break;
+                int below = 0, gaps = 0;
+                double longestGap = 0, longestFull = 0, run = 0;
+                bool inGap = false;
+                var gapLengths = new List<double>();
+                for (int i = 1; i <= end; i++)
+                {
+                    double dt = times[i] - times[i - 1];
+                    bool gap = sizes[i] < QueueLine;
+                    if (gap) below++;
+                    if (gap != inGap)
+                    {
+                        if (inGap) gapLengths.Add(run);
+                        else longestFull = Math.Max(longestFull, run);
+                        if (gap) gaps++;
+                        inGap = gap;
+                        run = 0;
+                    }
+                    run += dt;
+                    if (inGap) longestGap = Math.Max(longestGap, run);
+                }
+                gapLengths.Sort();
+                double median = gapLengths.Count == 0 ? 0 : gapLengths[gapLengths.Count / 2];
+                ctx.Log(FormattableString.Invariant(
+                    $"join sync {times[end]:0.###} s over {end + 1} frames; below {QueueLine} B in {below} frames ({100.0 * below / Math.Max(1, end):0.#}%), {gaps} gaps, median gap {median:0.###} s, longest gap {longestGap:0.###} s, longest stretch at or above {longestFull:0.###} s; max queue {sizes.Take(end + 1).Max()} B"));
+
+                // The report writes counter-only changes at most once a minute: wait for one past the join.
+                ServerReply after = null;
+                float limit = Time.realtimeSinceStartup + 70f;
+                do
+                {
+                    yield return ctx.WaitRealtime(2f);
+                    yield return Ask(ctx, r => after = r, "queue-counters");
+                    if (after == null) yield break;
+                } while (after.Long("refusals") == before.Long("refusals") && Time.realtimeSinceStartup < limit);
+                ctx.Log($"server peerQueueRefusals {before.Long("refusals")} -> {after.Long("refusals")}, peerKeptDrops {before.Long("keptDrops")} -> {after.Long("keptDrops")}");
                 yield return ReleaseAll(ctx, held);
             }
         }

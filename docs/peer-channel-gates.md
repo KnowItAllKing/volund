@@ -75,11 +75,22 @@ Rules for every run:
    - The client then runs into a dense area. While world sync fills the queue, the plugin's sends return `RateLimited`, and they return `Sent` again once the queue drains. Self-relays sent by the client during that time are dropped and counted in `peerRelayDrops`.
    - A server handler throws on every message while the client sends 20 messages a second for 10 s. The server log has at most 11 handler warnings for that channel, at most one per second. `peerWarningsSuppressed` rises by 200 minus the number of warnings logged.
 
+8. **`server.channel.join-queue`**
+   - Needs the test tool's read-only server query `send_queue`: a per-frame sample of each peer's send-queue size since its join. Until the tool has it, the scenario is registered explicit-only with the missing part "send_queue query".
+   - The client rejoins, so world sync fills its queue on the server. From its spawn, it asks the server for a direct 64-byte `ToPeer` every 0.1 s until one returns `Sent`.
+   - Record the time from the spawn to that first `Sent` frame and to its arrival on the client, and how many attempts returned `RateLimited` first.
+   - 45 s after the spawn, read the trace through `send_queue`. Over the join sync, from the first sample to the last above 8,192 bytes, record:
+     - how many frames had the queue below 8,128 bytes;
+     - how many gaps there were and how long they lasted (median and longest);
+     - the longest stretch at or above 8,128 bytes, and the largest queue.
+   - Record `peerQueueRefusals` and `peerKeptDrops` from the server's report before the rejoin and after it. The report writes a change in the counters alone at most once a minute, so wait up to 70 s for it.
+   - The row measures and asserts only that the data came. Compare it with the off-game kit's model of the game (`NetKit`'s default refill mode) at 153,600 B/s, a 0.1 s round trip and 50 fps. In the model, 70% of frames during a sync have no room for a 200-byte frame, the longest stretch without room is 0.16 s, and a reply waits at most 0.26 s. A trace with no gaps during the sync means the kit's model is kinder than the game.
+
 ## Two clients
 
 These need a second account and cannot run today.
 
-8. **`pair.channel.relay`**
+9. **`pair.channel.relay`**
    - Clients A and B both join.
    - When A joins, B's `Joined` fires once for A, and A's fires once for B.
    - A's `ToPeer(B, bytes)` returns `Sent`. On B, `Sender == A`, `FromServer == false`, `Connection` equals the handle B received from `Joined` for A, and the payload is equal byte for byte.
@@ -99,4 +110,5 @@ These need a second account and cannot run today.
 | `server.channel.vanilla-peer` | one client on a dedicated server | yes |
 | `server.channel.relog` | one client on a dedicated server | no |
 | `server.channel.queue-yield` | one client on a dedicated server | no |
+| `server.channel.join-queue` | one client on a dedicated server | no |
 | `pair.channel.relay` | two clients | no |

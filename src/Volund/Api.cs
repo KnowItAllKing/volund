@@ -500,7 +500,9 @@ namespace Volund
             }
         }
 
-        /// <summary>Switches off one part of a service and records the degradation for the session.</summary>
+        /// <summary>Switches off one part of a service and records the degradation for the session. Call it only on a
+        /// usable service: on one still Pending it raises the state to Degraded, which reads as usable before its check
+        /// has run.</summary>
         internal static void Degrade(string service, string part, string what, Exception e)
         {
             lock (s_lock)

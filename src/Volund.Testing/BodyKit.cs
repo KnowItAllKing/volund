@@ -15,10 +15,17 @@ namespace Volund.Testing
             internal BodyPathKit Path;
             internal int Stack = 1;
             internal int Writes;
-            internal Vector3 Velocity;
+            internal Vector3 Velocity, Center;
+            internal bool Integrate;
+            internal int Contacts;
+            internal Vector3 ContactPoint, Steepest;
+            // As in a game, only a creature's frame reports contacts; an item's never does.
+            internal virtual bool ReportsContacts => Path == null;
             public MotionEnd? Authority => !Owned || !Present ? MotionEnd.OwnershipLost :
                 Path != null && Stack != 1 ? MotionEnd.Blocked : null;
-            public BodyFrame Measure() => new BodyFrame(Vector3.Zero, Velocity, -Vector3.UnitY * 10, Vector3.UnitY, 40, true, path: Path, radius: .2f, bottom: .1f);
+            public BodyFrame Measure() => ReportsContacts && Contacts > 0
+                ? new BodyFrame(Center, Velocity, -Vector3.UnitY * 10, Vector3.UnitY, 40, true, Contacts, ContactPoint, Steepest, path: Path, radius: .2f, bottom: .1f)
+                : new BodyFrame(Center, Velocity, -Vector3.UnitY * 10, Vector3.UnitY, 40, true, path: Path, radius: .2f, bottom: .1f);
             internal int SpinStops;
             internal int LocomotionStops;
             public void StopLocomotion() { Velocity = Vector3.Zero; ++LocomotionStops; }
@@ -29,7 +36,7 @@ namespace Volund.Testing
 
         private sealed class MixedAdapter : Adapter, IBodySpin, IBodyLocomotion { }
         private sealed class CreatureAdapter : Adapter, IBodyLocomotion { }
-        private sealed class LooseAdapter : Adapter, IBodySpin { }
+        private sealed class LooseAdapter : Adapter, IBodySpin { internal override bool ReportsContacts => false; }
 
         private readonly Adapter _adapter;
         private readonly CallbackGuard _guard;
@@ -83,7 +90,35 @@ namespace Volund.Testing
         /// <summary>Simulated velocity in world metres per second.</summary>
         public Vector3 Velocity => _adapter.Velocity;
         /// <summary>Run one fixed step of the specified duration in seconds.</summary>
-        public bool Tick(float dt) => Subject.FixedStep(dt);
+        public bool Tick(float dt)
+        {
+            try { return Subject.FixedStep(dt); }
+            finally
+            {
+                // A game's physics moves the body at the velocity written; a driven body gets no engine gravity.
+                if (_adapter.Integrate) _adapter.Center += _adapter.Velocity * dt;
+                _adapter.Contacts = 0;
+            }
+        }
+        /// <summary>The body's centre as its frames report it (<see cref="BodyFrame.Center"/>). In a <c>NetKit</c> it is the
+        /// object's position as the owning machine sees it, which the kit moves by the written velocity each step. A body
+        /// made on its own starts at the origin and stays there unless set, or unless <see cref="Integrate"/> moves it.</summary>
+        public Vector3 Center { get => _adapter.Center; set => _adapter.Center = value; }
+        /// <summary>For a body made on its own: when true, each fixed step moves <see cref="Center"/> by the velocity last
+        /// written times the step, as a game moves a driven body. No gravity is added: while a lease drives a body, a game
+        /// cancels the engine's gravity for that step. Off by default. A <c>NetKit</c> body needs no integrator: its
+        /// <see cref="Center"/> follows the object's position.</summary>
+        public bool Integrate { get => _adapter.Integrate; set => _adapter.Integrate = value; }
+        /// <summary>Report a contact in the next frame (<see cref="BodyFrame.ContactCount"/>, <see cref="BodyFrame.ContactPoint"/>,
+        /// <see cref="BodyFrame.SteepestNormal"/>), as a creature's collision does in a game. Contacts add up until the next
+        /// fixed step ends, and the steepest is the one with the lowest normal Y. An item's frame never reports contacts, in a
+        /// game or here, so this has no effect on a loose body.</summary>
+        public void AddContact(Vector3 point, Vector3 normal)
+        {
+            if (_adapter.Contacts++ > 0 && normal.Y >= _adapter.Steepest.Y) return;
+            _adapter.ContactPoint = point;
+            _adapter.Steepest = normal;
+        }
         /// <summary>Request shutdown through the shared callback guard.</summary>
         public void Shutdown() => _guard.RequestShutdown(() => { foreach (var subject in _subjects) subject.Close(); });
     }

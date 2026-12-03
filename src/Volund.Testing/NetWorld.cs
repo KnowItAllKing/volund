@@ -542,6 +542,8 @@ namespace Volund.Testing
                     body.Health.Position = record.PositionSeenBy(pair.Key) ?? default;
                     body.Health.Advance(seconds);
                     int before = body.Motion.Writes;
+                    // The frame reports where this machine sees the object, as a game reports the body's centre.
+                    if (record.Views.TryGetValue(pair.Key, out var seen)) body.Motion.Center = seen.Position;
                     body.Motion.Tick(seconds);
                     if (body.Motion.Writes != before)
                     {

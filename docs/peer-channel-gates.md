@@ -41,7 +41,7 @@ Rules for every run:
    - The client's `ToServer(bytes)` returns `Sent`. The server sees `Sender` equal to the client's ID, `Connection` equal to the handle from the server's `Joined`, and `FromServer == false`.
    - The server's `ToPeer(clientId, bytes)` returns `Sent`. The client sees `Sender` equal to the server's peer ID and `FromServer == true`.
    - The server's `ToAll(bytes, out var destinations)` returns `Sent`, with one entry: the client's ID mapped to `Sent`. On the client, `ToAll` returns `Unavailable`.
-   - A frame larger than 8,128 bytes cannot pass the server. A frame is the payload plus the channel key plus 11 bytes, and 8 more for a relay. The client's self-relay of such a frame returns `Sent` but never arrives, and `peerRelayDrops` rises by one. The server's direct `ToPeer` of the same payload returns `RateLimited`.
+   - A frame larger than 8,128 bytes cannot pass the server. A frame is the payload plus the channel key plus 11 bytes, and 8 more for a relay. The client's self-relay of such a frame is refused on the client with `TooLarge`, because the server could never forward it, and `peerRelayDrops` does not change. The server's direct `ToPeer` of the same payload returns `RateLimited`.
    - The client sends 250 one-byte frames to the server in one frame. The server's handler receives at most 200 of them in any trailing second, and `peerRateDrops` rises by the number not delivered.
    - With a channel key under 100 bytes, the client sends ten 8,000-byte payloads to the server in one frame. The server admits at most 65,536 bytes in any trailing second, so eight arrive and `peerRateDrops` rises by two.
    - Two seconds later, the client sends 150 one-byte self-relays in one frame. At most 100 come back in any trailing second, and `peerRelayDrops` rises by the rest.
@@ -59,7 +59,7 @@ Rules for every run:
    - The server log has no `peer-channel:` line about that client, and no Volund line repeats per frame.
    - Repeat with a client whose Volund announces another protocol version. Use a test-only build that is never shipped.
      - The server logs exactly one `peer-channel: Peer <id> announced protocol <n>, expected 2.` line for that connection. The client logs one such line naming the server.
-     - The connection stays open. `ToPeer` and `ToServer` return `NoPeerSupport` on both sides. `Joined` fires on neither side.
+     - The connection stays open. The client's `ToServer` and the server's `ToPeer` for that connection return `NoPeerSupport` (the server's own `ToServer` is a send to itself and is not part of this check). `Joined` fires on neither side.
 
 6. **`server.channel.relog`**
    - Keep the handle from the server's `Joined`. The client sends 50 messages to the server, logs out to the menu in the same frame, and rejoins.

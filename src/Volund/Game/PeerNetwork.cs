@@ -81,6 +81,12 @@ namespace Volund
             Api.Require(ServiceNames.PeerChannel);
             return Game.PeerNetwork.Instance.Protocol.Open(owner, maxBytes, received);
         }
+        /// <summary>Open one channel for this source with optional kept-send settings. Dispose before reusing its name.</summary>
+        public static Channel Open(Source owner, int maxBytes, Action<ChannelMessage> received, ChannelOptions options)
+        {
+            Api.Require(ServiceNames.PeerChannel);
+            return Game.PeerNetwork.Instance.Protocol.Open(owner, maxBytes, received, options);
+        }
     }
 }
 

@@ -204,14 +204,27 @@ namespace Volund.Testing
         public long RateDrops => Protocol.RateDrops;
 
         /// <summary>Open a channel and monitor callback guard entry.</summary>
-        public Channel Open(Source source, int maxBytes, Action<ChannelMessage> handler)
+        public Channel Open(Source source, int maxBytes, Action<ChannelMessage> handler) =>
+            Open(source, maxBytes, handler, null);
+
+        /// <summary>Open a channel with optional kept-send settings and monitor callback guard entry.</summary>
+        public Channel Open(Source source, int maxBytes, Action<ChannelMessage> handler, ChannelOptions options)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
+            ChannelOptions guarded = options == null ? null : new ChannelOptions
+            {
+                KeepSeconds = options.KeepSeconds,
+                OnDropped = options.OnDropped == null ? null : drop =>
+                {
+                    kit.CheckGuard(guard);
+                    options.OnDropped(drop);
+                }
+            };
             return Protocol.Open(source, maxBytes, message =>
             {
                 kit.CheckGuard(guard);
                 handler(message);
-            });
+            }, guarded);
         }
 
         /// <summary>Obtain a connected client's identity on the server.</summary>

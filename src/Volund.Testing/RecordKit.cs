@@ -28,7 +28,7 @@ namespace Volund.Testing
             private readonly KitMachine machine;
             internal Endpoint(KitMachine machine) => this.machine = machine;
             public PeerProtocol Peers => machine.Protocol;
-            public RecordBook Book => machine == machine.kit.Server && machine.Version != 0 ? machine.kit.Book : null;
+            public RecordBook Book => machine == machine.kit.Server && machine.Version != 0 && !machine.RecordsStopped ? machine.kit.Book : null;
             public IEnumerable<RecordScope> Scopes => machine.scopes;
             public CallbackGuard Guard => machine.guard;
             public long World => machine.kit.WorldUid;
@@ -54,9 +54,12 @@ namespace Volund.Testing
             }
             public void Warn(string message) => machine.kit.Record(message);
         }
-        /// <summary>Register this endpoint's record scope.</summary>
+        /// <summary>Register this endpoint's record scope. Throws <see cref="InvalidOperationException"/> between
+        /// <see cref="StopRecords"/> and <see cref="StartRecords"/>, as registering does in a game while server records are
+        /// unusable (there, its subclass <c>ServiceUnavailableException</c>).</summary>
         public RecordScope Records(Source scope, RecordOptions options = null)
         {
+            if (RecordsStopped) throw new InvalidOperationException("Server records are stopped on this machine.");
             var records = new RecordScope(new Endpoint(this), scope, options);
             scopes.Add(records);
             return records;
@@ -70,6 +73,27 @@ namespace Volund.Testing
             ticking.Clear();
         }
         private readonly List<RecordScope> ticking = new List<RecordScope>();
+        /// <summary>True between <see cref="StopRecords"/> and <see cref="StartRecords"/>.</summary>
+        public bool RecordsStopped { get; private set; }
+        /// <summary>Do what the plugin does when server records have an outage on this machine alone and a Volund update
+        /// runs during it, as <c>Volund.TestOutages</c> causes in a game: every record scope registered here is disposed,
+        /// and on the server the record book reads as unavailable until <see cref="StartRecords"/>. Other machines carry on.
+        /// Stored records are kept.</summary>
+        public void StopRecords()
+        {
+            if (RecordsStopped) return;
+            RecordsStopped = true;
+            foreach (var scope in scopes.ToArray()) scope.Dispose();
+            scopes.Clear();
+        }
+        /// <summary>Make server records usable again on this machine after <see cref="StopRecords"/>, as the plugin does
+        /// when the outage ends. Scopes registered before the stop are disposed: register them again. Throws
+        /// <see cref="InvalidOperationException"/> without a preceding stop.</summary>
+        public void StartRecords()
+        {
+            if (!RecordsStopped) throw new InvalidOperationException("Stop server records first.");
+            RecordsStopped = false;
+        }
         internal void CloseRecordScopes() { protectedKeys = new ProtectedKeys(); foreach (var scope in scopes.ToArray()) scope.Dispose(); scopes.Clear(); }
     }
 

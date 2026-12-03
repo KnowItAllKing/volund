@@ -390,6 +390,7 @@ namespace Volund.Testing
             Holds = new KitBodyHolds(this);
             Kills = OpenKills();
             HoldsStopped = RequestsStopped = false;
+            RecordsStopped = false;
         }
         /// <summary>Matching direct connections joining on this machine's update.</summary>
         public event Action<PeerConnection> Joined

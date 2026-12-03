@@ -16,6 +16,9 @@ namespace Volund
         public const string Argument = "--volund-test-outages";
 
         private static bool s_enabled, s_headless;
+
+        // Set by the plugin: starts afresh each service that an outage stopped and that is usable again.
+        internal static Action Ended;
         private static int s_thread = -1;
 
         /// <summary>True when the process was started with <see cref="Argument"/> and is not headless.</summary>
@@ -76,6 +79,7 @@ namespace Volund
                 Check();
                 done = true;
                 ServiceStates.RestoreInjected(service, outage);
+                Ended?.Invoke();
             }
         }
     }

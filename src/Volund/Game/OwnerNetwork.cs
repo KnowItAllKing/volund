@@ -11,16 +11,13 @@ namespace Volund
     public static class OwnerRequests
     {
         /// <summary>Register a guarded handler on this machine.</summary>
-        public static IDisposable Handle(Source key, Func<OwnerRequest, OwnerVerdict> handler)
-        {
-            Api.Require(ServiceNames.OwnerRequests);
-            return Game.OwnerNetwork.Router.Handle(key, handler);
-        }
+        public static IDisposable Handle(Source key, Func<OwnerRequest, OwnerVerdict> handler) =>
+            Game.OwnerNetwork.Running().Handle(key, handler);
         /// <summary>Submit on the game thread. The final callback runs after Send returns.</summary>
         public static OwnerRequestTicket Send(Source key, ObjectKey target, byte[] payload, float timeoutSeconds,
             Action<OwnerAnswer> answered, Action<OwnerAnswer> ended = null)
         {
-            var router = Game.OwnerNetwork.Router;
+            var router = Game.OwnerNetwork.Live;
             if (router != null && Api.IsUsable(ServiceNames.OwnerRequests)) return router.Send(key, target, payload, timeoutSeconds, answered, ended);
             var t = new OwnerRequestTicket(Guid.NewGuid(), null, answered, null) { Pending = false };
             Game.OwnerRequestRejections.Enqueue(t);
@@ -67,23 +64,76 @@ namespace Volund.Game
         private readonly GameStaticField<List<long>> users = Bind.StaticField<List<long>>(OwnerDependencies.Users);
         private readonly Func<long, uint, ZDOID> key = Bind.Constructor<long, uint, ZDOID>(OwnerDependencies.Key);
         internal static OwnerRouter Router { get; private set; }
+        private static OwnerNetwork installed;
+        // The router an interruption closed, until a fresh one replaces it.
+        private static OwnerRouter stopped;
+        private static long interruptions;
+        private static bool shutDown;
         internal static void Install()
         {
             Api.Require(ServiceNames.PeerChannel);
-            var world = new OwnerNetwork();
-            Router = new OwnerRouter(world, PeerNetwork.Instance.Protocol, Callbacks.Guard,
-                message => ServiceGate.TryRun(ServiceNames.OwnerRequests, "receiving owner request", () => Router?.Receive(message)));
+            installed = new OwnerNetwork();
+            Start(null);
         }
+        private static void Start(OwnerRouter previous)
+        {
+            interruptions = ServiceStates.Interruptions(ServiceNames.OwnerRequests);
+            Router = new OwnerRouter(installed, PeerNetwork.Instance.Protocol, Callbacks.Guard,
+                message => ServiceGate.TryRun(ServiceNames.OwnerRequests, "receiving owner request", () => Router?.Receive(message)), previous);
+            // The library's own operations register again; consumers' handlers do not carry over.
+            if (previous != null) Health.ReopenRequests(Router);
+        }
+        // An outage, however short, ends the router that ran before it, even if no update ran while it lasted.
+        private static bool Interrupted => ServiceStates.Interruptions(ServiceNames.OwnerRequests) != interruptions;
+
+        /// <summary>The router while it runs and the service is usable; null while out or between an outage's end and the
+        /// fresh start.</summary>
+        internal static OwnerRouter Live => Router is OwnerRouter router && !Interrupted && Api.IsUsable(ServiceNames.OwnerRequests) ? router : null;
+
+        /// <summary>The running router for a public entry: the documented unavailable exception, never a null, while the
+        /// service is out or between an outage's end and the fresh start.</summary>
+        internal static OwnerRouter Running()
+        {
+            Api.Require(ServiceNames.OwnerRequests);
+            return Live ?? throw new ServiceUnavailableException(new ServiceStatus(ServiceNames.OwnerRequests, ServiceState.Pending, null,
+                $"{ServiceNames.OwnerRequests}: restarting after an outage; handlers registered before it are gone. Register again after the next Volund update."));
+        }
+
         internal static void Update()
         {
-            if (Router == null) return;
-            if (!ServiceGate.TryRun(ServiceNames.OwnerRequests, "updating owner requests", () =>
+            if (Router != null && (Interrupted || !ServiceGate.TryRun(ServiceNames.OwnerRequests, "updating owner requests", () =>
             {
                 Api.Require(ServiceNames.PeerChannel);
                 Router.Update();
-            })) Stop();
+            }))) Close();
+            Restart();
         }
-        internal static void Stop() { var old = Router; Router = null; old?.Close(); }
+
+        /// <summary>After an interruption, once owner requests are usable again: a fresh router, as at plugin start. A
+        /// genuine fault keeps the service unusable, so nothing restarts.</summary>
+        internal static void Restart()
+        {
+            if (Router != null || stopped == null || installed == null || shutDown || !Api.IsUsable(ServiceNames.OwnerRequests)) return;
+            if (ServiceGate.TryRun(ServiceNames.OwnerRequests, "restarting owner requests", () =>
+            {
+                Api.Require(ServiceNames.PeerChannel);
+                Start(stopped);
+            })) stopped = null;
+        }
+
+        private static void Close()
+        {
+            var old = Router;
+            Router = null;
+            old?.Close();
+            if (old != null) stopped = old;
+        }
+        internal static void Stop()
+        {
+            shutDown = true;
+            Close();
+            stopped = null;
+        }
         public Guid NewId() => Guid.NewGuid();
         public double Now => PeerNetwork.Instance.Now;
         public bool Available => PeerNetwork.Instance.Available && Api.IsUsable(ServiceNames.OwnerRequests) && !Callbacks.Guard.ShutdownPending;

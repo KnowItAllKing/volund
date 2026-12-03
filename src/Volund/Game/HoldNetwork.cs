@@ -12,17 +12,13 @@ namespace Volund
     public static class BodyHolds
     {
         /// <summary>Register on the server and on each client.</summary>
-        public static BodyHoldScope Register(Source scope, BodyHoldRules rules)
-        {
-            Api.Require(ServiceNames.BodyHolds);
-            return Game.HoldNetwork.Service.Register(scope, rules);
-        }
+        public static BodyHoldScope Register(Source scope, BodyHoldRules rules) => Game.HoldNetwork.Running().Register(scope, rules);
 
         /// <summary>The longest <see cref="BodyHoldRules.ConfirmSeconds"/> of any scope registered on this machine since
         /// body holds started, disposed scopes included, whichever plugin registered them; zero before the first. It never
         /// decreases while the service runs. On the server it bounds the fence wait W in the latest-start guarantee
         /// (<see cref="BodyHoldRules"/>): a body's previous grant, from any scope, has at most this long left.</summary>
-        public static double LongestConfirmSeconds => Game.HoldNetwork.Service?.LongestConfirm ?? 0;
+        public static double LongestConfirmSeconds => Game.HoldNetwork.LongestConfirm;
     }
 }
 
@@ -36,29 +32,74 @@ namespace Volund.Game
         private readonly GameMethod<Func<ZNet, long>> worldUid = Bind.Method<Func<ZNet, long>>(HoldDependencies.WorldUid);
         public long WorldUid => worldUid.Call(net.Get());
         internal static HoldService Service { get; private set; }
+        // Installed once at plugin start, with the notes' hooks; every later service runs on the same world.
+        private static HoldNetwork installed;
+        // The service an interruption closed, until a fresh one replaces it.
+        private static HoldService stopped;
+        private static long interruptions;
+        private static bool shutDown;
+        internal static double LongestConfirm => Service?.LongestConfirm ?? stopped?.LongestConfirm ?? 0;
         internal static void Install()
         {
             Api.Require(ServiceNames.PeerChannel);
             var world = new HoldNetwork();
             world.InstallNotes();
-            Service = new HoldService(world, PeerNetwork.Instance.Protocol, Callbacks.Guard);
+            installed = world;
+            Start(null);
         }
+        private static void Start(HoldService previous)
+        {
+            interruptions = ServiceStates.Interruptions(ServiceNames.BodyHolds);
+            Service = new HoldService(installed, PeerNetwork.Instance.Protocol, Callbacks.Guard, previous);
+        }
+        // An outage, however short, ends the service that ran before it, even if no update ran while it lasted.
+        private static bool Interrupted => ServiceStates.Interruptions(ServiceNames.BodyHolds) != interruptions;
+
+        /// <summary>The running service for a public entry: the documented unavailable exception, never a null, while
+        /// the service is out or between an outage's end and the fresh start.</summary>
+        internal static HoldService Running()
+        {
+            Api.Require(ServiceNames.BodyHolds);
+            var service = Service;
+            if (service == null || Interrupted)
+                throw new ServiceUnavailableException(new ServiceStatus(ServiceNames.BodyHolds, ServiceState.Pending, null,
+                    $"{ServiceNames.BodyHolds}: restarting after an outage; registrations from before it are gone. Register again after the next Volund update."));
+            return service;
+        }
+
         internal static void Update()
         {
-            if (Service == null) return;
-            if (!ServiceGate.TryRun(ServiceNames.BodyHolds, "updating body holds", () => Service?.Update()))
+            if (Service != null && (Interrupted || !ServiceGate.TryRun(ServiceNames.BodyHolds, "updating body holds", () => Service?.Update())))
                 Close()?.DeliverEndings();
+            Restart();
         }
+
+        /// <summary>After an interruption, once body holds are usable again: a fresh service, as at plugin start, carrying
+        /// only what other machines rely on (see <see cref="HoldService"/>). A genuine fault keeps the service unusable,
+        /// so nothing restarts.</summary>
+        internal static void Restart()
+        {
+            if (Service != null || stopped == null || installed == null || shutDown || !Api.IsUsable(ServiceNames.BodyHolds)) return;
+            if (ServiceGate.TryRun(ServiceNames.BodyHolds, "restarting body holds", () =>
+            {
+                Api.Require(ServiceNames.PeerChannel);
+                Start(stopped);
+            })) stopped = null;
+        }
+
         private static HoldService Close()
         {
             var old = Service;
             Service = null;
             old?.Close();
+            if (old != null) stopped = old;
             return old;
         }
         internal static void Stop(bool quitting)
         {
+            shutDown = true;
             var old = Close();
+            stopped = null;
             if (quitting || old == null || !old.HasEndings && !old.Guard.InCallback) return;
             var pending = new UnityEngine.GameObject("Volund hold endings");
             UnityEngine.Object.DontDestroyOnLoad(pending);

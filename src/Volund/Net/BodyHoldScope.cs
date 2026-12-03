@@ -29,6 +29,9 @@ namespace Volund
         private readonly Queue<ChannelMessage> inbox = new Queue<ChannelMessage>();
         private readonly List<ConsumerAction<HoldEnding>> endingListeners = new();
         private bool disposed, closing;
+        internal Source Source => source;
+        // Disposed by its consumer and still draining: Close has not run yet.
+        internal bool Closing => closing && !disposed;
         internal BodyHoldScope(HoldService service, Source source, BodyHoldRules rules)
         {
             this.service = service; this.source = source; this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
@@ -90,6 +93,7 @@ namespace Volund
             frame.WorldUid = World.WorldUid;
             frame.Payload = (byte[])payload.Clone();
             tickets.Add(t.Id, t);
+            service.Know(t.Id, RetireSeconds);
             t.Next = World.Now + .25;
             t.ConfirmBy = World.Now + 3 * prepare + confirm;
             channel.ToServer(frame.Encode());
@@ -193,6 +197,7 @@ namespace Volund
                     Finish(t, f, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
                     break;
                 case HoldOp.Committed:
+                    if (t.Pending) t.EndBy = World.Now + Left(f, t.Frame.Seconds) + confirm;
                     t.Frame.Deadline = f.Deadline;
                     Finish(t, f, HoldOutcomeKind.Committed);
                     break;
@@ -207,9 +212,33 @@ namespace Volund
         internal void Receive(PeerConnection connection, bool fromServer, HoldFrame f)
         {
             if (!Peers.IsCurrent(connection) || f == null || f.Session != Peers.Server || f.WorldUid != World.WorldUid) return;
+            if (service.Retired(f.Id)) { Retired(connection, fromServer, f); return; }
             if (fromServer) { Payer(f); if (!closing || f.Op == HoldOp.Empty || f.Op == HoldOp.Revoke) Owner(f); }
             if (Peers.IsServer) Server(connection, f);
         }
+
+        // A frame for an operation that a stopped service on this machine took part in, now arriving at a scope of the
+        // service that replaced it, perhaps one registered with the same source. Nothing of it resumes here: no payment,
+        // outcome, receipt, admission, preparation or drive. A revocation or a clear only stops and clears, so the owner
+        // still applies and acknowledges it, and a payer asking the server about it hears that it is no longer active.
+        private void Retired(PeerConnection connection, bool fromServer, HoldFrame f)
+        {
+            if (fromServer && (f.Op == HoldOp.Revoke || f.Op == HoldOp.Empty)) Owner(f);
+            if (Peers.IsServer && f.Receipt != Guid.Empty && (f.Op == HoldOp.Request || f.Op == HoldOp.Query || f.Op == HoldOp.Release))
+                Reply(connection, f, HoldOp.Missing, "Operation is no longer active", 0);
+        }
+
+        internal const string ServerGone = "Server connection ended";
+        // World seconds the hold had left when the payer heard Committed, at most the requested seconds.
+        private double Left(HoldFrame committed, double seconds)
+        {
+            double left = committed.Deadline - World.WorldTime;
+            return double.IsFinite(left) ? Math.Min(Math.Max(left, 0), seconds) : seconds;
+        }
+
+        // How long frames for one operation of this scope can keep arriving: a payer's ticket stays pending at most
+        // S + 3P + C + 60 seconds, and nothing of the operation outlives its ticket or the server's fence.
+        private double RetireSeconds => max + 3 * prepare + Math.Max(confirm, service.LongestConfirm) + ReceiptSeconds;
 
         internal void Update()
         {
@@ -236,7 +265,18 @@ namespace Volund
                     Finish(t, expired, HoldOutcomeKind.Aborted);
                     continue;
                 }
-                if (Peers.Server == 0 || Peers.Connection(Peers.Server).Peer == 0) continue;
+                if (Peers.Server == 0 || Peers.Connection(Peers.Server).Peer == 0)
+                {
+                    // No server, for instance back at the main menu: a committed hold has ended there by now. It ends
+                    // here too, charge kept, on the monotonic clock alone: no world is needed.
+                    if (t.Committed && World.Now >= t.EndBy)
+                    {
+                        var gone = t.Frame.Copy(HoldOp.Ended);
+                        gone.Reason = ServerGone;
+                        Finish(t, gone, HoldOutcomeKind.Ended);
+                    }
+                    continue;
+                }
                 if (t.Frame.Session != Peers.Server)
                 {
                     Finish(t, t.Frame, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
@@ -261,7 +301,21 @@ namespace Volund
             drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); emptyRecords.Clear(); requests.Clear();
             operations.Clear(); byTarget.Clear(); receipts.Clear(); inbox.Clear();
         }
-        /// <summary>Close this scope and release its local claims.</summary>
+        /// <summary>Close this scope and release its local claims. Its local claims go at once, but the scope can stay
+        /// closing for a while: until then <c>BodyHolds.IsClosing(source)</c> is true and registering the same source
+        /// again throws <see cref="ArgumentException"/>. With S the requested seconds and P, C as registered, it closes:
+        /// <list type="bullet">
+        /// <item>on the server or host, once each operation it ended here has its clear acknowledged by the body's owner
+        /// (about a round trip), at the latest max(<see cref="BodyHoldRules.MaxSeconds"/>, C) after this call
+        /// (60 seconds at the defaults);</item>
+        /// <item>on a payer, once each of its tickets has its final outcome: a ticket not yet paid at most 3P + C after
+        /// its request (5 seconds at the defaults), and at once if the server connection ends; a paid ticket not yet
+        /// committed at most S + 3P + C + 60 seconds after payment; a committed ticket when the server answers its release,
+        /// or with no server connection at most the world seconds it had left at commit plus C after commit (S + C at
+        /// most, 62 seconds at the defaults), and at once on joining a different server.</item>
+        /// </list>
+        /// A host has both roles. While connected, a disposed payer's tickets are released and the server answers within
+        /// about a round trip.</summary>
         public void Dispose()
         {
             if (closing || disposed) return;

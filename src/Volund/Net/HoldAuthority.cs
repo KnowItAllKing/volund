@@ -71,9 +71,18 @@ namespace Volund.Net
                 var grant = pair.Value;
                 if (Wait(pair.Key, now) == 0 || !grant.Withdrawing || now < grant.Next) continue;
                 grant.Next = now + .2;
-                grant.Scope.SendRevocation(grant.Connection, grant.Revocation);
+                grant.Scope?.SendRevocation(grant.Connection, grant.Revocation);
             }
         }
         internal void Clear() => grants.Clear();
+
+        // A stopped service's grants, as fences only: no scope can renew, withdraw or acknowledge them, and no
+        // revocation goes out for them. Each blocks a new grant for its body until it lapses or its connection leaves.
+        internal void Adopt(HoldAuthority previous)
+        {
+            foreach (var pair in previous.grants)
+                grants[pair.Key] = new Grant { Connection = pair.Value.Connection, Revocation = pair.Value.Revocation,
+                    Until = pair.Value.Until, Withdrawing = true };
+        }
     }
 }

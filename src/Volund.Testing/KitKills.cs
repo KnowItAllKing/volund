@@ -48,6 +48,7 @@ namespace Volund.Testing
         private readonly KitOwnerRequests requests;
         internal KitKills(KillDelivery delivery, CreditRequests gates, KitOwnerRequests requests)
         { Delivery = delivery; this.gates = gates; this.requests = requests; }
+        internal void Reopen(OwnerRouter router) => router.Register(CreditRequests.Key, gates);
         /// <summary>Owner reports delivered on the server.</summary>
         public event Action<KillReport> Reported
         {

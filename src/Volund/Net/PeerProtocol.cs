@@ -193,6 +193,7 @@ namespace Volund.Net
         private readonly HashSet<Channel> blockedChannels = new HashSet<Channel>();
         private int keptTotal;
         internal int KeptCount => keptTotal;
+        internal int ChannelCount => registrations.Count;
         private long nextQuery, generation;
         private readonly object scope = new object();
         private readonly Dictionary<long, PeerConnection> indirect = new Dictionary<long, PeerConnection>();

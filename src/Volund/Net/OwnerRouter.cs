@@ -40,7 +40,24 @@ namespace Volund.Net
                 while (expiry.Count > 0 && expiry.Peek().Until <= now) ids.Remove(expiry.Dequeue().Id);
             }
             internal void Clear() { ids.Clear(); expiry.Clear(); }
+            internal void CopyFrom(Window<T> other, double now)
+            {
+                foreach (var (id, until) in other.expiry)
+                    if (until > now && ids.Add(id)) expiry.Enqueue((id, until));
+            }
         }
+        // What a closed router leaves for the router that replaces it on this machine: the request IDs and offer tokens it
+        // already handled, so that none of them runs again, and the identities that the other side keeps counting on.
+        private sealed class Carried
+        {
+            internal readonly Window<Guid> Handled = new(), Executed = new(), Started = new();
+            internal Dictionary<PeerConnection, (PeerIdentity Who, long Revision, bool Ack, double Next)> Identities;
+            internal PeerIdentity LocalIdentity;
+            internal long IdentityRevision, Session;
+        }
+        private Carried carried;
+        // Requests a closed router on this machine had already taken from callers; a late or repeated start is dropped.
+        private readonly Window<Guid> retiredStarts = new Window<Guid>();
         private sealed class Handler : IDisposable
         {
             internal OwnerRouter Router;
@@ -105,11 +122,21 @@ namespace Volund.Net
             operations.Add(Name(key), operation);
         }
 
-        internal OwnerRouter(IOwnerWorld world, PeerProtocol peers, CallbackGuard guard, Action<ChannelMessage> receive = null)
+        internal OwnerRouter(IOwnerWorld world, PeerProtocol peers, CallbackGuard guard, Action<ChannelMessage> receive = null,
+            OwnerRouter previous = null)
         {
+            if (previous != null && previous.carried == null) throw new InvalidOperationException("Close the previous owner router first.");
             this.world = world; this.peers = peers; this.guard = guard;
             channel = peers.Open(new Source("volund", "owner-requests.v1"), 8192, receive ?? Receive);
             session = peers.Session;
+            var c = previous?.carried;
+            if (c == null || c.Session != session) return;
+            handled.CopyFrom(c.Handled, world.Now);
+            executed.CopyFrom(c.Executed, world.Now);
+            retiredStarts.CopyFrom(c.Started, world.Now);
+            foreach (var pair in c.Identities) identities[pair.Key] = pair.Value;
+            localIdentity = c.LocalIdentity;
+            identityRevision = c.IdentityRevision;
         }
         private static Source Name(Source key) => new Source(key.PluginGuid, key.Name);
         private static bool Valid(Source key) => key.IsValid && OwnerWire.Fits(key.PluginGuid, 512) && OwnerWire.Fits(key.Name, 512);
@@ -335,6 +362,8 @@ namespace Volund.Net
         private void Start(OwnerWire m, PeerConnection caller)
         {
             if (!Valid(m.Key) || !m.Target.IsValid || m.Remaining <= 0) return;
+            retiredStarts.Expire(world.Now);
+            if (retiredStarts.Contains(m.Id)) return;
             if (!callers.TryGetValue(caller, out var budget)) callers.Add(caller, budget = new CallerBudget());
             budget.Finished.Expire(world.Now);
             if (budget.Finished.Contains(m.Id) || routes.Values.Any(r => r.Caller == caller && r.Request.Id == m.Id)) return;
@@ -637,10 +666,24 @@ namespace Volund.Net
         }
         internal void Close()
         {
+            if (!closed) carried = Carry();
             closed = true;
             channel.Dispose();
             Update();
             handlers.Clear(); operations.Clear();
+        }
+
+        // Before the close clears them. Every window keeps its own ten-second expiry.
+        private Carried Carry()
+        {
+            var c = new Carried { Identities = new(identities), LocalIdentity = localIdentity, IdentityRevision = identityRevision, Session = session };
+            c.Handled.CopyFrom(handled, world.Now);
+            c.Executed.CopyFrom(executed, world.Now);
+            foreach (var token in offers.Keys) c.Executed.Remember(token, world.Now);
+            c.Started.CopyFrom(retiredStarts, world.Now);
+            foreach (var r in routes.Values) c.Started.Remember(r.Request.Id, world.Now);
+            foreach (var budget in callers.Values) c.Started.CopyFrom(budget.Finished, world.Now);
+            return c;
         }
     }
 }

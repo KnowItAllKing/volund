@@ -61,6 +61,9 @@ namespace Volund.Scenarios.Groups
                 return Enumerable.Empty<object>().GetEnumerator();
             });
             r.HostOnly(Local + "unload-ending", "destroys the local Volund plugin");
+            r.WithTestOutages(Local + "outage-restart", OutageRestart, 90f);
+            r.HostOnly(Local + "outage-restart", "puts the local body-hold service into a test outage");
+            r.ServerCheck(Server + "re-register", ReRegister, 90f);
             r.ServerCheck(Server + "rebuild-alive", ctx => Rebuild(ctx, true));
             r.ServerCheck(Server + "from-server", FromServer);
             r.ServerCheck(Server + "relog-payer", RelogPayer, 240f);
@@ -758,6 +761,134 @@ namespace Volund.Scenarios.Groups
             ctx.AssertEqual(Size(fixture.Data), baseline, "serialized size restored");
         }
 
+        private static readonly Source OutageSource = new Source("volund.test", "hold-outage");
+        private static readonly Source GapSource = new Source("volund.test", "hold-outage-gap");
+
+        private sealed class OutageRules : BodyHoldRules
+        {
+            internal int Prepares, Restores, Steps;
+            public override string ServerAdmit(HoldRequest request) => null;
+            public override HoldPrepare OwnerPrepare(HoldRequest request, object body) { Prepares++; return HoldPrepare.Ready(); }
+            public override bool OwnerRestore(HoldSnapshot snapshot, object body) { Restores++; return true; }
+            public override Velocity Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds) { Steps++; return new Velocity(.1f, 0, 0); }
+        }
+
+        private static string Thrown(Action call)
+        {
+            try { call(); return null; }
+            catch (Exception e) { return e.GetType().Name + ": " + e.Message; }
+        }
+
+        // docs/body-holds-gates.md, holds.local.outage-restart. The outage stops body holds on this machine as a fault
+        // would; once it ends the service starts afresh, as at plugin start: the same source registers again and runs a
+        // hold, the scope from before stays closed, LongestConfirmSeconds keeps its value, and a call in the gap between an
+        // outage's end and the fresh start gets the documented unavailable exception, never a null reference.
+        private static IEnumerator OutageRestart(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            // Every scope from before the outage closes with it, the group's shared one too: later rows register it again.
+            scope.Undo("register the shared hold scope again after the outage", () => s_holds = null);
+            Fixture fixture = null;
+            yield return Spawn(ctx, found => fixture = found);
+            if (fixture == null) yield break;
+            var before = new OutageRules { ConfirmSeconds = 3 };
+            var old = BodyHolds.Register(OutageSource, before);
+            scope.Undo("outage scope from before", old.Dispose);
+            double longest = BodyHolds.LongestConfirmSeconds;
+            ctx.Assert(longest >= 3, "LongestConfirmSeconds counts the scope from before");
+
+            var refused = new List<HoldOutcome>();
+            int debits = 0, refunds = 0;
+            using (TestOutages.Inject(OutageSource, ServiceNames.BodyHolds, "holds.local.outage-restart"))
+            {
+                TestOutages.Deliver();
+                ctx.Assert(!Api.IsUsable(ServiceNames.BodyHolds), "body holds unusable during the outage");
+                string during = Thrown(() => BodyHolds.Register(GapSource, new OutageRules()));
+                ctx.Assert(during != null && during.StartsWith(nameof(ServiceUnavailableException)),
+                    "Register during the outage throws ServiceUnavailableException: " + (during ?? "nothing thrown"));
+                old.Request(fixture.Key, Contact, 2, () => { debits++; return true; }, _ => refunds++, refused.Add);
+                ctx.Assert(refused.Count == 1 && refused[0].Kind == HoldOutcomeKind.Aborted, "a request during the outage is Aborted at once");
+                // A Volund update runs during the outage and closes the service.
+                yield return null;
+                yield return null;
+            }
+            ctx.Assert(Api.IsUsable(ServiceNames.BodyHolds), "body holds usable once the handle is disposed");
+            ctx.Assert(BodyHolds.LongestConfirmSeconds >= longest, "LongestConfirmSeconds never decreases across the restart");
+            ctx.Assert(!BodyHolds.IsClosing(OutageSource), "nothing of the scope from before is closing in the fresh service");
+            BodyHoldScope fresh = null;
+            var after = new OutageRules();
+            string again = Thrown(() => fresh = BodyHolds.Register(OutageSource, after));
+            ctx.Assert(again == null, "the same source registers again at once after the outage: " + (again ?? "ok"));
+            if (fresh == null) yield break;
+            scope.Undo("outage scope after", fresh.Dispose);
+
+            old.Request(fixture.Key, Contact, 2, () => { debits++; return true; }, _ => refunds++, refused.Add);
+            ctx.Assert(refused.Count == 2 && refused[1].Kind == HoldOutcomeKind.Aborted, "the scope from before stays closed");
+            var outcomes = new List<HoldOutcome>();
+            fresh.Request(fixture.Key, Contact, 2, () => { debits++; return true; }, _ => refunds++, outcomes.Add);
+            yield return Waits.Until(ctx, () => outcomes.Count == 2, 8, "the fresh scope's hold commits and ends");
+            ctx.Assert(outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended }),
+                "exactly Committed then Ended");
+            if (outcomes.Count == 2) ctx.AssertEqual(outcomes[1].Reason, DeadlineReached, "end reason");
+            ctx.AssertEqual((debits, refunds), (1, 0), "one debit, for the fresh hold, and no refund");
+            ctx.Assert(after.Steps > 0, "the fresh scope drove the body");
+            ctx.AssertEqual(before.Steps + before.Prepares + before.Restores, 0, "the scope from before never prepared, restored or drove");
+
+            // An outage that ends before any Volund update ran: until the next update the entry says unavailable.
+            TestOutages.Inject(OutageSource, ServiceNames.BodyHolds, "holds.local.outage-restart, ended at once").Dispose();
+            ctx.Assert(Api.IsUsable(ServiceNames.BodyHolds), "usable again");
+            string gap = Thrown(() => BodyHolds.Register(GapSource, new OutageRules()).Dispose());
+            ctx.Assert(gap != null && gap.StartsWith(nameof(ServiceUnavailableException)),
+                "Register before the next update throws ServiceUnavailableException, never a null reference: " + (gap ?? "nothing thrown"));
+            yield return null;
+            yield return null;
+            string next = Thrown(() => BodyHolds.Register(GapSource, new OutageRules()).Dispose());
+            ctx.Assert(next == null, "Register after the next update succeeds: " + (next ?? "ok"));
+        }
+
+        // docs/body-holds-gates.md, server.holds.re-register. A scope disposed while its committed hold is still open stays
+        // closing until the server answers the release; meanwhile registering the same source is refused with a message
+        // that says so, and afterwards it succeeds.
+        private static IEnumerator ReRegister(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            Fixture fixture = null;
+            yield return Spawn(ctx, found => fixture = found);
+            if (fixture == null) yield break;
+            var trace = Watch(scope, fixture);
+            const double seconds = 4;
+            trace.Request(seconds);
+            yield return Committed(ctx, trace);
+            if (ctx.Failed) yield break;
+
+            var closing = s_holds;
+            s_holds = null;
+            closing.Dispose();
+            double disposed = Time.realtimeSinceStartupAsDouble;
+            ctx.Assert(BodyHolds.IsClosing(Source), "IsClosing is true right after the dispose");
+            string refused = Thrown(() => BodyHolds.Register(Source, HoldRules));
+            ctx.Log("register while closing: " + (refused ?? "nothing thrown"));
+            ctx.Assert(refused != null && refused.StartsWith(nameof(ArgumentException)) &&
+                refused.Contains("A body hold scope for volund.test/hold was disposed and is still closing; " +
+                    "register again once BodyHolds.IsClosing(source) is false."), "register while closing is refused with the closing message");
+            // A committed ticket closes when the server answers its release, and at the latest the seconds it had left at
+            // commit plus C (S + C), however the server answers.
+            double bound = seconds + 2;
+            yield return Waits.Until(ctx, () => !BodyHolds.IsClosing(Source), (float)bound, "the disposed scope finished closing");
+            if (ctx.Failed) yield break;
+            ctx.Log($"closed {Time.realtimeSinceStartupAsDouble - disposed:R}s after the dispose (bound {bound:R}s, round trip {RoundTripSeconds():R}s)");
+            string again = Thrown(() => { var registered = Holds; });
+            ctx.Assert(again == null, "the same source registers once IsClosing is false: " + (again ?? "ok"));
+            ctx.AssertEqual(trace.Debits, 1, "one debit");
+            ctx.AssertEqual(trace.Refunds, 0, "no refund");
+            ctx.Assert(trace.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended }),
+                "exactly Committed then Ended");
+        }
+
         private static IEnumerator Sleep(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -1346,6 +1477,14 @@ namespace Volund.Scenarios.Groups
             return probe;
         }
 
+        // A rejoining client's world sync can hold back the server's frames to it that are not kept: the answers to a
+        // payer's repeated queries, and a hold's grants and renewals to its owner. The kit's model of the game puts that
+        // wait at up to 1.7 s for 1 MB of join sync with 20 ms of acknowledgement jitter, and up to 17.8 s for the same
+        // 1 MB with perfectly regular acknowledgements (guide, "The library's own services handle queue congestion").
+        // The relog rows assume at most 1 MB of world sync to the rejoining client and allow the regular-acknowledgement
+        // figure.
+        private const double JoinSyncWait = 17.8;
+
         private static IEnumerator RelogPayer(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -1381,11 +1520,15 @@ namespace Volund.Scenarios.Groups
             {
                 ctx.Assert(paidFrame >= 0 && logoutFrame == paidFrame && probe.Disconnected,
                     "logout began in the paying frame and the original connection went away");
-                yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady) && trace.Finished, 12,
+                // The decision answers a query the payer repeats every 0.25 s; that answer is not kept, so it can wait
+                // out the join's world sync (JoinSyncWait, assuming at most 1 MB of sync).
+                double allowed = .25 + probe.RoundTrip + JoinSyncWait;
+                yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady) && trace.Finished, (float)(allowed + 5),
                     "peer became ready and original ticket ended");
+                ctx.Log($"decision {trace.DecidedAt - probe.ServerReady:R} s after peer readiness (allowed {allowed:R} s)");
                 ctx.Assert(trace.DecidedAt >= probe.ServerReady &&
-                    trace.DecidedAt - probe.ServerReady <= .25 + probe.RoundTrip,
-                    "payer received its decision within 0.25 s plus one round trip of peer readiness");
+                    trace.DecidedAt - probe.ServerReady <= allowed,
+                    $"payer received its decision within 0.25 s plus one round trip plus {JoinSyncWait:R} s of join sync after peer readiness");
                 ctx.AssertEqual(trace.Debits, 1, "tryPay ran once");
                 var kinds = trace.Outcomes.Select(o => o.Kind);
                 bool committed = kinds.SequenceEqual(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended });
@@ -1424,15 +1567,24 @@ namespace Volund.Scenarios.Groups
                     yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady), 5, "server peer ready again");
                     ctx.Assert(probe.Disconnected && probe.ServerReady - left <= 5,
                         "client left and rejoined within five real seconds");
-                    yield return Waits.Until(ctx, () => trace.Finished, 22, "the original ticket ended");
+                    yield return Waits.Until(ctx, () => trace.Finished, (float)(22 + JoinSyncWait), "the original ticket ended");
                     ctx.Assert(trace.Writes.All(w => w.Frame <= leftFrame ||
                         !ReferenceEquals(w.Body, original) && w.Real >= probe.ServerReady),
                         "no writes on the departed instance or while disconnected");
+                    // The resumed grant and renewals are not kept, so they can wait out the join's world sync
+                    // (JoinSyncWait, assuming at most 1 MB of sync). A hold whose deadline comes first ends without a write.
                     var resumed = trace.Writes.FirstOrDefault(w => w.Frame > leftFrame);
-                    if (resumed != null || probe.WorldAtBodyReady < trace.Deadline)
+                    double allowed = .5 + probe.RoundTrip + JoinSyncWait;
+                    if (resumed != null)
                     {
-                        ctx.Assert(resumed != null && resumed.Real - probe.BodyReady <= .5 + probe.RoundTrip,
-                            "the ready and owned incarnation resumed within 0.5 s plus one round trip");
+                        ctx.Log($"resumed {resumed.Real - probe.BodyReady:R} s after the body was ready (allowed {allowed:R} s)");
+                        ctx.Assert(resumed.Real - probe.BodyReady <= allowed,
+                            $"the ready and owned incarnation resumed within 0.5 s plus one round trip plus {JoinSyncWait:R} s of join sync");
+                    }
+                    else
+                    {
+                        ctx.Assert(probe.WorldAtBodyReady >= trace.Deadline || trace.Deadline - probe.WorldAtBodyReady <= allowed,
+                            "no resumed write, and the deadline came before the resume bound ran out");
                     }
                     EndedAtDeadline(ctx, trace);
                 }

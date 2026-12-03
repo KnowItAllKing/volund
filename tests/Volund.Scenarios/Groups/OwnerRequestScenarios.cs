@@ -29,6 +29,7 @@ namespace Volund.Scenarios.Groups
     public sealed class OwnerRequestScenarios : ScenarioGroup
     {
         private const string LocalName = "volund.owner-request.local";
+        private const string OutageName = "volund.owner-request.local-outage";
         private const string ServerName = "volund.server.owner-request.from-server";
         private const string RestartTag = "volund.test.owner.restart";
         private const string ThrowMarker = "owner gate intentional refusal";
@@ -37,6 +38,7 @@ namespace Volund.Scenarios.Groups
 
         private static readonly Source HandlerSource = new Source("volund.test", "owner");
         private static readonly Source MissingSource = new Source("volund.test", "unregistered");
+        private static readonly Source GapSource = new Source("volund.test", "owner-outage-gap");
         private static readonly byte[] Payload = Enumerable.Range(1, 16).Select(i => (byte)i).ToArray();
         private static readonly byte[] Reply = { 91, 24, 56, 105, 195, 7, 43, 180 };
 
@@ -52,6 +54,8 @@ namespace Volund.Scenarios.Groups
         {
             r.Scenario(LocalName, Local, 150f);
             r.HostOnly(LocalName, "the local row uses the host's session identity");
+            r.WithTestOutages(OutageName, OutageRestart, 90f);
+            r.HostOnly(OutageName, "puts the local owner-request service into a test outage");
             r.Explicit(ServerName, "a dense area that fills the dedicated server's world-sync socket queue", FromServer, 240f);
             r.RestartsServer(ServerName);
             r.ServerCheck("volund.server.owner-request.unloaded", Unloaded, 90f);
@@ -357,6 +361,67 @@ namespace Volund.Scenarios.Groups
             creature && creature.IsOnGround() && CreatureBodies.CanClaim(creature, HandlerSource);
 
         // ---------------------------------------------------------------- 1. owner-request.local
+
+        private static string Thrown(Action call)
+        {
+            try { call(); return null; }
+            catch (Exception e) { return e.GetType().Name + ": " + e.Message; }
+        }
+
+        // docs/owner-requests-gates.md, owner-request.local-outage. The outage stops owner requests on this machine as a
+        // fault would; once it ends the router starts afresh, as at plugin start: the handler from before is gone, the
+        // same source registers again and answers, and a call in the gap between an outage's end and the fresh start gets
+        // the documented unavailable exception, never a null reference.
+        private static IEnumerator OutageRestart(TestContext ctx)
+        {
+            if (!Start(ctx)) yield break;
+            using var scope = Scope.Open(ctx);
+            var log = scope.Add("Volund log", new Problems());
+            var before = new Calls();
+            scope.Add("owner handler from before", OwnerRequests.Handle(HandlerSource, before.Handle));
+            Character creature = null;
+            yield return Creatures.Spawn(ctx, Creatures.Boar, Creatures.Beside(ctx), c => creature = c);
+            if (creature == null) yield break;
+            var key = Peers.KeyOf(creature);
+            long me = Peers.Local;
+
+            Submission during;
+            using (TestOutages.Inject(HandlerSource, ServiceNames.OwnerRequests, "owner-request.local-outage"))
+            {
+                TestOutages.Deliver();
+                ctx.Assert(!Api.IsUsable(ServiceNames.OwnerRequests), "owner requests unusable during the outage");
+                string thrown = Thrown(() => OwnerRequests.Handle(GapSource, _ => OwnerVerdict.Admit()).Dispose());
+                ctx.Assert(thrown != null && thrown.StartsWith(nameof(ServiceUnavailableException)),
+                    "Handle during the outage throws ServiceUnavailableException: " + (thrown ?? "nothing thrown"));
+                during = Send(scope, key);
+                yield return Finish(ctx, during, OwnerAnswerKind.Unavailable);
+                // A Volund update runs during the outage and closes the router.
+                yield return null;
+            }
+            ctx.Assert(Api.IsUsable(ServiceNames.OwnerRequests), "owner requests usable once the handle is disposed");
+            var after = new Calls();
+            IDisposable fresh = null;
+            string again = Thrown(() => fresh = OwnerRequests.Handle(HandlerSource, after.Handle));
+            ctx.Assert(again == null, "the same source registers again at once after the outage: " + (again ?? "ok"));
+            if (fresh == null) yield break;
+            scope.Add("owner handler after", fresh);
+            var answered = Send(scope, key);
+            yield return Finish(ctx, answered, OwnerAnswerKind.Admitted, me, me);
+            ctx.AssertEqual(after.Count(answered.Id), 1, "the handler registered after the outage answered");
+            ctx.AssertEqual(before.Entries.Count, 0, "the handler from before never ran");
+
+            // An outage that ends before any Volund update ran: until the next update the entry says unavailable.
+            TestOutages.Inject(HandlerSource, ServiceNames.OwnerRequests, "owner-request.local-outage, ended at once").Dispose();
+            ctx.Assert(Api.IsUsable(ServiceNames.OwnerRequests), "usable again");
+            string gap = Thrown(() => OwnerRequests.Handle(GapSource, _ => OwnerVerdict.Admit()).Dispose());
+            ctx.Assert(gap != null && gap.StartsWith(nameof(ServiceUnavailableException)),
+                "Handle before the next update throws ServiceUnavailableException, never a null reference: " + (gap ?? "nothing thrown"));
+            yield return null;
+            yield return null;
+            string next = Thrown(() => OwnerRequests.Handle(GapSource, _ => OwnerVerdict.Admit()).Dispose());
+            ctx.Assert(next == null, "Handle after the next update succeeds: " + (next ?? "ok"));
+            log.AssertClean(ctx);
+        }
 
         private static IEnumerator Local(TestContext ctx)
         {

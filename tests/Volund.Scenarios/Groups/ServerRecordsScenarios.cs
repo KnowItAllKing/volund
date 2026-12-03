@@ -3054,7 +3054,7 @@ namespace Volund.Scenarios.Groups
             string s2Name = "latch2-" + token;
             string s3Name = "latch3-" + token;
             string key64 = new string('a', 64);
-            string keys1 = "k,k2,k3,k5,k6,k7," + key64;
+            string keys1 = "k,k2,k3,k5,k6,k6r,k7," + key64;
             long myPlayer = Player.m_localPlayer.GetPlayerID();
 
             ServerReply st = null;
@@ -3125,6 +3125,10 @@ namespace Volund.Scenarios.Groups
 
                 // 6. Server's reservation on k6: claim 5 s, server TryLatch -> Busy, client releases;
                 //    10 s later RequestLatch("k6", 30) -> Busy with holder 0, server TryLatch -> Latched.
+                //    A release ends the claim, so it shortens the reservation to the release plus 60 s; without that the
+                //    reservation would run to the claim's own end plus 60 s. k6r tells the two apart: the same claim and
+                //    release, then a client claim after the release plus 60 s and well before the claim's end plus 60 s
+                //    gets Claimed. Its check runs during step 7's wait.
                 yield return RequestLatchAsync(ctx, s1, "k6", 5f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Claimed, "k6 claimed for 5 s");
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("state"), "Busy", "server TryLatch('k6', 1) returns Busy"),
@@ -3138,6 +3142,17 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("state"), "Latched", "server TryLatch('k6', 1) takes reserved k6"),
                     "latch", s1Name, "k6", "1");
 
+                // Sent before the claim, so the claim's end is at least 5 s after this on every clock.
+                float k6rAt = Time.realtimeSinceStartup;
+                yield return RequestLatchAsync(ctx, s1, "k6r", 5f, a => ans = a);
+                ctx.AssertEqual(ans.State, LatchState.Claimed, "k6r claimed for 5 s");
+                yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("state"), "Busy", "server TryLatch('k6r', 1) returns Busy"),
+                    "latch", s1Name, "k6r", "1");
+                yield return ReleaseLatchAsync(ctx, s1, "k6r", a => ans = a);
+                ctx.AssertEqual(ans.State, LatchState.Released, "k6r released by client");
+                // Received after the server's release, so the shortened reservation ends at the latest 60 s after this.
+                float k6rReleased = Time.realtimeSinceStartup;
+
                 // 7. Server reservation expiry on k7: claim 5 s, server TryLatch -> Busy, server never asks again;
                 //    66 s after claim, RequestLatch("k7", 30) -> Claimed, CommitLatch -> Latched.
                 float k7At = Time.realtimeSinceStartup;
@@ -3145,6 +3160,24 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(ans.State, LatchState.Claimed, "k7 claimed for 5 s");
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("state"), "Busy", "server TryLatch('k7', 1) returns Busy"),
                     "latch", s1Name, "k7", "1");
+                // k6r, from step 6: 60.5 s after the release the shortened reservation has lapsed, while the claim's own
+                // end plus 60 s is still ahead (checked below, with the round trip): a client claim gets Claimed.
+                float k6rCheck = k6rReleased + 60.5f;
+                float waitK6r = k6rCheck - Time.realtimeSinceStartup;
+                if (waitK6r > 0f) yield return ctx.WaitRealtime(waitK6r);
+                float k6rAsked = Time.realtimeSinceStartup;
+                yield return RequestLatchAsync(ctx, s1, "k6r", 30f, a => ans = a);
+                float k6rAnswered = Time.realtimeSinceStartup;
+                ctx.Assert(k6rAnswered < k6rAt + 64.5f,
+                    $"the k6r check reached the server before the claim's own end plus 60 s (asked {R(k6rAsked - k6rAt)} s, " +
+                    $"answered {R(k6rAnswered - k6rAt)} s after the claim; must be under 64.5 s to tell the two apart)");
+                ctx.AssertEqual(ans.State, LatchState.Claimed,
+                    "60.5 s after the release, RequestLatch('k6r', 30) returns Claimed: the release shortened the reservation");
+                if (ans.State == LatchState.Claimed)
+                {
+                    yield return ReleaseLatchAsync(ctx, s1, "k6r", a => ans = a);
+                    ctx.AssertEqual(ans.State, LatchState.Released, "k6r released after the check");
+                }
                 float wait66 = (k7At + 66.5f) - Time.realtimeSinceStartup;
                 if (wait66 > 0f) yield return ctx.WaitRealtime(wait66);
                 yield return RequestLatchAsync(ctx, s1, "k7", 30f, a => ans = a);

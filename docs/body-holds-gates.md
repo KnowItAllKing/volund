@@ -60,7 +60,7 @@ Rules for every run:
 
 7. **`server.holds.relog-payer`**
    - The client requests a hold and leaves the server in the frame its `tryPay` returns true, then rejoins.
-   - Within 0.25 s plus one round trip of `Peers.Ready` listing the server again, the payer receives exactly one decision for the original hold ID. It is one of:
+   - Within 0.25 s plus one round trip plus 17.8 s of `Peers.Ready` listing the server again, the payer receives exactly one decision for the original hold ID. The decision answers a query the payer repeats every 0.25 s, and that answer is not kept, so it can wait out the join's world sync. The bound assumes at most 1 MB of world sync to the rejoining client: the kit's model of the game puts the wait at up to 1.7 s for 1 MB with 20 ms of acknowledgement jitter, and up to 17.8 s with perfectly regular acknowledgements. The decision is one of:
      - `Committed`, followed by `Ended`, with one debit and no refund;
      - `Aborted`, with one debit and one refund.
    - `tryPay` never runs a second time.
@@ -68,7 +68,7 @@ Rules for every run:
 8. **`server.holds.owner-relog`**
    - The client holds a creature it owns with a 15 s hold, then leaves the server and rejoins within 5 s.
    - No write happens on the client after the frame in which it left.
-   - After the rejoin, while the deadline has not passed and the client owns the creature and it is ready, the first write comes within 0.5 s plus one round trip. Otherwise the hold ends with `Reason == "Deadline reached"`.
+   - After the rejoin, while the deadline has not passed and the client owns the creature and it is ready, the first write comes within 0.5 s plus one round trip plus 17.8 s. The grant and renewals are not kept, so they can wait out the join's world sync; the bound assumes at most 1 MB of world sync to the rejoining client (the kit's model: up to 1.7 s with 20 ms of acknowledgement jitter, up to 17.8 s with perfectly regular acknowledgements). If the deadline comes first, the hold ends with `Reason == "Deadline reached"` and no write.
    - There is one debit and no refund. The payer's `outcome` reports `Ended` once.
 
 9. **`server.holds.slow-payer`**
@@ -148,6 +148,24 @@ These need a second account and cannot run today. Synchronize the machines' cloc
     - Exactly one `HoldEnding` arrives for that hold ID, on a frame after the unload and not inside a Volund callback. `PaymentConfirmed` and `DriveGrantSent` are both true.
     - Repeat with the plugin object destroyed from inside the hold's `Step` on the host. The ending still arrives once, on a later frame, not inside that `Step`.
 
+## A service outage on a single player or listen host
+
+22. **`holds.local.outage-restart`**
+    - Run in a game started with `--volund-test-outages`. Register a scope for `volund.test/hold-outage` with `ConfirmSeconds` 3 and spawn a creature the host owns.
+    - `TestOutages.Inject(source, "body-holds", reason)`, then `TestOutages.Deliver()`. During the outage `Api.IsUsable("body-holds")` is false, `BodyHolds.Register` throws `ServiceUnavailableException`, and a request on the scope from before answers `Aborted` at once, with no debit. Let a frame pass so a Volund update runs.
+    - Dispose the handle. `body-holds` is usable at once, `BodyHolds.LongestConfirmSeconds` is still at least 3, and `BodyHolds.Register` with the same source succeeds at once. A request on the scope from before still answers `Aborted`.
+    - A 2 s hold on the scope registered after the outage reports `Committed`, then `Ended` with `Reason == "Deadline reached"`, with one debit and no refund. That scope drives the creature; the scope from before never prepares, restores or drives.
+    - Inject and dispose again in the same frame, before any Volund update. `BodyHolds.Register` then throws `ServiceUnavailableException`, never `NullReferenceException`. Two frames later it succeeds.
+    - The log has no Volund exception and no `body-holds disabled after a fault` line.
+
+## Disposing and registering again on one client on a dedicated server
+
+23. **`server.holds.re-register`**
+    - In the first session, the client holds a creature it owns with a 4 s hold and waits for `Committed`. It disposes its scope for `volund.test/hold` while the hold runs.
+    - Right after the dispose, `BodyHolds.IsClosing(source)` is true, and `BodyHolds.Register` with the same source throws `ArgumentException` whose message contains "A body hold scope for volund.test/hold was disposed and is still closing; register again once BodyHolds.IsClosing(source) is false."
+    - `IsClosing` turns false within 6 s of the dispose: the ticket's bound is the 4 s it had left at commit plus `ConfirmSeconds`, and with the server connected the release is ordinarily answered within a round trip. Log the measured time.
+    - `BodyHolds.Register` with the same source then succeeds. The ticket reported `Committed`, then `Ended`, with one debit and no refund.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -173,3 +191,5 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 | `holds.local.pause-locomotion` | single player or host | yes |
 | `holds.local.loose-spin` | single player or host | yes |
 | `holds.local.unload-ending` | single player or host | no |
+| `holds.local.outage-restart` | single player or host, test outages on | no |
+| `server.holds.re-register` | one client on a dedicated server | no |

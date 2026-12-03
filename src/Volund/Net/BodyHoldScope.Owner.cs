@@ -69,6 +69,7 @@ namespace Volund
                 channel.ToServer(f.Copy(HoldOp.Seen).Encode());
                 return;
             }
+            service.Know(f.Id, RetireSeconds);
             if (body == null || last.Closed == f.Id) return;
             if (f.Op == HoldOp.Live && (!(World.WorldTime < f.Deadline) || World.Now >= until)) return;
             if (d != null && (!ReferenceEquals(body, d.Body) || !d.Lease.IsActive || World.Now >= d.Until))

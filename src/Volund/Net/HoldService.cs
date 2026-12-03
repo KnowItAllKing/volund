@@ -38,11 +38,40 @@ namespace Volund.Net
         private readonly Dictionary<PeerConnection, (Guid Epoch, double Stamp)> probes = new();
         private readonly Channel renewals;
         private readonly Dictionary<ulong, BodyHoldScope> renewalScopes = new Dictionary<ulong, BodyHoldScope>();
-        internal HoldService(IHoldWorld world, PeerProtocol peers, CallbackGuard guard)
+        // Operations this service took part in, as payer, server or owner, kept while frames for them can still arrive.
+        private readonly HoldIds known = new HoldIds();
+        // Operations a stopped service on this machine took part in. This service never acts on their frames.
+        private readonly HoldIds retired = new HoldIds();
+        private double nextForget;
+        private bool closed;
+
+        internal HoldService(IHoldWorld world, PeerProtocol peers, CallbackGuard guard) : this(world, peers, guard, null) { }
+
+        /// <summary>A fresh service on this machine. With <paramref name="previous"/>, a closed service it replaces: none of
+        /// its scopes or operations carry over, but the counters and fences that other machines rely on do.</summary>
+        internal HoldService(IHoldWorld world, PeerProtocol peers, CallbackGuard guard, HoldService previous)
         {
+            if (previous != null && !previous.closed) throw new InvalidOperationException("Close the previous body hold service first.");
             World = world; Peers = peers; Guard = guard; Authority = new HoldAuthority(peers);
             renewals = peers.Open(new Source("volund", "holds.renew.1"), HoldRenewals.MaxBytes, ReceiveRenewals);
+            if (previous == null) return;
+            // The server's revisions stay ahead of every owner's fence, and the payer's request numbers stay ahead of
+            // every server's request window.
+            Revision = previous.Revision;
+            NextRequest = previous.NextRequest;
+            LongestConfirm = previous.LongestConfirm;
+            // The same session goes on: a session change still resets as usual on the first update.
+            session = previous.session;
+            // A grant already on the wire still binds its owner: no new grant for that body before it lapses.
+            Authority.Adopt(previous.Authority);
+            retired.Add(previous.known, world.Now);
+            retired.Add(previous.retired, world.Now);
+            // A new probe epoch (taken at the first probe) makes every frame stamped for the stopped service stale.
         }
+
+        /// <summary>True when a stopped service on this machine took part in operation <paramref name="id"/>.</summary>
+        internal bool Retired(Guid id) => retired.Contains(id, World.Now);
+        internal void Know(Guid id, double seconds) => known.Remember(id, World.Now + seconds);
 
         private void ReceiveRenewals(ChannelMessage message)
         {
@@ -57,7 +86,7 @@ namespace Volund.Net
             if (!message.FromServer) return;
             HoldRenewals.Read(message.Payload, Peers.Server, World.WorldUid, (scope, frame) =>
             {
-                if (renewalScopes.TryGetValue(scope, out var endpoint)) endpoint.Renew(frame);
+                if (renewalScopes.TryGetValue(scope, out var endpoint) && !Retired(frame.Id)) endpoint.Renew(frame);
             });
         }
 
@@ -85,6 +114,13 @@ namespace Volund.Net
         }
         internal BodyHoldScope Register(Source source, BodyHoldRules rules)
         {
+            // Before anything is built: a refused registration opens no channel and adds nothing.
+            var existing = Find(source);
+            if (existing != null && existing.Closing)
+                throw new ArgumentException($"A body hold scope for {Name(source)} was disposed and is still closing; " +
+                    "register again once BodyHolds.IsClosing(source) is false.", nameof(source));
+            if (existing != null)
+                throw new ArgumentException($"A body hold scope for {Name(source)} is already registered on this machine; dispose it first.", nameof(source));
             var scope = new BodyHoldScope(this, source, rules);
             scopes.Add(source, scope);
             // Grants are shared per body across scopes, so the fence wait is bounded by the longest confirmation any
@@ -94,6 +130,17 @@ namespace Volund.Net
             renewalScopes.Add(scope.ScopeId, scope);
             return scope;
         }
+        /// <summary>True while a disposed scope for this source (plugin GUID and name) still drains on this machine.</summary>
+        internal bool IsClosing(Source source) => Find(source)?.Closing == true;
+        internal int ScopeCount => scopes.Count;
+        // The channel is per plugin GUID and name, so that is what makes two registrations the same.
+        private BodyHoldScope Find(Source source)
+        {
+            foreach (var scope in scopes.Values)
+                if (scope.Source.PluginGuid == source.PluginGuid && scope.Source.Name == source.Name) return scope;
+            return null;
+        }
+        private static string Name(Source source) => source.PluginGuid + "/" + source.Name;
         internal int Count((bool Player, long Id) payer) => scopes.Values.Sum(s => s.Count(payer));
         internal int CountOwner(PeerConnection owner) => scopes.Values.Sum(s => s.CountOwner(owner));
         internal double LongestConfirm { get; private set; }
@@ -187,6 +234,12 @@ namespace Volund.Net
         internal void Update()
         {
             if (session != Peers.Session) ResetSession();
+            if (World.Now >= nextForget)
+            {
+                nextForget = World.Now + 1;
+                known.Forget(World.Now);
+                retired.Forget(World.Now);
+            }
             SendProbe();
             updating.Clear();
             foreach (var scope in scopes.Values) updating.Add(scope);
@@ -221,8 +274,45 @@ namespace Volund.Net
         private Func<PeerConnection, List<HoldDispatch.Target>, List<HoldDispatch.Target>> renew;
         internal void Close()
         {
+            closed = true;
             foreach (var scope in scopes.Values.ToArray()) scope.Close();
             renewals.Dispose();
+        }
+    }
+    // Hold IDs with the time until which frames for them can still arrive. Bounded: past the limit the earliest entry goes.
+    internal sealed class HoldIds
+    {
+        internal const int Limit = 8192;
+        private readonly Dictionary<Guid, double> until = new Dictionary<Guid, double>();
+        private readonly Queue<Guid> order = new Queue<Guid>();
+        private readonly List<Guid> expired = new List<Guid>();
+        internal int Count => until.Count;
+        internal void Remember(Guid id, double expires)
+        {
+            if (until.TryGetValue(id, out var before)) { until[id] = Math.Max(before, expires); return; }
+            if (until.Count >= Limit) while (order.Count > 0 && !until.Remove(order.Dequeue())) { }
+            until.Add(id, expires);
+            order.Enqueue(id);
+        }
+        internal bool Contains(Guid id, double now) => until.Count != 0 && until.TryGetValue(id, out var expires) && now < expires;
+        internal void Add(HoldIds other, double now)
+        {
+            foreach (var id in other.order)
+                if (other.until.TryGetValue(id, out var expires) && now < expires) Remember(id, expires);
+        }
+        internal void Forget(double now)
+        {
+            if (until.Count == 0) return;
+            expired.Clear();
+            foreach (var pair in until) if (now >= pair.Value) expired.Add(pair.Key);
+            foreach (var id in expired) until.Remove(id);
+            expired.Clear();
+            // Drop queue entries that no longer name a live ID, so the queue stays bounded too.
+            for (int n = order.Count; n > 0; n--)
+            {
+                var id = order.Dequeue();
+                if (until.ContainsKey(id)) order.Enqueue(id);
+            }
         }
     }
 }

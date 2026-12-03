@@ -82,6 +82,8 @@ namespace Volund.Game
             ServiceGate.TryRun(ServiceNames.OwnerRequests, "installing owner requests", OwnerNetwork.Install);
             ServiceGate.TryRun(ServiceNames.WorldClock, "installing world clock", ClockDriver.Install);
             ServiceGate.TryRun(ServiceNames.BodyHolds, "installing body holds", HoldNetwork.Install);
+            // Ending a test outage starts these two afresh at once, as their next update would.
+            TestOutages.Ended = () => { OwnerNetwork.Restart(); HoldNetwork.Restart(); };
             bool headless = Application.isBatchMode;
             ServiceGate.TryRun(ServiceNames.PlayerContacts, "checking character contact layers", PlayerContacts.CheckLayers);
             ServiceGate.TryRun(ServiceNames.Health, "installing owner health hooks", Health.Install);

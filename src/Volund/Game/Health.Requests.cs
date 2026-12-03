@@ -139,6 +139,12 @@ namespace Volund
             OwnerNetwork.Router.Register(CreditRequests.Key,creditRequests);
         }
 
+        // A fresh owner router after an outage takes the same requested-hit operation, with the gates registered on it.
+        internal static void ReopenRequests(OwnerRouter router)
+        {
+            if (creditRequests != null) router.Register(CreditRequests.Key, creditRequests);
+        }
+
         internal static void CloseRequests() { requestedHits = null; creditRequests = null; makeRecordId = null; }
 
         /// <summary>Admit requested hits on this owner whose <see cref="CreditTag.Source"/> has the same plugin GUID as
@@ -156,8 +162,8 @@ namespace Volund
         {
             string refusal = null;
             var payload = ServiceGate.Run(CreditService, "encoding a requested hit", () => requestedHits?.Encode(target, hit, credit, out refusal), null);
-            if (payload == null && refusal != null && Api.IsUsable(CreditService) && OwnerNetwork.Router != null)
-                return OwnerNetwork.Router.Refuse(refusal, answered);
+            if (payload == null && refusal != null && Api.IsUsable(CreditService) && OwnerNetwork.Live is OwnerRouter router)
+                return router.Refuse(refusal, answered);
             var key = ServiceGate.Run(CreditService, "identifying the requested victim", () => PeerNetwork.KeyOf(target), default);
             return OwnerRequests.Send(CreditRequests.Key, key, payload, 5, answered);
         }

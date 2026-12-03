@@ -145,10 +145,17 @@ public class KeyEqualityTests
     {
         var map = keys.ToDictionary(k => k, k => 1);
         int found = Count(map, keys);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int round = 0; round < 10; round++) found += Count(map, keys);
-        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before <= 256);
-        Assert.Equal(keys.Count * 11, found);
+        // A collection can charge a whole allocation block to this thread. Sample three full windows of ten thousand
+        // lookups each; one allocation per lookup would cost every window far more than the bound.
+        long best = long.MaxValue;
+        for (int window = 0; window < 3; window++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int round = 0; round < 10; round++) found += Count(map, keys);
+            best = Math.Min(best, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+        Assert.True(best <= 256, $"The best of three windows allocated {best} bytes.");
+        Assert.Equal(keys.Count * 31, found);
     }
 
     private static int Count<T>(Dictionary<T, int> map, List<T> keys)

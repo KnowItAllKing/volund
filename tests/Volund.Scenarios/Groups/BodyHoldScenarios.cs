@@ -63,6 +63,8 @@ namespace Volund.Scenarios.Groups
             r.HostOnly(Local + "unload-ending", "destroys the local Volund plugin");
             r.WithTestOutages(Local + "outage-restart", OutageRestart, 90f);
             r.HostOnly(Local + "outage-restart", "puts the local body-hold service into a test outage");
+            r.WithTestOutages(Local + "bodies-outage-faulted", BodiesOutageFaulted, 60f);
+            r.HostOnly(Local + "bodies-outage-faulted", "puts the local bodies service into a test outage");
             r.ServerCheck(Server + "re-register", ReRegister, 90f);
             r.ServerCheck(Server + "rebuild-alive", ctx => Rebuild(ctx, true));
             r.ServerCheck(Server + "from-server", FromServer);
@@ -777,6 +779,31 @@ namespace Volund.Scenarios.Groups
         {
             try { call(); return null; }
             catch (Exception e) { return e.GetType().Name + ": " + e.Message; }
+        }
+
+        // docs/body-holds-gates.md, holds.local.bodies-outage-faulted. A body lease ended by an outage of the bodies
+        // service reports Faulted, never OwnershipLost: no other owner took the body.
+        private static IEnumerator BodiesOutageFaulted(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            Fixture fixture = null;
+            yield return Spawn(ctx, found => fixture = found);
+            if (fixture == null) yield break;
+            MotionEnd? ended = null;
+            var lease = CreatureBodies.Claim(fixture.Body, OutageSource, (frame, dt) => System.Numerics.Vector3.Zero, e => ended = e);
+            ctx.Assert(lease != null, "the creature is claimed");
+            if (lease == null) yield break;
+            scope.Undo("release the lease", lease.Dispose);
+            ctx.Assert(lease.Activate(), "the lease is active");
+            yield return Waits.FixedSteps(2);
+            ctx.Assert(lease.IsActive && ended == null, "the lease drives before the outage");
+            using (TestOutages.Inject(OutageSource, ServiceNames.Bodies, "holds.local.bodies-outage-faulted"))
+            {
+                TestOutages.Deliver();
+                yield return Waits.FixedSteps(3);
+                ctx.Assert(!lease.IsActive, "the lease ended during the outage");
+                ctx.AssertEqual(ended?.ToString() ?? "none", nameof(MotionEnd.Faulted), "a bodies outage ends the lease Faulted, not OwnershipLost");
+            }
         }
 
         // docs/body-holds-gates.md, holds.local.outage-restart. The outage stops body holds on this machine as a fault

@@ -166,6 +166,10 @@ These need a second account and cannot run today. Synchronize the machines' cloc
     - `IsClosing` turns false within 6 s of the dispose: the ticket's bound is the 4 s it had left at commit plus `ConfirmSeconds`, and with the server connected the release is ordinarily answered within a round trip. Log the measured time.
     - `BodyHolds.Register` with the same source then succeeds. The ticket reported `Committed`, then `Ended`, with one debit and no refund.
 
+24. **`holds.local.bodies-outage-faulted`**
+    - On a single player or host started with `--volund-test-outages`, claim a creature with `CreatureBodies.Claim`, activate the lease and let it drive two fixed steps.
+    - Inject a test outage on the bodies service and deliver it. Within three fixed steps the lease ends, and its `ended` callback receives `MotionEnd.Faulted`, not `OwnershipLost`.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -191,5 +195,6 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 | `holds.local.pause-locomotion` | single player or host | yes |
 | `holds.local.loose-spin` | single player or host | yes |
 | `holds.local.unload-ending` | single player or host | no |
+| `holds.local.bodies-outage-faulted` | single player or host | no |
 | `holds.local.outage-restart` | single player or host, test outages on | no |
 | `server.holds.re-register` | one client on a dedicated server | no |

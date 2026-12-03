@@ -120,9 +120,9 @@ namespace Volund.Net
             var existing = Find(source);
             if (existing != null && existing.Closing)
                 throw new ArgumentException($"A body hold scope for {Name(source)} was disposed and is still closing; " +
-                    "register again once BodyHolds.IsClosing(source) is false.", nameof(source));
+                    "register again once BodyHolds.IsClosing(source) is false.", "scope");
             if (existing != null)
-                throw new ArgumentException($"A body hold scope for {Name(source)} is already registered on this machine; dispose it first.", nameof(source));
+                throw new ArgumentException($"A body hold scope for {Name(source)} is already registered on this machine; dispose it first.", "scope");
             var scope = new BodyHoldScope(this, source, rules);
             scopes.Add(source, scope);
             // Grants are shared per body across scopes, so the fence wait is bounded by the longest confirmation any

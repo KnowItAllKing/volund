@@ -226,11 +226,15 @@ namespace Volund.Game
         private void ReportDrops(bool force)
         {
             var check = VolundPlugin.Check;
-            if (check?.Report != null && (check.Report.PeerRateDrops != Protocol.RateDrops || check.Report.RelayDrops != Protocol.RelayDrops || check.Report.SuppressedWarnings != Protocol.SuppressedWarnings) && (force || Now >= reportAfter))
+            if (check?.Report != null && (check.Report.PeerRateDrops != Protocol.RateDrops || check.Report.RelayDrops != Protocol.RelayDrops ||
+                check.Report.SuppressedWarnings != Protocol.SuppressedWarnings || check.Report.QueueRefusals != Protocol.QueueRefusals ||
+                check.Report.KeptDrops != Protocol.KeptDrops) && (force || Now >= reportAfter))
             {
                 check.Report.PeerRateDrops = Protocol.RateDrops;
                 check.Report.RelayDrops = Protocol.RelayDrops;
                 check.Report.SuppressedWarnings = Protocol.SuppressedWarnings;
+                check.Report.QueueRefusals = Protocol.QueueRefusals;
+                check.Report.KeptDrops = Protocol.KeptDrops;
                 check.Write();
                 reportAfter = Now + 10;
             }

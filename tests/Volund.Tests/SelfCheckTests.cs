@@ -199,6 +199,22 @@ namespace Volund.Tests
         }
 
         [Fact]
+        public void RuntimeReportIncludesQueueRefusalAndKeptDropCountersInLineAndJson()
+        {
+            var (check, _, _) = Run();
+            check.Report.QueueRefusals = 7;
+            check.Report.KeptDrops = 3;
+            string line = check.Report.SummaryLine();
+            Assert.Contains("peerQueueRefusals 7", line);
+            Assert.Contains("peerKeptDrops 3", line);
+            using var doc = JsonDocument.Parse(check.Report.ToJson());
+            Assert.Equal(7, doc.RootElement.GetProperty("peerQueueRefusals").GetInt64());
+            Assert.Equal(3, doc.RootElement.GetProperty("peerKeptDrops").GetInt64());
+            Assert.Contains("peerQueueRefusals 7", doc.RootElement.GetProperty("summary").GetProperty("summaryLine").GetString());
+            Assert.Contains("peerKeptDrops 3", doc.RootElement.GetProperty("summary").GetProperty("summaryLine").GetString());
+        }
+
+        [Fact]
         public void RuntimeIdentityHasTheOfflineModuleIdWithoutAFileHash()
         {
             var game = Fixture.LoadGame();

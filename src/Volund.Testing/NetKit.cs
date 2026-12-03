@@ -159,6 +159,10 @@ namespace Volund.Testing
         }
         /// <summary>Excess relays dropped for their destinations.</summary>
         public long RelayDrops => Protocol.RelayDrops;
+        /// <summary>Direct server-to-client sends refused for outbound socket queue room or kept bounds.</summary>
+        public long QueueRefusals => Protocol.QueueRefusals;
+        /// <summary>Kept server-to-client frames dropped before transmission.</summary>
+        public long KeptDrops => Protocol.KeptDrops;
         /// <summary>Consumer warnings withheld by the log limit.</summary>
         public long SuppressedWarnings => Protocol.SuppressedWarnings;
         /// <summary>Current connection ID.</summary>

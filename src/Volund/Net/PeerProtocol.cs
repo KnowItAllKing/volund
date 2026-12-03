@@ -156,6 +156,8 @@ namespace Volund.Net
         private double nextWarning;
         internal long SuppressedWarnings { get; private set; }
         internal long RelayDrops { get; private set; }
+        internal long QueueRefusals { get; private set; }
+        internal long KeptDrops { get; private set; }
         internal long Local, Server;
         private long LocalGeneration => -1 - session;
         internal bool HasQueries => queries.Count != 0;
@@ -297,7 +299,10 @@ namespace Volund.Net
             if (link.Version != version) return SendResult.NoPeerSupport;
             if (!IsServer && dest != Local && dest != Server && !members.ContainsKey(dest)) return SendResult.NoPeerSupport;
             if (!queueChecked && IsServer && OutboundSpace(hop) < FrameSize(channel, bytes.Length))
+            {
+                QueueRefusals++;
                 return SendResult.RateLimited;
+            }
             Kind route = !IsServer && dest != Server ? Kind.Relay : Kind.Data;
             // The server forwards a relay only while the destination's queue has room for it, so a larger one could
             // never arrive.

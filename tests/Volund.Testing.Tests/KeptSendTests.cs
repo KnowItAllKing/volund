@@ -364,4 +364,139 @@ public class KeptSendTests
         Assert.Equal(new byte[] { 5 }, sessionDrop.Payload);
         Assert.Equal(1, kit.Server.KeptDrops);
     }
+
+    [Fact]
+    public void RefillModeRefillsTo10240AtOrBelow8192AndDrainsAtStatedRate()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new NetKit(1, options: new NetKitOptions { JoinSyncBytes = -1 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 10240, QueueDrainBytesPerSecond = 0 }));
+
+        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var client = kit.Clients[0];
+        var link = kit.Link(kit.Server, client);
+        // Join starts world-sync refill to 10,240 plus the server's 9-byte Hello (+ 64-byte RPC envelope).
+        Assert.Equal(KitLink.SyncRefillTarget + 9 + Volund.Net.PeerProtocol.SocketOverhead, link.QueuedBytes);
+        Assert.Equal(20480, link.SyncBacklogBytes);
+
+        // Over the first second at 20,480 B/s, the backlog keeps refilling to 10,240 whenever the queue reaches 8,192.
+        for (int i = 0; i < 40; i++)
+        {
+            kit.Step(0.02f);
+            Assert.InRange(link.QueuedBytes, KitLink.SyncRefillThreshold + 1, KitLink.SyncRefillTarget + 256);
+        }
+
+        // Once the backlog drains (30,720 B at 20,480 B/s = 1.5 s total, plus handshake), the queue drains to 0.
+        Assert.True(kit.RunUntil(() => link.SyncBacklogBytes == 0 && link.QueuedBytes == 0, 3));
+    }
+
+    [Fact]
+    public void RefillModeRefusesUnkeptSendsAndDeliversKeptSendsAfterSyncDrains()
+    {
+        // ~1.5 s of world-sync backlog after join at 20,480 B/s.
+        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var client = kit.Clients[0];
+        for (int i = 0; i < 4; i++) kit.Step();
+        Assert.Single(kit.Server.Ready);
+        Assert.True(kit.Link(kit.Server, client).QueuedBytes > KitLink.SyncRefillThreshold);
+
+        var unkeptSeen = new List<ChannelMessage>();
+        var keptSeen = new List<ChannelMessage>();
+        SendResult unkeptReply = default, keptReply = default;
+        Channel serverUnkept = null, serverKept = null;
+        serverUnkept = kit.Server.Open(Other, 64, m => unkeptReply = serverUnkept.ToPeer(m.Connection, new byte[] { 1 }));
+        serverKept = kit.Server.Open(Source, 64, m => keptReply = serverKept.ToPeer(m.Connection, new byte[] { 2 }),
+            new ChannelOptions { KeepSeconds = 5 });
+        using var clientUnkept = client.Open(Other, 64, unkeptSeen.Add);
+        using var clientKept = client.Open(Source, 64, keptSeen.Add);
+
+        long refusalsBefore = kit.Server.QueueRefusals;
+        Assert.Equal(SendResult.Sent, clientUnkept.ToServer(One));
+        Assert.Equal(SendResult.Sent, clientKept.ToServer(One));
+        kit.Step();
+
+        // Both handlers ran during join sync: unkept was refused and counted; kept was queued.
+        Assert.Equal(SendResult.RateLimited, unkeptReply);
+        Assert.Equal(SendResult.Queued, keptReply);
+        Assert.Equal(1, kit.Server.QueueRefusals - refusalsBefore);
+        Assert.Empty(unkeptSeen);
+        Assert.Empty(keptSeen);
+
+        Assert.True(kit.RunUntil(() => keptSeen.Count == 1, 3));
+        Assert.Equal(new byte[] { 2 }, Assert.Single(keptSeen).Payload);
+        Assert.Empty(unkeptSeen);
+        Assert.Equal(0, kit.Server.KeptDrops);
+
+        serverUnkept.Dispose();
+        serverKept.Dispose();
+    }
+
+    [Fact]
+    public void RefillModeEnforcesOrderBoundsDeadlineLeaveAndRestart()
+    {
+        // Continuous refill for testing order, bounds, deadline, leave and restart.
+        var kit = new NetKit(2, options: new NetKitOptions { JoinSyncBytes = 200000, QueueDrainBytesPerSecond = 20000 });
+        var a = kit.Clients[0];
+        var b = kit.Clients[1];
+        for (int i = 0; i < 4; i++) kit.Step();
+        Assert.Equal(2, kit.Server.Ready.Count);
+
+        var dropsA = new List<KeptSendDrop>();
+        var dropsShort = new List<KeptSendDrop>();
+        var seenA = new List<byte>();
+        var seenB = new List<byte>();
+        using var chLong = kit.Server.Open(Source, 4096, _ => { }, new ChannelOptions { KeepSeconds = 20, OnDropped = dropsA.Add });
+        using var chShort = kit.Server.Open(Other, 4096, _ => { }, new ChannelOptions { KeepSeconds = 0.5, OnDropped = dropsShort.Add });
+        using var cA1 = a.Open(Source, 4096, m => seenA.Add(m.Payload[0]));
+        using var cA2 = a.Open(Other, 4096, m => seenA.Add(m.Payload[0]));
+        using var cB = b.Open(Source, 4096, m => seenB.Add(m.Payload[0]));
+
+        // Deadline expires while refill is still active.
+        Assert.Equal(SendResult.Queued, chShort.ToPeer(a.Peer, new byte[] { 99 }));
+        kit.Step(0.6f);
+        Assert.Single(dropsShort);
+        Assert.Equal(KeptDropReason.Expired, dropsShort[0].Reason);
+        Assert.Equal(1, kit.Server.KeptDrops);
+
+        // Order under refill: large frame then small frames on chLong to client A; when backlog is shortened, they drain in order.
+        var big = new byte[3000]; big[0] = 10;
+        Assert.Equal(SendResult.Queued, chLong.ToPeer(a.Peer, big));
+        Assert.Equal(SendResult.Queued, chLong.ToPeer(a.Peer, new byte[] { 11 }));
+        Assert.Equal(SendResult.Queued, chLong.ToPeer(a.Peer, new byte[] { 12 }));
+        kit.Link(kit.Server, a).SyncBacklogBytes = 0;
+        Assert.True(kit.RunUntil(() => seenA.Count == 3, 2));
+        Assert.Equal(new byte[] { 10, 11, 12 }, seenA);
+
+        // Bounds under refill on client B: 64-frame bound refuses the 65th and counts QueueRefusals.
+        long refusalsBefore = kit.Server.QueueRefusals;
+        for (int i = 0; i < ChannelOptions.MaxKeptFramesPerConnection; i++)
+            Assert.Equal(SendResult.Queued, chLong.ToPeer(b.Peer, new[] { (byte)i }));
+        Assert.Equal(SendResult.RateLimited, chLong.ToPeer(b.Peer, One));
+        Assert.Equal(1, kit.Server.QueueRefusals - refusalsBefore);
+
+        // Client B leaves and rejoins with the same peer ID while 64 frames are kept -> all 64 dropped, never sent.
+        long peerB = b.Peer;
+        kit.Relog(b, peerB);
+        kit.Link(kit.Server, b).SyncBacklogBytes = 0;
+        Assert.True(kit.RunUntil(() => kit.Link(kit.Server, b).QueuedBytes == 0 && kit.Server.Ready.Contains(peerB), 2));
+        for (int i = 0; i < 4; i++) kit.Step();
+        Assert.Empty(seenB);
+        Assert.Equal(ChannelOptions.MaxKeptFramesPerConnection, dropsA.Count);
+        Assert.All(dropsA, d => Assert.Equal(KeptDropReason.Disconnected, d.Reason));
+        Assert.Equal(1 + ChannelOptions.MaxKeptFramesPerConnection, kit.Server.KeptDrops);
+
+        // Server restart while frames are kept in refill mode drops everything and refills again on reconnect.
+        var restartDrops = new List<KeptSendDrop>();
+        using var chRestart = kit.Server.Open(new Source("mod.example", "restart"), 64, _ => { },
+            new ChannelOptions { KeepSeconds = 20, OnDropped = restartDrops.Add });
+        kit.Link(kit.Server, a).StartSyncRefill(100000, 20000);
+        Assert.Equal(SendResult.Queued, chRestart.ToPeer(a.Peer, new byte[] { 55 }));
+        kit.RestartServer();
+        Assert.True(kit.Link(kit.Server, a).QueuedBytes >= KitLink.SyncRefillTarget);
+        kit.Link(kit.Server, a).SyncBacklogBytes = 0;
+        Assert.True(kit.RunUntil(() => kit.Link(kit.Server, a).QueuedBytes == 0, 2));
+        for (int i = 0; i < 4; i++) kit.Step();
+        Assert.Single(restartDrops);
+        Assert.Equal(new byte[] { 55 }, restartDrops[0].Payload);
+        Assert.Equal(3, seenA.Count);
+    }
 }

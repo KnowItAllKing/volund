@@ -21,6 +21,10 @@ namespace Volund.Testing
         public int ServerVersion { get; set; } = PeerProtocol.Version;
         /// <summary>Per-client versions, in client order. Unspecified clients use the production version.</summary>
         public IReadOnlyList<int> ClientVersions { get; set; } = Array.Empty<int>();
+        /// <summary>Total simulated world-sync bytes queued for each joining client (0 keeps the fixed-queue mode).</summary>
+        public int JoinSyncBytes { get; set; }
+        /// <summary>Outbound server-to-client socket drain rate in bytes per second when <see cref="JoinSyncBytes"/> is positive.</summary>
+        public double QueueDrainBytesPerSecond { get; set; } = 153600;
     }
 
     /// <summary>One deterministic transport or diagnostic event.</summary>
@@ -48,8 +52,93 @@ namespace Volund.Testing
         private readonly Action<KitLink> discard;
         private bool disconnected;
         internal KitLink(Action<KitLink> discard) => this.discard = discard;
+        /// <summary>World-sync refill ceiling matching ZDOMan.SendZDOs (10,240 bytes).</summary>
+        public const int SyncRefillTarget = 10240;
+        /// <summary>World-sync refill threshold matching ZDOMan.SendZDOs (8,192 bytes).</summary>
+        public const int SyncRefillThreshold = 8192;
+        private int syncBacklogBytes;
+        private double drainBytesPerSecond, drainRemainder;
         /// <summary>Bytes of simulated background traffic already queued on this outbound socket.</summary>
         public int QueuedBytes { get; set; }
+        /// <summary>Remaining world-sync bytes to refill into this link's queue (0 disables refill).</summary>
+        public int SyncBacklogBytes
+        {
+            get => syncBacklogBytes;
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(value));
+                syncBacklogBytes = value;
+            }
+        }
+        /// <summary>Outbound socket drain rate in bytes per second when positive (0 keeps fixed <see cref="QueuedBytes"/>).</summary>
+        public double DrainBytesPerSecond
+        {
+            get => drainBytesPerSecond;
+            set
+            {
+                if (!double.IsFinite(value) || value < 0) throw new ArgumentOutOfRangeException(nameof(value));
+                drainBytesPerSecond = value;
+            }
+        }
+        /// <summary>Start simulated world-sync refill on this link: refills <see cref="QueuedBytes"/> to 10,240 whenever
+        /// it is at or below 8,192 while draining at <paramref name="drainBytesPerSecond"/>.</summary>
+        public void StartSyncRefill(int backlogBytes, double drainBytesPerSecond = 153600)
+        {
+            if (backlogBytes < 0) throw new ArgumentOutOfRangeException(nameof(backlogBytes));
+            if (!double.IsFinite(drainBytesPerSecond) || drainBytesPerSecond <= 0) throw new ArgumentOutOfRangeException(nameof(drainBytesPerSecond));
+            syncBacklogBytes = backlogBytes;
+            this.drainBytesPerSecond = drainBytesPerSecond;
+            drainRemainder = 0;
+            RefillSync();
+        }
+        internal void ResetQueue()
+        {
+            if (drainBytesPerSecond > 0 || syncBacklogBytes > 0)
+            {
+                syncBacklogBytes = 0;
+                QueuedBytes = 0;
+                drainRemainder = 0;
+            }
+        }
+        internal void RefillSync()
+        {
+            if (syncBacklogBytes <= 0 || QueuedBytes > SyncRefillThreshold) return;
+            int add = Math.Min(syncBacklogBytes, SyncRefillTarget - QueuedBytes);
+            QueuedBytes += add;
+            syncBacklogBytes -= add;
+        }
+        internal void AdvanceQueue(float seconds)
+        {
+            if (drainBytesPerSecond <= 0 && syncBacklogBytes <= 0) return;
+            RefillSync();
+            if (drainBytesPerSecond <= 0) return;
+            double drain = drainBytesPerSecond * seconds + drainRemainder;
+            while (drain >= 1 && (QueuedBytes > 0 || syncBacklogBytes > 0))
+            {
+                RefillSync();
+                if (QueuedBytes <= 0) { drain = 0; break; }
+                if (syncBacklogBytes > 0 && QueuedBytes > SyncRefillThreshold)
+                {
+                    int toThreshold = QueuedBytes - SyncRefillThreshold;
+                    int take = (int)Math.Min(Math.Floor(drain), toThreshold);
+                    if (take <= 0) break;
+                    QueuedBytes -= take;
+                    drain -= take;
+                    RefillSync();
+                }
+                else
+                {
+                    int take = (int)Math.Min(Math.Floor(drain), QueuedBytes);
+                    if (take <= 0) break;
+                    QueuedBytes -= take;
+                    drain -= take;
+                    if (QueuedBytes == 0) drain = 0;
+                    break;
+                }
+            }
+            RefillSync();
+            drainRemainder = QueuedBytes > 0 || syncBacklogBytes > 0 ? drain : 0;
+        }
         internal int QueueReads { get; set; }
         /// <summary>Base transit time.</summary>
         public double Delay { get; set; }
@@ -354,6 +443,8 @@ namespace Volund.Testing
         private readonly List<PeerProtocol> retired = new List<PeerProtocol>();
         private readonly List<HoldService> retiredHolds = new();
         private readonly bool clientFirst;
+        private readonly int joinSyncBytes;
+        private readonly double queueDrainBytesPerSecond;
         internal void Retire(PeerProtocol protocol) => retired.Add(protocol);
         internal void Retire(HoldService service)
         {
@@ -414,6 +505,11 @@ namespace Volund.Testing
             Seed = options.WorldSeed;
             WorldUid = options.WorldUid;
             clientFirst = options.ClientRegistersFirst;
+            if (options.JoinSyncBytes < 0) throw new ArgumentOutOfRangeException(nameof(options), "JoinSyncBytes cannot be negative.");
+            if (options.JoinSyncBytes > 0 && (!double.IsFinite(options.QueueDrainBytesPerSecond) || options.QueueDrainBytesPerSecond <= 0))
+                throw new ArgumentOutOfRangeException(nameof(options), "QueueDrainBytesPerSecond must be finite and positive.");
+            joinSyncBytes = options.JoinSyncBytes;
+            queueDrainBytesPerSecond = options.QueueDrainBytesPerSecond;
             clockRandom = random = unchecked((uint)seed);
             Server = new KitMachine(this, nextPeer, options.ServerVersion) { Connected = true };
             // Dedicated Game.FixedUpdate, line 674, pins the reference position outside the world.
@@ -484,6 +580,7 @@ namespace Volund.Testing
             registered.Remove((Server, client));
             registered.Remove((client, Server));
             pending.RemoveAll(p => p.From == client || p.To == client);
+            link.ResetQueue();
             link.LastArrival = Link(client, Server).LastArrival = 0;
             Server.Protocol.Disconnect(client.Peer);
             client.Protocol.Reset();
@@ -493,10 +590,15 @@ namespace Volund.Testing
         /// <summary>Reconnect with the current identity.</summary>
         public void Connect(KitMachine client)
         {
-            _ = Link(Server, client);
+            var down = Link(Server, client);
             if (client.Connected) return;
             if (client.Peer == Server.Peer || Clients.Any(c => c.Connected && c.Peer == client.Peer))
                 throw new ArgumentException("Peer ID already connected.");
+            if (joinSyncBytes > 0)
+            {
+                down.QueuedBytes = 0;
+                down.StartSyncRefill(joinSyncBytes, queueDrainBytesPerSecond);
+            }
             foreach (var record in objects.Values) QueueOwner(record, Server, client);
             client.Login++;
             client.JoinOrder = ++joinOrder;
@@ -546,6 +648,8 @@ namespace Volund.Testing
             if (to == null || !from.Connected || !to.Connected) return;
             var link = Link(from, to);
             string data = Convert.ToBase64String(frame);
+            if (!link.Disconnected && from == Server && link.DrainBytesPerSecond > 0)
+                link.QueuedBytes += frame.Length + PeerProtocol.SocketOverhead;
             if (link.Disconnected || Draw() < link.Loss) { trace.Add(new KitTrace(Elapsed, "drop", from.Peer, peer, data)); return; }
             trace.Add(new KitTrace(Elapsed, "send", from.Peer, peer, data));
             int copies = Draw() < link.Duplicate ? 2 : 1;
@@ -588,6 +692,8 @@ namespace Volund.Testing
             if (!(seconds > 0) || float.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
             Elapsed += seconds;
             AdvanceClocks(seconds);
+            foreach (var client in Clients)
+                if (client.Connected) Link(Server, client).AdvanceQueue(seconds);
             StepObjects(seconds);
             var due = pending.Where(p => !p.Link.Held && p.At <= Elapsed).OrderBy(p => p.At).ThenBy(p => p.Order).ToArray();
             foreach (var p in due)

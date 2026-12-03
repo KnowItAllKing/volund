@@ -142,16 +142,17 @@ namespace Volund
     {
         /// <summary>Maximum allowed deadline in seconds for a kept server-to-client frame.</summary>
         public const double MaxKeepSeconds = 30;
-        /// <summary>Maximum kept frames held per destination connection across all channels.</summary>
+        /// <summary>Maximum kept frames held per destination connection across consumer channels.</summary>
         public const int MaxKeptFramesPerConnection = 64;
-        /// <summary>Maximum kept frame bytes held per destination connection across all channels.</summary>
+        /// <summary>Maximum kept frame bytes held per destination connection across consumer channels.</summary>
         public const int MaxKeptBytesPerConnection = 65536;
         /// <summary>Keep direct server-to-client frames refused only for socket queue room for up to this many monotonic seconds.
         /// Zero (the default) disables keeping. A positive value must be finite and at most <see cref="MaxKeepSeconds"/>.</summary>
         public double KeepSeconds { get; set; }
         private ConsumerAction<KeptSendDrop> dropped;
         internal ConsumerAction<KeptSendDrop> Dropped => dropped;
-        /// <summary>Optional callback invoked inside Volund's callback guard on a Volund update when a kept frame on this channel is dropped.</summary>
+        /// <summary>Optional callback invoked inside Volund's callback guard when a kept frame on this channel is dropped.
+        /// Drop notifications run on a Volund update or during Volund unload.</summary>
         public Action<KeptSendDrop> OnDropped
         {
             get => dropped?.Delegate;

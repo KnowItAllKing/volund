@@ -170,8 +170,8 @@ namespace Volund.Game
         {
             var old = Instance;
             Instance = new PeerNetwork();
+            old.Protocol.Shutdown(notifyDrops: true);
             old.ReportDrops(force: true);
-            old.Protocol.Shutdown();
             if (!quitting && old.Protocol.HasQueries)
             {
                 var pending = new UnityEngine.GameObject("Volund peer query cancellation");

@@ -300,13 +300,14 @@ namespace Volund.Testing
         public Channel Open(Source source, int maxBytes, Action<ChannelMessage> handler, ChannelOptions options)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
+            var onDropped = options?.OnDropped;
             ChannelOptions guarded = options == null ? null : new ChannelOptions
             {
                 KeepSeconds = options.KeepSeconds,
-                OnDropped = options.OnDropped == null ? null : drop =>
+                OnDropped = onDropped == null ? null : drop =>
                 {
                     kit.CheckGuard(guard);
-                    options.OnDropped(drop);
+                    onDropped(drop);
                 }
             };
             return Protocol.Open(source, maxBytes, message =>

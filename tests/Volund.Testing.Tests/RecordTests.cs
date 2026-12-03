@@ -763,4 +763,26 @@ public class RecordTests
         Steps(kit, 20);
         Assert.Equal((2, 0), (toA, toB));
     }
+
+    [Fact]
+    public void RemovalRetriesAfterTheKeptSendDeadline()
+    {
+        var kit = Network();
+        var client = kit.Clients[0];
+        using var server = kit.Server.Records(Source);
+        using var scope = client.Records(Source);
+        int changes = 0;
+        scope.OwnChanged += _ => changes++;
+        var subject = Subject(client);
+        Assert.Equal(RecordWrite.Applied, Put(server, subject, 1));
+        Assert.True(kit.RunUntil(() => changes == 1, 2));
+        var link = kit.Link(kit.Server, client);
+        link.QueuedBytes = 10240;
+        Assert.True(server.Remove(subject));
+        for (int i = 0; i < 7; i++) kit.Step(1f);
+        Assert.Equal(1, changes);
+        link.QueuedBytes = 0;
+        Assert.True(kit.RunUntil(() => changes == 2, 2));
+        Assert.Equal(0, kit.Server.KeptDrops);
+    }
 }

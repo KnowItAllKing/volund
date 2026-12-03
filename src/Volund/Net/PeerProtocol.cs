@@ -31,6 +31,7 @@ namespace Volund.Net
     {
         internal const int Version = 2, MaxPayload = 8192;
         private const int Header = 11, MaxKey = 512;
+        private const int ReplyReserveFrames = 16, ReplyReserveBytes = 8192;
         // The game sends world sync to a peer only while its socket queue is below 10,240 bytes. A library frame waits
         // when the queue plus the frame would pass 8,128 bytes (64 reserved for the direct RPC envelope), so library
         // traffic never leaves world sync less than 2,112 bytes per send round, and while it holds the queue there world
@@ -46,6 +47,7 @@ namespace Volund.Net
             internal byte[] Payload;
             internal int Size;
             internal double Deadline;
+            internal bool LibraryReply;
         }
         private sealed class Link
         {
@@ -53,6 +55,36 @@ namespace Volund.Net
             internal long Generation;
             internal List<KeptFrame> Kept;
             internal int KeptBytes;
+            internal int ReplyFrames, ReplyBytes;
+            internal bool HasKeepRoom(int size, bool libraryReply) => libraryReply
+                ? ReplyFrames < ReplyReserveFrames && ReplyBytes + size <= ReplyReserveBytes
+                : (Kept?.Count ?? 0) - ReplyFrames < ChannelOptions.MaxKeptFramesPerConnection &&
+                    KeptBytes + size <= ChannelOptions.MaxKeptBytesPerConnection;
+
+            internal void AddKept(KeptFrame item)
+            {
+                Kept ??= new List<KeptFrame>();
+                Kept.Add(item);
+                if (item.LibraryReply)
+                {
+                    ReplyFrames++;
+                    ReplyBytes += item.Size;
+                }
+                else KeptBytes += item.Size;
+            }
+
+            internal void RemoveKept(int index)
+            {
+                var item = Kept[index];
+                Kept.RemoveAt(index);
+                if (item.LibraryReply)
+                {
+                    ReplyFrames--;
+                    ReplyBytes -= item.Size;
+                }
+                else KeptBytes -= item.Size;
+            }
+
             internal bool HasKeptFor(Channel channel)
             {
                 if (Kept == null) return false;
@@ -237,6 +269,7 @@ namespace Volund.Net
             keptTotal -= link.Kept.Count;
             link.Kept.Clear();
             link.KeptBytes = 0;
+            link.ReplyFrames = link.ReplyBytes = 0;
         }
 
         private void DropChannelKept(Channel channel)
@@ -249,8 +282,7 @@ namespace Volund.Net
                 {
                     var item = link.Kept[i];
                     if (!ReferenceEquals(item.Channel, channel)) { i++; continue; }
-                    link.Kept.RemoveAt(i);
-                    link.KeptBytes -= item.Size;
+                    link.RemoveKept(i);
                     keptTotal--;
                     DropKept(item, KeptDropReason.ChannelClosed);
                 }
@@ -368,33 +400,26 @@ namespace Volund.Net
             {
                 int size = FrameSize(channel, bytes.Length);
                 if (size > QueueLimit) { QueueRefusals++; return SendResult.RateLimited; }
-                double keep = keepSeconds > 0 ? keepSeconds : channel.KeepSeconds;
+                bool libraryReply = keepSeconds > 0;
+                double keep = libraryReply ? keepSeconds : channel.KeepSeconds;
                 bool behindKept = link.HasKeptFor(channel);
                 bool noRoom = !queueChecked && OutboundSpace(hop) < size;
                 if (behindKept || noRoom)
                 {
-                    if (keep <= 0)
+                    if (keep <= 0 || !link.HasKeepRoom(size, libraryReply))
                     {
                         QueueRefusals++;
                         return SendResult.RateLimited;
                     }
-                    int keptCount = link.Kept?.Count ?? 0;
-                    if (keptCount >= ChannelOptions.MaxKeptFramesPerConnection ||
-                        link.KeptBytes + size > ChannelOptions.MaxKeptBytesPerConnection)
-                    {
-                        QueueRefusals++;
-                        return SendResult.RateLimited;
-                    }
-                    link.Kept ??= new List<KeptFrame>();
-                    link.Kept.Add(new KeptFrame
+                    link.AddKept(new KeptFrame
                     {
                         Channel = channel,
                         Connection = Handle(hop, link.Generation),
                         Payload = (byte[])bytes.Clone(),
                         Size = size,
-                        Deadline = transport.Now + Math.Min(keep, ChannelOptions.MaxKeepSeconds)
+                        Deadline = transport.Now + Math.Min(keep, ChannelOptions.MaxKeepSeconds),
+                        LibraryReply = libraryReply
                     });
-                    link.KeptBytes += size;
                     keptTotal++;
                     return SendResult.Queued;
                 }
@@ -518,12 +543,13 @@ namespace Volund.Net
             inbox.Enqueue((++nextDelivery, channel, peer, new ChannelMessage(connection, !IsServer && kind == Kind.Data, payload)));
         }
 
-        internal void Shutdown()
+        internal void Shutdown(bool notifyDrops = false)
         {
             Reset();
             foreach (long id in queries.Keys.ToArray()) Finish(id, null);
             channels.Clear();
             registrations.Clear();
+            if (notifyDrops) NotifyDrops(shutdown: true);
         }
 
         internal void AskAdmin(Action<bool?> callback)
@@ -566,16 +592,14 @@ namespace Volund.Net
                     var item = link.Kept[i];
                     if (!Current(item.Channel))
                     {
-                        link.Kept.RemoveAt(i);
-                        link.KeptBytes -= item.Size;
+                        link.RemoveKept(i);
                         keptTotal--;
                         DropKept(item, KeptDropReason.ChannelClosed);
                         continue;
                     }
                     if (item.Deadline <= transport.Now)
                     {
-                        link.Kept.RemoveAt(i);
-                        link.KeptBytes -= item.Size;
+                        link.RemoveKept(i);
                         keptTotal--;
                         DropKept(item, KeptDropReason.Expired);
                         continue;
@@ -587,8 +611,7 @@ namespace Volund.Net
                         i++;
                         continue;
                     }
-                    link.Kept.RemoveAt(i);
-                    link.KeptBytes -= item.Size;
+                    link.RemoveKept(i);
                     keptTotal--;
                     if (Data(peer, Kind.Data, peer, item.Channel.Key, item.Payload))
                     {
@@ -617,13 +640,7 @@ namespace Volund.Net
                     if (error != null) Warn(error);
                 }
             }
-            for (int i = dropped.Count; i > 0 && dropped.Count > 0 && !guard.ShutdownPending; i--)
-            {
-                var item = dropped.Dequeue();
-                bool go = item.Channel.OnDropped.Call<object>(guard, item.Drop, null, null, out string error);
-                if (error != null) Warn(error, ref item.Channel.NextWarning);
-                if (!go) return;
-            }
+            NotifyDrops(shutdown: false);
             while (inbox.Count > 0 && inbox.Peek().Order <= through && !guard.ShutdownPending)
             {
                 var item = inbox.Dequeue();
@@ -631,6 +648,17 @@ namespace Volund.Net
                 bool go = item.Channel.Handler.Call<object>(guard, item.Message, null, null, out string error);
                 if (error != null) Warn(error, ref item.Channel.NextWarning);
                 if (!go) return;
+            }
+        }
+
+        private void NotifyDrops(bool shutdown)
+        {
+            // A normal update stops when a callback requests shutdown. Teardown drains terminal drops before reporting.
+            for (int i = dropped.Count; i > 0 && dropped.Count > 0 && (shutdown || !guard.ShutdownPending); i--)
+            {
+                var item = dropped.Dequeue();
+                item.Channel.OnDropped.Notify(guard, item.Drop, out string error);
+                if (error != null) Warn(error, ref item.Channel.NextWarning);
             }
         }
 

@@ -22,7 +22,8 @@ public class PeerProtocolTests
     private sealed class FakeTransport : IPeerTransport
     {
         public double Now { get; set; }
-        public bool Available => true;
+        public bool Available { get; set; } = true;
+        public int QueueBytes { get; set; }
         public readonly HashSet<long> Fail = new();
         public readonly List<(long Peer, byte[] Frame)> Sent = new();
         public readonly List<string> Warnings = new();
@@ -30,7 +31,7 @@ public class PeerProtocolTests
         public readonly List<string> AdminChecks = new();
         public bool Admin(long peer) { AdminChecks.Add("remote " + peer); return false; }
         public bool HostAdmin() { AdminChecks.Add("host"); return true; }
-        public int QueuedBytes(long peer) => 0;
+        public int QueuedBytes(long peer) => QueueBytes;
         public void Warn(string error) => Warnings.Add(error);
     }
 
@@ -529,6 +530,135 @@ public class PeerProtocolTests
         kit.Step();
         Assert.Equal(1, calls);
     }
+
+    private static PeerProtocol ConnectedServer(FakeTransport transport, CallbackGuard guard)
+    {
+        var protocol = new PeerProtocol(transport, guard) { Local = 1, Server = 1 };
+        protocol.Connect(2);
+        protocol.Receive(2, Hello());
+        Assert.Equal(new long[] { 2 }, protocol.Ready);
+        return protocol;
+    }
+
+    [Fact]
+    public void TransmitFailureAtFlushDropsOnceAsDisconnected()
+    {
+        var transport = new FakeTransport { QueueBytes = 10240 };
+        var guard = new CallbackGuard(_ => { });
+        var protocol = ConnectedServer(transport, guard);
+        var drops = new List<(KeptSendDrop Drop, bool Guarded)>();
+        using var channel = protocol.Open(Source, 64, _ => { },
+            new ChannelOptions { KeepSeconds = 5, OnDropped = d => drops.Add((d, guard.InCallback)) });
+        Assert.Equal(SendResult.Queued, channel.ToPeer(2, new byte[] { 7 }));
+        transport.Fail.Add(2);
+        transport.QueueBytes = 0;
+        protocol.Update();
+        protocol.Update();
+        var (drop, guarded) = Assert.Single(drops);
+        Assert.True(guarded);
+        Assert.Equal(KeptDropReason.Disconnected, drop.Reason);
+        Assert.Equal(new byte[] { 7 }, drop.Payload);
+        Assert.Equal(1, protocol.KeptDrops);
+        Assert.Equal(0, protocol.KeptCount);
+    }
+
+    [Fact]
+    public void TransportLossDropsKeptFramesAsSessionEnded()
+    {
+        var transport = new FakeTransport { QueueBytes = 10240 };
+        var protocol = ConnectedServer(transport, new CallbackGuard(_ => { }));
+        var drops = new List<KeptSendDrop>();
+        using var channel = protocol.Open(Source, 64, _ => { },
+            new ChannelOptions { KeepSeconds = 5, OnDropped = drops.Add });
+        Assert.Equal(SendResult.Queued, channel.ToPeer(2, new byte[] { 7 }));
+        transport.Available = false;
+        protocol.Update();
+        transport.Available = true;
+        transport.QueueBytes = 0;
+        int sent = transport.Sent.Count;
+        protocol.Update();
+        protocol.Update();
+        Assert.Equal(sent, transport.Sent.Count);
+        Assert.Equal(KeptDropReason.SessionEnded, Assert.Single(drops).Reason);
+        Assert.Equal(1, protocol.KeptDrops);
+    }
+
+    [Fact]
+    public void LibraryRepliesHaveASeparateFrameLimit()
+    {
+        var transport = new FakeTransport { QueueBytes = 10240 };
+        var protocol = ConnectedServer(transport, new CallbackGuard(_ => { }));
+        using var channel = protocol.Open(Source, 64, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        var connection = protocol.Connection(2);
+
+        for (int i = 0; i < 16; i++)
+            Assert.Equal(SendResult.Queued, channel.ToPeerKept(connection, One, 5));
+        Assert.Equal(SendResult.RateLimited, channel.ToPeerKept(connection, One, 5));
+
+        for (int i = 0; i < 64; i++)
+            Assert.Equal(SendResult.Queued, channel.ToPeer(connection, One));
+        Assert.Equal(SendResult.RateLimited, channel.ToPeer(connection, One));
+        Assert.Equal(80, protocol.KeptCount);
+        Assert.Equal(2, protocol.QueueRefusals);
+    }
+
+    [Fact]
+    public void LibraryReplyByteLimitIsReleasedAfterFlush()
+    {
+        var transport = new FakeTransport { QueueBytes = 10240 };
+        var protocol = ConnectedServer(transport, new CallbackGuard(_ => { }));
+        using var channel = protocol.Open(Source, 8192, _ => { });
+        var connection = protocol.Connection(2);
+        int overhead = protocol.FrameSize(channel, 0);
+        var first = new byte[4000 - overhead];
+        var second = new byte[4192 - overhead];
+
+        Assert.Equal(SendResult.Queued, channel.ToPeerKept(connection, first, 5));
+        Assert.Equal(SendResult.Queued, channel.ToPeerKept(connection, second, 5));
+        Assert.Equal(SendResult.RateLimited, channel.ToPeerKept(connection, One, 5));
+
+        transport.QueueBytes = 0;
+        transport.Sent.Clear();
+        protocol.Update();
+        Assert.Equal(4000, Assert.Single(transport.Sent).Frame.Length);
+        transport.QueueBytes = 10240;
+        Assert.Equal(SendResult.Queued, channel.ToPeerKept(connection, first, 5));
+        Assert.Equal(SendResult.RateLimited, channel.ToPeerKept(connection, One, 5));
+    }
+
+    [Fact]
+    public void ShutdownCompletesGuardedDropNotificationsBeforeReturning()
+    {
+        var transport = new FakeTransport { QueueBytes = 10240 };
+        var guard = new CallbackGuard(_ => { });
+        var protocol = ConnectedServer(transport, guard);
+        var drops = new List<(KeptSendDrop Drop, bool Guarded)>();
+        var reported = (Count: 0L, Notifications: 0);
+        using var channel = protocol.Open(Source, 64, _ =>
+        {
+            guard.RequestShutdown(() =>
+            {
+                protocol.Shutdown(notifyDrops: true);
+                reported = (protocol.KeptDrops, drops.Count);
+            });
+        }, new ChannelOptions { KeepSeconds = 5, OnDropped = drop => drops.Add((drop, guard.InCallback)) });
+
+        Assert.Equal(SendResult.Queued, channel.ToPeer(2, new byte[] { 1 }));
+        Assert.Equal(SendResult.Queued, channel.ToPeer(2, new byte[] { 2 }));
+        Assert.Equal(SendResult.Queued, channel.ToServer(One));
+        protocol.Update();
+        protocol.Update();
+
+        Assert.True(guard.ShutdownPending);
+        Assert.Equal((2L, 2), reported);
+        Assert.Equal(0, protocol.KeptCount);
+        Assert.Equal(new byte[] { 1, 2 }, drops.Select(item => Assert.Single(item.Drop.Payload)));
+        Assert.All(drops, item =>
+        {
+            Assert.True(item.Guarded);
+            Assert.Equal(KeptDropReason.SessionEnded, item.Drop.Reason);
+        });
+    }
 }
 
 // The library decides "this machine" by its own handles: a remote connection's ask is answered for that connection.
@@ -539,11 +669,12 @@ public class PeerIdClaimTests
         public readonly List<string> Warnings = new(), AdminChecks = new();
         public readonly List<(long Peer, byte[] Frame)> Sent = new();
         public double Now => 0;
-        public bool Available => true;
+        public bool Available { get; set; } = true;
+        public int QueueBytes { get; set; }
         public bool Transmit(long peer, byte[] frame) { Sent.Add((peer, frame)); return true; }
         public bool Admin(long peer) { AdminChecks.Add("remote " + peer); return false; }
         public bool HostAdmin() { AdminChecks.Add("host"); return true; }
-        public int QueuedBytes(long peer) => 0;
+        public int QueuedBytes(long peer) => QueueBytes;
         public void Warn(string error) => Warnings.Add(error);
     }
 

@@ -1,6 +1,7 @@
 using System.Numerics;
 using Volund.Bodies;
 using Volund.Contracts;
+using Volund.Net;
 using Volund.Testing;
 
 namespace Volund.Tests;
@@ -85,6 +86,32 @@ public class SingleShotRefillTests
         Assert.Equal(LatchState.Claimed, answer!.Value.State);
         Assert.Equal(client.ReportedPlayerId, answer.Value.Holder);
         Assert.Equal(0, kit.Server.KeptDrops);
+    }
+
+    [Fact]
+    public void ConsumerKeptFramesDoNotStarveLatchAnswersDuringJoin()
+    {
+        var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480 });
+        var client = kit.Clients[0];
+        for (int i = 0; i < 4; i++) kit.Step();
+        Assert.True(kit.Link(kit.Server, client).QueuedBytes > 8192);
+
+        var source = new Source("mod.example", "join-state");
+        using var channel = kit.Server.Open(source, 64, _ => { }, new ChannelOptions { KeepSeconds = 30 });
+        using var receiver = client.Open(source, 64, _ => { });
+        for (int i = 0; i < 64; i++)
+            Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, One));
+        Assert.Equal(SendResult.RateLimited, channel.ToPeer(client.Peer, One));
+
+        var options = new RecordOptions { ClientLatchKeys = new[] { "gate" } };
+        using var server = kit.Server.Records(RecordSource, options);
+        using var scope = client.Records(RecordSource, options);
+        LatchAnswer? answer = null;
+        long refusals = kit.Server.QueueRefusals;
+        scope.RequestLatch("gate", 10, value => answer = value);
+        Assert.True(kit.RunUntil(() => answer.HasValue, 7));
+        Assert.Equal(LatchState.Claimed, answer!.Value.State);
+        Assert.Equal(refusals, kit.Server.QueueRefusals);
     }
 
     [Fact]

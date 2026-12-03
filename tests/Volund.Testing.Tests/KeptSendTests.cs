@@ -1,3 +1,4 @@
+using Volund.Net;
 using Volund.Testing;
 
 namespace Volund.Tests;
@@ -7,6 +8,7 @@ public class KeptSendTests
     private static readonly Source Source = new("mod.example", "kept");
     private static readonly Source Other = new("mod.example", "other");
     private static readonly byte[] One = { 1 };
+    private const int SourceFrameOverhead = 11 + 18; // Header and UTF-8 channel key.
 
     private static NetKit Ready(int clients = 1, int seed = 1, NetKitOptions options = null, int? expectedReady = null)
     {
@@ -375,14 +377,14 @@ public class KeptSendTests
         var client = kit.Clients[0];
         var link = kit.Link(kit.Server, client);
         // Join starts world-sync refill to 10,240 plus the server's 9-byte Hello (+ 64-byte RPC envelope).
-        Assert.Equal(KitLink.SyncRefillTarget + 9 + Volund.Net.PeerProtocol.SocketOverhead, link.QueuedBytes);
+        Assert.Equal(10240 + 9 + Volund.Net.PeerProtocol.SocketOverhead, link.QueuedBytes);
         Assert.Equal(20480, link.SyncBacklogBytes);
 
         // Over the first second at 20,480 B/s, the backlog keeps refilling to 10,240 whenever the queue reaches 8,192.
         for (int i = 0; i < 40; i++)
         {
             kit.Step(0.02f);
-            Assert.InRange(link.QueuedBytes, KitLink.SyncRefillThreshold + 1, KitLink.SyncRefillTarget + 256);
+            Assert.InRange(link.QueuedBytes, 8192 + 1, 10240 + 256);
         }
 
         // Once the backlog drains (30,720 B at 20,480 B/s = 1.5 s total, plus handshake), the queue drains to 0.
@@ -498,5 +500,175 @@ public class KeptSendTests
         Assert.Single(restartDrops);
         Assert.Equal(new byte[] { 55 }, restartDrops[0].Payload);
         Assert.Equal(3, seenA.Count);
+    }
+
+    private static int ServerSends(NetKit kit, KitMachine client) =>
+        kit.Trace.Count(e => e.Kind == "send" && e.From == kit.Server.Peer && e.To == client.Peer);
+
+    private static int FillBytes(Channel channel, long peer)
+    {
+        int count = 0;
+        while (channel.ToPeer(peer, new byte[7000]) == SendResult.Queued) count++;
+        return count;
+    }
+
+    [Fact]
+    public void ByteBoundKeepsExactly65536FrameBytes()
+    {
+        var kit = Ready();
+        var client = kit.Clients[0];
+        using var channel = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        kit.Link(kit.Server, client).QueuedBytes = 10240;
+        for (int i = 0; i < 8; i++)
+            Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, new byte[8000 - SourceFrameOverhead]));
+        Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, new byte[1536 - SourceFrameOverhead])); // 65,536 exactly
+        Assert.Equal(0, kit.Server.QueueRefusals);
+        Assert.Equal(SendResult.RateLimited, channel.ToPeer(client.Peer, One));
+        Assert.Equal(1, kit.Server.QueueRefusals);
+    }
+
+    [Fact]
+    public void FlushChargesTheEnvelopeOfEachFrame()
+    {
+        var kit = Ready();
+        var client = kit.Clients[0];
+        var got = new List<byte>();
+        using var channel = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        using var rx = client.Open(Source, 8192, m => got.Add(m.Payload[0]));
+        var link = kit.Link(kit.Server, client);
+        link.QueuedBytes = 10240;
+        // The two frame sizes fit together only if the first frame's envelope is ignored.
+        var first = new byte[4050 - SourceFrameOverhead];
+        var second = new byte[4050 - SourceFrameOverhead];
+        first[0] = 1;
+        second[0] = 2;
+        Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, first));
+        Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, second));
+        link.QueuedBytes = 0;
+        int before = ServerSends(kit, client);
+        kit.Step();
+        Assert.Equal(1, ServerSends(kit, client) - before);
+        Assert.True(kit.RunUntil(() => got.Count == 2, 1));
+        Assert.Equal(new byte[] { 1, 2 }, got);
+    }
+
+    [Fact]
+    public void ByteBoundIsReleasedAfterFlush()
+    {
+        var kit = Ready();
+        var client = kit.Clients[0];
+        int got = 0;
+        using var channel = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        using var rx = client.Open(Source, 8192, _ => got++);
+        var link = kit.Link(kit.Server, client);
+        link.QueuedBytes = 10240;
+        Assert.Equal(9, FillBytes(channel, client.Peer));
+        link.QueuedBytes = 0;
+        Assert.True(kit.RunUntil(() => got == 9, 2));
+        link.QueuedBytes = 10240;
+        Assert.Equal(9, FillBytes(channel, client.Peer));
+    }
+
+    [Fact]
+    public void ByteBoundIsReleasedAfterExpiry()
+    {
+        var kit = Ready();
+        var client = kit.Clients[0];
+        using var channel = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 1 });
+        kit.Link(kit.Server, client).QueuedBytes = 10240;
+        Assert.Equal(9, FillBytes(channel, client.Peer));
+        kit.Step(1.1f);
+        kit.Step();
+        Assert.Equal(9, kit.Server.KeptDrops);
+        Assert.Equal(9, FillBytes(channel, client.Peer));
+    }
+
+    [Fact]
+    public void ByteBoundIsReleasedAfterChannelClose()
+    {
+        var kit = Ready();
+        var client = kit.Clients[0];
+        var first = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        kit.Link(kit.Server, client).QueuedBytes = 10240;
+        Assert.Equal(9, FillBytes(first, client.Peer));
+        first.Dispose();
+        kit.Step();
+        Assert.Equal(9, kit.Server.KeptDrops);
+        using var second = kit.Server.Open(Other, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        Assert.Equal(9, FillBytes(second, client.Peer));
+    }
+
+    [Fact]
+    public void ClosingOneChannelLeavesOtherChannelsKeptFrames()
+    {
+        var kit = Ready();
+        var client = kit.Clients[0];
+        var drops = new List<KeptSendDrop>();
+        var got = new List<byte>();
+        var a = kit.Server.Open(Source, 64, _ => { }, new ChannelOptions { KeepSeconds = 5, OnDropped = drops.Add });
+        using var b = kit.Server.Open(Other, 64, _ => { }, new ChannelOptions { KeepSeconds = 5, OnDropped = drops.Add });
+        using var rxB = client.Open(Other, 64, m => got.Add(m.Payload[0]));
+        var link = kit.Link(kit.Server, client);
+        link.QueuedBytes = 10240;
+        Assert.Equal(SendResult.Queued, a.ToPeer(client.Peer, new byte[] { 1 }));
+        Assert.Equal(SendResult.Queued, b.ToPeer(client.Peer, new byte[] { 2 }));
+        a.Dispose();
+        link.QueuedBytes = 0;
+        Assert.True(kit.RunUntil(() => got.Count == 1, 1));
+        Assert.Equal(new byte[] { 2 }, got);
+        Assert.Equal(KeptDropReason.ChannelClosed, Assert.Single(drops).Reason);
+        Assert.Equal(1, kit.Server.KeptDrops);
+    }
+
+    [Fact]
+    public void KitRefillsAtExactly8192To10240()
+    {
+        var kit = Ready();
+        var link = kit.Link(kit.Server, kit.Clients[0]);
+        link.QueuedBytes = 8192;
+        link.StartSyncRefill(5000, 1000);
+        Assert.Equal(10240, link.QueuedBytes);
+        Assert.Equal(5000 - 2048, link.SyncBacklogBytes);
+        link.QueuedBytes = 8193;
+        link.StartSyncRefill(5000, 1000);
+        Assert.Equal(8193, link.QueuedBytes);
+        Assert.Equal(5000, link.SyncBacklogBytes);
+    }
+
+    [Fact]
+    public void OneUpdateFlushesEveryConnection()
+    {
+        var kit = Ready(2);
+        var a = kit.Clients[0];
+        var b = kit.Clients[1];
+        using var channel = kit.Server.Open(Source, 64, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        kit.Link(kit.Server, a).QueuedBytes = 10240;
+        kit.Link(kit.Server, b).QueuedBytes = 10240;
+        Assert.Equal(SendResult.Queued, channel.ToPeer(a.Peer, One));
+        Assert.Equal(SendResult.Queued, channel.ToPeer(b.Peer, One));
+        kit.Link(kit.Server, a).QueuedBytes = 0;
+        kit.Link(kit.Server, b).QueuedBytes = 0;
+        int beforeA = ServerSends(kit, a);
+        int beforeB = ServerSends(kit, b);
+        kit.Step();
+        Assert.Equal((1, 1), (ServerSends(kit, a) - beforeA, ServerSends(kit, b) - beforeB));
+    }
+
+    [Fact]
+    public void DropCallbackIsCapturedWhenTheChannelOpens()
+    {
+        var kit = Ready();
+        var client = kit.Clients[0];
+        int original = 0;
+        int replacement = 0;
+        var options = new ChannelOptions { KeepSeconds = 1, OnDropped = _ => original++ };
+        using var channel = kit.Server.Open(Source, 64, _ => { }, options);
+        options.OnDropped = _ => replacement++;
+        kit.Link(kit.Server, client).QueuedBytes = 10240;
+
+        Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, One));
+        kit.Step(1.1f);
+        kit.Step();
+        Assert.Equal((1, 0), (original, replacement));
     }
 }

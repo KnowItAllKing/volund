@@ -128,6 +128,23 @@ namespace Volund.Tests
             finally { ServiceStates.Reset(ServiceCatalog.All.Select(s => s.Id)); }
         }
 
+        // A provider still waiting for its deferred probe is not down: holds wait with it rather than disable.
+        [Fact]
+        public void HoldsStayPendingWhileOneProviderIsPendingAndTheOtherDisabled()
+        {
+            ServiceStates.Reset(ServiceCatalog.All.Select(s => s.Id));
+            try
+            {
+                ServiceStates.Publish(ServiceCatalog.All.Where(s => s.Id != ServiceNames.Bodies).Select(s => Ok(s.Id)).ToArray());
+                ServiceStates.Fault(ServiceNames.LooseBodies, "body operation", new InvalidOperationException("fault"));
+                Assert.Equal(ServiceState.Pending, Api.GetState(ServiceNames.Bodies));
+                Assert.Equal(ServiceState.Pending, Api.GetState(ServiceNames.BodyHolds));
+                ServiceStates.Publish(new[] { Ok(ServiceNames.Bodies) });
+                Assert.Equal(ServiceState.Degraded, Api.GetState(ServiceNames.BodyHolds));
+            }
+            finally { ServiceStates.Reset(ServiceCatalog.All.Select(s => s.Id)); }
+        }
+
         private static void AssertNoHoldProviders(ServiceStatus holds)
         {
             Assert.Equal(ServiceState.Disabled, holds.State);

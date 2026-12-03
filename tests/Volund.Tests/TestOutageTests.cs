@@ -211,6 +211,38 @@ namespace Volund.Tests
             Assert.Single(lines, l => l.Contains("test outage (probe, by example.tests) for wind ended"));
         }
 
+        // Every state change is in effect before its log line is written, for genuine faults and degradations as for outages.
+        [Fact]
+        public void AGenuineFaultIsAlreadyInEffectWhenItsLogLineIsWritten()
+        {
+            ServiceState observed = ServiceState.Unknown;
+            ServiceStates.Warn = _ => observed = Api.GetState(ServiceNames.Wind);
+            ServiceStates.Fault(ServiceNames.Wind, "stepping", new InvalidOperationException("real"));
+            Assert.Equal(ServiceState.Disabled, observed);
+        }
+
+        [Fact]
+        public void ADegradationIsAlreadyInEffectWhenItsLogLineIsWritten()
+        {
+            ServiceState observed = ServiceState.Unknown;
+            ServiceStates.Warn = _ => observed = Api.GetState(ServiceNames.Health);
+            ServiceStates.Degrade(ServiceNames.Health, "health.floor", "selecting floors", new InvalidOperationException("real"));
+            Assert.Equal(ServiceState.Degraded, observed);
+        }
+
+        // A degradation adds its failure but never lowers a worse state found by the check.
+        [Fact]
+        public void ADegradationOverADisabledCheckKeepsTheServiceDisabled()
+        {
+            ServiceStates.Publish(new[] { new ServiceStatus(ServiceNames.Health, ServiceState.Disabled,
+                new[] { new DependencyFailure("x.required", true, "a", "b", "probe", "missing", null) }, "health: disabled.") });
+            ServiceStates.Degrade(ServiceNames.Health, "health.floor", "selecting floors", new InvalidOperationException("real"));
+            var status = Api.GetStatus(ServiceNames.Health);
+            Assert.Equal(ServiceState.Disabled, status.State);
+            Assert.Contains(status.Failures, f => f.EntryId == "health.floor");
+            Assert.Contains(status.Failures, f => f.EntryId == "x.required");
+        }
+
         [Fact]
         public void AnInjectionOverAGenuineFaultRestoresTheFaultNotTheService()
         {

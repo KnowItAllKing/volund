@@ -134,10 +134,19 @@ namespace Volund.Testing
                 foreach (var pair in data) target.Data.Add(pair.Key, (byte[])pair.Value?.Clone());
                 return target;
             }
-            // The same object with the same saved contents: a save would find its chunk clean.
-            internal bool SameAs(ObjectSnapshot other) => ReferenceEquals(record, other.record) && prefab == other.prefab &&
-                position == other.position && distant == other.distant && data.Count == other.data.Count &&
-                data.All(p => other.data.TryGetValue(p.Key, out var b) && (p.Value ?? Array.Empty<byte>()).AsSpan().SequenceEqual(b ?? Array.Empty<byte>()));
+            // What a chunk file holds of this object. Object IDs are not part of it (a load assigns fresh ones), so a loaded
+            // copy and its original compare equal; a null field differs from an empty one.
+            internal string ContentKey()
+            {
+                var text = new StringBuilder();
+                text.Append(prefab).Append('|').Append(position.X.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                    .Append(',').Append(position.Y.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                    .Append(',').Append(position.Z.ToString("R", System.Globalization.CultureInfo.InvariantCulture))
+                    .Append('|').Append(distant ? '1' : '0');
+                foreach (var pair in data.OrderBy(p => p.Key, StringComparer.Ordinal))
+                    text.Append('|').Append(pair.Key).Append('=').Append(pair.Value == null ? "null" : Convert.ToBase64String(pair.Value));
+                return text.ToString();
+            }
         }
 
         private sealed class Vehicles : IRecordVehicles
@@ -227,6 +236,20 @@ namespace Volund.Testing
         private int selectedSave = -1;
         // The storage chunk's contents as last written by a save.
         private ObjectSnapshot[] storageChunk;
+        // Equal as multisets of chunk contents, in one pass over each.
+        private static bool SameContents(ObjectSnapshot[] a, ObjectSnapshot[] b)
+        {
+            if (a.Length != b.Length) return false;
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var s in b) { var k = s.ContentKey(); counts[k] = counts.TryGetValue(k, out var n) ? n + 1 : 1; }
+            foreach (var s in a)
+            {
+                var k = s.ContentKey();
+                if (!counts.TryGetValue(k, out var n) || n == 0) return false;
+                counts[k] = n - 1;
+            }
+            return true;
+        }
         // The storage file each save left mapped, so restoring a backup restores its mapping too.
         private readonly List<ObjectSnapshot[]> storageFiles = new List<ObjectSnapshot[]>();
         /// <summary>Whether the last <see cref="SaveWorld"/> wrote the record storage chunk. A game save skips a chunk with
@@ -258,8 +281,7 @@ namespace Volund.Testing
             // A chunk is rewritten only when something in it changed; the kit compares its saved contents, an approximation of
             // the game's dirty marks that misses a change reverted before the save.
             var storage = snapshots.Where(s => InStorage(s.Position)).ToArray();
-            bool unchanged = storageChunk != null && storage.Length == storageChunk.Length &&
-                storage.All(s => storageChunk.Any(s.SameAs));
+            bool unchanged = storageChunk != null && SameContents(storage, storageChunk);
             StorageChunkWritten = storage.Length != 0 && !unchanged;
             if (StorageChunkWritten) storageChunk = storage;
             else if (storage.Length == 0 && storageChunk != null) snapshots.AddRange(storageChunk);

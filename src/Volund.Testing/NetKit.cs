@@ -884,6 +884,8 @@ namespace Volund.Testing
         /// <summary>Advance transport time, deliver due frames, then run one update per machine.</summary>
         public void Step(float seconds = .02f)
         {
+            Server.RejectedBeforeStep = Server.Rejected.Count;
+            foreach (var client in Clients) client.RejectedBeforeStep = client.Rejected.Count;
             StepTransport(seconds);
             Server.TickRecords();
             foreach (var client in Clients) client.TickRecords();

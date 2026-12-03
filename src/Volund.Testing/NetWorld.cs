@@ -15,6 +15,8 @@ namespace Volund.Testing
             Health = machine.CreateHealth(record);
             Motion = machine.CreateBody(record.BodyKind);
             Motion.Owned = record.OwnerSeenBy(machine) == machine.Peer;
+            // The frame reports where this machine sees the object, from the moment the instance exists.
+            Motion.Center = record.PositionSeenBy(machine) ?? record.Position;
         }
         /// <summary>Owner health and attribution for this simulated incarnation.</summary>
         public HealthKit Health { get; }
@@ -326,6 +328,7 @@ namespace Volund.Testing
         {
             record.Views.TryGetValue(machine, out var prior);
             record.Views[machine] = view;
+            if (record.Instances.TryGetValue(machine, out var instance)) instance.Motion.Center = view.Position;
             if (machine == Server)
             {
                 if (view.DataRevision != prior.DataRevision) record.Position = view.Position;

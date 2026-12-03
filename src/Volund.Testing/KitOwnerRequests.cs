@@ -62,9 +62,11 @@ namespace Volund.Testing
         }
         // Requests made while owner requests were stopped, answered Unavailable on the next step, as the plugin does.
         internal readonly Queue<OwnerRequestTicket> Rejected = new Queue<OwnerRequestTicket>();
+        // Requests queued before a step are answered in it; one queued during the step, from a callback, waits for the next.
+        internal int RejectedBeforeStep;
         internal void AnswerRejected()
         {
-            for (int n = Rejected.Count; n > 0; n--)
+            for (int n = Math.Min(RejectedBeforeStep, Rejected.Count); n > 0; n--)
             {
                 var t = Rejected.Dequeue();
                 t.Pending = false;

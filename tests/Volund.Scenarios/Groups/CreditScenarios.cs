@@ -1173,8 +1173,9 @@ namespace Volund.Scenarios.Groups
         }
 
         /// <summary>
-        /// Moves world time forward: in single player through the game's ZNet.SetNetTime, on a client through the server's own
-        /// settime query; the server sends NetTime every two seconds (ZNet.cs:1553-1563, 1606-1609). Never moved back:
+        /// Moves world time forward: in single player through the harness's SetWorldTime (which throws, failing the scenario,
+        /// on a time the game's clock refuses), on a client through the server's own settime query; the server sends NetTime
+        /// every two seconds (ZNet.cs:1553-1563, 1606-1609). Never moved back:
         /// a backward step would be a correction the world clock reports as a jump (see the gate document's note on world time).
         /// </summary>
         private static IEnumerator Advance(TestContext ctx, double seconds)
@@ -1186,7 +1187,7 @@ namespace Volund.Scenarios.Groups
                 yield return ServerLink.Query("settime", new[] { target.ToString("R", CultureInfo.InvariantCulture) }, r => reply = r);
                 if (reply == null || !reply.Ok) { ctx.Fail("settime: " + (reply?.Error ?? "no reply")); yield break; }
             }
-            else ZNet.instance.SetNetTime(target); // the host is the server: ZNet.SetNetTime (ZNet.cs:2798-2801)
+            else ctx.SetWorldTime(target); // the host is the server: ZNet.SetNetTime (ZNet.cs:2798-2801)
             yield return Waits.Until(ctx, () => Observe.WorldTime >= target, 10f, $"world time reaches {R(target)}");
         }
 

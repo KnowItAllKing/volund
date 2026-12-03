@@ -51,6 +51,16 @@ namespace Volund.Scenarios.Groups
             r.Explicit(Local + "pause-locomotion", PauseGaps, PauseLocomotion);
             r.HostOnly(Local + "pause-locomotion", "requires a local creature and follow target");
             Host(r, "loose-spin", LooseSpin);
+            // Destroying the Volund plugin ends Volund for every later scenario of the process, and the row's repeat (the
+            // plugin destroyed from inside the hold's Step) needs Volund again: two fresh processes, one per half.
+            const string unload = "a fresh game process for each half: destroying the Volund plugin leaves no Volund for the " +
+                "repeat or any later scenario";
+            r.Explicit(Local + "unload-ending", unload, ctx =>
+            {
+                ctx.Fail("Cannot assert the gate without " + unload);
+                return Enumerable.Empty<object>().GetEnumerator();
+            });
+            r.HostOnly(Local + "unload-ending", "destroys the local Volund plugin");
             r.ServerCheck(Server + "rebuild-alive", ctx => Rebuild(ctx, true));
             r.ServerCheck(Server + "from-server", FromServer);
             r.ServerCheck(Server + "relog-payer", RelogPayer, 240f);

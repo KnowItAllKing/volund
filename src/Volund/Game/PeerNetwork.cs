@@ -21,6 +21,15 @@ namespace Volund
         public static long Local => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Local : 0;
         /// <summary>Direct connections that announced the matching channel protocol.</summary>
         public static IReadOnlyList<long> Ready => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Ready : Array.Empty<long>();
+        /// <summary>True when this machine may send to <paramref name="peer"/> now, with its current connection: itself; a
+        /// direct connection that announced the matching protocol; on a client, another client only once the server has told
+        /// this client that client joined, a round trip after both are ready on the server. A send before then returns
+        /// <see cref="SendResult.NoPeerSupport"/>. False, with a default connection, when the peer channel is unavailable.</summary>
+        public static bool TryConnection(long peer, out PeerConnection connection)
+        {
+            connection = default;
+            return Game.PeerNetwork.Instance.Available && Game.PeerNetwork.Instance.Protocol.TryConnection(peer, out connection);
+        }
         /// <summary>A connection became available for channels. Delivered during Volund Update.</summary>
         public static event Action<PeerConnection> Joined
         {

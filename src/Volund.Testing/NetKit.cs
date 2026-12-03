@@ -447,7 +447,7 @@ namespace Volund.Testing
         /// matching version; on a client, another client only once the server has told it that client joined, which takes
         /// a round trip after both are ready on the server. A client-to-client send before then returns
         /// <see cref="SendResult.NoPeerSupport"/>, as in a game.</summary>
-        public bool Knows(long peer) => peer != 0 && Protocol.Connection(peer).Peer == peer;
+        public bool Knows(long peer) => Protocol.TryConnection(peer, out _);
         /// <summary>True while the endpoint has joined this world.</summary>
         public bool Connected { get; internal set; }
         /// <summary>Offset from the fixture world clock.</summary>

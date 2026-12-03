@@ -220,6 +220,15 @@ namespace Volund.Net
             members.TryGetValue(peer, out long stamp) && stamp == serverGeneration;
         internal bool HasLink(long peer) => links.ContainsKey(peer);
         internal long Session => session;
+        // May this machine send to the peer now: itself, an announced direct link, or on a client a member the server has
+        // announced. The same condition the send path checks before returning NoPeerSupport.
+        internal bool TryConnection(long peer, out PeerConnection connection)
+        {
+            connection = Connection(peer);
+            if (peer != 0 && connection.Peer == peer) return true;
+            connection = default;
+            return false;
+        }
         internal PeerConnection Connection(long peer)
         {
             if (peer != 0 && peer == Local && Server != 0) return Handle(Local, LocalGeneration);

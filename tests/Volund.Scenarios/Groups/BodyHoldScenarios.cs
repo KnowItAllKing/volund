@@ -767,7 +767,8 @@ namespace Volund.Scenarios.Groups
                 yield break;
             }
             var player = ctx.Player;
-            double before = ZNet.instance.GetTimeSeconds();
+            var net = ZNet.instance;
+            double before = net.GetTimeSeconds();
             double real = Time.realtimeSinceStartupAsDouble;
             // The harness locks mid-morning. Sleep uses the smoothed fraction and actual net clock
             // (EnvMan.cs:353-361, 955-1001; Game.cs:945-983). Restore time and the last-sleep cooldown.
@@ -788,14 +789,17 @@ namespace Volund.Scenarios.Groups
                 sleepCooldown.SetValue(savedCooldown);
                 gameSleeping.SetValue(savedSleeping);
                 skip.SetValue(savedSkip);
-                ctx.SetWorldTime(before + (Time.realtimeSinceStartupAsDouble - real));
                 ctx.SetTimeOfDay(.375f);
+                // SetWorldTime throws with no hosted world: the world this scenario moved is gone, nothing to put back.
+                if (net && ZNet.instance == net) ctx.SetWorldTime(before + (Time.realtimeSinceStartupAsDouble - real));
             });
             var env = EnvMan.instance;
             double day = env.m_dayLengthSec;
             ctx.SetWorldTime((env.GetDay() + 1.9) * day);
             ctx.SetTimeOfDay(.9f);
-            int planned = TimeObservations.SkipPlans().Length;
+            // The harness's plans are a bounded buffer and their ids restart with each world: a new plan is one past the
+            // last record's cursor, in this world.
+            long planned = SkipPlanCursor();
 
             var trace = Watch(scope, fixture);
             trace.Request(30);
@@ -804,9 +808,9 @@ namespace Volund.Scenarios.Groups
             // Bed.Interact ends in this same attachment after its shelter/spawn checks (Bed.cs:63-110).
             // Attach directly so the fixture needs no edits to the player's saved spawn point.
             player.AttachStart(bed.m_spawnPoint, bedObject, false, true, false, "attach_bed", new Vector3(0, .5f, 0));
-            yield return Waits.Until(ctx, () => TimeObservations.SkipPlans().Length > planned, 5, "the game began a sleep skip");
+            TimeObservations.SkipPlan plan = default;
+            yield return Waits.Until(ctx, () => NewSkipPlan(planned, out plan), 5, "the game began a sleep skip");
             if (ctx.Failed) yield break;
-            var plan = TimeObservations.SkipPlans().Last();
             ctx.Assert(plan.OriginalRan && plan.Target > trace.Deadline, "the game planned a skip past the deadline");
             yield return Waits.Until(ctx, () => Observe.WorldTime >= trace.Deadline, 10, "sleep crossed the hold deadline");
             int crossing = Time.frameCount;
@@ -818,6 +822,22 @@ namespace Volund.Scenarios.Groups
                 "no write at or after the skipped deadline");
             EndedAtDeadline(ctx, trace);
             ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "no observation after sleep");
+        }
+
+        private static long SkipPlanCursor()
+        {
+            var plans = TimeObservations.SkipPlans();
+            return plans.Length == 0 ? 0 : plans[plans.Length - 1].Seq;
+        }
+
+        /// <summary>The first skip plan of this world recorded after <paramref name="cursor"/>.</summary>
+        private static bool NewSkipPlan(long cursor, out TimeObservations.SkipPlan plan)
+        {
+            int generation = TimeObservations.CurrentGeneration;
+            foreach (var p in TimeObservations.SkipPlans())
+                if (p.Seq > cursor && p.Generation == generation) { plan = p; return true; }
+            plan = default;
+            return false;
         }
 
         private static IEnumerator Rebuild(TestContext ctx, bool dedicated)

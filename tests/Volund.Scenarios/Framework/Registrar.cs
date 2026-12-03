@@ -19,7 +19,7 @@ namespace Volund.Scenarios.Framework
         private static readonly HashSet<string> ReservedQueries = new HashSet<string>(StringComparer.Ordinal)
         {
             "admin", "config", "count_prefab", "edit_settings_file", "fixture-scenery", "info", "log_issues", "mark",
-            "restart", "restore_settings_file", "settime", "settings-backup", "sleep_state", "wall-scenery",
+            "quit_unsaved", "restart", "restore_settings_file", "settime", "settings-backup", "sleep_state", "wall-scenery",
             "world-keys", "zdo", "zdo_value",
         };
 
@@ -162,11 +162,12 @@ namespace Volund.Scenarios.Framework
         }
 
         /// <summary>The server's sleep-skip plan note. One per plugin: a second group setting it is refused.</summary>
-        public void SkipPlan(Func<double, double, string> plan)
+        public void SkipPlanDescriber(Func<double, double, string> describe)
         {
             RequireGroup();
-            if (hooks.Contains("skipPlan") || stagedHooks.Contains("skipPlan")) throw new InvalidOperationException("skipPlan is already set by another group");
-            Hook("skipPlan", () => Hooks.SetSkipPlanDescriber(owner, plan));
+            if (hooks.Contains("skipPlanDescriber") || stagedHooks.Contains("skipPlanDescriber"))
+                throw new InvalidOperationException("skipPlanDescriber is already set by another group");
+            Hook("skipPlanDescriber", () => Hooks.SetSkipPlanDescriber(owner, describe));
         }
 
         // ---------------------------------------------------------------- the plugin's side

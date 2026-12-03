@@ -61,7 +61,7 @@
 
 ### Tooling and tests
 
-- `KitMachine.Knows(peer)` and `NetKit.RunUntilKnown(from, to)` say when a machine may send to another, the wait before a client-to-client send. `KitMachine.StopHolds`/`StartHolds` and `StopRequests`/`StartRequests` are public: each does what a body-holds or owner-requests outage on that machine alone does.
+- `KitMachine.Knows(peer)` and `NetKit.RunUntilKnown(from, to)` say when a machine may send to another, the wait before a client-to-client send. `KitMachine.StopHolds`/`StartHolds`, `StopRequests`/`StartRequests` and `StopRecords`/`StartRecords` are public: each does what a body-holds, owner-requests or server-records outage on that machine alone does (for records, every record scope there is disposed and must be registered again).
 
 - `TestOutages` puts one Volund service into an outage in a running game for a mod's test runs, only when the game was started with `--volund-test-outages`; it behaves and notifies like a genuine fault, ends on disposal without ever clearing a real fault, and is refused on dedicated servers.
 - The self-check report (`volund-selfcheck.json`) leaves out test outages and records only check results and genuine faults. Earlier candidates wrote an active outage into the report at a probe and kept it there after the outage ended.

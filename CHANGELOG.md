@@ -5,6 +5,7 @@
 - **Declare the version you need.** A mod that uses anything added in this release must declare `[BepInDependency(Volund.Api.PluginGuid, "0.7.0")]` (or its manifest's equivalent). Without the version it loads beside 0.6.0 and fails at its first call.
 - **Upgrading from 0.6.0:** recompile nothing; install this release on the server and every client. The changes a 0.6.0 consumer can notice are listed under "Changed for existing consumers" below.
 - `Volund.Contracts` gains `ObjectKey`, the session-local key of a network object, and `Schedule`. `ObjectKey`, `RecordSubject`, `CreditTag`, `PeerIdentity` and `HoldObservation` compare by value and hash well, so they work as dictionary keys without allocating per lookup.
+- A body lease ended by an outage of the bodies or loose-bodies service reports `MotionEnd.Faulted`; `OwnershipLost` now always means another owner or a vanished body.
 - `Peers.TryConnection(peer, out connection)` says whether this machine may send to a peer now and gives the current connection: on a client, another client only after the server's joined notice.
 - `Peers` identifies connections (`TryIdentify`, `PeerIdentity`, `PeerBackend`), reports `Joined` and `Left`, answers admin checks and gives a body's key (`KeyOf`).
 - Removing the last server record in a world is saved. The game writes no save chunk left without objects, and every record lives in one zone nothing else uses, so the store keeps one keeper object there. Pre-release builds before this lost such a removal after a restart; a removal lost that way is not repaired.

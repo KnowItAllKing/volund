@@ -161,7 +161,61 @@ namespace Volund
         public double KeptSeconds { get; }
     }
 
-    /// <summary>Optional settings when opening a channel.</summary>
+    /// <summary>
+    /// This machine's peer-channel counters since Volund loaded, read live (<c>Peers.Counters</c>). The same values
+    /// reach the self-check report, which writes counter-only changes at most once a minute. On a client they are that
+    /// client's own counts.
+    /// </summary>
+    public readonly struct PeerChannelCounters : IEquatable<PeerChannelCounters>
+    {
+        internal PeerChannelCounters(long rateDrops, long relayDrops, long warningsSuppressed, long queueRefusals,
+            long libraryKeptSent, long libraryKeptDrops, long channelKeptSent, long channelKeptDrops)
+        {
+            RateDrops = rateDrops; RelayDrops = relayDrops; WarningsSuppressed = warningsSuppressed; QueueRefusals = queueRefusals;
+            LibraryKeptSent = libraryKeptSent; LibraryKeptDrops = libraryKeptDrops; ChannelKeptSent = channelKeptSent; ChannelKeptDrops = channelKeptDrops;
+        }
+        /// <summary>Received frames dropped by the server's per-sender rate limit, and refused loopback sends (<c>peerRateDrops</c>).</summary>
+        public long RateDrops { get; }
+        /// <summary>Relays the server dropped for a destination's share or queue room (<c>peerRelayDrops</c>).</summary>
+        public long RelayDrops { get; }
+        /// <summary>Consumer warnings withheld by the once-a-second log limit (<c>peerWarningsSuppressed</c>).</summary>
+        public long WarningsSuppressed { get; }
+        /// <summary>Server-to-client send attempts refused for queue room or kept bounds (<c>peerQueueRefusals</c>).</summary>
+        public long QueueRefusals { get; }
+        /// <summary>The library's own kept replies sent later (<c>peerKeptSentLibrary</c>).</summary>
+        public long LibraryKeptSent { get; }
+        /// <summary>The library's own kept replies dropped before transmission (<c>peerKeptDropsLibrary</c>).</summary>
+        public long LibraryKeptDrops { get; }
+        /// <summary>Consumer channels' kept frames sent later (<c>peerKeptSentChannels</c>).</summary>
+        public long ChannelKeptSent { get; }
+        /// <summary>Consumer channels' kept frames dropped before transmission, replacements not counted (<c>peerKeptDropsChannels</c>).</summary>
+        public long ChannelKeptDrops { get; }
+        /// <summary>All kept frames sent later (<c>peerKeptSent</c>).</summary>
+        public long KeptSent => LibraryKeptSent + ChannelKeptSent;
+        /// <summary>All kept frames dropped before transmission (<c>peerKeptDrops</c>).</summary>
+        public long KeptDrops => LibraryKeptDrops + ChannelKeptDrops;
+        /// <inheritdoc/>
+        public bool Equals(PeerChannelCounters o) => RateDrops == o.RateDrops && RelayDrops == o.RelayDrops &&
+            WarningsSuppressed == o.WarningsSuppressed && QueueRefusals == o.QueueRefusals && LibraryKeptSent == o.LibraryKeptSent &&
+            LibraryKeptDrops == o.LibraryKeptDrops && ChannelKeptSent == o.ChannelKeptSent && ChannelKeptDrops == o.ChannelKeptDrops;
+        /// <inheritdoc/>
+        public override bool Equals(object value) => value is PeerChannelCounters o && Equals(o);
+        /// <inheritdoc/>
+        public override int GetHashCode() => HashCode.Combine(HashCode.Combine(RateDrops, RelayDrops, WarningsSuppressed, QueueRefusals),
+            LibraryKeptSent, LibraryKeptDrops, ChannelKeptSent, ChannelKeptDrops);
+        /// <summary>Compare every count.</summary>
+        public static bool operator ==(PeerChannelCounters a, PeerChannelCounters b) => a.Equals(b);
+        /// <summary>Compare every count.</summary>
+        public static bool operator !=(PeerChannelCounters a, PeerChannelCounters b) => !a.Equals(b);
+    }
+
+    /// <summary>Optional settings when opening a channel. On the server, kept frames are retried on every Volund update
+    /// and also offered immediately before the game's world sync checks each peer's queue. There consumer channels'
+    /// frames may take at most 2,048 bytes a second of that peer's room (a 4,096-byte burst, and one frame over); the
+    /// library's own replies are exempt and held to their reserve. In the kit's model a consumer flooding a kept channel
+    /// with four 2,000-byte frames a frame lengthens a join's sync by 3 to 7% with this limit, against 19 to 28% without
+    /// it (tests <c>SyncFlushTests.ConsumerFramesBeforeTheSyncStayWithinTheirRate</c> and
+    /// <c>TheFlushLengthensTheSyncByLittleAtEachJoinSize</c>).</summary>
     public sealed class ChannelOptions
     {
         /// <summary>Maximum allowed deadline in seconds for a kept server-to-client frame.</summary>

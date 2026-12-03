@@ -51,16 +51,16 @@ namespace Volund.Scenarios.Groups
 
         public override void Register(Registrar r)
         {
-            r.Scenario("volund.channel.local", Local, 300f);
+            r.Scenario("volund.channel.local", Local, 180f);
             r.HostOnly("volund.channel.local", "the host is the world's server: its own loopback, admin answer and rate limit");
             r.ServerCheck("volund.server.channel.hello", Hello, 90f);
-            r.ServerCheck("volund.server.channel.loopback", Loopback, 900f);
+            r.ServerCheck("volund.server.channel.loopback", Loopback, 420f);
             r.ServerCheck("volund.server.channel.admin", Admin, 100f);
             r.Explicit("volund.server.channel.vanilla-peer", "mixed flavours", VanillaPeer, 150f);
             r.ServerCheck("volund.server.channel.relog", Relog, 240f);
             r.Explicit("volund.server.channel.queue-yield",
-                "a second machine moving a creature near the client, and a dense area the client can run into", QueueYield, 420f);
-            r.Explicit("volund.server.channel.join-queue", "send_queue query", JoinQueue, 360f);
+                "a second machine moving a creature near the client, and a dense area the client can run into", QueueYield, 300f);
+            r.Explicit("volund.server.channel.join-queue", "send_queue query", JoinQueue, 300f);
             // release-gates.md, server.all.peer-fault. The client's run could inject its outage with Volund.TestOutages, but
             // an injected outage logs "disabled by an injected test outage", not the row's "disabled after a fault in" line;
             // the server's run and the health floor run have no way in at all.
@@ -764,13 +764,13 @@ namespace Volund.Scenarios.Groups
         }
 
         /// <summary>
-        /// The counters once the report has stopped changing for 61 real seconds. Volund rewrites changed counters at most
-        /// once a minute and within a minute of a change (SelfCheck.PeerCounters; the gate's rule: wait 60 s after the last
-        /// send), so a value unchanged that long includes every drop made before the wait began.
+        /// The counters once the report has stopped changing for 10.5 real seconds. Volund rewrites them at most every 10 s
+        /// and within 10 s of a change (PeerNetwork.ReportDrops; the gate's rule: wait 10 s after the last send), so a
+        /// value unchanged that long includes every drop made before the wait began.
         /// </summary>
         private static IEnumerator Settled(TestContext ctx, bool onServer, Action<long[]> got)
         {
-            const float Quiet = 61f, Most = 240f;
+            const float Quiet = 10.5f, Most = 60f;
             float start = Time.realtimeSinceStartup, since = start;
             long[] last = null;
             while (true)
@@ -1837,9 +1837,9 @@ namespace Volund.Scenarios.Groups
                 ctx.Log(FormattableString.Invariant(
                     $"join sync {times[end]:0.###} s over {end + 1} frames; below {QueueLine} B in {below} frames ({100.0 * below / Math.Max(1, end):0.#}%), {gaps} gaps, median gap {median:0.###} s, longest gap {longestGap:0.###} s, longest stretch at or above {longestFull:0.###} s; max queue {sizes.Take(end + 1).Max()} B"));
 
-                // The report rewrites changed counters at most once a minute (SelfCheck.PeerCounters): wait for a change.
+                // The report rewrites changed counters at most every 10 s (PeerNetwork.ReportDrops): wait for a change.
                 ServerReply after = null;
-                float limit = Time.realtimeSinceStartup + 130f;
+                float limit = Time.realtimeSinceStartup + 70f;
                 do
                 {
                     yield return ctx.WaitRealtime(2f);

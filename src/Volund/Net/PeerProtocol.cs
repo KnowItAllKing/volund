@@ -34,7 +34,8 @@ namespace Volund.Net
         private const int ReplyReserveFrames = 16, ReplyReserveBytes = 8192;
         // Before the object sync's check of a peer, consumer frames may take at most this many bytes per second of that
         // peer's queue room (with this burst, and one frame of debt); library replies are bounded by their reserve. The
-        // per-frame flush from the library's update is not limited by it.
+        // per-frame flush from the library's update is not limited by it. In the kit's model a consumer flooding a kept
+        // channel lengthens a join's sync by 3 to 7% with it, 19 to 28% without (SyncFlushTests).
         internal const int SyncFlushBytesPerSecond = 2048, SyncFlushBurst = 4096;
         // The game sends world sync to a peer only while its socket queue is below 10,240 bytes. A library frame waits
         // when the queue plus the frame would pass 8,128 bytes (64 reserved for the direct RPC envelope), so library
@@ -259,6 +260,8 @@ namespace Volund.Net
         // The library's own kept replies, a part of the two totals above; the rest are consumer channels' frames.
         internal long LibraryKeptDrops { get; private set; }
         internal long LibraryKeptSent { get; private set; }
+        internal PeerChannelCounters Counters => new PeerChannelCounters(RateDrops, RelayDrops, SuppressedWarnings, QueueRefusals,
+            LibraryKeptSent, LibraryKeptDrops, KeptSent - LibraryKeptSent, KeptDrops - LibraryKeptDrops);
         internal long Local, Server;
         private long LocalGeneration => -1 - session;
         internal bool HasQueries => queries.Count != 0;

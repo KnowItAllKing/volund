@@ -411,6 +411,8 @@ namespace Volund.Testing
         public long KeptDrops => Protocol.KeptDrops;
         /// <summary>Kept server-to-client frames later handed to the transport. A frame sent at once is not counted.</summary>
         public long KeptSent => Protocol.KeptSent;
+        /// <summary>This machine's counters as <c>Peers.Counters</c> reports them in the game.</summary>
+        public PeerChannelCounters Counters => Protocol.Counters;
         /// <summary>The part of <see cref="KeptDrops"/> that was the library's own replies (record, latch and hold answers).</summary>
         public long LibraryKeptDrops => Protocol.LibraryKeptDrops;
         /// <summary>The part of <see cref="KeptSent"/> that was the library's own replies.</summary>

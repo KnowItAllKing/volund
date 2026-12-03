@@ -33,6 +33,10 @@ namespace Volund
             add => Game.PeerNetwork.Instance.Protocol.Listen(false, value, true);
             remove => Game.PeerNetwork.Instance.Protocol.Listen(false, value, false);
         }
+        /// <summary>This machine's peer-channel counters since Volund loaded, read live with no allocation: the values the
+        /// self-check report records (which it writes at most once a minute when only they change). On a client, that
+        /// client's own counts.</summary>
+        public static PeerChannelCounters Counters => Game.PeerNetwork.Instance.Protocol.Counters;
         /// <summary>Look up the socket identity and client reports for a live remote connection on the server.</summary>
         public static bool TryIdentify(long peer, out PeerIdentity who)
         {
@@ -245,8 +249,7 @@ namespace Volund.Game
         private void ReportDrops(bool force)
         {
             var check = VolundPlugin.Check;
-            check?.PeerCounters(new Checking.PeerCounters(Protocol.RateDrops, Protocol.RelayDrops, Protocol.SuppressedWarnings,
-                Protocol.QueueRefusals, Protocol.KeptDrops, Protocol.KeptSent, Protocol.LibraryKeptDrops, Protocol.LibraryKeptSent), Now, force);
+            check?.PeerCounters(Protocol.Counters, Now, force);
         }
 
         public bool Transmit(long peer, byte[] frame)

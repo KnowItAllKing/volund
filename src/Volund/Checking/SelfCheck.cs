@@ -7,32 +7,6 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Checking
 {
-    /// <summary>The peer channel's cumulative counters, as the self-check report records them.</summary>
-    internal readonly struct PeerCounters : IEquatable<PeerCounters>
-    {
-        internal PeerCounters(long rateDrops, long relayDrops, long suppressedWarnings, long queueRefusals, long keptDrops, long keptSent,
-            long libraryKeptDrops = 0, long libraryKeptSent = 0)
-        {
-            RateDrops = rateDrops; RelayDrops = relayDrops; SuppressedWarnings = suppressedWarnings;
-            QueueRefusals = queueRefusals; KeptDrops = keptDrops; KeptSent = keptSent;
-            LibraryKeptDrops = libraryKeptDrops; LibraryKeptSent = libraryKeptSent;
-        }
-        internal long RateDrops { get; }
-        internal long RelayDrops { get; }
-        internal long SuppressedWarnings { get; }
-        internal long QueueRefusals { get; }
-        internal long KeptDrops { get; }
-        internal long KeptSent { get; }
-        internal long LibraryKeptDrops { get; }
-        internal long LibraryKeptSent { get; }
-        public bool Equals(PeerCounters o) => RateDrops == o.RateDrops && RelayDrops == o.RelayDrops &&
-            SuppressedWarnings == o.SuppressedWarnings && QueueRefusals == o.QueueRefusals && KeptDrops == o.KeptDrops && KeptSent == o.KeptSent &&
-            LibraryKeptDrops == o.LibraryKeptDrops && LibraryKeptSent == o.LibraryKeptSent;
-        public override bool Equals(object o) => o is PeerCounters c && Equals(c);
-        public override int GetHashCode() => HashCode.Combine(RateDrops, RelayDrops, SuppressedWarnings, QueueRefusals, KeptDrops, KeptSent,
-            LibraryKeptDrops, LibraryKeptSent);
-    }
-
     /// <summary>
     /// The start-up self-check, without any game or BepInEx code so it runs in unit tests: checks every entry against
     /// the loaded assemblies, records the resolved members on the entries, computes and publishes service states, and
@@ -204,16 +178,16 @@ namespace Volund.Checking
         /// <see cref="CounterWriteSeconds"/>; <paramref name="final"/> (shutdown) writes any change not yet written. A
         /// write for another reason (a status change) carries the latest counters with it.
         /// </summary>
-        internal void PeerCounters(PeerCounters counters, double now, bool final)
+        internal void PeerCounters(PeerChannelCounters counters, double now, bool final)
         {
             if (Report == null) return;
-            var current = new PeerCounters(Report.PeerRateDrops, Report.RelayDrops, Report.SuppressedWarnings,
-                Report.QueueRefusals, Report.KeptDrops, Report.KeptSent, Report.LibraryKeptDrops, Report.LibraryKeptSent);
-            if (!counters.Equals(current))
+            var current = new PeerChannelCounters(Report.PeerRateDrops, Report.RelayDrops, Report.SuppressedWarnings, Report.QueueRefusals,
+                Report.LibraryKeptSent, Report.LibraryKeptDrops, Report.KeptSent - Report.LibraryKeptSent, Report.KeptDrops - Report.LibraryKeptDrops);
+            if (counters != current)
             {
                 Report.PeerRateDrops = counters.RateDrops;
                 Report.RelayDrops = counters.RelayDrops;
-                Report.SuppressedWarnings = counters.SuppressedWarnings;
+                Report.SuppressedWarnings = counters.WarningsSuppressed;
                 Report.QueueRefusals = counters.QueueRefusals;
                 Report.KeptDrops = counters.KeptDrops;
                 Report.KeptSent = counters.KeptSent;

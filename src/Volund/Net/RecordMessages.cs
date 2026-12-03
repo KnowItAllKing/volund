@@ -169,8 +169,10 @@ namespace Volund
             using var answer = Header(Op.Answer, id, Book.World, Book.Session);
             answer.Write((byte)result.State);
             answer.Write(result.Holder);
-            answer.Write(result.RemainingAt(endpoint.Now));
-            channel.ToPeerKept(connection, Frame(answer), 5);
+            double remaining = result.RemainingAt(endpoint.Now);
+            answer.Write(remaining);
+            // A claim answer kept past the end of its claim would report a reservation another client may already hold.
+            channel.ToPeerKept(connection, Frame(answer), result.State == LatchState.Claimed ? Math.Min(5, remaining) : 5);
         }
 
         private void SendRecord(long peer, long id, long player, RecordBook.Row row)

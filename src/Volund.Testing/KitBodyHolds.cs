@@ -18,25 +18,29 @@ namespace Volund.Testing
             internal HoldWorld(KitMachine machine) { this.machine = machine; world = new OwnerWorld(machine); }
             public bool Available => world.Available;
             public double Now => world.Now;
-            public long WorldUid => machine.kit.WorldUid;
-            public double WorldTime => machine.Clock.RawNow ?? double.NaN;
+            public long WorldUid => Present(machine.kit.WorldUid);
+            public double WorldTime => Present(machine.Clock.RawNow ?? double.NaN);
             public Guid NewId() => world.NewId();
-            public long Owner(ObjectKey key) => world.Owner(key);
-            public object Loaded(ObjectKey key) => machine.kit.Find(key)?.Loaded(machine);
+            public long Owner(ObjectKey key) => Present(world.Owner(key));
+            public object Loaded(ObjectKey key) => Present(machine.kit.Find(key)?.Loaded(machine));
             public PeerIdentity Identity(long peer) => world.Identity(peer);
             public void Warn(string text) => world.Warn(text);
             public BodyLease Claim(object body, Source source, Func<BodyFrame, float, Vector3> step) =>
-                ((KitInstance)body).Motion.Claim(source, step, null);
+                Present(((KitInstance)body).Motion.Claim(source, step, null));
             public byte[] Read(ObjectKey key, string name) =>
-                machine.kit.Find(key)?.DataSeenBy(machine, name);
+                Present(machine.kit.Find(key)?.DataSeenBy(machine, name));
+            // With the world gone (WorldGone), every member that needs one fails the step, as a game call would.
+            private T Present<T>(T value) => machine.WorldGone ? throw new InvalidOperationException("No world is loaded.") : value;
             public void Write(object body, string name, byte[] bytes)
             {
+                Present(body);
                 var instance = (KitInstance)body;
                 if (instance.Record.OwnerSeenBy(machine) == machine.Peer && instance.Record.Loaded(machine) == instance)
                     machine.kit.SetData(instance.Record, machine, name, bytes);
             }
             public void Remove(ObjectKey key, Guid id, bool publish, bool confirmAbsence = false)
             {
+                Present(key);
                 var obj = machine.kit.Find(key);
                 if (obj == null) return;
                 var bytes = Read(key, HoldNote.Name);
@@ -51,6 +55,8 @@ namespace Volund.Testing
         // The plugin's response to an outage on this machine alone: the service closes and delivers its endings at once,
         // and nothing runs until StartHolds builds a fresh one from it.
         internal bool HoldsStopped { get; private set; }
+        // For tests of a client with no world loaded (the main menu): the hold world's world members throw.
+        internal bool WorldGone { get; set; }
         internal void StopHolds()
         {
             if (HoldsStopped) return;
@@ -75,6 +81,8 @@ namespace Volund.Testing
         internal void Restart(KitMachine machine) => Service = machine.OpenHolds(Service);
         /// <summary>Register one mechanic for this machine.</summary>
         public BodyHoldScope Register(Source source, BodyHoldRules rules) => Service.Register(source, rules);
+        /// <summary>As <c>BodyHolds.IsClosing</c>, for this machine: true while a disposed scope for the source still drains.</summary>
+        public bool IsClosing(Source source) => Service.IsClosing(source);
         /// <summary>As <c>BodyHolds.LongestConfirmSeconds</c>, for this machine.</summary>
         public double LongestConfirmSeconds => Service.LongestConfirm;
     }

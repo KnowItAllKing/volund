@@ -439,7 +439,7 @@ Inspect current state with `PlayerPose.CrouchLatched(player)` and `PlayerPose.Sn
 
 ### Traversal on fixed surfaces
 
-Volund can check footing for walking on steep faces and capture a creature’s contact with a fixed surface inside soft-referenced locations and dungeons—including parts with renderer-fading or asset-loading components:
+Volund can check footing for walking on steep faces and capture a creature’s contact with a fixed surface inside soft-referenced locations and dungeons—including parts with renderer-fading or asset-loading components. A first capture takes the nearest hit that is not the creature's own body and refuses if that hit is not fixed (for example another body's ragdoll limb); it does not look past it, so a creature beside a fresh corpse can be refused there:
 
 - **`surface-footprints`:** Tests boot support and capsule clearance for both upright and turned bodies.
   - Obtain a footprint with `FixedSurface.Aim`, and call `Sample` with zero travel at the current pose before querying a proposed displacement.
@@ -957,7 +957,7 @@ The table below gives each handle. An outage of the peer channel also stops serv
 | `PlayerSpeed.Hold` → `SpeedHandle`, `PlayerPose.ClaimCrouch` → `CrouchClaim`, `PlayerPose.SuppressSneak` and `ClaimJump` → `PoseHold` | player-speed, player-pose | Ended when the status notice is delivered. | Take again. | `IsActive` false, `EndReason` `HoldEnd.ServiceFault`. No callback. |
 | `PlayerMotion.Start`, `TryStart` → `MotionLease` | motion | Ended when the status notice is delivered. | Take again. | `ended` with `MotionEnd.Faulted`. |
 | `PlayerMotion.AddGate` → `MotionGate` | motion | Kept. | Works again. | Nothing. |
-| `CreatureBodies.Claim`, `LooseBodies.Claim` → `BodyLease` | bodies, loose-bodies | Ended at the next check, at most one physics step or update later. | Take again. | `ended` with `MotionEnd.Faulted`. `OwnershipLost` means another machine owns the body or it is gone, never an outage. |
+| `CreatureBodies.Claim`, `LooseBodies.Claim` → `BodyLease` | bodies, loose-bodies | Ended at the next check, at most one physics step or update later. | Take again. | `ended` with `MotionEnd.Faulted`, as is a lease whose provider faults. `OwnershipLost` means another machine owns the body or it is gone, never an outage or a fault. |
 | `TraversalFrame.Open` | traversal-input, oriented-presentation | Kept with `IsActive` true. Input and presentation are not applied. | Works again. | Nothing. |
 | `Wind.Register` → `WindSource`, `Wind.ScaleFor` → `WindScale` | wind | Kept with `IsActive` true. No push. | Work again. | Nothing. A source registered during the outage stays inactive for good. |
 | `SleepSkip.Limit` | world-clock | Kept. A sleep skip runs without limits. | Works again. | Nothing. |

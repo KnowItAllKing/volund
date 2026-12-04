@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `FixedSurface.Capture` and `CaptureAt` skip hits with a rigidbody: a corpse, dropped item or limb in front of fixed ground within the gap no longer refuses the capture. Built pieces are still refused. A part whose gap measures as NaN is now refused, where 0.7.0 accepted it. No wire change, but a capture can now succeed where 0.7.0 refused, so a preview on one version and a commit on the other can disagree (a refusal, never a wrong success); update server and clients together.
+- `FixedSurface.Capture` and `CaptureAt` skip hits with a rigidbody: a corpse, dropped item or limb in front of fixed ground within the gap no longer refuses the capture. Rays come from the enabled, non-trigger colliders attached to the subject's own rigidbody; a trigger, or a collider on a separate child rigidbody, casts none. A built piece without a rigidbody is still refused when it is the winning hit; a piece that carries a rigidbody, such as a modded kinematic one, is skipped like any rigidbody hit. A part whose gap measures as NaN is now refused, where 0.7.0 accepted it. No wire change, but a capture can now succeed where 0.7.0 refused, so a preview on one version and a commit on the other can disagree (a refusal, never a wrong success); update server and clients together.
 
 ## 0.7.0 (Valheim 1.0.32)
 

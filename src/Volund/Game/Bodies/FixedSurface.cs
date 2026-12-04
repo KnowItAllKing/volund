@@ -211,9 +211,11 @@ namespace Volund.Game
         }
 
         /// <summary>Find a fixed surface within the gap along the given direction and check clearance to the contact.
-        /// Each of the subject's colliders casts one ray and takes its nearest hit without a rigidbody, so a corpse, dropped
-        /// item or limb in front of fixed ground within the gap is skipped. A built piece carries no rigidbody: in front of
-        /// the ground it stays the hit and the capture is refused. Across colliders the smallest gap wins.</summary>
+        /// Each enabled, non-trigger collider attached to the subject's own rigidbody casts one ray; a trigger, or a collider
+        /// on a separate child rigidbody, casts none. Each ray takes its nearest hit without a rigidbody, so a corpse, dropped
+        /// item or limb in front of fixed ground within the gap is skipped. Across colliders the smallest gap wins. A built
+        /// piece without a rigidbody is refused when it is the winning hit; a piece that carries a rigidbody, such as a
+        /// modded kinematic one, is skipped like any rigidbody hit.</summary>
         public static FixedSurface Capture(Component subject, Vector3 direction, float gap, float tolerance, float alignment) =>
             Capture(subject, direction, false, gap, tolerance, alignment, false);
 

@@ -474,6 +474,7 @@ public class PeerProtocolTests
         kit.Disconnect(a);
         kit.Relog(b, old);
         for (int i = 0; i < 4; i++) kit.Step();
+        Assert.True(kit.RunUntilServerHasCharacter(b));
         Assert.True(kit.Server.TryIdentify(old, out var identity));
         Assert.Equal(b.PlatformUser, identity.PlatformUser);
         Assert.Equal(b.ReportedPlayerId, identity.ReportedPlayerId);

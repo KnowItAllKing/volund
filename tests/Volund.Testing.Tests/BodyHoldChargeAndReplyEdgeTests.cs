@@ -28,6 +28,7 @@ public partial class BodyHoldTests
         var kit = new NetKit(1);
         var client = kit.Clients[0];
         Assert.True(kit.RunUntil(() => kit.Server.Ready.Count == 1 && client.Ready.Count > 0, 2));
+        Assert.True(kit.RunUntilServerHasCharacter(client));
         var recSource = new Source("example.nonclaim", "records");
         var options = new RecordOptions { ClientLatchKeys = new[] { "gate" } };
         using var server = kit.Server.Records(recSource, options);

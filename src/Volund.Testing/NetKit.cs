@@ -365,7 +365,7 @@ namespace Volund.Testing
             this.kit = kit;
             fixtureId = peer;
             Peer = peer;
-            ReportedPlayerId = 1000 + peer;
+            playerId = 1000 + peer;
             PlatformUser = ReportedPlatformUser = "account-" + peer.ToString(CultureInfo.InvariantCulture);
             if (version < 0) throw new ArgumentOutOfRangeException(nameof(version));
             Version = version;
@@ -423,8 +423,31 @@ namespace Volund.Testing
         public long SuppressedWarnings => Protocol.SuppressedWarnings;
         /// <summary>Current connection ID.</summary>
         public long Peer { get; internal set; }
-        /// <summary>Reported character-file identity.</summary>
-        public long ReportedPlayerId { get; set; }
+        /// <summary>The player ID this client's character carries: the game writes it from the character file onto the
+        /// character (Player.SetPlayerID). The server reads it from that character once it arrives, after
+        /// <see cref="NetKit.CharacterDelay"/>; before then it identifies this client with player ID 0. Setting it while
+        /// connected is a new character, as <see cref="NetKit.Respawn"/> is.</summary>
+        public long ReportedPlayerId
+        {
+            get => playerId;
+            set
+            {
+                playerId = value;
+                if (Connected && this != kit.Server) kit.Respawn(this);
+            }
+        }
+        private long playerId;
+        /// <summary>The player ID on this client's character as the server has it: 0 while it has none.</summary>
+        public long ServerCharacterPlayerId { get; internal set; }
+        internal double CharacterDue = double.PositiveInfinity;
+        internal long PlayerIdCall;
+        /// <summary>Send the game's "PlayerID" call on this connection, which no 1.0.32 client sends. The server keeps the
+        /// value until this connection ends and reads it only while the character gives no player ID.</summary>
+        public void SendPlayerIdCall(long id)
+        {
+            if (!Connected || this == kit.Server) throw new InvalidOperationException("Only a connected client sends PlayerID.");
+            PlayerIdCall = id;
+        }
         internal bool HasPeerInfo;
         internal double ClientSeconds;
         internal bool BedSleeping;
@@ -500,8 +523,10 @@ namespace Volund.Testing
         {
             var other = kit.Clients.FirstOrDefault(c => c.Connected && c.Peer == peer);
             if (this != kit.Server || other == null) { identity = default; return false; }
+            // PeerNetwork.Identify: the character's player ID, else the peer's PlayerID field.
+            long player = other.ServerCharacterPlayerId != 0 ? other.ServerCharacterPlayerId : other.PlayerIdCall;
             identity = new PeerIdentity(peer, other.PlatformUser, other.ReportedPlatformUser,
-                other.Backend, other.ReportedPlayerId, other.ReportedCharacter);
+                other.Backend, player, other.ReportedCharacter);
             return true;
         }
 
@@ -782,6 +807,8 @@ namespace Volund.Testing
             client.LastClockArrival = 0;
             client.HasPeerInfo = false;
             client.Connected = false;
+            client.ServerCharacterPlayerId = client.PlayerIdCall = 0;
+            client.CharacterDue = double.PositiveInfinity;
             client.ForgetHealthMemory();
             foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
             // ZDOMan.RemoveOrphanNonPersistentZDOS: client 1458-1470, dedicated 1441-1453.
@@ -822,6 +849,7 @@ namespace Volund.Testing
             client.Login++;
             client.JoinOrder = ++joinOrder;
             client.Connected = true;
+            client.CharacterDue = Elapsed + CharacterDelay;
             client.Protocol.Local = client.Peer;
             client.Protocol.Server = Server.Peer;
             if (clientFirst) Register(client, Server);
@@ -834,6 +862,58 @@ namespace Volund.Testing
             if (endpoint.Version == 0) return;
             registered.Add((endpoint, remote));
             endpoint.Protocol.Connect(remote.Peer);
+        }
+
+        /// <summary>Seconds from a client joining, or respawning, until its character reaches the server (default 0.1). The
+        /// game spawns the character once the client has loaded its area, seconds after joining, and the server receives
+        /// it in a later world sync (Game.SpawnPlayer, ZDOMan.SendZDOs). Until then the server identifies the connection
+        /// with player ID 0. It arrives only while the client-to-server link is neither held nor disconnected. May be
+        /// infinite.</summary>
+        public double CharacterDelay
+        {
+            get => characterDelay;
+            set
+            {
+                if (double.IsNaN(value) || value < 0) throw new ArgumentOutOfRangeException(nameof(value));
+                characterDelay = value;
+            }
+        }
+        private double characterDelay = .1;
+
+        /// <summary>The client destroys its character and spawns a new one (Game._RequestRespawn): the server has no
+        /// character for it, so player ID 0, until the new one arrives after <see cref="CharacterDelay"/>.</summary>
+        public void Respawn(KitMachine client)
+        {
+            if (client == null || !Clients.Contains(client)) throw new ArgumentException("Expected a client of this world.", nameof(client));
+            if (!client.Connected) return;
+            client.ServerCharacterPlayerId = 0;
+            client.CharacterDue = Elapsed + CharacterDelay;
+        }
+
+        /// <summary>Step until the server has this client's character (at most <paramref name="timeoutSeconds"/>).</summary>
+        public bool RunUntilServerHasCharacter(KitMachine client, float timeoutSeconds = 2)
+        {
+            if (client == null || !Clients.Contains(client)) throw new ArgumentException("Expected a client of this world.", nameof(client));
+            return RunUntil(() => HasCharacter(client), timeoutSeconds);
+        }
+
+        /// <summary>Step until the server has every connected client's character (at most <paramref name="timeoutSeconds"/>).</summary>
+        public bool RunUntilServerHasCharacters(float timeoutSeconds = 2) =>
+            RunUntil(() => Clients.All(c => !c.Connected || HasCharacter(c)), timeoutSeconds);
+
+        private static bool HasCharacter(KitMachine client) => client.Connected &&
+            client.CharacterDue == double.PositiveInfinity && client.ServerCharacterPlayerId == client.ReportedPlayerId;
+
+        private void ArriveCharacters()
+        {
+            foreach (var client in Clients)
+            {
+                if (!client.Connected || client.CharacterDue > Elapsed) continue;
+                var up = Link(client, Server);
+                if (up.Held || up.Disconnected) continue;
+                client.ServerCharacterPlayerId = client.ReportedPlayerId;
+                client.CharacterDue = double.PositiveInfinity;
+            }
         }
 
         /// <summary>Start a fresh connection and character key for the same account and player.</summary>
@@ -920,6 +1000,7 @@ namespace Volund.Testing
                 if (client.Connected) Link(Server, client).AdvanceQueue(seconds);
             if (SyncMode == SyncRefillMode.Game) AdvanceWorldSync(seconds);
             StepObjects(seconds);
+            ArriveCharacters();
             var due = pending.Where(p => !p.Link.Held && p.At <= Elapsed).OrderBy(p => p.At).ThenBy(p => p.Order).ToArray();
             foreach (var p in due)
             {

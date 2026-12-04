@@ -103,6 +103,9 @@ public class OwnerLifecycleTests
     {
         var k = World(); var c = k.Clients[0]; var o = k.Spawn("body", default, c);
         Assert.True(k.RunUntilServerHas(o));
+        // The server republishes a changed identity to its client at most once a second.
+        Assert.True(k.RunUntilServerHasCharacter(c));
+        k.RunUntil(() => false, 1.1f);
         k.Server.TryIdentify(c.Peer, out var who);
         PeerIdentity received = default;
         c.Requests.Handle(Key, r => { received = r.From; return OwnerVerdict.Admit(); });

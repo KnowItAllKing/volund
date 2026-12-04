@@ -15,6 +15,7 @@ public partial class BodyHoldTests
     private static RecordScope Ledgered(NetKit kit, KitMachine payer)
     {
         var records = kit.Server.Records(Ledger);
+        Assert.True(kit.RunUntilServerHasCharacter(payer));
         Assert.Equal(RecordWrite.Applied, records.TryApply(RecordSubject.Character(payer.ReportedPlayerId), Guid.NewGuid(), _ => new byte[] { 1 }));
         return records;
     }

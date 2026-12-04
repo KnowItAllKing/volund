@@ -127,6 +127,7 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(RecordWrite.Refused, s.Server.TryApply(old, Guid.NewGuid(), _ => { calls++; return new byte[] { 2 }; }));
         Assert.Equal(0, calls);
         var current = s.Kit.Server.Protocol.Connection(s.Client.Peer);
+        Assert.True(s.Kit.RunUntilServerHasCharacter(s.Client));
         Assert.Equal(RecordWrite.Applied, s.Server.TryApply(current, Guid.NewGuid(), _ => new byte[1]));
         bool rebound = true;
         Assert.Equal(RecordWrite.Applied, s.Server.TryApply(current, Guid.NewGuid(), _ =>
@@ -144,6 +145,7 @@ public class RecordProtocolBoundaryTests
         var other = s.Kit.Clients[1];
         other.ReportedPlayerId = s.Client.ReportedPlayerId;
         other.PlatformUser = s.Client.PlatformUser;
+        Assert.True(s.Kit.RunUntilServerHasCharacter(other));
         var now = s.Kit.Elapsed;
         s.Request(Operation.Claim, 1, "k", 1, 2);
         var claim = s.Answer();

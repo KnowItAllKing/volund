@@ -69,6 +69,9 @@ public class KillDeliveryTests
     {
         var k = World(3);
         var owner = k.Clients[0]; var helper = k.Clients[1]; var spectator = k.Clients[2];
+        // Count no identity republication: the server sends a changed identity at most once a second.
+        Assert.True(k.RunUntilServerHasCharacters());
+        k.RunUntil(() => false, 1.1f);
         k.Link(owner, k.Server).Duplicate = 1;
         k.Link(owner, k.Server).Reorder = .15;
         foreach (var c in k.Clients) { k.Link(k.Server,c).Duplicate = 1; k.Link(k.Server,c).Reorder = .15; }
@@ -300,6 +303,7 @@ public class KillDeliveryTests
     {
         var k = World(3); var owner = k.Clients[0];
         k.Clients[2].ReportedPlayerId = k.Clients[1].ReportedPlayerId;
+        Assert.True(k.RunUntilServerHasCharacter(k.Clients[2]));
         int notices = 0, reports = 0;
         foreach (var c in k.Clients) c.Kills.Credited += _ => notices++;
         k.Server.Kills.Reported += _ => reports++;

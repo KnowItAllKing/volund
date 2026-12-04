@@ -21,6 +21,7 @@ public class RecordTests
     {
         var kit = new NetKit(clients);
         Steps(kit);
+        Assert.True(kit.RunUntilServerHasCharacters());
         return kit;
     }
     private static RecordView? Ask(NetKit kit, RecordScope scope, bool world = false)
@@ -103,12 +104,16 @@ public class RecordTests
         Assert.Empty(s.Subjects);
         Assert.Equal(RecordWrite.Applied, s.TryApply(World, Grant, _ => new byte[16384]));
         var client = kit.Clients[0];
+        // Each new character reaches the server in the next step.
+        kit.CharacterDelay = 0;
         for (int id = 1; id < 4096; id++)
         {
             client.ReportedPlayerId = 100000 + id;
+            Assert.True(kit.RunUntilServerHasCharacter(client));
             Assert.Equal(RecordWrite.Applied, Put(s, Subject(client), 7));
         }
         client.ReportedPlayerId++;
+        Assert.True(kit.RunUntilServerHasCharacter(client));
         Assert.Equal(RecordWrite.Refused, Put(s, Subject(client), 8));
         Assert.False(s.TryRead(Subject(client), out _));
         Assert.Equal(4096, s.Subjects.Count());
@@ -139,6 +144,7 @@ public class RecordTests
         Assert.Equal(RecordWrite.Applied, scope.TryApply(subject, Grant, v => new[] { (byte)(v.Bytes[0] + 1) }));
         Assert.Equal(RecordWrite.AlreadyApplied, scope.TryApply(subject, Grant, _ => throw new Exception("unexpected callback")));
         other.ReportedPlayerId = subject.PlayerId;
+        Assert.True(kit.RunUntilServerHasCharacter(other));
         Assert.Equal(RecordWrite.Refused, Put(scope, subject, 99));
         kit.Connect(bound);
         Steps(kit);
@@ -171,6 +177,7 @@ public class RecordTests
         Assert.Equal(2, Assert.Single(updates).Revision);
 
         other.ReportedPlayerId = subject.PlayerId;
+        Assert.True(kit.RunUntilServerHasCharacter(other));
         link.QueuedBytes = 10240;
         Assert.False(mirror.Remove(subject));
         Assert.True(server.Remove(subject));
@@ -178,6 +185,7 @@ public class RecordTests
         Assert.False(server.TryRead(subject, out _));
         Assert.DoesNotContain(subject, server.Subjects);
         other.ReportedPlayerId++;
+        Assert.True(kit.RunUntilServerHasCharacter(other));
         Assert.Equal(RecordWrite.Applied, server.TryApply(subject, Grant, view =>
         {
             Assert.False(view.Exists);
@@ -332,6 +340,7 @@ public class RecordTests
         var remote = b.Records(Source);
         Put(server, Subject(a), 42);
         b.ReportedPlayerId = a.ReportedPlayerId;
+        Assert.True(kit.RunUntilServerHasCharacter(b));
         Assert.Equal(RecordWrite.Refused, Put(server, Subject(a), 9));
         Assert.Null(Ask(kit, remote));
         kit.Disconnect(a);
@@ -759,6 +768,7 @@ public class RecordTests
         Steps(kit, 20);
         Assert.Equal((1, 0), (toA, toB));
         kit.Clients[1].ReportedPlayerId = kit.Clients[0].ReportedPlayerId;
+        Assert.True(kit.RunUntilServerHasCharacter(kit.Clients[1]));
         Assert.True(server.Remove(subject));
         Steps(kit, 20);
         Assert.Equal((2, 0), (toA, toB));

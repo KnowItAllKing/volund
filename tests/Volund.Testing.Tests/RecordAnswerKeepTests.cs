@@ -50,6 +50,7 @@ public class RecordAnswerKeepTests
         using var first = kit.Clients[0].Records(RecordSource, options);
         using var second = kit.Clients[1].Records(RecordSource, options);
         Assert.True(kit.RunUntil(() => kit.Server.Ready.Count == 2 && kit.Clients.All(c => c.Ready.Count > 0), 4));
+        Assert.True(kit.RunUntilServerHasCharacters());
         var toFirst = kit.Link(kit.Server, kit.Clients[0]);
         toFirst.QueuedBytes = 10240;
         LatchAnswer? a = null, b = null;

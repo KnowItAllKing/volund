@@ -273,9 +273,10 @@ namespace Volund.Scenarios.Groups
         }
 
         /// <summary>
-        /// The object's byte-array fields other than the hold note, as sorted "hash:base64" pairs. A held creature's only
-        /// library write is a byte array (BodyWorld.WriteRecord, ZDO.Set(string, byte[])); the creature's own fields
-        /// (velocity, tilt, noise, animator parameters) keep changing with its life and are not the hold's.
+        /// The object's byte-array fields other than the hold note, as sorted "hash:base64" pairs. The hold path's only
+        /// write to a held creature is its note, a byte array (BodyWorld.WriteRecord, ZDO.Set(string, byte[])); the
+        /// creature's own fields (velocity, tilt, noise, animator parameters) keep changing with its life and are not the
+        /// hold's. Other services write other fields (a lethal hit's string, growth credit), which these rows never cause.
         /// </summary>
         private static string OtherByteArrays(ZDO zdo)
         {
@@ -678,7 +679,13 @@ namespace Volund.Scenarios.Groups
         }
 
         // The harness's own lines carry each scenario's log, and a scenario logs the exceptions it expects (re-register).
-        private static bool ScenarioLine(string line) => line.IndexOf(":Bench harness]", StringComparison.Ordinal) >= 0;
+        // Only the BepInEx header names the source ("[Info   :Bench harness] ..."); a message quoting it does not count.
+        internal static bool ScenarioLine(string line)
+        {
+            if (line == null || !line.StartsWith("[", StringComparison.Ordinal)) return false;
+            int end = line.IndexOf(']');
+            return end > 0 && line.Substring(0, end + 1).EndsWith(":Bench harness]", StringComparison.Ordinal);
+        }
 
         private static IEnumerator Spawn(TestContext ctx, Action<Fixture> got, float degrees = 90f, bool survivesSession = false)
         {

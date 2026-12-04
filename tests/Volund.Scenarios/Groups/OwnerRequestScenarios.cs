@@ -200,7 +200,7 @@ namespace Volund.Scenarios.Groups
             foreach (string line in lines)
             {
                 // The harness's own lines carry each scenario's log, which can name an exception a scenario expects.
-                if (line.Contains(":Bench harness]")) continue;
+                if (BodyHoldScenarios.ScenarioLine(line)) continue;
                 if (line.Contains(FaultLine)) return line;
                 if (line.Contains("Volund") && line.Contains("Exception") && !line.Contains(ThrowMarker)) return line;
             }

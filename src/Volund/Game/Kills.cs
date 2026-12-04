@@ -38,8 +38,10 @@ namespace Volund
         }
         /// <summary>On a contributing player's machine, one server notice per recent kill ID. A notice can arrive up to 60 s
         /// after the kill: when no single connection reports the contributor's player ID as the server forwards the kill (a
-        /// join or a death window), the server holds the notice for 60 s and sends it once one connection does. It can
-        /// still be lost, so grant nothing from it.</summary>
+        /// join or a death window), the server holds the notice for 60 s and sends it once one connection does. A
+        /// contributor whose ID two ready connections report is held the same way: each second the same rule, neither
+        /// connection receives it while both report the ID, and the one left reporting it receives it if that happens
+        /// inside the 60 s. It can still be lost, so grant nothing from it.</summary>
         public static event Action<KillReport> Credited
         {
             add => RequireDelivery().Listen(false, value, true);

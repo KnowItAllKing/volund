@@ -146,7 +146,9 @@ namespace Volund
         public Guid HoldId { get; }
         /// <summary>Operation status.</summary>
         public HoldOutcomeKind Kind { get; }
-        /// <summary>Reason supplied by the server or local requester.</summary>
+        /// <summary>Reason supplied by the server or local requester. When this machine's hold service stops, its open
+        /// tickets end with "Body hold service stopped", or "Scope closed during payment" for one whose payment callback
+        /// was running. Decide on <see cref="Kind"/>, not on the text.</summary>
         public string Reason { get; }
         /// <summary>Original expiry, or zero before commitment.</summary>
         public double Deadline { get; }

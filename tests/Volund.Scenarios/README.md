@@ -84,6 +84,7 @@ Rules the registrar enforces:
 | `Waits` | `Until` (a condition, with a real-time limit, reporting whether it held), `Never` (nothing happens for a window), `WorldSeconds`, `FixedSteps`. |
 | `Creatures` | `Spawn` a test creature, tracked as a fixture, with its AI off by default so it neither moves nor attacks. |
 | `Hits`, `DamageLog` | A melee hit filled as an attack fills it, landed through `Character.Damage`; the game's own report of each applied hit. |
+| `HeldDeath` | The local player's death with the respawn held (a `Game.FindSpawnPoint` prefix), so the server reads ID 0 for the connection until `Release`; the scope removes the hold, the death's ragdoll, tombstone and pin, and restores skills. |
 | `Observe` | Game state read the game's way: world time, role, server or client. |
 | `ServerQuery` | `Registrar.Query` gives a typed query: the handler fills a `ServerAnswer`; `Ask` gives a `ServerReply` whose typed reads fail the scenario on a missing value. In single player the host is the server and the handler runs in-process, so one scenario serves both modes. |
 | `ServerFixtures` | A registration made on the server for a scenario (`Hold`, then `Release`). Anything left is released before the next scenario and listed in the recovery's actions. |

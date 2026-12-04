@@ -1166,7 +1166,9 @@ namespace Volund.Scenarios.Groups
                 var player = Player.m_localPlayer;
                 long playerId = player != null ? player.GetPlayerID() : 0;
                 ObjectKey key = player != null ? Peers.KeyOf(player) : default;
-                // The client reports its character and player ID by RPC (ZNet.RPC_CharacterID and RPC_PlayerID, ZNet.cs:2108-2137): wait for the latest.
+                // The client reports its character by RPC (ZNet.SetCharacterID, ZNet.cs:2099-2105) and writes its player ID on that
+                // character (Player.SetPlayerID, Player.cs:745-751); no client sends RPC_PlayerID. The server reads the ID once the
+                // character reaches it in world sync: wait for the latest.
                 end = Time.realtimeSinceStartup + 10f;
                 while (true)
                 {

@@ -297,7 +297,7 @@ namespace Volund.Game
             var steam = transport as ZSteamSocket;
             var kind = steam != null && backend.Get() == steamBackend.Get() ? PeerBackend.Steam :
                 transport is ZPlayFabSocket ? PeerBackend.PlayFab : PeerBackend.Other;
-            // The ID on the character this connection owns, else 0 (Player.SetPlayerID). ZNetPeer.m_playerID is not read:
+            // The ID on the character this connection created and owns, else 0 (Player.SetPlayerID). ZNetPeer.m_playerID is not read:
             // only the "PlayerID" call sets it, which no 1.0.32 client sends, and it takes any number.
             BodyPeers.Identify(net.Get(), id.Get(p), out _, out long reported);
             return new PeerIdentity(id.Get(p), steam == null ? "" : steamHost.Call(steam), gameUser, kind, reported, Key(character.Get(p)));

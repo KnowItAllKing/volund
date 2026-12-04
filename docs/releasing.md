@@ -33,7 +33,12 @@ These are manual steps for the maintainer. For a newly verified game build that 
 
    The gates run on the gated drop, which carries the previous version. The version bump then changes the plugin's bytes, so the proof has two parts. The gate proves the code. A release-candidate run proves the bytes that ship.
    - **Reference build:** from an export of the gated commit with only the bump commit's `Directory.Build.props` and `src/Volund/PluginIdentity.cs` applied, plus its `thunderstore/manifest.json` and `CHANGELOG.md`, which `scripts/package.sh` checks against the version but which are not built into the DLLs. The release build from step 4 must have exactly its `Volund.dll` and `Volund.Contracts.dll`.
-   - **Candidate drop:** cut the build of the bump commit on `next` as a release-candidate drop. Run the first-session rows on it through the test bench, and have each consumer boot against it once with a small suite.
+   - **Candidate drop:** cut the build of the bump commit on `next` as a release-candidate drop. The reference build's equality already proves that the candidate is the gated code; only the version strings differ. So the candidate runs check only what a version string can change, not the whole gate again. Through the test bench:
+     - the dedicated boot and the single-player boot, each with `compare-live` on its report (server, client);
+     - `boot.host` with `compare-live` (role host), as step 4 of the self-check gate below asks;
+     - the self-check pair (`selfcheck.report`, `selfcheck.creature-hit`), `server.channel.hello` with its group, `server.records.connection-grant` and `server.holds.rebuild-alive`.
+
+     The version is read at run time only by the `BepInPlugin` attribute, `Api.PluginVersion` (a constant, compiled into each consumer), `Api.Version` (the assembly version) and the self-check line and JSON. No save or wire frame carries it: the hello compares the peer protocol version, a separate constant. These runs touch each of those reads. Each consumer then re-pins to the candidate drop and runs a small suite on it; an unreleased consumer checks its kit tests against the candidate's kit instead.
    - Publish nothing until both parts pass.
 6. Merge `next` into `main` through a pull request, then tag the merge commit. Only the maintainer pushes, opens the pull request and merges it, and writes its title and description. If a draft is wanted, it is the release notes in plain words, with no credit or attribution lines.
    - Before merging, check that `main` has no commit that `next` lacks: `git rev-list --count next..origin/main` prints `0`.

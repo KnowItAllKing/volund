@@ -309,7 +309,7 @@ namespace Volund
         {
             foreach (var op in operations.Values) QueueEnding(op, reason);
             foreach (var driver in drivers.Values) driver.Lease.Dispose();
-            drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); emptyRecords.Clear(); requests.Clear();
+            drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); unloaded.Clear(); emptyRecords.Clear(); requests.Clear();
             operations.Clear(); byTarget.Clear(); receipts.Clear(); inbox.Clear();
         }
         /// <summary>Close this scope and release its local claims. Its local claims go at once, but the scope can stay
@@ -341,6 +341,7 @@ namespace Volund
                 d.Lease.Dispose();
             }
             drivers.Clear();
+            unloaded.Clear();
             if (tickets.Count == 0 && emptyRecords.Count == 0) Close();
         }
 

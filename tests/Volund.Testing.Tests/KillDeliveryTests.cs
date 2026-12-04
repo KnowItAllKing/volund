@@ -299,9 +299,10 @@ public class KillDeliveryTests
     }
 
     // Notices go to the connection whose character carries the contributor's player ID. A contributor whose character
-    // has not reached the server (dead, respawning) is player 0 then and is not sent that notice, now or later.
+    // has not reached the server (dead, respawning) is player 0 then: the server holds the notice and sends it once the
+    // new character arrives (KillNoticeHoldTests covers the hold).
     [Fact]
-    public void AContributorWithoutACharacterGetsNoNotice()
+    public void AContributorWithoutACharacterGetsTheNoticeOnceItReturns()
     {
         var k = World(2); var owner = k.Clients[0]; var helper = k.Clients[1];
         Assert.True(k.RunUntilServerHasCharacters());
@@ -316,9 +317,9 @@ public class KillDeliveryTests
         k.Respawn(helper);
         Assert.True(k.RunUntilServerHasCharacter(helper));
         k.RunUntil(() => false, 6);
-        Assert.Equal(0, notices);
+        Assert.Equal(1, notices);
         Kill(k, owner, helper.ReportedPlayerId);
-        Assert.True(k.RunUntil(() => notices == 1, 2));
+        Assert.True(k.RunUntil(() => notices == 2, 2));
     }
 
     [Fact]

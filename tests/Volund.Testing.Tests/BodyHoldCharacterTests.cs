@@ -52,4 +52,59 @@ public partial class BodyHoldTests
         Assert.True(kit.RunUntil(() => paid + refused == 5, 2));
         Assert.Equal((4, 1), (paid, refused));
     }
+
+    // Across a relog the old connection's live holds and unsettled receipts stay keyed by its player ID. Until the new
+    // character arrives the new connection pays under its new peer ID, so none of them count against it: the player has
+    // eight slots taken for that window. Once the character arrives they count again, with the window's four.
+    [Fact]
+    public void ARelogWithoutACharacterPaysUnderTheNewConnectionAlone()
+    {
+        var kit = new NetKit(2);
+        var owner = kit.Clients[0];
+        var payer = kit.Clients[1];
+        var server = kit.Server.Holds.Register(Source, new Rules());
+        owner.Holds.Register(Source, new Rules());
+        var scope = payer.Holds.Register(Source, new Rules());
+        Assert.True(kit.RunUntil(() => kit.Server.Ready.Count == 2 && owner.Ready.Count > 0 && payer.Ready.Count > 0, 2));
+        Assert.True(kit.RunUntilServerHasCharacters());
+        var bodies = Enumerable.Range(0, 11).Select(i => kit.Spawn("body", default, owner)).ToList();
+        foreach (var body in bodies) Assert.True(kit.RunUntilServerHas(body));
+        int paid = 0, refused = 0;
+        void Ask(int i, double seconds) => scope.Request(bodies[i].Key, Array.Empty<byte>(), seconds, () => { paid++; return true; },
+            _ => { }, h => { if (h.Kind == HoldOutcomeKind.Aborted) refused++; });
+
+        // Two live holds, and two short ones whose end the payer never hears: their receipts stay on the server.
+        Ask(0, 30); Ask(1, 30); Ask(2, 1); Ask(3, 1);
+        Assert.True(kit.RunUntil(() => paid == 4, 3));
+        kit.Link(kit.Server, payer).Hold();
+        kit.RunUntil(() => false, 2.5f);
+        Assert.Equal((2, 2), (CountEntries(server, "operations"), CountEntries(server, "receipts")));
+
+        kit.CharacterDelay = double.PositiveInfinity;
+        kit.Disconnect(payer);
+        kit.Link(kit.Server, payer).Release();
+        kit.Relog(payer);
+        Assert.True(kit.RunUntil(() => kit.Server.Ready.Contains(payer.Peer) && payer.Ready.Count > 0, 2));
+        Assert.Equal(0, Identified(kit, payer));
+        Assert.Equal((2, 2), (CountEntries(server, "operations"), CountEntries(server, "receipts")));
+        for (int i = 4; i < 9; i++) Ask(i, 30);
+        Assert.True(kit.RunUntil(() => paid + refused == 9, 3));
+        Assert.Equal(0, Identified(kit, payer));
+        Assert.Equal((8, 1), (paid, refused));
+        Assert.Equal((6, 2), (CountEntries(server, "operations"), CountEntries(server, "receipts")));
+
+        kit.CharacterDelay = .1;
+        kit.Respawn(payer);
+        Assert.True(kit.RunUntilServerHasCharacter(payer));
+        Assert.Equal(payer.ReportedPlayerId, Identified(kit, payer));
+        Ask(9, 30); Ask(10, 30);
+        Assert.True(kit.RunUntil(() => paid + refused == 11, 3));
+        Assert.Equal((8, 3), (paid, refused));
+    }
+
+    private static long Identified(NetKit kit, KitMachine client)
+    {
+        Assert.True(kit.Server.TryIdentify(client.Peer, out var who));
+        return who.ReportedPlayerId;
+    }
 }

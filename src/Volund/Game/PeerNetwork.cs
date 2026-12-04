@@ -49,7 +49,8 @@ namespace Volund
         /// only the latest identity is reported. A connection raises nothing until its <c>ReportedPlayerId</c> has been
         /// non-zero once; from then on every change is raised, including to 0 and back. So a consumer's first event for a
         /// connection always carries a real ID, and a 0 always means the player this connection had is between
-        /// characters. Nothing is raised on a client, at <see cref="Left"/>, or for a
+        /// characters. While the ID is 0 the event can fire more than once, because the character's key can arrive before
+        /// its ID; a consumer treats every event with ID 0 the same way. Nothing is raised on a client, at <see cref="Left"/>, or for a
         /// connection that has left. A subscriber sees nothing for a connection already ready when it subscribed until that
         /// connection's next change, so when subscribing read <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/>
         /// once for each connection in <see cref="Ready"/> and take the ones already identified, those with a non-zero

@@ -62,6 +62,7 @@ namespace Volund.Scenarios.Groups
             r.Explicit("volund.server.credit.report", "a second client (spectator) and control over the server's lookup, forwarding and restart timing",
                 ServerReport, 240f);
             r.ServerCheck("volund.server.credit.request-own", RequestOwn, 240f);
+            r.ServerCheck("volund.server.credit.credited", ServerCredited, 120f);
             r.Explicit("volund.server.credit.request-from-server",
                 "a server-side RequestHit target: the dedicated server loads no Character (server Game.cs:667-675, ZNetScene.cs:360-367)",
                 RequestFromServer, 120f);
@@ -1825,6 +1826,54 @@ namespace Volund.Scenarios.Groups
                 ctx.Fail("missing: a spectator connection (a second client); reconnecting a contributor before the server's lookup and reusing a peer " +
                     "number after it; a disconnected contributor's (absent) notice; an overlapping crash and reconnect; a server restart before forwarding " +
                     "(no control over the server's lookup and forwarding timing)");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        // ---------------------------------------------------------------- server.credit.credited
+
+        /// <summary>
+        /// Nothing forged: a kill this client reports on a dedicated server, crediting this client's player, comes back once as
+        /// Kills.Credited. The server finds the contributor's connection by the player ID it reads from that client's own
+        /// character (Player.SetPlayerID, Player.cs:745-751).
+        /// </summary>
+        private static IEnumerator ServerCredited(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            long playerId = player.GetPlayerID();
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var ragdolls = Ragdolls();
+                ClearRagdolls(scope, ragdolls);
+                var credited = new List<KillReport>();
+                Action<KillReport> onCredited = credited.Add;
+                scope.Subscribe("credited listener", () => Kills.Credited += onCredited, () => Kills.Credited -= onCredited);
+                string listener = null;
+                yield return ListenReports(ctx, id => listener = id);
+                if (listener == null) yield break;
+
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                if (!v) yield break;
+                SetHp(v, 1000f, 1000f);
+                Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(playerId, Src("credited")), "the player's hit");
+                var death = scope.Add("death watch", new DeathWatch(v));
+                bool ok = Health.TryDamage(v, Plain(v, Blunt(1000000f)), null, out var status);
+                ctx.Assert(ok && status == HealthSubmission.Submitted, $"the lethal hit is submitted ({status})");
+                yield return Waits.Until(ctx, () => death.Died, 5f, "the victim dies");
+                if (!death.Died || death.Report == null) { ctx.Fail("no owner report"); yield break; }
+                var report = death.Report;
+                ctx.Assert(playerId != 0 && report.Contributions.Any(c => c.PlayerId == playerId), "the report credits this client's player");
+
+                ServerReply seen = null;
+                yield return Poll(ctx, new[] { "report", report.KillId.ToString("N") }, r => r.Values.TryGetValue("found", out var f) && f == "true", 10f, r => seen = r);
+                if (seen == null || seen.Values["found"] != "true") { ctx.Fail("no Reported on the server"); yield break; }
+                yield return Waits.Until(ctx, () => credited.Any(k => k.KillId == report.KillId), 10f, "Credited arrives by player ID");
+                yield return ctx.WaitRealtime(2f);
+                ctx.AssertEqual(credited.Count(k => k.KillId == report.KillId), 1, "one Credited for the kill ID");
+                yield return ServerFixtures.Release(ctx, listener);
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }
         }

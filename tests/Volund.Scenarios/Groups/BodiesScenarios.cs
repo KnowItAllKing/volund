@@ -14,7 +14,9 @@ namespace Volund.Scenarios.Groups
     /// <c>FixedSurface.Capture</c> on a still creature in single player. <c>capture-past-body</c>: a dropped item (a body
     /// with a rigidbody) lying between the creature and the terrain, on the capture's ray within the gap, is looked past
     /// and the capture takes the terrain behind it. A built floor in front of the terrain carries no rigidbody, stays the
-    /// hit, and the capture is refused as a piece.
+    /// hit, and the capture is refused as a piece. Each part runs on a spot with only terrain under it, waits for its
+    /// creature to stand on the expected ground, and fails as a fixture fault if the capture's rays meet anything other
+    /// than the creature, the fixture it placed, or terrain (a world-generated pickable once sat in the floor).
     /// </summary>
     public sealed class BodiesScenarios : ScenarioGroup
     {
@@ -92,6 +94,7 @@ namespace Volund.Scenarios.Groups
                     ctx.Fail("fixture: the item did not come to rest under the creature");
                     yield break;
                 }
+                if (!OnlyKnownHits(ctx, creature, body, direction, item, Item)) yield break;
                 var hits = Ray(part, direction);
                 foreach (var h in hits) ctx.Log("ray hit " + Describe(h, body));
                 var nearest = hits.FirstOrDefault(h => h.rigidbody != body);
@@ -126,7 +129,8 @@ namespace Volund.Scenarios.Groups
                 if (floorParts.Count == 0) { ctx.Fail($"fixture: the {Floor} has no solid collider"); yield break; }
                 var extent = floorParts[0].bounds;
                 foreach (var c in floorParts) extent.Encapsulate(c.bounds);
-                if (Mathf.Max(floorAt.x - extent.min.x, extent.max.x - floorAt.x, floorAt.z - extent.min.z, extent.max.z - floorAt.z) > FloorHalf)
+                if (Mathf.Max(floorAt.x - extent.min.x, extent.max.x - floorAt.x,
+                    floorAt.z - extent.min.z, extent.max.z - floorAt.z) > FloorHalf)
                 {
                     ctx.Fail(F("fixture: the {0} (bounds {1}) reaches past the {2:0.##} m footprint checked for terrain", Floor, extent,
                         FloorHalf));
@@ -143,6 +147,7 @@ namespace Volund.Scenarios.Groups
                 var secondBody = second.GetComponent<Rigidbody>();
                 var secondPart = MainPart(second, secondBody);
                 if (secondPart == null) { ctx.Fail("the second creature has no solid collider on its rigidbody"); yield break; }
+                if (!OnlyKnownHits(ctx, second, secondBody, Vector3.down, floor, Floor)) yield break;
                 var floorHits = Ray(secondPart, Vector3.down);
                 foreach (var h in floorHits) ctx.Log("floor ray hit " + Describe(h, secondBody));
                 var first = floorHits.FirstOrDefault(h => h.rigidbody == null);
@@ -226,6 +231,27 @@ namespace Volund.Scenarios.Groups
             var ground = creature ? creature.GetLastGroundCollider() : null;
             ctx.Log(F("{0}: last ground {1}", what, ground ? Named(ground) : "none"));
             stood(ok);
+        }
+
+        // Every hit on the capture's rays (one per solid part on the creature's rigidbody, cast as FixedSurface.Capture casts
+        // them) is the creature, the fixture this part placed, or terrain. Anything else fails the row, named: the world put
+        // it there, and the capture's result would no longer say anything about the case the row sets up.
+        private static bool OnlyKnownHits(TestContext ctx, Character creature, Rigidbody body, Vector3 direction,
+            GameObject placed, string placedName)
+        {
+            foreach (var part in creature.GetComponentsInChildren<Collider>()
+                .Where(c => c.enabled && !c.isTrigger && c.attachedRigidbody == body))
+                foreach (var h in Ray(part, direction))
+                {
+                    var c = h.collider;
+                    if (c.attachedRigidbody == body || c.GetComponentInParent<Character>() == creature || IsTerrain(c) ||
+                        placed && c.transform.IsChildOf(placed.transform)) continue;
+                    ctx.Fail(F("fixture: the capture ray from {0} hits {1} at {2:R} m, which is not the creature, the placed {3} " +
+                        "or terrain", part.name, Named(c), h.distance, placedName));
+                    return false;
+                }
+            ctx.Assert(true, F("the capture's rays hit only the creature, the placed {0} and terrain", placedName));
+            return true;
         }
 
         // The creature's largest solid collider on its own rigidbody: the part whose ray decides the capture here.

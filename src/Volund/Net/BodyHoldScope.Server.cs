@@ -50,8 +50,9 @@ namespace Volund
         private readonly Dictionary<ObjectKey, (HoldFrame Frame, double Until, PeerConnection Owner)> emptyRecords = new();
         internal const double ReceiptSeconds = 60;
         private const int ReceiptLimit = 1024;
-        internal int Count((bool Player, long Id) payer) =>
-            operations.Values.Count(op => op.Identity == payer) + receipts.Values.Count(r => r.Identity == payer);
+        // The connection's own slots count too: its key moves between peer and player ID as its character comes and goes.
+        internal int Count((bool Player, long Id) payer, PeerConnection from) =>
+            operations.Values.Count(op => op.Identity == payer || op.Payer == from) + receipts.Values.Count(r => r.Identity == payer || r.Destination == from);
         private readonly Dictionary<ObjectKey, Operation> byTarget = new Dictionary<ObjectKey, Operation>();
         internal int CountOwner(PeerConnection owner) => operations.Values.Count(op => Current(op) == owner);
         internal int RunningCount
@@ -183,7 +184,7 @@ namespace Volund
             var who = World.Identity(from.Peer);
             var payer = who.ReportedPlayerId == 0 ? (false, from.Peer) : (true, who.ReportedPlayerId);
             if (closing || !(f.Seconds > 0 && f.Seconds <= max) || !f.Target.IsValid ||
-                service.Targets.Count >= 512 || operations.Count >= maxLive || service.Count(payer) >= 4 || Count(payer) >= perPayer ||
+                service.Targets.Count >= 512 || operations.Count >= maxLive || service.Count(payer, from) >= 4 || Count(payer, from) >= perPayer ||
                 service.Targets.ContainsKey(f.Target))
             { AbortRequest(from, f, "Invalid request, occupied body or capacity reached"); return; }
             var owner = Peers.Connection(World.Owner(f.Target));

@@ -18,8 +18,8 @@ public partial class BodyHoldTests
             if (i == 0) s.Kit.Step();
         }
         Assert.Equal(1024, CountEntries(s.ServerScope, "receipts"));
-        Assert.Equal(0, s.ServerScope.Count((true, 0)));
-        Assert.Equal(1, s.ServerScope.Count((true, -1024)));
+        Assert.Equal(0, s.ServerScope.Count((true, 0), default));
+        Assert.Equal(1, s.ServerScope.Count((true, -1024), default));
         s.Start();
     }
 

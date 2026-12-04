@@ -5,7 +5,7 @@ These are manual steps for the maintainer. For a newly verified game build that 
 1. Set `VolundRefs` to the target build's reference directory. Run `scripts/volund-check.sh` and `scripts/volund-check.sh --role server`. If dependencies or fingerprints moved, follow the [game update runbook](volund-update-runbook.md) to review the changes and update the baseline.
 2. Bump the release version in `Directory.Build.props`, `src/Volund/PluginIdentity.cs` and `thunderstore/manifest.json`. Keep the contract major separate. Write a changelog entry headed `## <version> (Valheim <game version>)`.
 3. Add the release row to both compatibility tables before tagging. Record Unity and the BepInEx pack from the verified environment. Mark superseded rows as kept for older game versions.
-4. Check that the plugin has not moved since the gated drop, then build from an export of the release commit, never inside a checkout: in a checkout the build stamps the commit into the version, and the bytes differ. Run it with the release commit checked out. `gated` is the commit of the drop the in-game gates ran on, `bump` the commit that changes the version.
+4. Check that the plugin has not moved since the gated drop, then build from an export of the release commit, never inside a checkout: in a checkout the build stamps the commit into the version, and the bytes differ. The version bump lands on `next`, and the release-candidate drop (step 5) is built this way with the bump commit checked out. The release itself is built the same way with the merge commit on `main` checked out (step 6). An export carries no commit ID, so both builds give the same bytes when their trees are equal. `gated` is the commit of the drop the in-game gates ran on, `bump` the commit that changes the version.
 
    ```sh
    gated=<gated drop commit>; bump=<version bump commit>
@@ -33,9 +33,15 @@ These are manual steps for the maintainer. For a newly verified game build that 
 
    The gates run on the gated drop, which carries the previous version. The version bump then changes the plugin's bytes, so the proof has two parts. The gate proves the code. A release-candidate run proves the bytes that ship.
    - **Reference build:** from an export of the gated commit with only the bump commit's `Directory.Build.props` and `src/Volund/PluginIdentity.cs` applied. The release build from step 4 must have exactly its `Volund.dll` and `Volund.Contracts.dll`.
-   - **Candidate drop:** cut the bumped build as a release-candidate drop. Run the first-session rows on it through the test bench, and have each consumer boot against it once with a small suite.
+   - **Candidate drop:** cut the build of the bump commit on `next` as a release-candidate drop. Run the first-session rows on it through the test bench, and have each consumer boot against it once with a small suite.
    - Publish nothing until both parts pass.
-6. Commit and push the reviewed release changes to the repository. With the release commit checked out, substitute the actual versions below and run the commands by hand.
+6. Merge `next` into `main` through a pull request, then tag the merge commit. Only the maintainer pushes, opens the pull request and merges it, and writes its title and description. If a draft is wanted, it is the release notes in plain words, with no credit or attribution lines.
+   - Before merging, check that `main` has no commit that `next` lacks: `git rev-list --count next..origin/main` prints `0`.
+   - Merge with a merge commit. Never squash or rebase: commits are never squashed or rewritten.
+   - After merging, fetch and check that the merge commit's tree is the candidate's: `git rev-parse origin/main^{tree}` equals `git rev-parse <bump commit>^{tree}`.
+   - With the merge commit checked out, run step 4's checks and build from an export. Its `Volund.dll` and `Volund.Contracts.dll` must be byte-identical to the candidate drop's and to the reference build.
+
+   Then substitute the actual versions below and run the commands by hand, with the merge commit checked out.
 
    ```sh
    v=0.6.0

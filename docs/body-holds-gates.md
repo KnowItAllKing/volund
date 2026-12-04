@@ -176,6 +176,13 @@ These need a second account and cannot run today. Synchronize the machines' cloc
     - The server reads the client's player ID from its character. The client holds four creatures it owns with 55 s holds, all `Committed`, then leaves and rejoins.
     - Once the server again reads the same player ID, and while the four holds are still live, a hold request for a fifth creature returns `Aborted` with `Reason == "Invalid request, occupied body or capacity reached"`, and its `tryPay` never runs.
 
+26. **`server.holds.payer-death`**
+    - The client holds four creatures it owns with 50 s holds, all `Committed`. Its own player is then killed, with an empty inventory, and the respawn screen is held.
+    - Once the dead character is gone and the server reads player ID 0 for the client, a fifth hold request returns `Aborted` for capacity and its `tryPay` never runs.
+    - After the respawn the server reads the same player ID again, and another hold request is again `Aborted` for capacity.
+    - Each of the four holds ends at its deadline: one debit, no refund, `Committed` then `Ended` with `Reason == "Deadline reached"`.
+    - The ragdoll, any tombstone and the death pin are removed and skills restored.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -188,6 +195,7 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 | `server.holds.from-server` | one client on a dedicated server | yes |
 | `server.holds.relog-payer` | one client on a dedicated server | no |
 | `server.holds.relog-slots` | one client on a dedicated server | no |
+| `server.holds.payer-death` | one client on a dedicated server | no |
 | `server.holds.owner-relog` | one client on a dedicated server | yes |
 | `server.holds.slow-payer` | one client on a dedicated server | no |
 | `server.holds.restart` | one client on a dedicated server | yes |

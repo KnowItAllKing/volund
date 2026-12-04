@@ -34,6 +34,46 @@ public class IdentityChangedTests
     }
 
     [Fact]
+    public void AChangeBeforeTheFirstIdRaisesNothingUntilTheId()
+    {
+        // In a game the character key (ZNetPeer.m_characterID) can reach the server before the character's player ID.
+        // The kit fixes ReportedCharacter per login, so another identity field changing while the ID is still 0 stands
+        // in for the key arriving first.
+        var (kit, seen) = Joined(6);
+        var client = kit.Clients[0];
+        kit.RunUntil(() => false, 1.5f);
+        Assert.True(kit.Server.TryIdentify(kit.Server.Protocol.Connection(client.Peer), out var before));
+        Assert.Equal(0, before.ReportedPlayerId);
+        client.ReportedPlatformUser = "key-first";
+        kit.RunUntil(() => false, 2);
+        Assert.True(kit.Server.TryIdentify(kit.Server.Protocol.Connection(client.Peer), out var changed));
+        Assert.Equal("key-first", changed.ReportedPlatformUser);
+        Assert.Equal(0, changed.ReportedPlayerId);
+        Assert.Empty(seen);
+        Assert.True(kit.RunUntilServerHasCharacter(client, 4));
+        kit.RunUntil(() => false, 2);
+        var only = Assert.Single(seen);
+        Assert.Equal(client.ReportedPlayerId, only.Who.ReportedPlayerId);
+        Assert.Equal("key-first", only.Who.ReportedPlatformUser);
+    }
+
+    [Fact]
+    public void AZeroAfterARealIdIsRaised()
+    {
+        var (kit, seen) = Joined(.1);
+        var client = kit.Clients[0];
+        Assert.True(kit.RunUntil(() => seen.Count == 1, 3));
+        Assert.NotEqual(0, seen[0].Who.ReportedPlayerId);
+        kit.CharacterDelay = 5;
+        kit.Respawn(client);
+        Assert.True(kit.RunUntil(() => seen.Count == 2, 2));
+        Assert.Equal(0, seen[1].Who.ReportedPlayerId);
+        Assert.Equal(seen[0].Connection, seen[1].Connection);
+        Assert.True(kit.Server.TryIdentify(seen[1].Connection, out var now));
+        Assert.Equal(now, seen[1].Who);
+    }
+
+    [Fact]
     public void ADeathRaisesTheZeroAndTheReturn()
     {
         var (kit, seen) = Joined(.1);

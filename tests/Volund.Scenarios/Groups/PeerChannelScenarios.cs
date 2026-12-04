@@ -1709,34 +1709,27 @@ namespace Volund.Scenarios.Groups
         // ---------------------------------------------------------------- server.channel.join-queue
 
         /// <summary>
-        /// The reply shape assumed for the test tool's coming read-only server query <c>send_queue &lt;peer&gt;</c>: one
-        /// sample per server frame since that peer joined, <c>sizes</c> the socket queue in bytes
-        /// (<c>GetSendQueueSize</c>) and <c>times</c> the seconds since the join, both comma-separated. Adjust here when
-        /// the tool defines it.
+        /// The test tool's read-only server query <c>send_queue THRESHOLD PEER</c>: that peer's send queue
+        /// (<c>GetSendQueueSize</c>), sampled once per server frame since the server first saw it, summarized against
+        /// THRESHOLD bytes (a sample at or over it counts as over). Fails the row on a refused or incomplete reply.
         /// </summary>
-        private static bool ParseSendQueue(ServerLink.Reply reply, out double[] times, out long[] sizes, out string problem)
+        private static IEnumerator SendQueue(TestContext ctx, long peer, int threshold, Action<ServerLink.Reply> done)
         {
-            times = null;
-            sizes = null;
-            problem = null;
-            string t = reply?.Get("times"), q = reply?.Get("sizes");
-            if (reply == null || !reply.Ok) { problem = "send_queue failed: " + (reply?.Error ?? "no reply"); return false; }
-            if (t == null || q == null) { problem = "send_queue gave no times and sizes"; return false; }
-            try
-            {
-                times = t.Split(',').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
-                sizes = q.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
-            }
-            catch (FormatException e) { problem = "send_queue: " + e.Message; return false; }
-            if (times.Length != sizes.Length || times.Length == 0) { problem = $"send_queue: {times.Length} times and {sizes.Length} sizes"; return false; }
-            return true;
+            ServerLink.Reply reply = null;
+            yield return ServerLink.Query("send_queue", new[] { Observe.Text(threshold), Observe.Text(peer) }, r => reply = r);
+            if (reply == null || !reply.Ok) { ctx.Fail($"send_queue {threshold} failed: " + (reply?.Error ?? "no reply")); yield break; }
+            foreach (string field in new[] { "joinedAt", "samples", "complete", "max", "over", "runs", "underBetween", "longestOverSeconds" })
+                if (reply.Get(field) == null) { ctx.Fail($"send_queue {threshold} gave no {field}"); yield break; }
+            done(reply);
         }
+
+        private static double Seconds(ServerLink.Reply r, string field) => r.GetDouble(field);
 
         /// <summary>
         /// The client rejoins, so world sync fills its queue on the server. From its spawn the client asks the server for a
         /// direct 64-byte frame every 0.1 s until one returns <c>Sent</c>. After 45 s it reads the server's per-frame trace of
-        /// that client's send queue and records, over the join sync (the first sample to the last above 8,192 bytes), how
-        /// often and for how long the queue was below 8,128 bytes; then the server's two queue counters.
+        /// that client's send queue: when the join sync held it above 8,192 bytes, and how often and for how long it was at
+        /// or over 8,128 bytes (runs, samples under between the first and last over); then the server's two queue counters.
         /// Measures, asserts only that the data came: the kit's model predicts dips between the sync's checks.
         /// </summary>
         private static IEnumerator JoinQueue(TestContext ctx)
@@ -1785,36 +1778,19 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(!float.IsNaN(firstSent), "a direct server-to-client frame went out within 30 s of the spawn");
 
                 while (Time.realtimeSinceStartup - spawned < 45f) yield return ctx.WaitRealtime(0.5f);
-                ServerLink.Reply trace = null;
-                yield return ServerLink.Query("send_queue", new[] { Observe.Text(me) }, r => trace = r);
-                if (!ParseSendQueue(trace, out var times, out var sizes, out string problem)) { ctx.Fail(problem); yield break; }
-                int end = Array.FindLastIndex(sizes, q => q > 8192);
-                ctx.Assert(end >= 0, "world sync filled the queue above 8,192 bytes after the join");
-                if (end < 0) yield break;
-                int below = 0, gaps = 0;
-                double longestGap = 0, longestFull = 0, run = 0;
-                bool inGap = false;
-                var gapLengths = new List<double>();
-                for (int i = 1; i <= end; i++)
-                {
-                    double dt = times[i] - times[i - 1];
-                    bool gap = sizes[i] < QueueLine;
-                    if (gap) below++;
-                    if (gap != inGap)
-                    {
-                        if (inGap) gapLengths.Add(run);
-                        else longestFull = Math.Max(longestFull, run);
-                        if (gap) gaps++;
-                        inGap = gap;
-                        run = 0;
-                    }
-                    run += dt;
-                    if (inGap) longestGap = Math.Max(longestGap, run);
-                }
-                gapLengths.Sort();
-                double median = gapLengths.Count == 0 ? 0 : gapLengths[gapLengths.Count / 2];
+                ServerLink.Reply full = null, line = null;
+                yield return SendQueue(ctx, me, 8193, r => full = r);
+                if (full == null) yield break;
+                yield return SendQueue(ctx, me, QueueLine, r => line = r);
+                if (line == null) yield break;
+                ctx.Assert(full.Get("complete") == "true", "the server kept every sample of the trace");
+                ctx.Assert(full.GetLong("over") > 0, "world sync filled the queue above 8,192 bytes after the join");
+                if (!(full.GetLong("over") > 0)) yield break;
+                double joined = Seconds(full, "joinedAt");
                 ctx.Log(FormattableString.Invariant(
-                    $"join sync {times[end]:0.###} s over {end + 1} frames; below {QueueLine} B in {below} frames ({100.0 * below / Math.Max(1, end):0.#}%), {gaps} gaps, median gap {median:0.###} s, longest gap {longestGap:0.###} s, longest stretch at or above {longestFull:0.###} s; max queue {sizes.Take(end + 1).Max()} B"));
+                    $"join sync above 8,192 B from {Seconds(full, "firstOverAt") - joined:0.###} s to {Seconds(full, "lastOverAt") - joined:0.###} s after the server saw the peer, {full.GetLong("over")} of {full.GetLong("samples")} frames; max queue {full.GetLong("max")} B at {Seconds(full, "maxAt") - joined:0.###} s"));
+                ctx.Log(FormattableString.Invariant(
+                    $"at or over {QueueLine} B: {line.GetLong("over")} frames in {line.GetLong("runs")} runs, {line.GetLong("underBetween")} frames under between the first and last over, longest run {Seconds(line, "longestOverSeconds"):0.###} s ({line.GetLong("longestOverFrames")} frames, open {line.Get("longestOverOpen")})"));
 
                 // The counters are read live (Peers.Counters); wait for the refusals the join causes.
                 ServerReply after = null;

@@ -23,6 +23,13 @@ namespace Volund.Scenarios.Framework
         /// </summary>
         public static IEnumerator Spawn(TestContext ctx, string prefab, Vector3 at, Action<Character> got, bool still = true)
         {
+            if (!Registrar.IsDeclaredFixture(prefab))
+            {
+                // Fail this row here rather than leave a fixture the harness refuses to remove, which aborts the whole batch.
+                ctx.Fail($"fixture prefab '{prefab}' is not declared by its group (Registrar.FixturePrefab)");
+                got(null);
+                yield break;
+            }
             GameObject go = ctx.SpawnPrefab(prefab, at);
             if (go == null)
             {

@@ -34,6 +34,13 @@ namespace Volund.Scenarios.Framework
         private readonly HashSet<string> queries = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> groups = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> fixturePrefabs = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly HashSet<string> s_declaredFixtures = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Whether a committed group declared <paramref name="prefab"/> through <see cref="FixturePrefab"/>. The harness removes a
+        /// tagged fixture only if its prefab is declared or on its own short list, and aborts the batch on any other.
+        /// </summary>
+        public static bool IsDeclaredFixture(string prefab) => prefab != null && s_declaredFixtures.Contains(prefab);
 
         // The group being registered: merged into the committed sets only when it registers without an error.
         private string group;
@@ -216,6 +223,7 @@ namespace Volund.Scenarios.Framework
                 names.UnionWith(stagedNames);
                 queries.UnionWith(stagedQueries);
                 fixturePrefabs.UnionWith(stagedFixturePrefabs);
+                s_declaredFixtures.UnionWith(stagedFixturePrefabs);
             }
             group = null;
             staged = null;

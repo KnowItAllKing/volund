@@ -68,10 +68,11 @@ namespace Volund.Scenarios.Groups
             r.Explicit("volund.credit.vanilla-server", "mixed flavours", VanillaServer, 300f);
             r.RestartsServer("volund.credit.vanilla-server");
             s_server = r.Query("volund-credit", Answer);
-            // Every creature these rows can spawn besides the Boar: FindPrefab's preferred lists, and its fallback for the
-            // floor rows on 1.0.32 (the first non-boss creature by name that fits). The harness removes only registered
-            // fixture prefabs, and aborts the batch on one it may not remove.
-            foreach (string prefab in new[] { "Skeleton", "Ghost", "Draugr", "Deer", "Neck", "Greyling", "Aspect_Eikthyr" })
+            // Every creature these rows spawn: the Boar, the boss in health.floor.callbacks, FindPrefab's preferred lists, and
+            // its fallback for the floor rows on 1.0.32 (the first non-boss creature by name that fits). The harness removes
+            // only declared fixture prefabs, and aborts the batch on one it may not remove. A prefab chosen at run time and
+            // not listed here (the explicit weak-spot row's) fails its row at spawn instead (Creatures.Spawn).
+            foreach (string prefab in new[] { Boar, "Eikthyr", "Skeleton", "Ghost", "Draugr", "Deer", "Neck", "Greyling", "Aspect_Eikthyr" })
                 r.FixturePrefab(prefab);
         }
 

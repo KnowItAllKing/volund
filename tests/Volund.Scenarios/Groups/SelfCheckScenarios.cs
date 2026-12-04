@@ -34,6 +34,7 @@ namespace Volund.Scenarios.Groups
         {
             r.Scenario("volund.selfcheck.report", Report);
             r.Scenario("volund.selfcheck.creature-hit", CreatureHit);
+            r.FixturePrefab(Creatures.Boar);
             r.ServerCheck("volund.server.selfcheck.report", ServerReport);
             s_report = r.Query("volund-selfcheck", AnswerReport);
             r.EveryFrame("dedicated server before its first client", WatchServerBeforeJoin);

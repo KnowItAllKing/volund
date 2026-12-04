@@ -511,9 +511,11 @@ namespace Volund.Scenarios.Groups
 
         private static List<Correction> s_corrections;
 
-        private static void BeforeCorrection(ZNet __instance, double __0, out Correction __state)
+        // RPC_NetTime(ZRpc rpc, double time) on both builds (ZNet.cs:1606, server ZNet.cs:1557): the time is parameter 1.
+        // Harmony binds __N by position without checking its type, so __0 here would hand the ZRpc to a double.
+        private static void BeforeCorrection(ZNet __instance, double __1, out Correction __state)
         {
-            __state = new Correction { Before = __instance.GetTimeSeconds(), Sent = __0 };
+            __state = new Correction { Before = __instance.GetTimeSeconds(), Sent = __1 };
         }
 
         private static void AfterCorrection(ZNet __instance, Correction __state)

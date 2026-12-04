@@ -43,10 +43,11 @@ namespace Volund.Bodies
             return first;
         }
 
-        // Take a part's candidate if its gap is within the limit and smaller than every earlier one.
+        // Take a part's candidate if its gap is within the limit and smaller than every earlier one. Before the first,
+        // Gap is infinite, so an infinite or NaN gap never wins, even under an infinite limit.
         internal bool Closer(float candidate, float limit)
         {
-            if (!(candidate <= limit) || any && !(candidate < gap)) return false;
+            if (!(candidate <= limit) || !(candidate < Gap)) return false;
             any = true;
             gap = candidate;
             return true;

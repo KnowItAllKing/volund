@@ -36,12 +36,28 @@ namespace Volund.Tests
             Assert.Equal(-1, FixedCapture.First(System.Array.Empty<FixedCapture.Hit>()));
         }
 
-        // The game returns ray hits in no set order; the nearest hit without a rigidbody is taken either way.
+        // The game returns ray hits in no set order; the nearest hit without a rigidbody is taken either way, also when a
+        // farther one comes first.
         [Fact]
         public void HitOrderDoesNotChangeTheCandidate()
         {
-            var hits = new[] { Free(.752f), Body(.613f), Free(.9f), Body(.672f) };
-            Assert.Equal(0, FixedCapture.First(hits));
+            Assert.Equal(0, FixedCapture.First(new[] { Free(.752f), Body(.613f), Free(.9f), Body(.672f) }));
+            Assert.Equal(2, FixedCapture.First(new[] { Free(.9f), Body(.613f), Free(.752f), Body(.672f) }));
+        }
+
+        // A gap that is not a finite number never wins, not even the first one under an infinite limit.
+        [Theory]
+        [InlineData(float.PositiveInfinity, float.PositiveInfinity)]
+        [InlineData(float.NaN, float.PositiveInfinity)]
+        [InlineData(float.NaN, .5f)]
+        public void ANonFiniteGapNeverWins(float candidate, float limit)
+        {
+            var choice = new FixedCapture();
+            Assert.False(choice.Closer(candidate, limit));
+            Assert.Equal(float.PositiveInfinity, choice.Gap);
+            Assert.True(choice.Closer(.25f, limit));
+            Assert.False(choice.Closer(candidate, limit));
+            Assert.Equal(.25f, choice.Gap);
         }
 
         // Per part the first hit without a rigidbody, across parts the smallest gap within the limit; a part whose hits

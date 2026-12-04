@@ -68,6 +68,11 @@ namespace Volund.Scenarios.Groups
             r.Explicit("volund.credit.vanilla-server", "mixed flavours", VanillaServer, 300f);
             r.RestartsServer("volund.credit.vanilla-server");
             s_server = r.Query("volund-credit", Answer);
+            // Every creature these rows can spawn besides the Boar: FindPrefab's preferred lists, and its fallback for the
+            // floor rows on 1.0.32 (the first non-boss creature by name that fits). The harness removes only registered
+            // fixture prefabs, and aborts the batch on one it may not remove.
+            foreach (string prefab in new[] { "Skeleton", "Ghost", "Draugr", "Deer", "Neck", "Greyling", "Aspect_Eikthyr" })
+                r.FixturePrefab(prefab);
         }
 
         private static Source Src(string name, int priority = 0) => new Source(Me, "credit-" + name, priority);
@@ -515,6 +520,8 @@ namespace Volund.Scenarios.Groups
         }
 
         private static bool Normal(HitData.DamageModifier m) => m == HitData.DamageModifier.Normal;
+
+        private static readonly System.Reflection.FieldInfo SmokeCheckTimer = AccessTools.Field(typeof(Character), "m_smokeCheckTimer");
 
         /// <summary>
         /// A's poison credits A; B's weaker dose keeps A; B's equal and stronger accepted doses move credit to B; a lethal tick
@@ -1379,7 +1386,12 @@ namespace Volund.Scenarios.Groups
                 case "poison": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_poison = 1000f })); break;
                 case "burning": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_fire = 1000f })); break;
                 case "spirit": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_spirit = 1000f })); break;
-                case "smoke": seman.AddStatusEffect(SEMan.s_statusEffectSmoked, resetTime: true); break; // Character.cs:944-947
+                // Character.UpdateSmoke removes Smoked every 2 s when no smoke is overhead (Character.cs:934-953); restart its
+                // timer so the effect's first tick after 1 s (SE_Smoke.cs:26) always lands before that check.
+                case "smoke":
+                    SmokeCheckTimer?.SetValue(v, 0f);
+                    seman.AddStatusEffect(SEMan.s_statusEffectSmoked, resetTime: true);
+                    break;
                 case "stats": seman.AddStatusEffect(drain, resetTime: true); break; // SE_Stats.cs:208-232
                 case "wet": v.m_tolerateWater = false; seman.AddStatusEffect(SEMan.s_statusEffectWet, resetTime: true); break; // Character.cs:3517-3523, SE_Wet.cs:17-31
                 // A mod-submitted fall: the game's landing hit kind (Character.cs:2814-2822).

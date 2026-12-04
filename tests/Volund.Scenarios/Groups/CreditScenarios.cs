@@ -1873,6 +1873,10 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, () => credited.Any(k => k.KillId == report.KillId), 10f, "Credited arrives by player ID");
                 yield return ctx.WaitRealtime(2f);
                 ctx.AssertEqual(credited.Count(k => k.KillId == report.KillId), 1, "one Credited for the kill ID");
+                yield return Poll(ctx, new[] { "report", report.KillId.ToString("N") }, _ => true, 5f, r => seen = r);
+                string count = null;
+                if (seen != null) seen.Values.TryGetValue("count", out count);
+                ctx.AssertEqual(count, "1", "one Reported on the server for the kill ID");
                 yield return ServerFixtures.Release(ctx, listener);
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }

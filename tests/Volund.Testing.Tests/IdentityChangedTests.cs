@@ -87,6 +87,71 @@ public class IdentityChangedTests
     }
 
     [Fact]
+    public void ACharacterKeyChangeWhileTheIdStaysZeroRaisesTwoZerosThenTheReturn()
+    {
+        var (kit, seen) = Joined(.1);
+        var client = kit.Clients[0];
+        Assert.True(kit.RunUntil(() => seen.Count == 1, 3));
+        long id = seen[0].Who.ReportedPlayerId;
+        Assert.NotEqual(0, id);
+        kit.CharacterDelay = 6;
+        kit.Respawn(client);
+        Assert.True(kit.RunUntil(() => seen.Count == 2, 2));
+        Assert.Equal(0, seen[1].Who.ReportedPlayerId);
+        // The client reports a new character key before that character reaches the server.
+        var oldKey = client.ReportedCharacter;
+        client.Login++;
+        Assert.NotEqual(oldKey, client.ReportedCharacter);
+        Assert.True(kit.RunUntil(() => seen.Count == 3, 2));
+        Assert.Equal(0, seen[2].Who.ReportedPlayerId);
+        Assert.Equal(client.ReportedCharacter, seen[2].Who.ReportedCharacter);
+        Assert.NotEqual(seen[1].Who.ReportedCharacter, seen[2].Who.ReportedCharacter);
+        // Another sample while the ID is still 0 raises nothing.
+        double third = seen[2].At;
+        Assert.True(kit.RunUntil(() => kit.Elapsed >= third + 1.5, 2));
+        Assert.True(kit.Server.TryIdentify(seen[2].Connection, out var still));
+        Assert.Equal(0, still.ReportedPlayerId);
+        Assert.Equal(3, seen.Count);
+        Assert.True(kit.RunUntilServerHasCharacter(client, 6));
+        Assert.True(kit.RunUntil(() => seen.Count == 4, 2));
+        kit.RunUntil(() => false, 2);
+        Assert.Equal(new[] { id, 0, 0, id }, seen.Select(s => s.Who.ReportedPlayerId));
+        Assert.Equal(client.ReportedCharacter, seen[3].Who.ReportedCharacter);
+        Assert.All(seen, s => Assert.Equal(seen[0].Connection, s.Connection));
+    }
+
+    [Fact]
+    public void ASubscriberAddedBeforeTheFirstSampleGetsTheReadIdentityAgain()
+    {
+        // The character reaches the server before the channel is ready, so the connection is ready with a non-zero ID.
+        var kit = new NetKit(1);
+        kit.CharacterDelay = 0;
+        var client = kit.Clients[0];
+        var seen = new List<(PeerConnection Connection, PeerIdentity Who)>();
+        PeerConnection readConnection = default;
+        PeerIdentity read = default;
+        bool subscribed = false, identified = false;
+        // Joined runs in the same server update as, and before, that connection's first identity sample.
+        kit.Server.Joined += c =>
+        {
+            if (subscribed) return;
+            subscribed = true;
+            kit.Server.IdentityChanged += (connection, who) => seen.Add((connection, who));
+            identified = kit.Server.TryIdentify(c, out read);
+            readConnection = c;
+        };
+        kit.Respawn(client);
+        Assert.True(kit.RunUntil(() => subscribed, 2));
+        Assert.True(identified);
+        Assert.NotEqual(0, read.ReportedPlayerId);
+        Assert.True(kit.RunUntil(() => seen.Count == 1, 2));
+        kit.RunUntil(() => false, 3);
+        var first = Assert.Single(seen);
+        Assert.Equal(readConnection, first.Connection);
+        Assert.Equal(read, first.Who);
+    }
+
+    [Fact]
     public void AChangeShorterThanASecondBetweenReadingsIsCoalesced()
     {
         var (kit, seen) = Joined(.1);

@@ -31,6 +31,8 @@ harness = "boot"
 home = "vllib"
 [slot.vllib]                               # short names only: the bench derives the folder, id and lock
 flavour = "lib"
+[slot.vllib2]                              # a second lib slot: single-player runs beside a dedicated one
+flavour = "lib"
 [slot.vlboot]
 flavour = "boot"
 

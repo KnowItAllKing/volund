@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the required game runs and the cases still unproven in a game for 0.7.0. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run.
 

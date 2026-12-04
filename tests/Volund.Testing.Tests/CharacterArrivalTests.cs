@@ -52,6 +52,28 @@ public class CharacterArrivalTests
         Assert.Equal(client.ReportedPlayerId, Reported(kit, client));
     }
 
+    // The old character's removal travels on the same link: while it is held, the server still reads the old ID.
+    [Fact]
+    public void ARespawnBehindAHeldLinkKeepsTheOldCharacter()
+    {
+        var kit = Joined(.1);
+        var client = kit.Clients[0];
+        Assert.True(kit.RunUntilServerHasCharacter(client));
+        long first = client.ReportedPlayerId;
+        kit.Link(client, kit.Server).Hold();
+        kit.CharacterDelay = double.PositiveInfinity;
+        client.ReportedPlayerId = first + 7;
+        kit.RunUntil(() => false, 1);
+        Assert.Equal(first, Reported(kit, client));
+        kit.Link(client, kit.Server).Release();
+        kit.Step();
+        Assert.Equal(0, Reported(kit, client));
+        kit.CharacterDelay = .1;
+        kit.Respawn(client);
+        Assert.True(kit.RunUntilServerHasCharacter(client));
+        Assert.Equal(first + 7, Reported(kit, client));
+    }
+
     // Death, the respawn screen and a respawn: the connection stays identified; only its player ID reads 0.
     [Fact]
     public void ADeadClientIsStillIdentifiedUntilItsNewCharacterArrives()
@@ -114,9 +136,13 @@ public class CharacterArrivalTests
         var client = kit.Clients[0];
         Assert.True(kit.RunUntilServerHasCharacter(client));
         long player = client.ReportedPlayerId;
+        long before = client.Peer;
+        kit.CharacterDelay = 1;
         kit.Relog(client);
-        Assert.True(kit.RunUntil(() => kit.Server.Ready.Contains(client.Peer), 2));
-        if (client.ServerCharacterPlayerId == 0) Assert.Equal(0, Reported(kit, client));
+        Assert.NotEqual(before, client.Peer);
+        Assert.True(kit.RunUntil(() => kit.Server.Ready.Contains(client.Peer), .5f));
+        Assert.Equal(0, client.ServerCharacterPlayerId);
+        Assert.Equal(0, Reported(kit, client));
         Assert.True(kit.RunUntilServerHasCharacter(client));
         Assert.Equal(player, Reported(kit, client));
     }

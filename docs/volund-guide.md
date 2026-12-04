@@ -625,7 +625,22 @@ The game forwards a routed call's sender unchecked. Never pass it to a Volund id
 - A kill report the server forwards in that window sends no notice to that connection, then or later, as described below.
 - A hold request counts against the connection, as below. A hold's `HoldSnapshot.PayerPlayerId` and its replicated note keep the ID the server read at admission, 0 included, for the hold's whole life.
 
-Volund raises no event when a connection's `ReportedPlayerId` changes. `Peers.Joined` tracks channel membership on its own, so the ID may or may not be known when it fires. On the server, read `TryIdentify` again later, for example once a second for a connection whose ID is 0, and act once it is not 0. A client cannot see when the server has its character. After spawning or respawning, ask again a bounded number of times, for example every 2 s for 30 s. Treat a null answer as ambiguous: it can mean no record, a refusal, a character the server does not have yet, or a timeout.
+`Peers.Joined` tracks channel membership on its own, so the ID may or may not be known when it fires. On the server, `Peers.IdentityChanged` (0.7.1) reports a ready connection's identity when it changes. Volund reads each ready connection once a second during its update and raises the event when the identity differs from the last one raised for that connection, so a change shorter than a second can be missed and only the latest identity arrives. It fires when `ReportedPlayerId` goes to 0 as well as when it returns: the 0 says the player has no character, so stop work you were doing for them. A connection's first reading raises nothing while its ID is 0. Nothing is raised on a client, at `Left`, or after a connection leaves. A handler added after a connection became ready sees nothing for it until its next change, so read `TryIdentify` once for each ready connection when you subscribe:
+
+```csharp
+Peers.IdentityChanged += OnIdentity;
+foreach (long peer in Peers.Ready)
+    if (Peers.TryConnection(peer, out var connection) && Peers.TryIdentify(connection, out var who))
+        OnIdentity(connection, who);
+
+void OnIdentity(PeerConnection connection, PeerIdentity who)
+{
+    if (who.ReportedPlayerId == 0) Pause(connection);
+    else Rebind(connection, who);
+}
+```
+
+A mod that uses `IdentityChanged` declares `[BepInDependency(Volund.Api.PluginGuid, "0.7.1")]`. A client cannot see when the server has its character. After spawning or respawning, ask again a bounded number of times, for example every 2 s for 30 s. Treat a null answer as ambiguous: it can mean no record, a refusal, a character the server does not have yet, or a timeout.
 
 A kill notice is routed when the server forwards the report, to the connection that then reports the contributor's ID. A contributor who is dead at that moment still receives it while the dead character exists, about 10 s after the death. A report the server forwards in the respawn window that follows finds the genuine contributor's connection reporting 0, so that notice is lost to them, then or later. A report forwarded before the window or after the new character arrives reaches them, and a notice already queued for their connection can still arrive during a later window. If another ready connection reports that same ID (a modified client writing someone else's ID on its own character), that connection receives the notice instead. If two ready connections report it, neither does. `Kills.Reported` on the server is unaffected. Grant anything for a kill from the server's `Reported`, never from a client's `Credited`, which can be lost this way.
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `Peers.IdentityChanged` reports, on the server, a ready connection's changed identity, including `ReportedPlayerId` going to 0 and back. A mod using it declares `[BepInDependency(Volund.Api.PluginGuid, "0.7.1")]`; a 0.7.0 server refuses to load such a mod.
+
 ## 0.7.0 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the required game runs and the cases still unproven in a game for 0.7.0. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run.

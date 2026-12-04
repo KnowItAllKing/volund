@@ -625,9 +625,10 @@ The game forwards a routed call's sender unchecked. Never pass it to a Volund id
 - A kill report the server forwards in that window sends no notice to that connection, then or later, as described below.
 - A hold request counts against the connection, as below. A hold's `HoldSnapshot.PayerPlayerId` and its replicated note keep the ID the server read at admission, 0 included, for the hold's whole life.
 
-`Peers.Joined` tracks channel membership on its own, so the ID may or may not be known when it fires. On the server, `Peers.IdentityChanged` (0.7.1) reports a ready connection's identity when it changes. Volund reads each ready connection once a second during its update and raises the event when the identity differs from the last one raised for that connection, so a change shorter than a second can be missed and only the latest identity arrives. A connection raises nothing until its `ReportedPlayerId` has been non-zero once; from then on every change is raised, including to 0 and back. So your first event for a connection always carries a real ID, and a 0 always means the player this connection had is between characters: stop work you were doing for them. While the ID is 0 the event can fire more than once, because the character's key can arrive before its ID; treat every event with ID 0 the same way. The character key (`ReportedCharacter`) can reach the server before the player ID; a change before the connection's first real ID raises nothing. Nothing is raised on a client, at `Left`, or after a connection leaves. A handler added after a connection became ready sees nothing for it until its next change, so when you subscribe, read `TryIdentify` once for each ready connection and take the ones already identified, those with a non-zero ID:
+`Peers.Joined` tracks channel membership on its own, so the ID may or may not be known when it fires. On the server, `Peers.IdentityChanged` (0.7.1) reports a ready connection's identity when it changes. Volund reads each ready connection once a second during its update and raises the event when the identity differs from the last one raised for that connection, so a change shorter than a second can be missed and only the latest identity arrives. A connection raises nothing until a reading has a non-zero `ReportedPlayerId`; from then on every change is raised, including to 0 and back. So the first emission per connection carries a non-zero sampled ID. A 0 means no character that the connection created and owns is currently reporting a non-zero ID: stop work you were doing for them. Usually the player is between characters, but it also happens without a respawn when the character's ownership moves to another connection. While the ID is 0 the event can fire more than once, because the character's key can arrive before its ID; treat every event with ID 0 the same way. The character key (`ReportedCharacter`) can reach the server before the player ID; a change before the connection's first real ID raises nothing. Nothing is raised on a client, at `Left`, or after a connection leaves. A handler added after a connection became ready sees nothing for it until its next change, so when you subscribe, read `TryIdentify` once for each ready connection and take those with a non-zero ID. That read can overlap an emission, so you can see the same identity twice, and a handler that subscribes after a connection's first emission can get a 0 as its first event for it. Make the handler safe to call twice with the same identity:
 
 ```csharp
+var bound = new Dictionary<PeerConnection, PeerIdentity>();
 Peers.IdentityChanged += OnIdentity;
 foreach (long peer in Peers.Ready)
     if (Peers.TryConnection(peer, out var connection) && Peers.TryIdentify(connection, out var who)
@@ -636,10 +637,14 @@ foreach (long peer in Peers.Ready)
 
 void OnIdentity(PeerConnection connection, PeerIdentity who)
 {
+    if (bound.TryGetValue(connection, out var last) && last.Equals(who)) return;
+    bound[connection] = who;
     if (who.ReportedPlayerId == 0) Pause(connection);
     else Rebind(connection, who);
 }
 ```
+
+Remove a connection's entry at `Peers.Left`.
 
 A mod that uses `IdentityChanged` declares `[BepInDependency(Volund.Api.PluginGuid, "0.7.1")]`. A client cannot see when the server has its character. After spawning or respawning, ask again a bounded number of times, for example every 2 s for 30 s. Treat a null answer as ambiguous: it can mean no record, a refusal, a character the server does not have yet, or a timeout.
 

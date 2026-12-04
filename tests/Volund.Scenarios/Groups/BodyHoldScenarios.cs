@@ -70,6 +70,7 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck(Server + "from-server", FromServer);
             r.ServerCheck(Server + "relog-payer", RelogPayer, 240f);
             r.ServerCheck(Server + "relog-slots", RelogSlots, 240f);
+            r.ServerCheck(Server + "payer-death", PayerDeath, 240f);
             r.ServerCheck(Server + "owner-relog", RelogOwner, 240f);
             MissingServer(r, "slow-payer", "controlled round-trip delay and a public observation of both payment confirmations and replies");
             r.ServerCheck(Server + "restart", ctx => Restart(ctx, false), 240f);
@@ -1670,6 +1671,119 @@ namespace Volund.Scenarios.Groups
                 foreach (var fixture in fixtures) yield return Clean(ctx, fixture.Marker);
                 yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
             }
+        }
+
+        private static bool s_holdRespawn;
+
+        // Prefix on Game.FindSpawnPoint: no spawn point while a row holds the respawn screen (Game.cs:728-733).
+        private static bool HoldSpawnPoint(ref bool __result)
+        {
+            if (!s_holdRespawn) return true;
+            __result = false;
+            return false;
+        }
+
+        // The payer's player ID is read once, at admission; later messages match the payer's connection and receipt. A
+        // death takes the client's player ID to 0 on the server once the dead character is gone (Game._RequestRespawn,
+        // Game.cs:626-634) and back after the respawn. The four live holds run to their deadlines, and their slots stay
+        // on the connection: a fifth hold is refused for capacity in the 0 window and again after the respawn.
+        private static IEnumerator PayerDeath(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            var player = Player.m_localPlayer;
+            long playerId = player.GetPlayerID();
+            var traces = new List<Trace>();
+            for (int i = 0; i < 6; i++)
+            {
+                Fixture fixture = null;
+                yield return Spawn(ctx, got => fixture = got, i * 60);
+                if (fixture == null) yield break;
+                traces.Add(Watch(scope, fixture));
+            }
+            yield return Identified(ctx, playerId, "before the death");
+            if (ctx.Failed) yield break;
+            foreach (var trace in traces.Take(4)) trace.Request(50);
+            foreach (var trace in traces.Take(4)) yield return Committed(ctx, trace);
+            if (ctx.Failed) yield break;
+
+            // Player.OnDeath leaves a ragdoll and a death pin, and a tombstone unless the inventory is empty
+            // (OwnerRequestScenarios, loopback). Remove them and restore skills on every path.
+            var ragdollsBefore = new HashSet<Ragdoll>(UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None));
+            var tombsBefore = new HashSet<TombStone>(UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None));
+            var savedSkills = player.GetSkills().GetSkillList().Select(k => (k.m_info.m_skill, k.m_level, k.m_accumulator)).ToList();
+            Vector3? deathPoint = null;
+            scope.Undo("restore skills, death pin, ragdoll and tombstones after the payer's death", () =>
+            {
+                foreach (var r in UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None))
+                {
+                    var rv = r ? r.GetComponent<ZNetView>() : null;
+                    if (r && !ragdollsBefore.Contains(r) && rv && rv.IsValid() && rv.IsOwner()) ZNetScene.instance.Destroy(r.gameObject);
+                }
+                foreach (var t in UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None))
+                {
+                    var tv = t ? t.GetComponent<ZNetView>() : null;
+                    if (t && !tombsBefore.Contains(t) && tv && tv.IsValid() && tv.IsOwner()) ZNetScene.instance.Destroy(t.gameObject);
+                }
+                if (Minimap.instance && deathPoint.HasValue) Minimap.instance.RemovePin(deathPoint.Value, 1f);
+                var now = Player.m_localPlayer;
+                if (now == null) return;
+                foreach (var k in now.GetSkills().GetSkillList())
+                {
+                    var old = savedSkills.FirstOrDefault(x => x.m_skill == k.m_info.m_skill);
+                    if (old.m_skill == k.m_info.m_skill) { k.m_level = old.m_level; k.m_accumulator = old.m_accumulator; }
+                }
+            });
+            var respawnHold = new Harmony(ScenarioPlugin.Guid + ".holds-respawn");
+            scope.Undo("release the respawn screen", () =>
+            {
+                s_holdRespawn = false;
+                respawnHold.UnpatchSelf();
+            });
+            s_holdRespawn = true;
+            respawnHold.Patch(AccessTools.DeclaredMethod(typeof(ValheimGame), "FindSpawnPoint"),
+                prefix: new HarmonyMethod(typeof(BodyHoldScenarios), nameof(HoldSpawnPoint)));
+
+            ctx.ClearInventory();
+            deathPoint = player.transform.position;
+            Hits.Land(player, Hits.Melee(traces[0].Fixture.Body, player, new HitData.DamageTypes { m_blunt = 100000f }));
+            yield return Waits.Until(ctx, () => !player || player.IsDead(), 10f, "the payer's player dies");
+            if (ctx.Failed) yield break;
+            yield return Waits.Until(ctx, () => Player.m_localPlayer == null, 20f, "the dead character is gone");
+            if (ctx.Failed) yield break;
+            yield return Identified(ctx, 0, "while it has no character");
+            if (ctx.Failed) yield break;
+
+            var inWindow = traces[4];
+            inWindow.Request(20);
+            yield return Waits.Until(ctx, () => inWindow.Outcomes.Count != 0, 5, "the request without a character is decided");
+            Refused(ctx, inWindow, "without a character");
+
+            s_holdRespawn = false;
+            yield return Waits.Until(ctx, () => Player.m_localPlayer != null && !Player.m_localPlayer.IsDead(), 60f, "the payer respawns");
+            if (ctx.Failed) yield break;
+            yield return Identified(ctx, playerId, "after the respawn", 20f);
+            if (ctx.Failed) yield break;
+            ctx.Assert(traces.Take(4).All(t => !t.Finished), "the four holds outlived the death");
+            var after = traces[5];
+            ctx.Assert(after.Fixture.Body != null, "the sixth creature is still loaded after the respawn");
+            after.Request(20);
+            yield return Waits.Until(ctx, () => after.Outcomes.Count != 0, 5, "the request after the respawn is decided");
+            Refused(ctx, after, "after the respawn");
+
+            double last = traces.Take(4).Max(t => t.Deadline);
+            yield return Waits.Until(ctx, () => traces.Take(4).All(t => t.Finished), (float)Math.Max(5, last - (Observe.WorldTime ?? last) + 5),
+                "the four holds end");
+            foreach (var trace in traces.Take(4)) EndedAtDeadline(ctx, trace);
+        }
+
+        private static void Refused(TestContext ctx, Trace trace, string when)
+        {
+            ctx.Assert(trace.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Aborted }) &&
+                trace.Outcomes[0].Reason == "Invalid request, occupied body or capacity reached",
+                "a fifth hold is refused for capacity " + when);
+            ctx.AssertEqual(trace.Debits, 0, "the refused hold is never paid " + when);
         }
 
         private static IEnumerator Identified(TestContext ctx, long player, string when, float seconds = 10f)

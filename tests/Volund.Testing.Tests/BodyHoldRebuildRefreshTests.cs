@@ -57,6 +57,27 @@ public partial class BodyHoldTests
         Assert.Equal(0, s.O.Restorations);
     }
 
+    // The rebuilt body loads before this scope's note is readable: the reminder waits for the note, within its expiry.
+    [Fact]
+    public void ARebuiltBodyWhoseNoteArrivesLaterStillAsksOnce()
+    {
+        var s = new Setup(stationary: true); s.Start();
+        var note = s.Body.DataSeenBy(s.Owner, HoldNote.Name);
+        Assert.NotNull(note);
+        UnloadThroughRenewals(s, 1);
+        // No later renewal reaches the owner, so only the remembered one can draw the terms.
+        s.Kit.Link(s.Kit.Server, s.Owner).Loss = 1;
+        s.Kit.Load(s.Owner, s.Body);
+        s.Kit.RemoveData(s.Body, s.Owner, HoldNote.Name);
+        int cut = s.Kit.Trace.Count;
+        s.Kit.RunUntil(() => false, .3f);
+        Assert.DoesNotContain(s.Kit.Trace.Skip(cut), e => RefreshSent(e, s.Owner));
+        s.Kit.SetData(s.Body, s.Owner, HoldNote.Name, note);
+        Assert.True(s.Kit.RunUntil(() => s.Kit.Trace.Skip(cut).Any(e => RefreshSent(e, s.Owner)), .3f));
+        s.Kit.RunUntil(() => false, .5f);
+        Assert.Single(s.Kit.Trace.Skip(cut), e => RefreshSent(e, s.Owner));
+    }
+
     [Fact]
     public void ABodyNeverSeenUnloadedSendsNoRefresh()
     {

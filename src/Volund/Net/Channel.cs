@@ -57,7 +57,8 @@ namespace Volund
         public string ReportedPlatformUser { get; }
         /// <summary>Transport backend. A refused Steam ticket-check request sends game error 8 before readiness; PlayFab authentication can still be pending.</summary>
         public PeerBackend Backend { get; }
-        /// <summary>Last player ID reported by this client.</summary>
+        /// <summary>Player ID this client wrote on its character, read once that character reaches the server; 0 before then
+        /// (just joined, dead, respawning). Reported by the client, not authority.</summary>
         public long ReportedPlayerId { get; }
         /// <summary>Last character key reported by this client.</summary>
         public ObjectKey ReportedCharacter { get; }

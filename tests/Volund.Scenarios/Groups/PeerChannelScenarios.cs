@@ -1977,10 +1977,12 @@ namespace Volund.Scenarios.Groups
         /// Peers.IdentityChanged on a dedicated server across this client's death and respawn. The server subscribes and reads
         /// TryIdentify once at that moment, as the event's XML asks of a subscriber. The player dies with the respawn held
         /// (HeldDeath), the server is asked until it reads ID 0 for this connection, then the respawn is let through. For this
-        /// connection, in order: nothing before the death when the subscription read already showed the player's ID
-        /// (nothing was due), else a first event with that ID; exactly one event with ID 0, after the death and within 12 s
-        /// of it (the dead character's 10 s, Player.cs:3448, plus 2 s for the once-a-second sample); next, the player's ID on
-        /// the new character; no identity raised twice. No event for any other connection.
+        /// connection, strictly in order: nothing before the death when the subscription read already showed the player's ID
+        /// (nothing was due), else events with that ID, all before the death; then only events with ID 0, one or more (the
+        /// character's key can arrive before its ID, so the 0 can be raised more than once), the first within 12 s of the
+        /// death (the dead character's 10 s, Player.cs:3448, plus 2 s for the once-a-second sample), and no real ID among
+        /// them; then exactly one event with the player's ID on the new character, and nothing after it. No event for any
+        /// other connection.
         /// </summary>
         private static IEnumerator IdentityChanged(TestContext ctx)
         {
@@ -2066,7 +2068,7 @@ namespace Volund.Scenarios.Groups
                 List<IdentityEvent> held = null;
                 yield return ReadIdentityEvents(ctx, e => held = e);
                 if (held == null) yield break;
-                ctx.Assert(held.Any(e => e.Mine && e.Player == 0), "the event with ID 0 is raised while the respawn is held");
+                ctx.Assert(held.Any(e => e.Mine && e.Player == 0), "an event with ID 0 is raised while the respawn is held");
 
                 death.Release();
                 yield return Waits.Until(ctx, () => Player.m_localPlayer != null && !Player.m_localPlayer.IsDead(), 30f, "the respawn");
@@ -2097,30 +2099,34 @@ namespace Volund.Scenarios.Groups
                 }
 
                 ctx.AssertEqual(events.Count(e => !e.Mine), 0, "no event for any other connection");
+                // The strict order for this connection: the real ID (or the subscription read showing it), then only events
+                // with ID 0, one or more, then exactly one event with the returned real ID, and nothing after it.
                 var mine = events.Where(e => e.Mine).ToList();
+                int firstZero = mine.FindIndex(e => e.Player == 0);
+                ctx.Assert(firstZero >= 0, "at least one event with ReportedPlayerId 0 after the death");
+                if (firstZero < 0) yield break;
+                var before = mine.Take(firstZero).ToList();
                 if (identified)
-                    ctx.AssertEqual(mine.Count(e => e.At < deathMark.Value), 0,
-                        "identified at subscription, so no event for this connection was due before the death");
-                else if (mine.Count > 0)
-                    ctx.AssertEqual(mine[0].Player, playerId, "the first event for this connection carries this player's ID");
-                var zeros = mine.Where(e => e.Player == 0).ToList();
-                ctx.AssertEqual(zeros.Count, 1, "one event with ReportedPlayerId 0 after the death");
-                if (zeros.Count > 0)
-                {
-                    var zero = zeros[0];
-                    double after = zero.At - deathMark.Value;
-                    ctx.Assert(after > 0 && after <= ZeroBound,
-                        FormattableString.Invariant($"the event with ID 0 comes {after:0.000} s after the death, within {ZeroBound:0} s"));
-                    int z = mine.IndexOf(zero);
-                    ctx.Assert(mine.Take(z).All(e => e.Player == playerId), "every event for this connection before the 0 carries this player's ID");
-                    ctx.Assert(z + 1 < mine.Count && mine[z + 1].Player == playerId && mine[z + 1].Character == respawned,
-                        $"the event after the 0 carries this player's ID on the new character {Key(respawned)}");
-                }
-                var raised = new HashSet<(long, ObjectKey)>();
-                if (identified) raised.Add((subPlayer, subCharacter));
-                foreach (var e in mine)
-                    ctx.Assert(raised.Add((e.Player, e.Character)),
-                        FormattableString.Invariant($"no flapping: identity player {e.Player}, character {Key(e.Character)} raised once ({e.At - since:0.000} s)"));
+                    ctx.AssertEqual(before.Count, 0,
+                        "identified at subscription, so no event for this connection before the first event with ID 0");
+                else
+                    ctx.Assert(before.Count > 0, "not identified at subscription, so an event with this player's ID comes before the first event with ID 0");
+                ctx.Assert(before.All(e => e.Player == playerId),
+                    "every event for this connection before the first event with ID 0 carries this player's ID");
+                ctx.Assert(before.All(e => e.At < deathMark.Value), "no event with a real ID between the death and the first event with ID 0");
+                double after = mine[firstZero].At - deathMark.Value;
+                ctx.Assert(after > 0 && after <= ZeroBound,
+                    FormattableString.Invariant($"the first event with ID 0 comes {after:0.000} s after the death, within {ZeroBound:0} s"));
+                int back = mine.FindIndex(firstZero, e => e.Player != 0);
+                int zeros = (back < 0 ? mine.Count : back) - firstZero;
+                ctx.Log($"{zeros} event(s) with ID 0 for this connection between the death and the return");
+                ctx.Assert(back >= 0, "an event with a real ID follows the events with ID 0");
+                if (back < 0) yield break;
+                ctx.Assert(mine[back].Player == playerId && mine[back].Character == respawned,
+                    $"the event after the events with ID 0 carries this player's ID on the new character {Key(respawned)}");
+                ctx.AssertEqual(back, mine.Count - 1, "no event for this connection after the one with the returned ID");
+                ctx.AssertEqual(mine.Count(e => e.Player == playerId && e.Character == respawned), 1,
+                    "exactly one event carries the returned ID on the new character");
             }
         }
     }

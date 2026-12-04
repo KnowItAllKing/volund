@@ -84,4 +84,22 @@ public class ReportedPlayerIdTests
         Assert.Equal(OpCodes.Ldc_I4_0, other.OpCode);
         Assert.True(code.IndexOf(same) <= id, $"An equal owner does not lead to the character's ID ({same}).");
     }
+
+    // The game creates every object a client spawns under that client's session ID, which is the server's ID for the
+    // connection. A character the sender owns but did not create (taken over through replicated ownership) gives no ID.
+    [Fact]
+    public void OnlyACharacterTheSenderCreatedGivesAnId()
+    {
+        var code = Method("Volund.Game.BodyPeers", "Identify", m => m.Parameters.Count == 4).Body.Instructions.ToList();
+        int creator = code.FindIndex(i => i.OpCode == OpCodes.Ldsfld && ((FieldReference)i.Operand).Name == "Creator");
+        int owner = code.FindIndex(i => Calls(i, "Volund.Game.BodyWorld", "CurrentOwner"));
+        Assert.True(creator > 0 && creator < owner, "The creator is not checked before the owner.");
+        int get = code.FindIndex(creator, i => i.Operand is MethodReference { Name: "Get" });
+        Assert.True(get > creator && get < owner, "The creator is not read from the character.");
+        Assert.Equal(OpCodes.Ldarg_1, code[get + 1].OpCode);
+        var compare = code[get + 2];
+        Assert.True(compare.OpCode == OpCodes.Bne_Un || compare.OpCode == OpCodes.Bne_Un_S,
+            $"The creator is compared with the sender by {compare}.");
+        Assert.Equal(OpCodes.Ldc_I4_0, ((Instruction)compare.Operand).OpCode);
+    }
 }

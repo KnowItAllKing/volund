@@ -1231,23 +1231,9 @@ namespace Volund.Scenarios.Groups
                     .Put("stopTicks", record.GetLong(StopKey)).Put("savedLiveNote", record.GetBool(StopKey + ".live"));
                 return ProcessProblem();
             }
-            if (args.Length >= 3 && args.Length % 2 == 1 && args[0] == "notes")
-            {
-                // The server's copy keeps a note only while the server has a matching live operation: it erases any other
-                // whenever the object comes in or goes out (HoldNetwork.Notes.cs:66-75, HoldService.cs:222-224).
-                answer.Put("now", ZNet.instance.GetTimeSeconds());
-                for (int i = 1; i < args.Length; i += 2)
-                {
-                    if (!ReadKey(args, i, out var target)) return "usage: notes (<user> <id>)...";
-                    ZDO zdo = Record(target);
-                    byte[] held = Note(zdo);
-                    bool full = held?.Length == 72;
-                    string n = ((i - 1) / 2).ToString(CultureInfo.InvariantCulture);
-                    answer.Put("exists" + n, zdo != null).Put("note" + n, full ? new Guid(held.AsSpan(0, 16)).ToString() : "")
-                        .Put("deadline" + n, full ? BitConverter.Int64BitsToDouble(BitConverter.ToInt64(held, 56)) : 0d);
-                }
-                return null;
-            }
+            if (args.Length >= 3 && args[0] == "admission")
+                return ReadKey(args, 1, out var sampled) ? AdmissionState(sender, sampled, args.Skip(3).ToArray(), answer)
+                    : "usage: admission <user> <id> <hold>...";
             if (args.Length != 3 || (args[0] != "record" && args[0] != "wire") || !ReadKey(args, 1, out var key))
                 return "usage: open | diagnostics | loaded <fixture> | record/wire <user> <id>";
             ZDO data = Record(key);
@@ -1642,9 +1628,9 @@ namespace Volund.Scenarios.Groups
         // A payer's slots follow its player across a relog. The server reads the player ID from the client's character, so
         // the four holds started before the relog, still live on the server, count when the same player asks from its new
         // connection, and the fifth is refused (MaxPerPayer 4, BodyHold.cs:55; BodyHoldScope.Server.cs:187). The old
-        // tickets' queries are held back until then, so the four stay on the old connection and only the player-ID match
-        // can count them. Ask once the server has the new character: before then the new connection pays under its own
-        // peer ID. A control then releases one of the four, and the same target is admitted.
+        // tickets' queries are held back, so the four stay on the old connection: the server's own admission sample at the
+        // refusal shows them counted by the player-ID key alone, with the target free and the scope and service below their
+        // caps. Ask once the server has the new character: before then the new connection pays under its own peer ID.
         private static IEnumerator RelogSlots(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -1672,11 +1658,11 @@ namespace Volund.Scenarios.Groups
             if (!ctx.Failed && HoldQueries(ctx, four, true))
             {
                 scope.Undo("let the old tickets query again", () => HoldQueries(ctx, four, false));
+                var clock = new HoldClock(ctx, four);
                 yield return AutoLoader.Rejoin(ctx.Fail);
-                double left = 0;
-                if (!ctx.Failed && Budget(ctx, four, 20, "after the rejoin", out left))
-                    yield return Identified(ctx, player, "after the relog", (float)Math.Min(10 + JoinSyncWait, left - 15), s => second = s);
-                if (!ctx.Failed)
+                if (!ctx.Failed && clock.Allow(10 + JoinSyncWait, "the identity after the relog", out float seconds))
+                    yield return Identified(ctx, player, "after the relog", seconds, s => second = s);
+                if (!ctx.Failed && clock.Still("the identity after the relog"))
                 {
                     ctx.Assert(second.Peer != 0 && second.Peer != first.Peer,
                         $"the relog gave the client a new connection (peer {first.Peer} before, {second.Peer} after)");
@@ -1685,24 +1671,24 @@ namespace Volund.Scenarios.Groups
                             "this row did not observe the player-ID-0 window (the kit tests cover it)");
                     ctx.Assert(four.All(t => !t.Finished), "the four holds from before the relog are still live on the client");
                 }
-                if (!ctx.Failed && Budget(ctx, four, 15, "to load the fifth body", out left))
-                    yield return Waits.Until(ctx, () => fixtures[4].Body != null, (float)Math.Min(10, left - 12), "the fifth body is loaded again");
                 var fifth = traces[4];
-                if (!ctx.Failed && Budget(ctx, four, 12, "for the fifth request", out left))
-                {
-                    yield return Free(ctx, fifth, "before the fifth request");
-                    yield return LiveOnServer(ctx, four, "before the fifth request");
-                }
+                Admission before = null, at = null;
+                if (!ctx.Failed)
+                    yield return Eligible(ctx, clock, fifth, four, second.Peer, "the fifth request", a => before = a);
                 if (!ctx.Failed)
                 {
                     fifth.Request(20);
-                    yield return Waits.Until(ctx, () => fifth.Outcomes.Count != 0, (float)Math.Min(5, left - 6), "the fifth request is decided");
-                    yield return LiveOnServer(ctx, four, "after the fifth request is decided");
+                    yield return Within(ctx, clock, () => fifth.Outcomes.Count != 0, 5, "the fifth request's decision");
+                }
+                if (!ctx.Failed)
+                    yield return Sample(ctx, clock, fifth, four, "at the fifth refusal", a => at = a);
+                if (!ctx.Failed)
+                {
                     Refused(ctx, fifth, "after the relog");
+                    foreach (var (sample, when) in new[] { (before, "before the fifth request"), (at, "at the fifth refusal") })
+                        Capacity(ctx, sample, player, byKey: 4, byConnection: 0, when);
                 }
                 HoldQueries(ctx, four, false);
-                if (!ctx.Failed && Budget(ctx, four, 10, "for the control request", out _))
-                    yield return Control(ctx, four[0], fifth, "after the relog");
             }
             if (ServerLink.Connected)
             {
@@ -1724,9 +1710,10 @@ namespace Volund.Scenarios.Groups
         // The payer's player ID is read once, at admission; later messages match the payer's connection and receipt. A
         // death leaves the dead character, with the player's ID, for 10 s (Player.cs:3448), then takes the ID to 0 on the
         // server once that character is gone (Game._RequestRespawn, Game.cs:626-634) and back after the respawn, all on
-        // one connection. The four live holds run to their deadlines, and their slots stay on the connection: a fifth hold
-        // is refused for capacity in the 0 window and again after the respawn. A control then releases one of the four,
-        // and the same target is admitted.
+        // one connection. The four live holds run to their deadlines and their slots stay on the connection: a fifth hold
+        // is refused in the 0 window, counted by the connection, and again after the respawn, counted by both. The
+        // server's admission sample at each refusal shows the four live, the target free and the scope and service below
+        // their caps. A control releases one of the four, the other three stay live, and the target is admitted.
         private static IEnumerator PayerDeath(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -1751,6 +1738,7 @@ namespace Volund.Scenarios.Groups
             foreach (var trace in four) trace.Request(60);
             foreach (var trace in four) yield return Committed(ctx, trace);
             if (ctx.Failed) yield break;
+            var clock = new HoldClock(ctx, four);
 
             // Player.OnDeath leaves a ragdoll and a death pin, and a tombstone unless the inventory is empty
             // (OwnerRequestScenarios, loopback). Remove them and restore skills on every path.
@@ -1792,7 +1780,7 @@ namespace Volund.Scenarios.Groups
             ctx.ClearInventory();
             deathPoint = player.transform.position;
             Hits.Land(player, Hits.Melee(traces[0].Fixture.Body, player, new HitData.DamageTypes { m_blunt = 100000f }));
-            yield return Waits.Until(ctx, () => !player || player.IsDead(), 10f, "the payer's player dies");
+            yield return Within(ctx, clock, () => !player || player.IsDead(), 10, "the payer's death");
             if (ctx.Failed) yield break;
             if (!player)
             {
@@ -1802,65 +1790,102 @@ namespace Volund.Scenarios.Groups
 
             // The dead character still exists and still carries the player's ID on the same connection.
             Seen dead = default;
-            yield return Identified(ctx, playerId, "while the dead character remains", 3f, s => dead = s);
-            if (ctx.Failed) yield break;
+            if (!clock.Allow(3, "the old-ID sample", out float seconds)) yield break;
+            yield return Identified(ctx, playerId, "while the dead character remains", seconds, s => dead = s);
+            if (ctx.Failed || !clock.Still("the old-ID sample")) yield break;
             ctx.Assert(player != null && player.IsDead(), "the old ID was read while the dead character still existed");
             ctx.Assert(dead.Peer == alive.Peer && dead.Character == character,
                 "while the dead character remains the server reads it on the same connection");
-            yield return Waits.Until(ctx, () => Player.m_localPlayer == null, 20f, "the dead character is gone");
+            yield return Within(ctx, clock, () => Player.m_localPlayer == null, 20, "the dead character's removal");
             if (ctx.Failed) yield break;
 
             // The respawn is held, so the window lasts until the row releases it: a run that never reads 0 fails here.
             Seen gone = default;
-            yield return Identified(ctx, 0, "while it has no character", seen: s => gone = s);
-            if (ctx.Failed) yield break;
+            if (!clock.Allow(10, "the zero-ID sample", out seconds)) yield break;
+            yield return Identified(ctx, 0, "while it has no character", seconds, s => gone = s);
+            if (ctx.Failed || !clock.Still("the zero-ID sample")) yield break;
             ctx.Assert(gone.Peer == alive.Peer && !gone.Character.IsValid, "without a character it is the same connection, with no character");
-            if (!Budget(ctx, four, 30, "for the request without a character and the respawn", out _)) yield break;
 
             var inWindow = traces[4];
-            yield return Free(ctx, inWindow, "without a character");
-            yield return LiveOnServer(ctx, four, "without a character");
+            Admission before = null, at = null;
+            yield return Eligible(ctx, clock, inWindow, four, alive.Peer, "the request without a character", a => before = a);
             if (ctx.Failed) yield break;
             inWindow.Request(20);
-            yield return Waits.Until(ctx, () => inWindow.Outcomes.Count != 0, 5, "the request without a character is decided");
+            yield return Within(ctx, clock, () => inWindow.Outcomes.Count != 0, 5, "the decision without a character");
+            if (ctx.Failed) yield break;
+            yield return Sample(ctx, clock, inWindow, four, "at the refusal without a character", a => at = a);
+            if (ctx.Failed) yield break;
             Seen still = default;
-            yield return Identified(ctx, 0, "when the request without a character was decided", 1f, s => still = s);
+            if (!clock.Allow(2, "the zero-ID recheck", out seconds)) yield break;
+            yield return Identified(ctx, 0, "when the request without a character was decided", seconds, s => still = s);
+            if (ctx.Failed || !clock.Still("the zero-ID recheck")) yield break;
             ctx.Assert(still.Peer == alive.Peer, "the request without a character was decided on the same connection");
             Refused(ctx, inWindow, "without a character");
+            Capacity(ctx, before, 0, byKey: 0, byConnection: 4, "before the request without a character");
+            Capacity(ctx, at, 0, byKey: 0, byConnection: 4, "at the refusal without a character");
 
             s_holdRespawn = false;
-            yield return Waits.Until(ctx, () => Player.m_localPlayer != null && !Player.m_localPlayer.IsDead(), 20f, "the payer respawns");
+            yield return Within(ctx, clock, () => Player.m_localPlayer != null && !Player.m_localPlayer.IsDead(), 20, "the respawn");
             if (ctx.Failed) yield break;
             Seen back = default;
-            yield return Identified(ctx, playerId, "after the respawn", 10f, s => back = s);
-            if (ctx.Failed) yield break;
+            if (!clock.Allow(10, "the identity after the respawn", out seconds)) yield break;
+            yield return Identified(ctx, playerId, "after the respawn", seconds, s => back = s);
+            if (ctx.Failed || !clock.Still("the identity after the respawn")) yield break;
             var respawned = Peers.KeyOf(Player.m_localPlayer);
             ctx.Assert(back.Peer == alive.Peer && back.Character == respawned && respawned != character,
                 "after the respawn the server reads the new character on the same connection");
             ctx.Assert(four.All(t => !t.Finished), "the four holds outlived the death");
-            if (!Budget(ctx, four, 18, "for the request after the respawn and the control", out _)) yield break;
+
             var after = traces[5];
-            ctx.Assert(after.Fixture.Body != null, "the sixth creature is still loaded after the respawn");
-            yield return Free(ctx, after, "after the respawn");
-            yield return LiveOnServer(ctx, four, "after the respawn");
+            yield return Eligible(ctx, clock, after, four, alive.Peer, "the request after the respawn", a => before = a);
             if (ctx.Failed) yield break;
             after.Request(20);
-            yield return Waits.Until(ctx, () => after.Outcomes.Count != 0, 5, "the request after the respawn is decided");
-            Refused(ctx, after, "after the respawn");
+            yield return Within(ctx, clock, () => after.Outcomes.Count != 0, 5, "the decision after the respawn");
             if (ctx.Failed) yield break;
-            yield return Control(ctx, four[3], after, "after the respawn");
+            yield return Sample(ctx, clock, after, four, "at the refusal after the respawn", a => at = a);
+            if (ctx.Failed) yield break;
+            Refused(ctx, after, "after the respawn");
+            Capacity(ctx, before, playerId, byKey: 4, byConnection: 4, "before the request after the respawn");
+            Capacity(ctx, at, playerId, byKey: 4, byConnection: 4, "at the refusal after the respawn");
+            if (ctx.Failed) yield break;
 
+            // Control: release one of the four, by the payer; the other three stay live and the same target is admitted.
+            var released = four[3];
             var running = four.Take(3).ToList();
+            var control = new HoldClock(ctx, running);
+            ctx.Assert(Holds.Release(released.Ticket.Id), "the control releases one of the four holds");
+            yield return Within(ctx, control, () => released.Finished, 5, "the released hold's end");
+            if (ctx.Failed) yield break;
+            var end = released.Outcomes.Last();
+            ctx.Assert(end.Kind == HoldOutcomeKind.Ended && end.Reason == "Released" && Observe.WorldTime < released.Deadline,
+                $"the control's hold ended by its release, before its deadline ({end.Kind}: {end.Reason})");
+            yield return Eligible(ctx, control, after, running, alive.Peer, "the control request", a => before = a,
+                a => a.Counted == 3 && a.ReceiptsCounted == 0);
+            if (ctx.Failed) yield break;
+            Capacity(ctx, before, playerId, byKey: 3, byConnection: 3, "before the control request", holds: 3);
+            int decided = after.Outcomes.Count;
+            after.Request(20);
+            yield return Within(ctx, control, () => after.Outcomes.Count > decided, 5, "the control request's decision");
+            if (ctx.Failed) yield break;
+            var decision = after.Outcomes[decided];
+            ctx.Assert(decision.Kind == HoldOutcomeKind.Committed,
+                $"with one of the four released the same target is admitted ({decision.Kind}: {decision.Reason})");
+            ctx.AssertEqual(after.Debits, 1, "the control hold is paid once");
+            yield return Sample(ctx, control, after, running, "after the control", a => at = a);
+            if (!ctx.Failed)
+                ctx.Assert(at.Live.All(live => live), "the other three holds are still live on the server after the control");
+            if (after.Ticket != null) Holds.Release(after.Ticket.Id);
+
             double last = running.Max(t => t.Deadline);
             yield return Waits.Until(ctx, () => running.All(t => t.Finished), (float)Math.Max(5, last - (Observe.WorldTime ?? last) + 5),
                 "the three remaining holds end");
             foreach (var trace in running) EndedAtDeadline(ctx, trace);
-            ctx.AssertEqual(four[3].Debits, 1, "the released hold was paid once");
-            ctx.AssertEqual(four[3].Refunds, 0, "the released hold was not refunded");
+            ctx.AssertEqual(released.Debits, 1, "the released hold was paid once");
+            ctx.AssertEqual(released.Refunds, 0, "the released hold was not refunded");
         }
 
         // The server gives one reason for every admission refusal it checks first (BodyHoldScope.Server.cs:185-188):
-        // invalid terms, an occupied target, and the service, scope and payer counts. The row's Control tells them apart.
+        // invalid terms, an occupied target, and the service, scope and payer counts. Capacity tells them apart.
         private static void Refused(TestContext ctx, Trace trace, string when)
         {
             ctx.Assert(trace.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Aborted }) &&
@@ -1869,25 +1894,135 @@ namespace Volund.Scenarios.Groups
             ctx.AssertEqual(trace.Debits, 0, "the refused hold is never paid " + when);
         }
 
-        // Control for a capacity refusal: release one of the live holds, let its receipt settle, and ask for the refused
-        // target again with the same terms. It is admitted, so the terms, the target, the scope and the service could take
-        // another hold: what refused it was the payer's slot count.
-        private static IEnumerator Control(TestContext ctx, Trace release, Trace refused, string when)
+        // The server's own admission state for this client and target: what Admit checks at BodyHoldScope.Server.cs:185-189.
+        // The target is not reserved, the service holds fewer than 512 targets, the scope fewer than MaxLiveHolds
+        // operations, the payer's slots are full by exactly the given key and connection counts, and each listed hold is
+        // live with the payer it was admitted for. Only the payer count is left to refuse.
+        private static void Capacity(TestContext ctx, Admission a, long player, int byKey, int byConnection, string when, int holds = 4)
         {
-            ctx.Assert(Holds.Release(release.Ticket.Id), "the control releases one of the four holds " + when);
-            yield return Waits.Until(ctx, () => release.Finished, 5, "the released hold ends " + when);
+            if (a == null) { ctx.Fail("no admission sample " + when); return; }
+            ctx.Assert(!a.Reserved, $"the target holds no reservation on the server {when} ({a})");
+            ctx.Assert(a.ServiceTargets < 512 && a.ScopeOperations < a.MaxLive,
+                $"the service and scope are below their caps {when} ({a})");
+            ctx.AssertEqual(a.Player, player, "the server's player ID for this client " + when);
+            ctx.Assert(a.ByKey == byKey && a.ByConnection == byConnection && a.Counted == holds && a.ServiceCounted == holds &&
+                a.ReceiptsCounted == 0, $"the payer's {holds} slots count by key {byKey} and by connection {byConnection} {when} ({a})");
+            ctx.Assert(a.Counted >= a.PerPayer || holds < a.PerPayer, $"the payer's slots are full {when} ({a})");
+            ctx.Assert(a.Live.Length == holds && a.Live.All(live => live), $"the {holds} holds are live on the server {when} ({a})");
+        }
+
+        // Waits, within the hold time, until the target is a body this client owns, the server sees that owner, the target
+        // is free there and every listed hold is live on the server.
+        private static IEnumerator Eligible(TestContext ctx, HoldClock clock, Trace target, IList<Trace> holds, long peer, string what,
+            Action<Admission> got, Func<Admission, bool> also = null)
+        {
+            Admission last = null;
+            bool Local()
+            {
+                var body = target.Fixture?.Body;
+                var view = body ? body.GetComponent<ZNetView>() : null;
+                return view && view.IsValid() && view.IsOwner();
+            }
+            yield return Within(ctx, clock, Local, 10, $"a locally owned body for {what}");
             if (ctx.Failed) yield break;
-            // The payer settles the receipt when it hears the end (BodyHoldScope.cs:163-164); give that a round trip.
-            yield return ctx.WaitRealtime(2f);
-            int before = refused.Outcomes.Count;
-            refused.Request(20);
-            yield return Waits.Until(ctx, () => refused.Outcomes.Count > before, 5, "the control request is decided " + when);
-            if (ctx.Failed) yield break;
-            var decision = refused.Outcomes[before];
-            ctx.Assert(decision.Kind == HoldOutcomeKind.Committed,
-                $"with one of the four released the same target is admitted {when} ({decision.Kind}: {decision.Reason})");
-            ctx.AssertEqual(refused.Debits, 1, "the control hold is paid once " + when);
-            if (refused.Ticket != null) Holds.Release(refused.Ticket.Id);
+            while (true)
+            {
+                yield return Sample(ctx, clock, target, holds, "for " + what, a => last = a);
+                if (ctx.Failed) yield break;
+                if (Local() && last.Owner == peer && !last.Reserved && last.Live.All(live => live) && (also == null || also(last)))
+                {
+                    got(last);
+                    yield break;
+                }
+                if (!clock.Allow(.5, what, out _)) { ctx.Log("last admission sample: " + last); yield break; }
+                yield return ctx.WaitRealtime(.25f);
+                if (!clock.Still(what)) { ctx.Log("last admission sample: " + last); yield break; }
+            }
+        }
+
+        private static IEnumerator Sample(TestContext ctx, HoldClock clock, Trace target, IList<Trace> holds, string when, Action<Admission> got)
+        {
+            if (!clock.Allow(10, "the admission sample " + when, out float seconds)) yield break;
+            var args = new List<string>(Args("admission", target.Key));
+            args.AddRange(holds.Select(t => t.Ticket?.Id.ToString() ?? Guid.Empty.ToString()));
+            Admission sample = null;
+            yield return s_query.Ask(ctx, args.ToArray(), reply => sample = reply == null ? null : new Admission(reply, holds.Count), seconds);
+            if (ctx.Failed || !clock.Still("the admission sample " + when)) yield break;
+            got(sample);
+        }
+
+        private sealed class Admission
+        {
+            internal readonly bool Reserved;
+            internal readonly long Owner, Player, ServiceTargets, ScopeOperations, MaxLive, PerPayer;
+            internal readonly long ByKey, ByConnection, Counted, ReceiptsCounted, ServiceCounted;
+            internal readonly bool[] Live;
+            private readonly string text;
+
+            internal Admission(ServerReply reply, int holds)
+            {
+                Reserved = reply.Bool("reserved") == true;
+                Owner = reply.Long("owner") ?? 0; Player = reply.Long("player") ?? -1;
+                ServiceTargets = reply.Long("serviceTargets") ?? -1; ScopeOperations = reply.Long("scopeOperations") ?? -1;
+                MaxLive = reply.Long("maxLive") ?? -1; PerPayer = reply.Long("perPayer") ?? -1;
+                ByKey = reply.Long("byKey") ?? -1; ByConnection = reply.Long("byConnection") ?? -1;
+                Counted = reply.Long("counted") ?? -1; ReceiptsCounted = reply.Long("receiptsCounted") ?? -1;
+                ServiceCounted = reply.Long("serviceCounted") ?? -1;
+                Live = Enumerable.Range(0, holds).Select(i => reply.Bool("live" + i.ToString(CultureInfo.InvariantCulture)) == true).ToArray();
+                text = string.Join(", ", reply.Values.Select(v => v.Key + "=" + v.Value));
+            }
+
+            public override string ToString() => text;
+        }
+
+        // Server side of the admission sample. Admit's counters are internal, so they are read by reflection from this
+        // scenario's own scope; a field that moved fails the row instead of guessing.
+        private static string AdmissionState(long sender, ObjectKey target, string[] holds, ServerAnswer answer)
+        {
+            const System.Reflection.BindingFlags Fields = System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+            object Read(object from, string name) => from?.GetType().GetField(name, Fields)?.GetValue(from);
+            var scope = Holds;
+            var service = Read(scope, "service");
+            var operations = Read(scope, "operations") as IDictionary;
+            var receipts = Read(scope, "receipts") as IDictionary;
+            var targets = Read(service, "Targets") as IDictionary;
+            var perPayer = Read(scope, "perPayer") as int?;
+            var maxLive = Read(scope, "maxLive") as int?;
+            var count = service?.GetType().GetMethod("Count", Fields, null,
+                new[] { typeof((bool, long)), typeof(PeerConnection) }, null);
+            if (operations == null || receipts == null || targets == null || perPayer == null || maxLive == null || count == null)
+                return "body hold internals moved: the admission sample cannot read them";
+            if (!Peers.TryIdentify(sender, out var who) || !Peers.TryConnection(sender, out var from))
+                return "the asking client is not identified on the server";
+            (bool, long) payer = who.ReportedPlayerId == 0 ? (false, sender) : (true, who.ReportedPlayerId);
+            int byKey = 0, byConnection = 0, counted = 0, receiptsCounted = 0;
+            foreach (var op in operations.Values)
+            {
+                bool key = Equals(Read(op, "Identity"), payer), connection = Equals(Read(op, "Payer"), from);
+                if (key) byKey++;
+                if (connection) byConnection++;
+                if (key || connection) counted++;
+            }
+            foreach (var receipt in receipts.Values)
+                if (Equals(Read(receipt, "Identity"), payer) || Equals(Read(receipt, "Destination"), from)) receiptsCounted++;
+            answer.Put("now", ZNet.instance.GetTimeSeconds()).Put("reserved", targets.Contains(target))
+                .Put("owner", Record(target)?.GetOwner() ?? 0).Put("player", who.ReportedPlayerId)
+                .Put("serviceTargets", targets.Count).Put("scopeOperations", operations.Count)
+                .Put("maxLive", (long)maxLive.Value).Put("perPayer", (long)perPayer.Value)
+                .Put("byKey", byKey).Put("byConnection", byConnection).Put("counted", counted + receiptsCounted)
+                .Put("receiptsCounted", receiptsCounted)
+                .Put("serviceCounted", (long)(int)count.Invoke(service, new object[] { payer, from }));
+            for (int i = 0; i < holds.Length; i++)
+            {
+                object op = Guid.TryParse(holds[i], out var id) && operations.Contains(id) ? operations[id] : null;
+                string n = i.ToString(CultureInfo.InvariantCulture);
+                answer.Put("live" + n, op != null && Read(op, "Phase")?.ToString() == "Running")
+                    .Put("phase" + n, Read(op, "Phase")?.ToString() ?? "none")
+                    .Put("payer" + n, op == null ? 0L : ((PeerConnection)Read(op, "Payer")).Peer)
+                    .Put("key" + n, op == null ? "" : Read(op, "Identity")?.ToString());
+            }
+            return null;
         }
 
         // Committed tickets query the server once a second (BodyHoldScope.cs:296-297), and a query moves its operation onto
@@ -1908,67 +2043,54 @@ namespace Volund.Scenarios.Groups
             return true;
         }
 
-        // Seconds left before the earliest of these holds ends. Too few fails the row and says that setup used the time.
-        private static bool Budget(TestContext ctx, IEnumerable<Trace> traces, double need, string step, out double left)
+        // The time left before the earliest of these holds ends, less a margin for the server to answer. Every probe and
+        // wait in the rows is bounded by it and rechecked after each yield; when it runs out the row fails with "setup used
+        // the hold time", not with a passed deadline.
+        private sealed class HoldClock
         {
-            left = traces.Min(t => t.Deadline) - (Observe.WorldTime ?? double.PositiveInfinity);
-            if (left >= need) return true;
-            ctx.Fail($"setup used the hold time: {left:F1} s left before the earliest hold deadline, {need:F0} s needed {step}");
-            return false;
-        }
+            private const double Margin = 3;
+            private readonly TestContext ctx;
+            private readonly List<Trace> holds;
 
-        // The target exists on the server and carries no hold note there.
-        private static IEnumerator Free(TestContext ctx, Trace trace, string when)
-        {
-            ServerNotes notes = null;
-            yield return ReadNotes(ctx, new[] { trace }, got => notes = got);
-            ctx.Assert(notes != null && notes.Exists[0] && notes.Ids[0] == "", "the target is on the server and carries no hold " + when);
-        }
+            internal HoldClock(TestContext ctx, IEnumerable<Trace> holds) { this.ctx = ctx; this.holds = holds.ToList(); }
 
-        // Each hold is live on the server: the server's copy of its body carries that hold's note, unexpired. One query.
-        private static IEnumerator LiveOnServer(TestContext ctx, IList<Trace> traces, string when)
-        {
-            ServerNotes notes = null;
-            yield return ReadNotes(ctx, traces, got => notes = got);
-            if (notes == null)
+            internal double Left => holds.Min(t => t.Deadline) - Margin - (Observe.WorldTime ?? double.PositiveInfinity);
+
+            internal bool Allow(double nominal, string step, out float seconds)
             {
-                ctx.Fail("no server note reading " + when);
-                yield break;
+                double left = Left;
+                seconds = (float)Math.Max(0, Math.Min(nominal, left));
+                if (left > .25) return true;
+                Used(step);
+                return false;
             }
-            for (int i = 0; i < traces.Count; i++)
-                ctx.Assert(notes.Ids[i] == traces[i].Ticket?.Id.ToString() && notes.Now < notes.Deadlines[i],
-                    $"hold {traces[i].Ticket?.Id} is live on the server {when} (note {notes.Ids[i]}, now {notes.Now:R}, deadline {notes.Deadlines[i]:R})");
-        }
 
-        private sealed class ServerNotes
-        {
-            internal bool[] Exists;
-            internal string[] Ids;
-            internal double[] Deadlines;
-            internal double Now;
-        }
-
-        private static IEnumerator ReadNotes(TestContext ctx, IList<Trace> traces, Action<ServerNotes> got)
-        {
-            var args = new List<string> { "notes" };
-            foreach (var trace in traces) args.AddRange(Args("notes", trace.Key).Skip(1));
-            yield return s_query.Ask(ctx, args.ToArray(), reply =>
+            internal bool Still(string step)
             {
-                if (reply == null) return;
-                var notes = new ServerNotes
+                if (Left > 0) return true;
+                Used(step);
+                return false;
+            }
+
+            internal void Used(string step) => ctx.Fail(
+                $"setup used the hold time: {Left + Margin:F1} s left before the earliest hold deadline at {step}");
+        }
+
+        private static IEnumerator Within(TestContext ctx, HoldClock clock, Func<bool> done, double nominal, string what)
+        {
+            if (!clock.Allow(nominal, what, out float seconds)) yield break;
+            bool limited = seconds < nominal;
+            double end = Time.realtimeSinceStartupAsDouble + seconds;
+            while (!done())
+            {
+                if (Time.realtimeSinceStartupAsDouble >= end || clock.Left <= 0)
                 {
-                    Exists = new bool[traces.Count], Ids = new string[traces.Count], Deadlines = new double[traces.Count],
-                    Now = reply.Double("now") ?? double.NaN,
-                };
-                for (int i = 0; i < traces.Count; i++)
-                {
-                    string n = i.ToString(CultureInfo.InvariantCulture);
-                    notes.Exists[i] = reply.Bool("exists" + n) == true;
-                    notes.Ids[i] = reply.Text("note" + n) ?? "";
-                    notes.Deadlines[i] = reply.Double("deadline" + n) ?? double.NaN;
+                    if (limited || clock.Left <= 0) clock.Used(what);
+                    else ctx.Fail($"timed out after {nominal:F0} s waiting for {what}");
+                    yield break;
                 }
-                got(notes);
-            });
+                yield return ctx.WaitRealtime(.1f);
+            }
         }
 
         private struct Seen
@@ -1989,6 +2111,7 @@ namespace Volund.Scenarios.Groups
             do
             {
                 bool known = false;
+                float ask = (float)Math.Max(.5, Math.Min(10, end - Time.realtimeSinceStartupAsDouble));
                 yield return s_query.Ask(ctx, new[] { "identity" }, reply =>
                 {
                     known = reply?.Bool("known") == true;
@@ -1996,7 +2119,7 @@ namespace Volund.Scenarios.Groups
                     id = reply.Long("player") ?? -1;
                     last.Peer = reply.Long("peer") ?? 0;
                     last.Character = new ObjectKey(reply.Long("charUser") ?? 0, (uint)(reply.Long("charId") ?? 0));
-                });
+                }, ask);
                 if (ctx.Failed) yield break;
                 if (!known)
                 {

@@ -23,6 +23,13 @@ namespace Volund.Scenarios.Groups
         private const string Floor = "wood_floor";
         private const float Gap = .5f, Tolerance = .1f, Alignment = .5f;
         private const string Rejected = "capture rejected: ";
+        // Spot search: half-widths of the square checked for terrain (the floor is 2 m square), the probe spacing, the
+        // probes' start height above the ground, and the fixed order of tries (each distance, then each bearing step).
+        private const float CreatureHalf = 1f, FloorHalf = 1.25f, Probe = .25f, Above = 5f, SpotStep = 30f;
+        private static readonly float[] SpotDistances = { 8f, 11f, 14f };
+        private const int SpotBearings = 6;
+        // A spawned boar starts this far above its ground, clear of anything on it, and falls into place.
+        private const float Drop = .5f;
 
         public override string Name => "bodies";
 
@@ -45,8 +52,10 @@ namespace Volund.Scenarios.Groups
                 int terrain = LayerMask.GetMask("terrain");
 
                 // Part 1: a dropped item under the creature, terrain behind it.
+                var ground = ClearSpot(ctx, "creature", 60f, -SpotStep, CreatureHalf);
+                if (ground == null) yield break;
                 Character creature = null;
-                yield return Creatures.Spawn(ctx, Creatures.Boar, Creatures.Beside(ctx, 8f, 60f), c => creature = c);
+                yield return Creatures.Spawn(ctx, Creatures.Boar, ground.Value + Vector3.up * Drop, c => creature = c);
                 if (creature == null) yield break;
                 bool standing = false;
                 yield return Waits.Until(ctx, () => creature && creature.IsOnGround(), 5f, "the creature stands on the ground",
@@ -103,16 +112,27 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(capture.Id, ZDOID.None, "the terrain anchor has no network identity");
                 }
 
-                // Part 2: a built floor in front of the terrain.
-                var floorAt = Creatures.Beside(ctx, 8f, 150f) + Vector3.up * .2f;
+                // Part 2: a built floor in front of the terrain, on a spot where only terrain lies under its footprint.
+                var spot = ClearSpot(ctx, "floor", 150f, SpotStep, FloorHalf);
+                if (spot == null) yield break;
+                var floorAt = spot.Value + Vector3.up * .2f;
                 var floor = ctx.SpawnPrefab(Floor, floorAt);
                 if (floor == null) yield break;
                 FixtureScenery.Track(ctx, floor, Floor);
                 yield return Waits.FixedSteps(2);
-                var top = floor.GetComponentsInChildren<Collider>().Where(c => c.enabled && !c.isTrigger)
-                    .Select(c => c.bounds.max.y).DefaultIfEmpty(floorAt.y).Max();
+                var floorParts = floor.GetComponentsInChildren<Collider>().Where(c => c.enabled && !c.isTrigger).ToList();
+                if (floorParts.Count == 0) { ctx.Fail($"fixture: the {Floor} has no solid collider"); yield break; }
+                var extent = floorParts[0].bounds;
+                foreach (var c in floorParts) extent.Encapsulate(c.bounds);
+                if (Mathf.Max(floorAt.x - extent.min.x, extent.max.x - floorAt.x, floorAt.z - extent.min.z, extent.max.z - floorAt.z) > FloorHalf)
+                {
+                    ctx.Fail(F("fixture: the {0} (bounds {1}) reaches past the {2:0.##} m footprint checked for terrain", Floor, extent,
+                        FloorHalf));
+                    yield break;
+                }
+                float top = extent.max.y;
                 Character second = null;
-                yield return Creatures.Spawn(ctx, Creatures.Boar, new Vector3(floorAt.x, top + .1f, floorAt.z), c => second = c);
+                yield return Creatures.Spawn(ctx, Creatures.Boar, new Vector3(floorAt.x, top + Drop, floorAt.z), c => second = c);
                 if (second == null) yield break;
                 standing = false;
                 yield return Waits.Until(ctx, () => second && second.IsOnGround(), 5f, "the second creature stands on the floor",
@@ -135,6 +155,58 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(before, 0, "the first capture logged no refusal");
                 ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
             }
+        }
+
+        // A spot near home where, over a square of half-width `half`, the first hit straight down from Above metres up is
+        // terrain at every probe: nothing lies on the ground there and nothing hangs over it. The spot's height is the
+        // highest terrain under the square. Spots are tried in a fixed order; with none clear, the row fails.
+        private static Vector3? ClearSpot(TestContext ctx, string what, float startDegrees, float stepDegrees, float half)
+        {
+            string last = null;
+            foreach (float distance in SpotDistances)
+                for (int k = 0; k < SpotBearings; k++)
+                {
+                    float degrees = startDegrees + stepDegrees * k;
+                    var centre = Creatures.Beside(ctx, distance, degrees);
+                    last = Blocker(centre, half, out float height);
+                    if (last == null)
+                    {
+                        ctx.Log(F("{0} spot: {1:0.#} m at {2:0.#} degrees, terrain up to {3:R}", what, distance, degrees, height));
+                        return new Vector3(centre.x, height, centre.z);
+                    }
+                    ctx.Log(F("{0} spot {1:0.#} m at {2:0.#} degrees is not clear: {3}", what, distance, degrees, last));
+                }
+            ctx.Fail(F("fixture: no clear terrain for the {0} in {1} spots near home (last: {2})", what,
+                SpotDistances.Length * SpotBearings, last));
+            return null;
+        }
+
+        // The first probe over the square whose first hit down is not terrain, described; null when every one is terrain.
+        private static string Blocker(Vector3 centre, float half, out float height)
+        {
+            height = float.MinValue;
+            int n = Mathf.CeilToInt(2f * half / Probe);
+            for (int i = 0; i <= n; i++)
+                for (int j = 0; j <= n; j++)
+                {
+                    var from = new Vector3(centre.x - half + 2f * half * i / n, centre.y + Above, centre.z - half + 2f * half * j / n);
+                    if (!Physics.Raycast(from, Vector3.down, out var hit, 2f * Above, Physics.DefaultRaycastLayers,
+                        QueryTriggerInteraction.Ignore))
+                        return F("nothing within {0:0.#} m below {1}", 2f * Above, from);
+                    if (!IsTerrain(hit.collider)) return F("{0} at {1}", Named(hit.collider), hit.point);
+                    height = Mathf.Max(height, hit.point.y);
+                }
+            return null;
+        }
+
+        private static bool IsTerrain(Collider c) => c.GetComponentInParent<Heightmap>() != null;
+
+        // A collider as a failure names it: its name, layer and prefab root (its network object, else its transform root).
+        private static string Named(Collider c)
+        {
+            var view = c.GetComponentInParent<ZNetView>();
+            return F("{0} (layer {1}, prefab root {2})", c.name, LayerMask.LayerToName(c.gameObject.layer),
+                view ? view.name : c.transform.root.name);
         }
 
         // The creature's largest solid collider on its own rigidbody: the part whose ray decides the capture here.

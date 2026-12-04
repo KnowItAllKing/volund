@@ -272,6 +272,21 @@ namespace Volund.Scenarios.Groups
             return package.Size();
         }
 
+        /// <summary>
+        /// The object's byte-array fields other than the hold note, as sorted "hash:base64" pairs. A held creature's only
+        /// library write is a byte array (BodyWorld.WriteRecord, ZDO.Set(string, byte[])); the creature's own fields
+        /// (velocity, tilt, noise, animator parameters) keep changing with its life and are not the hold's.
+        /// </summary>
+        private static string OtherByteArrays(ZDO zdo)
+        {
+            ZDOExtraData.GetData(zdo.m_uid, out _, out _, out _, out _, out _, out _, out var arrays, out _);
+            var pairs = new List<string>();
+            for (int i = 0; i < arrays.Count; i++)
+                if (arrays[i].Key != NoteKey) pairs.Add(arrays[i].Key.ToString(CultureInfo.InvariantCulture) + ":" + Convert.ToBase64String(arrays[i].Value));
+            pairs.Sort(StringComparer.Ordinal);
+            return string.Join(";", pairs);
+        }
+
         private static IEnumerable<ZDO> Records()
         {
             // Both ZDOMan builds index all loaded records by ID, including unloaded scene objects (ZDOMan.cs:91,
@@ -754,7 +769,7 @@ namespace Volund.Scenarios.Groups
             yield return Spawn(ctx, found => fixture = found);
             if (fixture == null) yield break;
             FreezeTransform(scope, fixture.Body);
-            int baseline = Size(fixture.Data);
+            string baseline = OtherByteArrays(fixture.Data);
             var trace = Watch(scope, fixture);
             trace.Request(4);
             yield return Committed(ctx, trace);
@@ -765,7 +780,7 @@ namespace Volund.Scenarios.Groups
             LastWrite(ctx, trace, trace.Deadline);
             ctx.Assert(Note(fixture.Data) == null, "raw note absent one frame after the deadline, before Serialize");
             ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "no observation after expiry");
-            ctx.AssertEqual(Size(fixture.Data), baseline, "serialized size restored");
+            ctx.AssertEqual(OtherByteArrays(fixture.Data), baseline, "no library byte-array field left besides the removed note");
         }
 
         private static readonly Source OutageSource = new Source("volund.test", "hold-outage");
@@ -1262,7 +1277,7 @@ namespace Volund.Scenarios.Groups
                 {
                     var without = new ZPackage();
                     data.Serialize(without);
-                    answer.Put("withoutNote", Convert.ToBase64String(without.GetArray()));
+                    answer.Put("withoutSize", without.Size()).Put("otherArrays", OtherByteArrays(data));
                 }
                 finally
                 {
@@ -1448,8 +1463,9 @@ namespace Volund.Scenarios.Groups
             } while (Time.realtimeSinceStartupAsDouble < until);
             ctx.AssertEqual(sample.Long("revision"), (long?)fixture.Data.DataRevision, "server received the settled fixture fields");
             if (ctx.Failed) yield break;
-            long? baseline = sample.Long("size");
-            string baselineFields = sample.Text("withoutNote");
+            // The creature's own fields change with its life (velocity, noise, animator); the note's cost is measured
+            // against the same sample without it, and the library's other byte-array fields against the baseline.
+            string baselineArrays = sample.Text("otherArrays");
             ctx.AssertEqual(sample.Bool("hasNote"), (bool?)false, "server baseline has no note");
 
             var trace = Watch(scope, fixture);
@@ -1464,8 +1480,8 @@ namespace Volund.Scenarios.Groups
                 yield return s_query.Ask(ctx, args, got => sample = got);
                 if (sample == null || ctx.Failed) yield break;
                 ctx.AssertEqual(sample.Bool("hasNote"), (bool?)true, $"live sample {second} has the note");
-                ctx.AssertEqual(sample.Text("withoutNote"), baselineFields, $"live sample {second} kept other serialized fields unchanged");
-                long? extra = sample.Long("size") - baseline;
+                ctx.AssertEqual(sample.Text("otherArrays"), baselineArrays, $"live sample {second} kept the other byte-array fields unchanged");
+                long? extra = sample.Long("size") - sample.Long("withoutSize");
                 ctx.Assert(extra == 80 || extra == 81, $"live sample {second} grew by {extra} bytes (80 or 81 expected)");
             }
 
@@ -1473,8 +1489,9 @@ namespace Volund.Scenarios.Groups
                 "one world second after the end");
             yield return s_query.Ask(ctx, args, got => sample = got);
             if (sample == null) yield break;
-            ctx.AssertEqual(sample.Long("size"), baseline, "server serialization size returned to baseline");
-            ctx.AssertEqual(sample.Text("withoutNote"), baselineFields, "post-hold serialized fields match the baseline");
+            ctx.AssertEqual(sample.Bool("hasNote"), (bool?)false, "the server's copy has no note one world second after the end");
+            ctx.AssertEqual(sample.Long("size"), sample.Long("withoutSize"), "the note adds nothing to the serialization after the end");
+            ctx.AssertEqual(sample.Text("otherArrays"), baselineArrays, "post-hold byte-array fields match the baseline");
             yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
         }
 

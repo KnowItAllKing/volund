@@ -51,7 +51,8 @@ Rules for every run:
 
 5. **`server.owner-request.loopback`**
    - First, the local path. The client sends a request for a loaded creature it owns. The handler runs once on the client, and `request.From` equals, field for field, what the server's `Peers.TryIdentify(clientId)` returns. `answered` gives `Admitted` with `OwnerSeen` equal to the client's own peer ID.
-   - The client's character dies and respawns. A request sent 2 s after the respawn carries `From.ReportedCharacter` equal to the new `Peers.KeyOf(Player.m_localPlayer)`.
+   - The client's character dies. With the respawn screen held after the dead character is gone, the server's `Peers.TryIdentify(clientId)` still returns true with the client's peer ID and `ReportedPlayerId` 0, and still returns true 2 s later.
+   - The client respawns. A request sent 2 s after the respawn carries `From.ReportedCharacter` equal to the new `Peers.KeyOf(Player.m_localPlayer)`.
    - Then the relay path. The client sends while its own copy of the creature names another owner, or none, and the server's copy names the client when the request arrives. A test-only server plugin can set the server's copy. In game this order is hard to arrange, because the request usually arrives before the object update.
      - The handler runs once, on the client. The handler count is 1.
      - `answered` gives `Admitted` with `OwnerSeen` equal to the client's own peer ID and `Connection.Peer == Peers.Local`.

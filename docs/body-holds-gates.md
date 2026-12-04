@@ -170,6 +170,12 @@ These need a second account and cannot run today. Synchronize the machines' cloc
     - On a single player or host started with `--volund-test-outages`, claim a creature with `CreatureBodies.Claim`, activate the lease and let it drive two fixed steps.
     - Inject a test outage on the bodies service and deliver it. Within three fixed steps the lease ends, and its `ended` callback receives `MotionEnd.Faulted`, not `OwnershipLost`.
 
+## Hold slots across a relog on one client on a dedicated server
+
+25. **`server.holds.relog-slots`**
+    - The server reads the client's player ID from its character. The client holds four creatures it owns with 55 s holds, all `Committed`, then leaves and rejoins.
+    - Once the server again reads the same player ID, and while the four holds are still live, a hold request for a fifth creature returns `Aborted` with `Reason == "Invalid request, occupied body or capacity reached"`, and its `tryPay` never runs.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -181,6 +187,7 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 | `server.holds.rebuild-alive` | one client on a dedicated server | yes |
 | `server.holds.from-server` | one client on a dedicated server | yes |
 | `server.holds.relog-payer` | one client on a dedicated server | no |
+| `server.holds.relog-slots` | one client on a dedicated server | no |
 | `server.holds.owner-relog` | one client on a dedicated server | yes |
 | `server.holds.slow-payer` | one client on a dedicated server | no |
 | `server.holds.restart` | one client on a dedicated server | yes |

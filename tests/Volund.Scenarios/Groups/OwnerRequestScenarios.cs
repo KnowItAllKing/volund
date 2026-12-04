@@ -1313,15 +1313,19 @@ namespace Volund.Scenarios.Groups
             yield return Waits.Until(ctx, () => Player.m_localPlayer == null, 20f, "the dead character is gone");
             if (ctx.Failed) yield break;
             ServerReply characterless = null;
-            yield return Poll(ctx, new[] { "identity" }, r => r.Long("player") == 0L,
+            yield return Poll(ctx, new[] { "identity" }, r => r.Bool("known") == true && r.Long("player") == 0L,
                 "server reads no player ID while the client has no character", r => characterless = r);
             if (characterless == null) yield break;
             ctx.AssertEqual(characterless.Bool("known"), true, "server Peers.TryIdentify identifies the client with no character");
             ctx.Assert(characterless.Long("peer") == me, "the identity is this client's connection");
             yield return ctx.WaitRealtime(2f);
             ctx.Assert(Player.m_localPlayer == null, "the respawn screen was held throughout");
+            characterless = null;
             yield return s_query.Ask(ctx, new[] { "identity" }, r => characterless = r);
             ctx.AssertEqual(characterless?.Bool("known"), true, "server still identifies the client 2 s later, before the respawn");
+            ctx.Assert(characterless?.Long("peer") == me && characterless.Long("player") == 0L &&
+                characterless.Long("charUser") == 0L && characterless.Long("charId") == 0L,
+                "2 s later the identity is still this connection with no player ID and no character");
             s_holdRespawn = false;
 
             Player respawned = null;

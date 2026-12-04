@@ -53,53 +53,71 @@ public partial class BodyHoldTests
         Assert.Equal((4, 1), (paid, refused));
     }
 
-    // Across a relog the old connection's live holds and unsettled receipts stay keyed by its player ID. Until the new
-    // character arrives the new connection pays under its new peer ID, so none of them count against it: the player has
-    // eight slots taken for that window. Once the character arrives they count again, with the window's four.
+    // Across a relog the old connection's live holds and unsettled receipts stay keyed by its player ID. The new
+    // connection is a separate client reporting the same player, so no old ticket can query and move an operation onto
+    // it. Until its character arrives it pays under its own peer ID, and the old holds and receipts do not count: four
+    // more are admitted. Once the character arrives the old two holds and two receipts fill the cap on their own.
     [Fact]
     public void ARelogWithoutACharacterPaysUnderTheNewConnectionAlone()
     {
-        var kit = new NetKit(2);
+        var kit = new NetKit(3);
         var owner = kit.Clients[0];
-        var payer = kit.Clients[1];
+        var before = kit.Clients[1];
+        var after = kit.Clients[2];
         var server = kit.Server.Holds.Register(Source, new Rules());
         owner.Holds.Register(Source, new Rules());
-        var scope = payer.Holds.Register(Source, new Rules());
-        Assert.True(kit.RunUntil(() => kit.Server.Ready.Count == 2 && owner.Ready.Count > 0 && payer.Ready.Count > 0, 2));
+        var old = before.Holds.Register(Source, new Rules());
+        var scope = after.Holds.Register(Source, new Rules());
+        Assert.True(kit.RunUntil(() => kit.Server.Ready.Count == 3 && owner.Ready.Count > 0 && before.Ready.Count > 0, 2));
+        kit.Disconnect(after);
         Assert.True(kit.RunUntilServerHasCharacters());
         var bodies = Enumerable.Range(0, 11).Select(i => kit.Spawn("body", default, owner)).ToList();
         foreach (var body in bodies) Assert.True(kit.RunUntilServerHas(body));
-        int paid = 0, refused = 0;
-        void Ask(int i, double seconds) => scope.Request(bodies[i].Key, Array.Empty<byte>(), seconds, () => { paid++; return true; },
-            _ => { }, h => { if (h.Kind == HoldOutcomeKind.Aborted) refused++; });
+        int paid = 0;
+        var decided = new Dictionary<Guid, HoldOutcomeKind>();
+        HoldTicket Ask(BodyHoldScope from, int i, double seconds) => from.Request(bodies[i].Key, Array.Empty<byte>(), seconds,
+            () => { paid++; return true; }, _ => { }, h => decided.TryAdd(h.HoldId, h.Kind));
+        HoldOutcomeKind Decision(HoldTicket t)
+        {
+            Assert.True(kit.RunUntil(() => decided.ContainsKey(t.Id), 3));
+            return decided[t.Id];
+        }
+        (int, int) Server() => (CountEntries(server, "operations"), CountEntries(server, "receipts"));
 
         // Two live holds, and two short ones whose end the payer never hears: their receipts stay on the server.
-        Ask(0, 30); Ask(1, 30); Ask(2, 1); Ask(3, 1);
+        Ask(old, 0, 30); Ask(old, 1, 30); Ask(old, 2, 1); Ask(old, 3, 1);
         Assert.True(kit.RunUntil(() => paid == 4, 3));
-        kit.Link(kit.Server, payer).Hold();
+        kit.Link(kit.Server, before).Hold();
         kit.RunUntil(() => false, 2.5f);
-        Assert.Equal((2, 2), (CountEntries(server, "operations"), CountEntries(server, "receipts")));
+        Assert.Equal((2, 2), Server());
+        kit.Disconnect(before);
 
         kit.CharacterDelay = double.PositiveInfinity;
-        kit.Disconnect(payer);
-        kit.Link(kit.Server, payer).Release();
-        kit.Relog(payer);
-        Assert.True(kit.RunUntil(() => kit.Server.Ready.Contains(payer.Peer) && payer.Ready.Count > 0, 2));
-        Assert.Equal(0, Identified(kit, payer));
-        Assert.Equal((2, 2), (CountEntries(server, "operations"), CountEntries(server, "receipts")));
-        for (int i = 4; i < 9; i++) Ask(i, 30);
-        Assert.True(kit.RunUntil(() => paid + refused == 9, 3));
-        Assert.Equal(0, Identified(kit, payer));
-        Assert.Equal((8, 1), (paid, refused));
-        Assert.Equal((6, 2), (CountEntries(server, "operations"), CountEntries(server, "receipts")));
+        after.ReportedPlayerId = before.ReportedPlayerId;
+        kit.Connect(after);
+        Assert.True(kit.RunUntil(() => kit.Server.Ready.Contains(after.Peer) && after.Ready.Count > 0, 2));
+        Assert.Equal(0, Identified(kit, after));
+        var window = Enumerable.Range(4, 5).Select(i => Ask(scope, i, 30)).ToList();
+        int Decided(HoldOutcomeKind kind) => window.Count(t => decided.TryGetValue(t.Id, out var k) && k == kind);
+        Assert.True(kit.RunUntil(() => Decided(HoldOutcomeKind.Committed) == 4 && Decided(HoldOutcomeKind.Aborted) == 1, 3));
+        Assert.Equal(0, Identified(kit, after));
+        Assert.Equal(8, paid);
+        Assert.Equal((6, 2), Server());
 
+        // Free the window's four: only the old connection's holds and receipts remain.
+        foreach (var t in window.Where(t => decided[t.Id] == HoldOutcomeKind.Committed)) Assert.True(scope.Release(t.Id));
+        Assert.True(kit.RunUntil(() => Server() == (2, 2), 3));
         kit.CharacterDelay = .1;
-        kit.Respawn(payer);
-        Assert.True(kit.RunUntilServerHasCharacter(payer));
-        Assert.Equal(payer.ReportedPlayerId, Identified(kit, payer));
-        Ask(9, 30); Ask(10, 30);
-        Assert.True(kit.RunUntil(() => paid + refused == 11, 3));
-        Assert.Equal((8, 3), (paid, refused));
+        kit.Respawn(after);
+        Assert.True(kit.RunUntilServerHasCharacter(after));
+        Assert.Equal(before.ReportedPlayerId, Identified(kit, after));
+        Assert.Equal(HoldOutcomeKind.Aborted, Decision(Ask(scope, 9, 20)));
+        Assert.Equal(8, paid);
+
+        // Control: once the old holds have ended (30 s) and their receipts expired (60 s later), the same request is admitted.
+        Assert.True(kit.RunUntil(() => Server() == (0, 0), 95));
+        Assert.Equal(HoldOutcomeKind.Committed, Decision(Ask(scope, 9, 20)));
+        Assert.Equal(9, paid);
     }
 
     private static long Identified(NetKit kit, KitMachine client)

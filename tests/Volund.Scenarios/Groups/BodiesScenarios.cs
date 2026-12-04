@@ -271,7 +271,11 @@ namespace Volund.Scenarios.Groups
         {
             var casters = creature.GetComponentsInChildren<Collider>()
                 .Where(c => c.enabled && !c.isTrigger && c.attachedRigidbody == body).ToList();
-            if (casters.Count == 1) return true;
+            if (casters.Count == 1)
+            {
+                ctx.Assert(true, F("exactly 1 collider on the creature's rigidbody casts a capture ray ({0})", casters[0].name));
+                return true;
+            }
             ctx.Fail(F("fixture: {0} colliders on the creature's rigidbody would cast a capture ray ({1}); the row checks one " +
                 "part's ray and needs exactly one", casters.Count, string.Join(", ", casters.Select(c => c.name))));
             return false;

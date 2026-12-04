@@ -30,6 +30,9 @@ namespace Volund.Scenarios.Groups
         private const int SpotBearings = 6;
         // A spawned boar starts this far above its ground, clear of anything on it, and falls into place.
         private const float Drop = .5f;
+        // Standing: physics steps before the first look, and the speed under which the creature counts as settled.
+        private const int StandSteps = 15;
+        private const float Still = .1f;
 
         public override string Name => "bodies";
 
@@ -58,8 +61,7 @@ namespace Volund.Scenarios.Groups
                 yield return Creatures.Spawn(ctx, Creatures.Boar, ground.Value + Vector3.up * Drop, c => creature = c);
                 if (creature == null) yield break;
                 bool standing = false;
-                yield return Waits.Until(ctx, () => creature && creature.IsOnGround(), 5f, "the creature stands on the ground",
-                    ok => standing = ok);
+                yield return Stand(ctx, creature, IsTerrain, "the creature stands on the terrain", ok => standing = ok);
                 if (!standing) yield break;
                 var body = creature.GetComponent<Rigidbody>();
                 var part = MainPart(creature, body);
@@ -135,7 +137,7 @@ namespace Volund.Scenarios.Groups
                 yield return Creatures.Spawn(ctx, Creatures.Boar, new Vector3(floorAt.x, top + Drop, floorAt.z), c => second = c);
                 if (second == null) yield break;
                 standing = false;
-                yield return Waits.Until(ctx, () => second && second.IsOnGround(), 5f, "the second creature stands on the floor",
+                yield return Stand(ctx, second, g => g.transform.IsChildOf(floor.transform), "the second creature stands on the floor",
                     ok => standing = ok);
                 if (!standing) yield break;
                 var secondBody = second.GetComponent<Rigidbody>();
@@ -207,6 +209,23 @@ namespace Volund.Scenarios.Groups
             var view = c.GetComponentInParent<ZNetView>();
             return F("{0} (layer {1}, prefab root {2})", c.name, LayerMask.LayerToName(c.gameObject.layer),
                 view ? view.name : c.transform.root.name);
+        }
+
+        // A spawned creature stands once physics has run long enough for a touch to count, its last ground collider is the
+        // expected one, and it has settled. A fresh character reads as on the ground: IsOnGround is m_lastGroundTouch < .2 s,
+        // which starts at 0 and grows only in FixedUpdate (Character.cs:412, 1436, 2860-2866). So the steps come first.
+        private static IEnumerator Stand(TestContext ctx, Character creature, System.Func<Collider, bool> expected, string what,
+            System.Action<bool> stood)
+        {
+            yield return Waits.FixedSteps(StandSteps);
+            var body = creature ? creature.GetComponent<Rigidbody>() : null;
+            bool ok = false;
+            yield return Waits.Until(ctx, () => creature && body && creature.IsOnGround() &&
+                creature.GetLastGroundCollider() is Collider g && g && expected(g) && body.linearVelocity.magnitude < Still,
+                5f, what, held => ok = held);
+            var ground = creature ? creature.GetLastGroundCollider() : null;
+            ctx.Log(F("{0}: last ground {1}", what, ground ? Named(ground) : "none"));
+            stood(ok);
         }
 
         // The creature's largest solid collider on its own rigidbody: the part whose ray decides the capture here.

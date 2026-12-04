@@ -95,11 +95,21 @@ namespace Volund.Net
         private readonly Recent submitted = new Recent(), credited = new Recent();
         internal readonly ReportWindow Reports = new ReportWindow();
         private readonly Queue<double> sends = new Queue<double>();
-        private readonly Queue<(PeerConnection Peer, long Player, byte[] Bytes, double Until)> retries = new Queue<(PeerConnection, long, byte[], double)>();
+        // The connection generations a kill's notice was handed to, shared by that kill's sends, held entries and retries,
+        // so one connection generation gets one frame per kill whichever contributor ID it reports. A connection is added
+        // only when the notice entry of one distinct contributor ID is handed over, and that entry then ends, so the set
+        // holds at most one connection per distinct non-zero contributor ID in the report. Only the kill's held and retry
+        // entries refer to it, so it is released with the kill's last entry.
+        private sealed class KillSends
+        {
+            internal readonly HashSet<PeerConnection> Sent = new();
+        }
+        // Until is the 5 s retry deadline; HoldUntil, the contributor's hold window, 60 s from forwarding.
+        private readonly Queue<(PeerConnection Peer, long Player, byte[] Bytes, double Until, double HoldUntil, KillSends Kill)> retries = new();
         // On the server, notices for contributors no single connection reported when the kill was forwarded, oldest first.
         private const double HoldSeconds = 60;
         private const int HoldCapacity = 256;
-        private readonly List<(long Player, byte[] Bytes, double Until)> held = new();
+        private readonly List<(long Player, byte[] Bytes, double Until, KillSends Kill)> held = new();
         private double nextHeld;
         internal int HeldNotices => held.Count;
 
@@ -261,12 +271,7 @@ namespace Volund.Net
             if (closed || guard.InCallback || guard.ShutdownPending || peers.Local == 0) return;
             Reports.Expire(world.Now);
             ExpireRate(sends, world.Now);
-            for (int i = retries.Count; i > 0; i--)
-            {
-                var retry = retries.Dequeue();
-                if (retry.Until > world.Now && peers.IsCurrent(retry.Peer) && world.Player(retry.Peer) == retry.Player &&
-                    notice.ToPeer(retry.Peer, retry.Bytes) == SendResult.RateLimited) retries.Enqueue(retry);
-            }
+            if (retries.Count != 0) Retry();
             if (held.Count != 0) Redeliver();
             Sweep.Departed(rates, peers, departed);
             while (outgoing.Count > 0 && sends.Count < PerPeer && peers.IsCurrent(peers.Connection(peers.Server)))
@@ -320,17 +325,23 @@ namespace Volund.Net
         {
             var recipients = report.Contributions.Where(c => c.PlayerId != 0).Select(c => c.PlayerId).ToHashSet();
             var destinations = Destinations(recipients);
+            var kill = new KillSends();
+            double holdUntil = world.Now + HoldSeconds;
             foreach (long player in recipients)
             {
-                if (destinations.TryGetValue(player, out var connection) && connection != default) Send(connection, player, payload);
-                else
-                {
-                    // No one connection reports this contributor now: hold the notice for when one does.
-                    if (held.Count == 0) nextHeld = world.Now + 1;
-                    if (held.Count >= HoldCapacity) held.RemoveAt(0);
-                    held.Add((player, payload, world.Now + HoldSeconds));
-                }
+                if (destinations.TryGetValue(player, out var connection) && connection != default) Send(connection, player, payload, holdUntil, kill);
+                // No one connection reports this contributor now: hold the notice for when one does.
+                else Hold((player, payload, holdUntil, kill));
             }
+        }
+        // Kept in deadline order, ties first come first; at the cap the earliest deadline leaves.
+        private void Hold((long Player, byte[] Bytes, double Until, KillSends Kill) entry)
+        {
+            if (held.Count == 0) nextHeld = world.Now + 1;
+            int at = held.Count;
+            while (at > 0 && held[at - 1].Until > entry.Until) at--;
+            held.Insert(at, entry);
+            if (held.Count > HoldCapacity) held.RemoveAt(0);
         }
         // Exactly one ready connection (or this machine) whose current character reports the ID. Conflicting identity
         // reports do not identify one destination: the ID maps to the default connection.
@@ -346,10 +357,33 @@ namespace Volund.Net
             }
             return destinations;
         }
-        private void Send(PeerConnection connection, long player, byte[] payload)
+        // A connection generation the kill already reached is skipped: the entry is done.
+        private void Send(PeerConnection connection, long player, byte[] payload, double holdUntil, KillSends kill)
         {
-            if (peers.IsCurrent(connection) && notice.ToPeer(connection, payload) == SendResult.RateLimited && retries.Count < 1024)
-                retries.Enqueue((connection, player, payload, world.Now + 5));
+            if (!peers.IsCurrent(connection) || kill.Sent.Contains(connection)) return;
+            var result = notice.ToPeer(connection, payload);
+            if (result == SendResult.Sent || result == SendResult.Queued) kill.Sent.Add(connection);
+            else if (result == SendResult.RateLimited && retries.Count < 1024)
+                retries.Enqueue((connection, player, payload, world.Now + 5, holdUntil, kill));
+        }
+        // Each retry still needs its connection generation to be the one connection reporting the contributor. If it is
+        // not, nothing is sent and the notice goes back to the hold while the contributor's 60 s last, else it is dropped.
+        private void Retry()
+        {
+            var destinations = Destinations(retries.Select(r => r.Player).ToHashSet());
+            for (int i = retries.Count; i > 0; i--)
+            {
+                var r = retries.Dequeue();
+                if (r.Until <= world.Now || r.Kill.Sent.Contains(r.Peer)) continue;
+                if (!peers.IsCurrent(r.Peer) || !destinations.TryGetValue(r.Player, out var only) || only != r.Peer)
+                {
+                    if (r.HoldUntil > world.Now) Hold((r.Player, r.Bytes, r.HoldUntil, r.Kill));
+                    continue;
+                }
+                var result = notice.ToPeer(r.Peer, r.Bytes);
+                if (result == SendResult.RateLimited) retries.Enqueue(r);
+                else if (result == SendResult.Sent || result == SendResult.Queued) r.Kill.Sent.Add(r.Peer);
+            }
         }
         // Held notices leave at their deadline, sending nothing; once a second the rest are resolved again.
         private void Redeliver()
@@ -362,7 +396,7 @@ namespace Volund.Net
             for (int i = 0; i < held.Count; i++)
             {
                 var h = held[i];
-                if (destinations.TryGetValue(h.Player, out var connection) && connection != default) Send(connection, h.Player, h.Bytes);
+                if (destinations.TryGetValue(h.Player, out var connection) && connection != default) Send(connection, h.Player, h.Bytes, h.Until, h.Kill);
                 else held[kept++] = h;
             }
             held.RemoveRange(kept, held.Count - kept);

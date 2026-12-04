@@ -37,17 +37,37 @@ Rules for every run:
 
 ## The smallest set before release
 
-A release is not tagged until every scenario in this table passes on both builds where its side allows. Scenarios marked `2C` need a second client account and are not in this set.
+For 0.7.0, every runnable row in this set must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
 
 | Service | Scenarios |
 |---|---|
-| Boot ([releasing.md](releasing.md)) | `boot.server`, `boot.client`, `boot.compare-live`, `boot.host` |
-| Peer channel | `channel.local`, `server.channel.hello`, `server.channel.loopback`, `server.channel.admin`, `server.channel.vanilla-peer` |
-| World clock | `clock.ready`, `clock.sleep-limit`, `server.clock.sleep-limit`, `server.clock.validity`, `server.clock.headless`, `server.clock.vanilla` |
-| Damage credit and floors | `credit.vanilla-unchanged`, `credit.direct`, `credit.status.poison`, `credit.corpse`, `credit.sync-cost`, `credit.receive-parity`, `credit.vanilla-server`, `health.floor.paths`, `server.health.floor`, `server.credit.report`, `server.credit.request-own` |
-| Owner requests | `owner-request.local`, `server.owner-request.from-server`, `server.owner-request.unloaded` |
-| Server records | `records.local`, `latch.local`, `server.records.exclusion`, `server.records.request`, `server.records.tamper`, `server.records.forged-vehicle`, `server.records.restart`, `server.records.crash`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.save-cost`, `server.records.fail-closed` |
-| Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep` |
-| All services | `server.all.idle-cost`, `server.all.busy`, `server.all.peer-fault` |
+| Boot ([releasing.md](releasing.md)) | `boot.server`, `boot.client`, `boot.compare-live` (at the release candidate), `boot.host` |
+| Peer channel | `channel.local`, `server.channel.hello`, `server.channel.loopback`, `server.channel.admin` |
+| World clock | `clock.sleep-limit`, `server.clock.sleep-limit`, `server.clock.validity`, `server.clock.headless` |
+| Damage credit and floors | `credit.direct`, `credit.status.poison`, `credit.corpse`, `health.floor.paths`, `server.health.floor`, `server.credit.request-own`, `server.credit.credited` |
+| Owner requests | `owner-request.local`, `server.owner-request.unloaded` |
+| Server records | `records.local`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
+| Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
+
+### Not proven in a game for 0.7.0
+
+- `server.records.crash`. The bench must reopen the same world after an unsaved quit. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run. This is first on the 0.7.1 list.
+- `server.clock.vanilla`. The bench cannot yet declare a server without Volund. No in-game coverage. Due in 0.7.1.
+- `credit.vanilla-server`. The bench cannot yet declare a server without Volund for the restart. No in-game coverage. Due in 0.7.1.
+- `server.channel.vanilla-peer`. The bench cannot yet declare a server without Volund. The protocol mismatch check also needs a second protocol build. No in-game coverage. Due in 0.7.1.
+- `credit.receive-parity`. Needs a second client and a mixed installation with credit off. No in-game coverage. Runs when a second account is available.
+- `server.credit.report`. Needs a second client as spectator and control over lookup, forwarding and restart timing. No in-game coverage. Runs when a second account is available.
+- `credit.vanilla-unchanged`. No row is registered and there is no in-game coverage. Write the row with the Volund-free setup in 0.7.1.
+- `server.all.idle-cost`. Needs a Volund-free baseline and a Unity profiler capture. `IdleCostTests` and `KeyEqualityTests` cover the logic off-game. Follows.
+- `credit.sync-cost`. Needs a switch to turn credit off in the same build and capture of individual sends. No in-game coverage. Due in 0.8.
+- `server.all.busy`. Needs public per-service rate-limit counters and a server-side workload fixture. No in-game coverage. Due in 0.8.
+- `server.all.peer-fault`. Needs a way to force faults on a dedicated server. A consumer mod exercises fallback after client outages. The dedicated fault and its dependency effects still need a run. Due in 0.8.
+- `server.owner-request.from-server`. Needs a fixture that fills the world-sync queue. `server.owner-request.unloaded` and `server.owner-request.rebuild` cover the path without pressure. Follows.
+- `server.records.exclusion`. Needs a modpack setup that can run the restart check. A consumer mod's pack runs exercise records beside six third-party mods without asserting the order. Follows.
+- `server.records.forged-vehicle`. Needs an edited save because the game never saves the non-persistent vehicle. The kit's tests cover the forged object. Follows.
+- `server.records.fail-closed`. Needs a listen host with a remote client and a way to force startup and replication faults. The kit's tests cover the filter failures. Follows.
+- `clock.ready`. Needs a listen host to check readiness after a saved reload or failed load. The kit's tests cover the logic. `server.clock.validity`, `clock.sleep-limit` and `server.clock.headless` cover ordinary loads in a game. Follows.
+- `holds.local.pause-locomotion`. Needs a public service stop and fixtures for setup timeout, world exit, reload and ownership change. A consumer mod's creature-pause row covers the pause while the hold is live. The endings still need a run. The row stays explicit-only until its endings have fixtures.
+- `holds.local.unload-ending`. Explicit-only: it destroys the Volund plugin object on a listen host while a hold is live. No in-game coverage.
 
 What stays unproven until two real clients exist: a relay between clients keeping the true sender, and membership events; credit on another client's creature, the handoff of a ledger summary and status credit across owners; a request to a body another client owns, an owner whose view lags and two machines that both believe they own; the hold fence across a real ownership change (no two machines driving one body), observer notes and forged releases; account isolation, binding and the latch race; client clocks agreeing at a schedule boundary; a floor after an ownership transfer. The off-game kit proves the rules of each, but not the game's real ownership timing.

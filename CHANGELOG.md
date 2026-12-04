@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The [release gates](docs/release-gates.md) list the required game runs and the cases still unproven in a game for 0.7.0. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run.
+
 - **Declare the version you need.** A mod that uses anything added in this release must declare `[BepInDependency(Volund.Api.PluginGuid, "0.7.0")]` (or its manifest's equivalent). Without the version it loads beside 0.6.0 and fails at its first call.
 - **Upgrading from 0.6.0:** recompile nothing; install this release on the server and every client. The changes a 0.6.0 consumer can notice are listed under "Changed for existing consumers" below.
 - `Volund.Contracts` gains `ObjectKey`, the session-local key of a network object, and `Schedule`. `ObjectKey`, `RecordSubject`, `CreditTag`, `PeerIdentity` and `HoldObservation` compare by value and hash well, so they work as dictionary keys without allocating per lookup.

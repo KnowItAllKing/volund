@@ -483,6 +483,7 @@ namespace Volund.Scenarios.Groups
         private static LargeWorldJob s_largeJob;
         private static Harmony s_measureHarmony;
         private static int s_measureVehicleWrites;
+        private static readonly HashSet<ZDOID> s_measureVehicleIds = new HashSet<ZDOID>();
         private static bool s_measureStorageDirty;
         private static Harmony s_faultHarmony;
         private static bool s_faultSyncArmed;
@@ -724,7 +725,11 @@ namespace Volund.Scenarios.Groups
 
         private static void BeforeSetDirtySector(ZDO zdo)
         {
-            if (zdo != null && zdo.GetPrefab() == VehicleHash) s_measureVehicleWrites++;
+            if (zdo == null || zdo.GetPrefab() != VehicleHash) return;
+            // One vehicle rewrite reaches SetDirtySector once per changed field plus Volund's own dirty call,
+            // so the row counts distinct vehicles and reports the raw calls separately.
+            s_measureVehicleWrites++;
+            s_measureVehicleIds.Add(zdo.m_uid);
         }
 
         private static void FaultSyncPrefix(ZDOMan.ZDOPeer __0, ref List<ZDO> __1)
@@ -989,6 +994,7 @@ namespace Volund.Scenarios.Groups
             var sw = new Stopwatch();
             var original = ZNet.WorldSaveStarted;
             s_measureVehicleWrites = 0;
+            s_measureVehicleIds.Clear();
             s_measureStorageDirty = false;
             s_measureHarmony = new Harmony(ScenarioPlugin.Guid + ".records.measure");
             try
@@ -1013,7 +1019,8 @@ namespace Volund.Scenarios.Groups
             }
             long chunkBytes = GetRecordChunkFileSize();
             a.Put("ms", sw.Elapsed.TotalMilliseconds)
-                .Put("writes", s_measureVehicleWrites)
+                .Put("writes", s_measureVehicleIds.Count)
+                .Put("dirtyCalls", s_measureVehicleWrites)
                 .Put("storageDirty", s_measureStorageDirty)
                 .Put("chunkBytes", chunkBytes);
             return null;

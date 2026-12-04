@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A held body rebuilt on its owner asks the server for its full terms as soon as it loads, when a renewal arrived while it was unloaded, instead of waiting for the next renewal: about a round trip instead of up to one resend interval. It sends the same `Refresh` frame as `BodyHoldScope.Refresh`, which a 0.7.0 server already accepts.
+
 ## 0.7.0 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the required game runs and the cases still unproven in a game for 0.7.0. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run.

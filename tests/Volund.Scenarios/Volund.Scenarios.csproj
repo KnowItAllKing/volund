@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    In-game scenarios for Volund: a test-only BepInEx plugin that registers scenarios with an external test harness.
+    It is not part of Volund.slnx and never ships: scripts/package.sh does not stage it, and the release guard refuses
+    a staged scenario or harness assembly. See README.md.
+
+    The harness is not part of this repository. Two properties, with no default, say where its build is:
+      BenchHarnessDir  a folder holding the built Bench.Harness.dll (referenced, never copied)
+      BenchHooksDir    a folder holding the harness's source-only helpers (VolundHooks.cs is compiled in)
+    Set them on the command line (-p:BenchHarnessDir=...) or in the environment.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>Volund.Scenarios</AssemblyName>
+    <RootNamespace>Volund.Scenarios</RootNamespace>
+    <Version>0.1.0</Version>
+    <DebugType>portable</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <MSBuildWarningsAsMessages>MSB3277;MSB3243</MSBuildWarningsAsMessages>
+    <!-- The one place that names the harness's files; the bench's own layout is a change here only. -->
+    <HarnessAssemblyFile>$([MSBuild]::EnsureTrailingSlash('$(BenchHarnessDir)'))Bench.Harness.dll</HarnessAssemblyFile>
+    <HooksSourceFile>$([MSBuild]::EnsureTrailingSlash('$(BenchHooksDir)'))VolundHooks.cs</HooksSourceFile>
+  </PropertyGroup>
+
+  <Target Name="RequireBenchHarness" BeforeTargets="ResolveAssemblyReferences;CoreCompile">
+    <Error Condition="'$(BenchHarnessDir)' == '' or '$(BenchHooksDir)' == ''"
+           Text="Volund.Scenarios needs the test harness: set BenchHarnessDir (folder of Bench.Harness.dll) and BenchHooksDir (folder of VolundHooks.cs)." />
+    <Error Condition="!Exists('$(HarnessAssemblyFile)') or !Exists('$(HooksSourceFile)')"
+           Text="Volund.Scenarios needs the test harness: no Bench.Harness.dll in BenchHarnessDir or no VolundHooks.cs in BenchHooksDir." />
+  </Target>
+
+  <ItemGroup>
+    <Compile Include="$(HooksSourceFile)" Link="Bench/VolundHooks.cs" Condition="'$(BenchHooksDir)' != ''" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Bench.Harness" Condition="'$(BenchHarnessDir)' != ''">
+      <HintPath>$(HarnessAssemblyFile)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="$(LibDir)bepinex/BepInEx.dll" Private="false" />
+    <Reference Include="$(LibDir)bepinex/0Harmony.dll" Private="false" />
+    <Reference Include="$(LibDir)game/assembly_valheim.dll" Private="false" />
+    <Reference Include="$(LibDir)game/assembly_utils.dll" Private="false" />
+    <Reference Include="$(LibDir)game/UnityEngine.dll" Private="false" />
+    <Reference Include="$(LibDir)game/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(LibDir)game/UnityEngine.PhysicsModule.dll" Private="false" />
+  </ItemGroup>
+
+  <!-- Volund is deployed as its own plugin: referenced as a mod would, never copied into this plugin's folder. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Volund/Volund.csproj" Private="false" />
+    <ProjectReference Include="../../src/Volund.Contracts/Volund.Contracts.csproj" Private="false" />
+  </ItemGroup>
+</Project>

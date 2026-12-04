@@ -30,6 +30,7 @@ namespace Volund.Checking
         AwaitingScenario,
         /// <summary>The check itself failed (an exception while inspecting); treated as a failure.</summary>
         Error,
+        NotApplicable,
     }
 
     internal static class EntryOutcomes
@@ -42,6 +43,7 @@ namespace Volund.Checking
                 case EntryOutcome.Missing: return "missing";
                 case EntryOutcome.Changed: return "changed";
                 case EntryOutcome.UnverifiableOffline: return "unverifiable-offline";
+                case EntryOutcome.NotApplicable: return "not-applicable";
                 case EntryOutcome.Deferred: return "deferred";
                 case EntryOutcome.AwaitingScenario: return "awaiting-scenario";
                 default: return "error";
@@ -167,6 +169,7 @@ namespace Volund.Checking
             FieldView f = type.Fields.FirstOrDefault(x => x.Name == d.Name);
             if (f == null)
                 return new EntryResult(d, EntryOutcome.Missing, detail: $"No field named '{d.Name}' is declared on {d.DeclaringType}." + OtherMemberHint(type, d.Name, "field"));
+            if (d.FingerprintConstant && !f.Literal) return new EntryResult(d, EntryOutcome.Changed, detail: "Expected a literal field.");
             if (f.Type == d.FieldType && f.IsStatic == (d.Scope == Scope.Static))
                 return new EntryResult(d, EntryOutcome.Ok, found: f.Describe, native: f.Native);
             string what = f.Type != d.FieldType ? "type" : "staticness";

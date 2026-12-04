@@ -30,6 +30,32 @@ namespace Volund.Tests
             return (check, warnings, reportPath);
         }
 
+        [Theory]
+        [InlineData(true, false, "dedicated server")]
+        [InlineData(false, true, "host")]
+        [InlineData(false, false, "client")]
+        public void WorldProbeReportsRoleAndSkipsOnlyDedicatedAnimatorNeeds(bool dedicated, bool host, string role)
+        {
+            var catalog = FixtureDependencies.Catalog();
+            var lines = new List<string>();
+            var check = new SelfCheck(catalog, lines.Add, lines.Add);
+            check.Run(new ReflectionView(new[] { Fixture.LoadGame() }), new GameIdentity(), dedicated);
+            check.ReportHost(host);
+            check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.Rock, EntryOutcome.Ok) });
+            check.Log();
+            var json = JsonDocument.Parse(check.Report.ToJson()).RootElement;
+            Assert.Equal(role, json.GetProperty("role").GetString());
+            Assert.Contains("role " + role, lines.Last());
+            var animator = check.ResultFor(FixtureDependencies.Forward);
+            Assert.Equal(dedicated ? EntryOutcome.NotApplicable : EntryOutcome.Deferred, animator.Outcome);
+            if (dedicated)
+            {
+                Assert.Equal("not-applicable (dedicated server)", animator.Detail);
+                Assert.DoesNotContain("deferred", lines.Last());
+            }
+            Assert.All(catalog.Services, s => Assert.Equal(ServiceState.Available, Api.GetState(s.Id)));
+        }
+
         [Fact]
         public void BeforeTheCheckServicesArePending()
         {
@@ -110,7 +136,24 @@ namespace Volund.Tests
             check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.Forward, EntryOutcome.Ok) });
             Assert.Same(disabled, Api.GetStatus("walk"));
             Assert.False(Api.IsUsable("walk"));
-            Assert.Contains(disabled, check.Report.Services);
+            var reported = Assert.Single(check.Report.Services, s => s.Service == "walk");
+            Assert.Equal(disabled.Summary, reported.Summary);
+            Assert.Equal(disabled.Failures, reported.Failures);
+        }
+
+        [Fact]
+        public void ADegradedServiceGetsANewWarningWhenDisabled()
+        {
+            var (check, warnings, _) = Run();
+            check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.Forward, EntryOutcome.Missing) });
+            check.Log();
+            check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.UpdateWalking, EntryOutcome.Missing) });
+            check.Log();
+            check.Log();
+            Assert.Single(warnings, w => w.StartsWith("Volund: walk: degraded"));
+            Assert.Single(warnings, w => w.StartsWith("Volund: walk: disabled"));
+            Assert.Equal(ServiceState.Disabled, Api.GetState("walk"));
+            ServiceStates.Deliver();
         }
 
         [Fact]
@@ -123,6 +166,8 @@ namespace Volund.Tests
             try
             {
                 check.ApplyProbe(new[] { new EntryResult(FixtureDependencies.Forward, EntryOutcome.Missing, detail: "no such parameter") });
+                Assert.Empty(seen);
+                ServiceStates.Deliver();
             }
             finally
             {
@@ -151,6 +196,40 @@ namespace Volund.Tests
             Assert.Equal("missing", entry.GetProperty("status").GetString());
             Assert.Equal("deferred", root.GetProperty("entries").EnumerateArray().Single(e => e.GetProperty("id").GetString() == "prefab.rock").GetProperty("status").GetString());
             Assert.Equal(path, Api.ReportPath);
+        }
+
+        [Fact]
+        public void RuntimeReportIncludesQueueRefusalAndKeptDropCountersInLineAndJson()
+        {
+            var (check, _, _) = Run();
+            check.Report.QueueRefusals = 7;
+            check.Report.KeptDrops = 3;
+            string line = check.Report.SummaryLine();
+            Assert.Contains("peerQueueRefusals 7", line);
+            Assert.Contains("peerKeptDrops 3", line);
+            using var doc = JsonDocument.Parse(check.Report.ToJson());
+            Assert.Equal(7, doc.RootElement.GetProperty("peerQueueRefusals").GetInt64());
+            Assert.Equal(3, doc.RootElement.GetProperty("peerKeptDrops").GetInt64());
+            Assert.Contains("peerQueueRefusals 7", doc.RootElement.GetProperty("summary").GetProperty("summaryLine").GetString());
+            Assert.Contains("peerKeptDrops 3", doc.RootElement.GetProperty("summary").GetProperty("summaryLine").GetString());
+        }
+
+        [Fact]
+        public void RuntimeIdentityHasTheOfflineModuleIdWithoutAFileHash()
+        {
+            var game = Fixture.LoadGame();
+            var loaded = new ReflectionView(new[] { game });
+            var identity = new GameIdentity();
+            loaded.RecordIdentity(identity, Fixture.GameAssembly);
+            using var disk = new CecilView(Fixture.GameDir());
+            var offline = disk.Identity(Fixture.GameAssembly);
+            var report = new CheckReport { Mode = "runtime", Game = identity };
+            using var json = JsonDocument.Parse(report.ToJson());
+            var entry = json.RootElement.GetProperty("game").GetProperty("assemblies")[0];
+            Assert.Equal(game.ManifestModule.ModuleVersionId.ToString(), entry.GetProperty("mvid").GetString());
+            Assert.Equal(offline.Mvid, entry.GetProperty("mvid").GetString());
+            Assert.False(entry.TryGetProperty("sha256", out _));
+            Assert.Equal(64, offline.Sha256.Length);
         }
 
         [Fact]

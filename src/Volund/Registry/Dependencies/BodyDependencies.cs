@@ -4,7 +4,10 @@ namespace Volund.Registry.Dependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.Bodies) };
 
+        private static readonly Need[] LookupNeeds = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.BodyHolds) };
         private static readonly Need[] Both = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) };
+        private static readonly Need[] Records = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.ServerRecords), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.BodyHolds) };
+        private static readonly Need[] Network = { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests) };
         private static readonly Need[] NaturalContacts = { Need.Optional(ServiceCatalog.Bodies), Need.Optional(ServiceCatalog.LooseBodies) };
 
         internal static readonly MethodDependency WaterVolumeAt = Declare.Method("body.water-volume-at",
@@ -83,19 +86,19 @@ namespace Volund.Registry.Dependencies
             "Discard path points from before the displacement.", Assemblies.Valheim, "BaseAI", "m_path", Scope.Instance, "System.Collections.Generic.List<UnityEngine.Vector3>", Required);
 
         internal static readonly MethodDependency Lookup = Declare.Method("body.lookup",
-            "Resolve server data without loading a zone.", Assemblies.Valheim, "ZDOMan", "GetZDO", Scope.Instance, "ZDO", new[] { "ZDOID" }, Both);
+            "Resolve server data without loading a zone.", Assemblies.Valheim, "ZDOMan", "GetZDO", Scope.Instance, "ZDO", new[] { "ZDOID" }, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.ServerRecords), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.BodyHolds) });
 
         internal static readonly MethodDependency Owner = Declare.Method("body.owner",
-            "Resolve current authority for an object.", Assemblies.Valheim, "ZDO", "GetOwner", Scope.Instance, "long", new string[0], Both);
+            "Resolve current authority for an object.", Assemblies.Valheim, "ZDO", "GetOwner", Scope.Instance, "long", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.BodyHolds) });
 
         internal static readonly MethodDependency Find = Declare.Method("body.find",
-            "Find only the local incarnation.", Assemblies.Valheim, "ZNetScene", "FindInstance", Scope.Instance, "UnityEngine.GameObject", new[] { "ZDOID" }, Both);
+            "Find only the local incarnation.", Assemblies.Valheim, "ZNetScene", "FindInstance", Scope.Instance, "UnityEngine.GameObject", new[] { "ZDOID" }, LookupNeeds);
 
         internal static readonly MethodDependency Record = Declare.Method("body.record",
-            "Read the complete owner record.", Assemblies.Valheim, "ZDO", "GetByteArray", Scope.Instance, "byte[]", new[] { "string", "byte[]" }, Both);
+            "Read the complete owner record.", Assemblies.Valheim, "ZDO", "GetByteArray", Scope.Instance, "byte[]", new[] { "string", "byte[]" }, Records);
 
         internal static readonly MethodDependency Publish = Declare.Method("body.publish",
-            "Write a complete record on the current owner.", Assemblies.Valheim, "ZDO", "Set", Scope.Instance, "void", new[] { "string", "byte[]" }, Both);
+            "Write a complete record on the current owner.", Assemblies.Valheim, "ZDO", "Set", Scope.Instance, "void", new[] { "string", "byte[]" }, Records);
 
         internal static readonly MethodDependency Eye = Declare.Method("body.eye",
             "Measure nearest reachable contact from the caster.", Assemblies.Valheim, "Character", "GetEyePoint", Scope.Instance, "UnityEngine.Vector3", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints) });
@@ -104,65 +107,66 @@ namespace Volund.Registry.Dependencies
             "Find the nearest point on the creature.", Assemblies.Valheim, "Character", "GetCollider", Scope.Instance, "UnityEngine.CapsuleCollider", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints) });
 
         internal static readonly MethodDependency ObjectId = Declare.Method("body.objectid",
-            "Capture the object identity on selection.", Assemblies.Valheim, "Character", "GetZDOID", Scope.Instance, "ZDOID", new string[0], Both);
+            "Capture the object identity on selection.", Assemblies.Valheim, "Character", "GetZDOID", Scope.Instance, "ZDOID", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.BodyHolds) });
 
         internal static readonly MethodDependency PlayerId = Declare.Method("body.playerid",
-            "Resolve the player identity on a remote character.", Assemblies.Valheim, "ZDO", "GetLong", Scope.Instance, "long", new[] { "string", "long" }, Both);
+            "Resolve the player identity on a remote character.", Assemblies.Valheim, "ZDO", "GetLong", Scope.Instance, "long", new[] { "string", "long" }, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.ServerRecords), Need.Required(ServiceCatalog.BodyHolds) });
 
         internal static readonly PropertyDependency Scene = Declare.Property("body.scene",
-            "Resolve the current world instance.", Assemblies.Valheim, "ZNetScene", "instance", Scope.Static, "ZNetScene", true, false, Both);
+            "Resolve the current world instance.", Assemblies.Valheim, "ZNetScene", "instance", Scope.Static, "ZNetScene", true, false, LookupNeeds);
 
         internal static readonly PropertyDependency Data = Declare.Property("body.data",
-            "Resolve the current world instance.", Assemblies.Valheim, "ZDOMan", "instance", Scope.Static, "ZDOMan", true, false, Both);
+            "Resolve the current world instance.", Assemblies.Valheim, "ZDOMan", "instance", Scope.Static, "ZDOMan", true, false, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.ServerRecords), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.BodyHolds) });
 
         internal static readonly MethodDependency CancelGravity = Declare.Method("body.cancel-gravity",
             "Cancel one solver step of engine gravity when a velocity command includes gravity.",
             Assemblies.UnityPhysics, "UnityEngine.Rigidbody", "AddForce", Scope.Instance, "void",
             new[] { "UnityEngine.Vector3", "UnityEngine.ForceMode" }, Both);
 
+
         internal static readonly FieldDependency SyncedOwner = Declare.Field("body.synced-owner",
             "Wait for the vanilla transform handoff before resuming control.", Assemblies.Valheim,
-            "ZSyncTransform", "m_wasOwner", Scope.Instance, "bool", Both);
+            "ZSyncTransform", "m_wasOwner", Scope.Instance, "bool", new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) });
 
         internal static readonly FieldDependency SyncVelocity = Declare.Field("body.sync-velocity",
             "Detect a prefab that lacks velocity replication during transfer.", Assemblies.Valheim,
-            "ZSyncTransform", "m_syncBodyVelocity", Scope.Instance, "bool", Both);
+            "ZSyncTransform", "m_syncBodyVelocity", Scope.Instance, "bool", new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) });
 
         internal static readonly MethodDependency Peer = Declare.Method("body.peer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetPeer",
-            Scope.Instance, "ZNetPeer", new[] { "long" }, Both);
+            Scope.Instance, "ZNetPeer", new[] { "long" }, Network);
 
         internal static readonly MethodDependency Peers = Declare.Method("body.peers",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetPeers",
-            Scope.Instance, "System.Collections.Generic.List<ZNetPeer>", new string[0], Both);
+            Scope.Instance, "System.Collections.Generic.List<ZNetPeer>", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel) });
 
         internal static readonly MethodDependency ServerPeer = Declare.Method("body.serverpeer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetServerPeer",
-            Scope.Instance, "ZNetPeer", new string[0], Both);
+            Scope.Instance, "ZNetPeer", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.WorldClock), Need.Optional(ServiceCatalog.Diagnostics) });
 
         internal static readonly MethodDependency LocalPeer = Declare.Method("body.localpeer",
             "Resolve authenticated body endpoints from the current network session.", Assemblies.Valheim, "ZNet", "GetUID",
-            Scope.Static, "long", new string[0], Both);
+            Scope.Static, "long", new string[0], new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.DamageCredit), Need.Required(ServiceCatalog.ServerRecords) });
 
         internal static readonly FieldDependency PeerId = Declare.Field("body.peerid",
             "Match the transport connection to its authenticated peer and character.", Assemblies.Valheim,
-            "ZNetPeer", "m_uid", Scope.Instance, "long", Both);
+            "ZNetPeer", "m_uid", Scope.Instance, "long", new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel) });
 
         internal static readonly FieldDependency Connection = Declare.Field("body.connection",
             "Match the transport connection to its authenticated peer and character.", Assemblies.Valheim,
-            "ZNetPeer", "m_rpc", Scope.Instance, "ZRpc", Both);
+            "ZNetPeer", "m_rpc", Scope.Instance, "ZRpc", new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel) });
 
         internal static readonly FieldDependency PeerCharacter = Declare.Field("body.peercharacter",
             "Match the transport connection to its authenticated peer and character.", Assemblies.Valheim,
-            "ZNetPeer", "m_characterID", Scope.Instance, "ZDOID", Both);
+            "ZNetPeer", "m_characterID", Scope.Instance, "ZDOID", Network);
 
         internal static readonly PropertyDependency LocalCharacter = Declare.Property("body.local-character",
             "Identify the host player on a local server connection.", Assemblies.Valheim, "ZNet", "LocalPlayerCharacterID",
-            Scope.Instance, "ZDOID", true, false, Both);
+            Scope.Instance, "ZDOID", true, false, new[] { Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.OwnerRequests), Need.Required(ServiceCatalog.BodyHolds) });
 
         internal static readonly MethodDependency ViewData = Declare.Method("body.view-data",
             "Pin a claim to a particular incarnation of a network view.", Assemblies.Valheim, "ZNetView", "GetZDO",
-            Scope.Instance, "ZDO", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation) });
+            Scope.Instance, "ZDO", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly MethodDependency SavedFlag = Declare.Method("body.saved-flag",
             "Check player life on the server without requiring the character in its scene.", Assemblies.Valheim,

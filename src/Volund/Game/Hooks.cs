@@ -22,8 +22,9 @@ namespace Volund.Game
             Install(service, target, patch, priority, isPrefix: true);
 
         /// <summary>Installs a postfix. Returns null (and logs why) when the service or target is not usable.</summary>
-        internal static Hook Postfix(Service service, MethodDependency target, MethodInfo patch, int priority = Priority.Normal) =>
-            Install(service, target, patch, priority, isPrefix: false);
+        internal static Hook Postfix(Service service, MethodDependency target, MethodInfo patch, int priority = Priority.Normal,
+            Action<Exception> optionalFailure = null) =>
+            Install(service, target, patch, priority, isPrefix: false, optionalFailure: optionalFailure);
 
         internal static Hook Transpiler(Service service, MethodDependency target, MethodInfo patch) =>
             Install(service, target, patch, Priority.Normal, false, true);
@@ -31,7 +32,8 @@ namespace Volund.Game
         internal static Hook Finalizer(Service service, MethodDependency target, MethodInfo patch, int priority = Priority.Normal) =>
             Install(service, target, patch, priority, false, false, true);
 
-        private static Hook Install(Service service, MethodDependency target, MethodInfo patch, int priority, bool isPrefix, bool transpiler = false, bool finalizer = false)
+        private static Hook Install(Service service, MethodDependency target, MethodInfo patch, int priority, bool isPrefix, bool transpiler = false, bool finalizer = false,
+            Action<Exception> optionalFailure = null)
         {
             if (!target.Needs.Any(n => n.Service == service))
                 throw new InvalidOperationException($"Hook on {target.Id} for {service.Id}: the entry does not list that service. Declare the need first.");
@@ -56,6 +58,7 @@ namespace Volund.Game
             {
                 if (target.Needs.Any(n => n.Service == service && n.Kind == NeedKind.Required))
                     ServiceStates.Fault(service.Id, "installing the hook on " + target.Id, e);
+                else if (optionalFailure != null) optionalFailure(e);
                 else VolundPlugin.Warn($"Volund: optional hook {target.Id} unavailable: {e.Message}");
                 return null;
             }

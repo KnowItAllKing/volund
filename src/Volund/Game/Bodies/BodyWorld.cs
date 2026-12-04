@@ -78,7 +78,7 @@ namespace Volund.Game
             return data != null && PlayerId.Call(data, "playerID", 0) != 0 && !SavedFlag.Call(data, "dead", false);
         }
 
-        private static ZDO Get(ZDOID id)
+        internal static ZDO Get(ZDOID id)
         {
             var data = Data.Get();
             return data == null ? null : Lookup.Call(data, id);

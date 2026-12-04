@@ -19,6 +19,23 @@ namespace Volund.Control
         private readonly Queue<Action> _deferred = new Queue<Action>();
         private int _depth;
         private bool _draining;
+        private readonly Queue<Action> _idle = new();
+        private bool _runningIdle;
+
+        // Floor selection can invoke consumer predicates. Run it after deferred registrations
+        // have settled, when callbacks can enter normally again.
+        internal void WhenIdle(Action action)
+        {
+            _idle.Enqueue(action);
+            RunIdle();
+        }
+        private void RunIdle()
+        {
+            if (InCallback || _runningIdle || _idle.Count == 0) return;
+            _runningIdle = true;
+            try { while (_idle.Count > 0) { var action = _idle.Dequeue(); if (!ShutdownPending) action(); } }
+            finally { _runningIdle = false; }
+        }
 
         internal CallbackGuard(Action<string> warn) => _warn = warn ?? (_ => { });
 
@@ -133,6 +150,7 @@ namespace Volund.Control
             {
                 _draining = false;
             }
+            RunIdle();
         }
     }
 

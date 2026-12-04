@@ -11,6 +11,12 @@
         "fileVersion": null
       },
       {
+        "name": "Splatform",
+        "mvid": "ba45aa74-42a4-4e10-9b0c-2089283d470c",
+        "sha256": "4aa920f754e7d8d2133d0997326d5bb6a73e6e05592166d1522445b98753ad5a",
+        "fileVersion": null
+      },
+      {
         "name": "UnityEngine.AnimationModule",
         "mvid": "3833df33-173a-4c2b-af8f-e34c6317e64a",
         "sha256": "7e3f9d290a2c804b9256ab36e13f81056f97cd549e793400c9b26b2e7694e283",
@@ -1070,6 +1076,433 @@
         "field ZDOVars.s_bodyVelocity"
       ]
     },
+    "contacts.layer-matrix": {
+      "status": "no-body"
+    },
+    "credit.add-effect": {
+      "hash": "ef59bcca3605d761da380b65a842e4fb819617b1cb78cc3cd17df20a4354c95f",
+      "instructions": 55,
+      "references": [
+        "call SEMan.Internal_AddStatusEffect(int, bool, int, float, short)",
+        "call ZNetView.InvokeRPC(string, object[])",
+        "call ZNetView.IsOwner()",
+        "call ZNetView.IsValid()",
+        "field SEMan.m_nview"
+      ]
+    },
+    "credit.create-hit": {
+      "hash": "ed26b98e4a23d96d40ce4eff4fe94852639b131225bec62bbe1c28b38705e46d",
+      "instructions": 28,
+      "references": [
+        "call UnityEngine.Vector3.get_zero()",
+        "call object..ctor()",
+        "field HitData+DamageTypes.m_damage",
+        "field HitData.m_attacker",
+        "field HitData.m_backstabBonus",
+        "field HitData.m_damage",
+        "field HitData.m_dir",
+        "field HitData.m_point",
+        "field HitData.m_skillRaiseAmount",
+        "field HitData.m_staggerMultiplier",
+        "field HitData.m_weakSpot",
+        "field ZDOID.None"
+      ]
+    },
+    "credit.decode-hit": {
+      "hash": "f98b4d4a1131fe20870d710594710362e19da70372eb0dc7b581dc9e150c423b",
+      "instructions": 309,
+      "references": [
+        "call ZPackage.ReadByte()",
+        "call ZPackage.ReadChar()",
+        "call ZPackage.ReadInt()",
+        "call ZPackage.ReadShort()",
+        "call ZPackage.ReadSingle()",
+        "call ZPackage.ReadUInt()",
+        "call ZPackage.ReadVector3()",
+        "call ZPackage.ReadZDOID()",
+        "field HitData+DamageTypes.m_blunt",
+        "field HitData+DamageTypes.m_chop",
+        "field HitData+DamageTypes.m_damage",
+        "field HitData+DamageTypes.m_fire",
+        "field HitData+DamageTypes.m_frost",
+        "field HitData+DamageTypes.m_lightning",
+        "field HitData+DamageTypes.m_nonPlayer",
+        "field HitData+DamageTypes.m_pickaxe",
+        "field HitData+DamageTypes.m_pierce",
+        "field HitData+DamageTypes.m_poison",
+        "field HitData+DamageTypes.m_slash",
+        "field HitData+DamageTypes.m_spirit",
+        "field HitData+HitDefaults.s_attackerDefault",
+        "field HitData.m_attacker",
+        "field HitData.m_backstabBonus",
+        "field HitData.m_blockable",
+        "field HitData.m_damage",
+        "field HitData.m_dir",
+        "field HitData.m_dodgeable",
+        "field HitData.m_eitrAdd",
+        "field HitData.m_healthReturn",
+        "field HitData.m_hitType",
+        "field HitData.m_ignorePVP",
+        "field HitData.m_itemLevel",
+        "field HitData.m_itemWorldLevel",
+        "field HitData.m_point",
+        "field HitData.m_pushForce",
+        "field HitData.m_radius",
+        "field HitData.m_ranged",
+        "field HitData.m_skill",
+        "field HitData.m_skillLevel",
+        "field HitData.m_skillRaiseAmount",
+        "field HitData.m_staggerMultiplier",
+        "field HitData.m_statusEffectHash",
+        "field HitData.m_toolTier",
+        "field HitData.m_variant",
+        "field HitData.m_weakSpot"
+      ]
+    },
+    "credit.encode-hit": {
+      "hash": "608ee3d1393c57511f8c0d42c4cee9ef380541df85f2b8cf302859f0cdb8d075",
+      "instructions": 481,
+      "references": [
+        "call ZDOID.op_Inequality(ZDOID, ZDOID)",
+        "call ZPackage.Write(UnityEngine.Vector3)",
+        "call ZPackage.Write(ZDOID)",
+        "call ZPackage.Write(byte)",
+        "call ZPackage.Write(char)",
+        "call ZPackage.Write(float)",
+        "call ZPackage.Write(int)",
+        "call ZPackage.Write(short)",
+        "call ZPackage.Write(uint)",
+        "call float.Equals(float)",
+        "field HitData+DamageTypes.m_blunt",
+        "field HitData+DamageTypes.m_chop",
+        "field HitData+DamageTypes.m_damage",
+        "field HitData+DamageTypes.m_fire",
+        "field HitData+DamageTypes.m_frost",
+        "field HitData+DamageTypes.m_lightning",
+        "field HitData+DamageTypes.m_nonPlayer",
+        "field HitData+DamageTypes.m_pickaxe",
+        "field HitData+DamageTypes.m_pierce",
+        "field HitData+DamageTypes.m_poison",
+        "field HitData+DamageTypes.m_slash",
+        "field HitData+DamageTypes.m_spirit",
+        "field HitData.m_attacker",
+        "field HitData.m_backstabBonus",
+        "field HitData.m_blockable",
+        "field HitData.m_damage",
+        "field HitData.m_dir",
+        "field HitData.m_dodgeable",
+        "field HitData.m_eitrAdd",
+        "field HitData.m_healthReturn",
+        "field HitData.m_hitType",
+        "field HitData.m_ignorePVP",
+        "field HitData.m_itemLevel",
+        "field HitData.m_itemWorldLevel",
+        "field HitData.m_point",
+        "field HitData.m_pushForce",
+        "field HitData.m_radius",
+        "field HitData.m_ranged",
+        "field HitData.m_skill",
+        "field HitData.m_skillLevel",
+        "field HitData.m_skillRaiseAmount",
+        "field HitData.m_staggerMultiplier",
+        "field HitData.m_statusEffectHash",
+        "field HitData.m_toolTier",
+        "field HitData.m_variant",
+        "field HitData.m_weakSpot",
+        "field ZDOID.None"
+      ]
+    },
+    "credit.find-effect": {
+      "hash": "58bcc35f371c44a60a3c2a5c8a2b65df0cff0033f80a4c417c716ee0c2d9bf94",
+      "instructions": 38,
+      "references": [
+        "call StatusEffect.NameHash()",
+        "call System.Collections.Generic.HashSet<int>.Contains(!0)",
+        "call System.Collections.Generic.List+Enumerator<StatusEffect>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<StatusEffect>.get_Current()",
+        "call System.Collections.Generic.List<StatusEffect>.GetEnumerator()",
+        "call System.IDisposable.Dispose()",
+        "field SEMan.m_statusEffects",
+        "field SEMan.m_statusEffectsHashSet"
+      ]
+    },
+    "credit.find-weak-spot": {
+      "hash": "aa3b7e2f166461191a184eaff112f33aafb225688fffe52796054b88f3af7858",
+      "instructions": 39,
+      "references": [
+        "call UnityEngine.Object.op_Equality(UnityEngine.Object, UnityEngine.Object)",
+        "field Character.m_weakSpots",
+        "field WeakSpot.m_collider"
+      ]
+    },
+    "credit.fire-dose": {
+      "hash": "935c5fa6518d5e745a31c3a0233732b313d5ed9262e3571044e7ccf498c3eb8c",
+      "instructions": 36,
+      "references": [
+        "call StatusEffect.ResetTime()",
+        "field SE_Burning.m_damageInterval",
+        "field SE_Burning.m_fireDamageLeft",
+        "field SE_Burning.m_fireDamagePerHit",
+        "field StatusEffect.m_ttl"
+      ]
+    },
+    "credit.key-hash": {
+      "hash": "98b21aa0a674c4c911b7cc4bbf90856c539dd73484cc7e384f1c5980ed1e26f7",
+      "instructions": 59,
+      "references": [
+        "call string.get_Chars(int)",
+        "call string.get_Length()"
+      ]
+    },
+    "credit.new-effect": {
+      "hash": "e3a091d0a74fb6765192df71864e4b03a0613bed81c7b0777129f414d7660324",
+      "instructions": 65,
+      "references": [
+        "call Character.IsPlayer()",
+        "call Gogan.LogEvent(string, string, string, long)",
+        "call SEMan.GetStatusEffect(int)",
+        "call StatusEffect.CanAdd(Character)",
+        "call StatusEffect.Clone()",
+        "call StatusEffect.NameHash()",
+        "call StatusEffect.ResetTime()",
+        "call StatusEffect.SetLevel(int, float)",
+        "call StatusEffect.Setup(Character)",
+        "call System.Collections.Generic.HashSet<int>.Add(!0)",
+        "call System.Collections.Generic.List<StatusEffect>.Add(!0)",
+        "call UnityEngine.Object.get_name()",
+        "call UnityEngine.Object.op_Implicit(UnityEngine.Object)",
+        "field SEMan.m_character",
+        "field SEMan.m_statusEffects",
+        "field SEMan.m_statusEffectsHashSet",
+        "field StatusEffect.m_hitVariant"
+      ]
+    },
+    "credit.poison-dose": {
+      "hash": "c03550d526cf827001949cdfd3312bf29184d0f6c0a0eb76ded750e9693dc15b",
+      "instructions": 89,
+      "references": [
+        "call Character.IsPlayer()",
+        "call StatusEffect.ResetTime()",
+        "call UnityEngine.Mathf.Pow(float, float)",
+        "call ZLog.Log(object)",
+        "call float.ToString()",
+        "call int.ToString()",
+        "call string.Concat(string[])",
+        "field SE_Poison.m_TTLPerDamage",
+        "field SE_Poison.m_TTLPerDamagePlayer",
+        "field SE_Poison.m_TTLPower",
+        "field SE_Poison.m_baseTTL",
+        "field SE_Poison.m_damageInterval",
+        "field SE_Poison.m_damageLeft",
+        "field SE_Poison.m_damagePerHit",
+        "field StatusEffect.m_character",
+        "field StatusEffect.m_ttl"
+      ]
+    },
+    "credit.prefab": {
+      "hash": "4cd33ff754129baf06177265cc263e81b113396be4c7204636b196f1f72bc2cc",
+      "instructions": 3,
+      "references": [
+        "field ZDO.m_prefab"
+      ]
+    },
+    "credit.receive-record": {
+      "hash": "9e94cdf51d350800a09f8ca0e2e2ecc526ef69c61c593fdf4ca322eac9752e9e",
+      "instructions": 167,
+      "references": [
+        "call System.Action<ZDOID,int,UnityEngine.Quaternion>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,UnityEngine.Vector3>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,byte[]>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,float>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,int>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,long>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,string>..ctor(object, nint)",
+        "call System.Func<UnityEngine.Quaternion>..ctor(object, nint)",
+        "call System.Func<UnityEngine.Vector#>..ctor(object, nint)",
+        "call System.Func<byte[]>..ctor(object, nint)",
+        "call System.Func<float>..ctor(object, nint)",
+        "call System.Func<int>..ctor(object, nint)",
+        "call System.Func<long>..ctor(object, nint)",
+        "call System.Func<string>..ctor(object, nint)",
+        "call ZDO.IsFlagSet(ZDO+ExtraDataFlags, ZDO+ExtraDataFlags)",
+        "call ZDO.set_Distant(bool)",
+        "call ZDO.set_Persistent(bool)",
+        "call ZDO.set_Type(ZDO+ObjectType)",
+        "call ZDODataHelper.ReadData<UnityEngine.Quaternion>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<UnityEngine.Vector#>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<byte[]>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<float>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<int>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<long>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<string>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDOExtraData.Add(ZDOID, int, UnityEngine.Quaternion)",
+        "call ZDOExtraData.Add(ZDOID, int, UnityEngine.Vector3)",
+        "call ZDOExtraData.Add(ZDOID, int, byte[])",
+        "call ZDOExtraData.Add(ZDOID, int, float)",
+        "call ZDOExtraData.Add(ZDOID, int, int)",
+        "call ZDOExtraData.Add(ZDOID, int, long)",
+        "call ZDOExtraData.Add(ZDOID, int, string)",
+        "call ZDOExtraData.SetConnection(ZDOID, ZDOExtraData+ConnectionType, ZDOID)",
+        "call ZPackage.ReadByte()",
+        "call ZPackage.ReadByteArray()",
+        "call ZPackage.ReadInt()",
+        "call ZPackage.ReadLong()",
+        "call ZPackage.ReadQuaternion()",
+        "call ZPackage.ReadSingle()",
+        "call ZPackage.ReadString()",
+        "call ZPackage.ReadUShort()",
+        "call ZPackage.ReadVector3()",
+        "call ZPackage.ReadZDOID()",
+        "field ZDO.m_prefab",
+        "field ZDO.m_rotation",
+        "field ZDO.m_uid"
+      ]
+    },
+    "credit.remove-summary": {
+      "hash": "e77ed7f63c21c0fddb7b3bb35ec805a9e39194ed73de4faa6245296a2e092be0",
+      "instructions": 5,
+      "references": [
+        "call ZDOExtraData.RemoveByteArray(ZDOID, int)",
+        "field ZDO.m_uid"
+      ]
+    },
+    "credit.reset-time": {
+      "hash": "e7b48175367002a5162eb517603bd02722d50278f9afa485f8caba796c339cd4",
+      "instructions": 4,
+      "references": [
+        "field StatusEffect.m_time"
+      ]
+    },
+    "credit.session-hash": {
+      "hash": "cd85f242c3bc58c685f08bd40f4509aa0e8101fef42de859277e17cc9ae998fb",
+      "instructions": 5,
+      "references": [
+        "call System.Collections.Generic.HashSet<int>.Add(!0)",
+        "field ZDOExtraData.s_sessionOnly"
+      ]
+    },
+    "credit.spirit-dose": {
+      "hash": "07222ad21014e3bc0cddeafb8a5f8ea6b9d5c39f3dfd50709d69403b0eae5f45",
+      "instructions": 36,
+      "references": [
+        "call StatusEffect.ResetTime()",
+        "field SE_Burning.m_damageInterval",
+        "field SE_Burning.m_spiritDamageLeft",
+        "field SE_Burning.m_spiritDamagePerHit",
+        "field StatusEffect.m_ttl"
+      ]
+    },
+    "credit.split-fire": {
+      "hash": "32f93c15f9657bff2a777d3bef32edb6b0862dd92a9dbe35a02c56531450ae15",
+      "instructions": 35,
+      "references": [
+        "call SEMan.AddStatusEffect(int, bool, int, float, short)",
+        "call SEMan.GetStatusEffect(int)",
+        "call SEMan.RemoveStatusEffect(StatusEffect, bool)",
+        "call SE_Burning.AddFireDamage(float)",
+        "call UnityEngine.Object.op_Equality(UnityEngine.Object, UnityEngine.Object)",
+        "field Character.m_seman",
+        "field SEMan.s_statusEffectBurning"
+      ]
+    },
+    "credit.split-poison": {
+      "hash": "80f002b3621a2cefdb2b271e4aeeeeba4b2bf0e2007c7247d0970110b06b9d59",
+      "instructions": 28,
+      "references": [
+        "call SEMan.AddStatusEffect(int, bool, int, float, short)",
+        "call SEMan.GetStatusEffect(int)",
+        "call SE_Poison.AddDamage(float)",
+        "call UnityEngine.Object.op_Equality(UnityEngine.Object, UnityEngine.Object)",
+        "field Character.m_seman",
+        "field SEMan.s_statusEffectPoison"
+      ]
+    },
+    "credit.split-spirit": {
+      "hash": "878b65f8b22e27d617897cd396691845fd2a7ac38ee5395dd9ba2e864d5a28bb",
+      "instructions": 35,
+      "references": [
+        "call SEMan.AddStatusEffect(int, bool, int, float, short)",
+        "call SEMan.GetStatusEffect(int)",
+        "call SEMan.RemoveStatusEffect(StatusEffect, bool)",
+        "call SE_Burning.AddSpiritDamage(float)",
+        "call UnityEngine.Object.op_Equality(UnityEngine.Object, UnityEngine.Object)",
+        "field Character.m_seman",
+        "field SEMan.s_statusEffectSpirit"
+      ]
+    },
+    "credit.summary-removed": {
+      "hash": "96e1a51787ca020fc51b30d8ec39734d151cdb854e83cae96e25ebf75b75c38f",
+      "instructions": 19,
+      "references": [
+        "call ZDO.get_DataRevision()",
+        "call ZDO.set_DataRevision(uint)",
+        "call ZDOMan.ClientChanged(ZDOID)",
+        "call ZDOMan.SetDirtySector(ZDO)",
+        "call ZDOMan.get_instance()",
+        "call ZNet.IsServer()",
+        "call ZNet.get_instance()",
+        "field ZDO.m_uid"
+      ]
+    },
+    "credit.victim-level": {
+      "hash": "44f0e03b84becfe49f9b291462d839e4ef5f7fff6e9a8554f919346868b55cab",
+      "instructions": 3,
+      "references": [
+        "field Character.m_level"
+      ]
+    },
+    "credit.victim-tamed": {
+      "hash": "2599d828c2654b06126741b0fcd6aa7bc1f04e1530fd7b8f244477b9b7954109",
+      "instructions": 4,
+      "references": [
+        "call Character.IsTamed(float)",
+        "call UnityEngine.Time.get_time()"
+      ]
+    },
+    "credit.world-data": {
+      "hash": "a479fde1f56cf3d89b8f575e92642feabb5072371fb8287bbce2fd116c155a48",
+      "instructions": 39,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call System.Collections.Generic.HashSet<int>.Add(!0)",
+        "call System.Collections.Generic.List+Enumerator<int>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<int>.get_Current()",
+        "call System.Collections.Generic.List<int>.Add(!0)",
+        "call System.Collections.Generic.List<int>.GetEnumerator()",
+        "call System.IDisposable.Dispose()",
+        "call ZDOExtraData.Reset()",
+        "call int.ToString()",
+        "call string.Concat(string, string, string)",
+        "field ZDOExtraData.s_sessionOnly",
+        "field ZDOHelper.s_stripOldData",
+        "field ZDOVars.s_sessionHashes"
+      ]
+    },
+    "envman.skip-to-morning": {
+      "hash": "d237422ce30f45cbdf218166821360f2cf6b542c4aff8a339b519dea4c013bd9",
+      "instructions": 79,
+      "references": [
+        "call EnvMan.GetDay(double)",
+        "call EnvMan.GetMorningStartSec(int)",
+        "call ZLog.Log(object)",
+        "call ZNet.GetTimeSeconds()",
+        "call ZNet.get_instance()",
+        "call double.ToString()",
+        "call int.ToString()",
+        "call string.Concat(string[])",
+        "field EnvMan.m_dayLengthSec",
+        "field EnvMan.m_skipTime",
+        "field EnvMan.m_skipToTime",
+        "field EnvMan.m_timeSkipSpeed"
+      ]
+    },
+    "envman.skipping": {
+      "hash": "71f9d89864c8a732ca390d9804cd1db451a348c88f95997be9fd151376f2c53e",
+      "instructions": 3,
+      "references": [
+        "field EnvMan.m_skipTime"
+      ]
+    },
     "growth.animal-update": {
       "hash": "4d30e72f076f72cb9c0b2c5ae524725a0e3ce99f0db980c86f9fc23cf458459a",
       "instructions": 54,
@@ -1300,6 +1733,112 @@
         "call Humanoid.SetupVisEquipment(VisEquipment, bool)",
         "call UnityEngine.Component.GetComponent<VisEquipment>()",
         "call UnityEngine.Object.op_Implicit(UnityEngine.Object)"
+      ]
+    },
+    "health.loaded-character": {
+      "hash": "dfbccde5b96d7d76cbf9f007ab4af9dc967a806d1c57faa1c348f0084dc471c0",
+      "instructions": 360,
+      "references": [
+        "call Character.GetHealth()",
+        "call Character.GetMaxHealth()",
+        "call Character.InInterior()",
+        "call Character.IsPlayer()",
+        "call Character.RPC_AddAdrenaline(long, float)",
+        "call Character.RPC_AddNoise(long, float)",
+        "call Character.RPC_Damage(long, HitData)",
+        "call Character.RPC_FreezeFrame(long, float)",
+        "call Character.RPC_Heal(long, float, bool)",
+        "call Character.RPC_ResetCloth(long)",
+        "call Character.RPC_SetTamed(long, bool)",
+        "call Character.RPC_Stagger(long, UnityEngine.Vector3)",
+        "call Character.RPC_TeleportTo(long, UnityEngine.Vector3, UnityEngine.Quaternion, bool)",
+        "call Character.SetupMaxHealth()",
+        "call Game.get_instance()",
+        "call SEMan..ctor(Character, ZNetView)",
+        "call System.Action<long,HitData>..ctor(object, nint)",
+        "call System.Action<long,UnityEngine.Vector3,UnityEngine.Quaternion,bool>..ctor(object, nint)",
+        "call System.Action<long,UnityEngine.Vector3>..ctor(object, nint)",
+        "call System.Action<long,bool>..ctor(object, nint)",
+        "call System.Action<long,float,bool>..ctor(object, nint)",
+        "call System.Action<long,float>..ctor(object, nint)",
+        "call System.Action<long>..ctor(object, nint)",
+        "call System.Collections.Generic.List<Character>.Add(!0)",
+        "call UnityEngine.Animator.set_logWarnings(bool)",
+        "call UnityEngine.Component.GetComponent<BaseAI>()",
+        "call UnityEngine.Component.GetComponent<CharacterAnimEvent>()",
+        "call UnityEngine.Component.GetComponent<UnityEngine.CapsuleCollider>()",
+        "call UnityEngine.Component.GetComponent<UnityEngine.Rigidbody>()",
+        "call UnityEngine.Component.GetComponent<ZNetView>()",
+        "call UnityEngine.Component.GetComponent<ZSyncAnimation>()",
+        "call UnityEngine.Component.GetComponentInChildren<UnityEngine.Animator>()",
+        "call UnityEngine.Component.get_gameObject()",
+        "call UnityEngine.Component.get_transform()",
+        "call UnityEngine.GameObject.GetComponent<UnityEngine.LODGroup>()",
+        "call UnityEngine.LODGroup.get_localReferencePoint()",
+        "call UnityEngine.LayerMask.GetMask(string[])",
+        "call UnityEngine.LayerMask.NameToLayer(string)",
+        "call UnityEngine.Object.op_Implicit(UnityEngine.Object)",
+        "call UnityEngine.Object.op_Inequality(UnityEngine.Object, UnityEngine.Object)",
+        "call UnityEngine.Rigidbody.get_mass()",
+        "call UnityEngine.Rigidbody.set_maxDepenetrationVelocity(float)",
+        "call UnityEngine.Transform.Find(string)",
+        "call UnityEngine.Transform.get_localScale()",
+        "call UnityEngine.Transform.set_localScale(UnityEngine.Vector3)",
+        "call UnityEngine.Vector3.op_Multiply(UnityEngine.Vector3, float)",
+        "call Utils.GetBoneTransform(UnityEngine.Animator, UnityEngine.HumanBodyBones)",
+        "call ZDO.GetBool(int, bool)",
+        "call ZDO.GetInt(int, int)",
+        "call ZDO.RemoveFloat(int)",
+        "call ZNetView.GetZDO()",
+        "call ZNetView.IsOwner()",
+        "call ZNetView.Register(string, System.Action<long>)",
+        "call ZNetView.Register<HitData>(string, System.Action<long,T>)",
+        "call ZNetView.Register<UnityEngine.Vector#,UnityEngine.Quaternion,bool>(string, System.Action<long,T,U,V>)",
+        "call ZNetView.Register<UnityEngine.Vector#>(string, System.Action<long,T>)",
+        "call ZNetView.Register<bool>(string, System.Action<long,T>)",
+        "call ZNetView.Register<float,bool>(string, System.Action<long,T,U>)",
+        "call ZNetView.Register<float>(string, System.Action<long,T>)",
+        "call float.Equals(float)",
+        "field Character.m_animEvent",
+        "field Character.m_animator",
+        "field Character.m_baseAI",
+        "field Character.m_body",
+        "field Character.m_collider",
+        "field Character.m_head",
+        "field Character.m_lastHealth",
+        "field Character.m_level",
+        "field Character.m_lodGroup",
+        "field Character.m_nViewOverride",
+        "field Character.m_nview",
+        "field Character.m_originalLocalRef",
+        "field Character.m_originalMass",
+        "field Character.m_seman",
+        "field Character.m_snowPieceRayMask",
+        "field Character.m_tamed",
+        "field Character.m_visual",
+        "field Character.m_zanim",
+        "field Character.s_blockedRayMask",
+        "field Character.s_characterGhostLayer",
+        "field Character.s_characterLayer",
+        "field Character.s_characterLayerMask",
+        "field Character.s_characterNetLayer",
+        "field Character.s_characters",
+        "field Character.s_groundRayMask",
+        "field Character.s_slipperyStuffMask",
+        "field Character.s_smokeRayMask",
+        "field Game.m_enemySpeedSize",
+        "field Game.m_worldLevel",
+        "field Game.m_worldLevelEnemyMoveSpeedMultiplier",
+        "field ZDOVars.s_health",
+        "field ZDOVars.s_level",
+        "field ZDOVars.s_tamed"
+      ]
+    },
+    "health.loaded-characters": {
+      "hash": "257ca79bb9a31d961a5e29efbd4fa15850180694898e10eb7d4435d5cda7d709",
+      "instructions": 2,
+      "references": [
+        "field Character.s_characters"
       ]
     },
     "health.maximum": {
@@ -1740,6 +2279,172 @@
       "references": [
         "call StringExtensionMethods.GetStableHashCode(string)",
         "call ZDO.Set(int, string)"
+      ]
+    },
+    "holds.note-dirty": {
+      "hash": "96e1a51787ca020fc51b30d8ec39734d151cdb854e83cae96e25ebf75b75c38f",
+      "instructions": 19,
+      "references": [
+        "call ZDO.get_DataRevision()",
+        "call ZDO.set_DataRevision(uint)",
+        "call ZDOMan.ClientChanged(ZDOID)",
+        "call ZDOMan.SetDirtySector(ZDO)",
+        "call ZDOMan.get_instance()",
+        "call ZNet.IsServer()",
+        "call ZNet.get_instance()",
+        "field ZDO.m_uid"
+      ]
+    },
+    "holds.note-hash": {
+      "hash": "98b21aa0a674c4c911b7cc4bbf90856c539dd73484cc7e384f1c5980ed1e26f7",
+      "instructions": 59,
+      "references": [
+        "call string.get_Chars(int)",
+        "call string.get_Length()"
+      ]
+    },
+    "holds.note-read": {
+      "hash": "f63e8340b363efede62133ba53701f9f0e88d3f20d4002a4f84b8f22a6c050e7",
+      "instructions": 6,
+      "references": [
+        "call ZDOExtraData.GetByteArray(ZDOID, int, byte[])",
+        "field ZDO.m_uid"
+      ]
+    },
+    "holds.note-receive": {
+      "hash": "9e94cdf51d350800a09f8ca0e2e2ecc526ef69c61c593fdf4ca322eac9752e9e",
+      "instructions": 167,
+      "references": [
+        "call System.Action<ZDOID,int,UnityEngine.Quaternion>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,UnityEngine.Vector3>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,byte[]>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,float>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,int>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,long>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,string>..ctor(object, nint)",
+        "call System.Func<UnityEngine.Quaternion>..ctor(object, nint)",
+        "call System.Func<UnityEngine.Vector#>..ctor(object, nint)",
+        "call System.Func<byte[]>..ctor(object, nint)",
+        "call System.Func<float>..ctor(object, nint)",
+        "call System.Func<int>..ctor(object, nint)",
+        "call System.Func<long>..ctor(object, nint)",
+        "call System.Func<string>..ctor(object, nint)",
+        "call ZDO.IsFlagSet(ZDO+ExtraDataFlags, ZDO+ExtraDataFlags)",
+        "call ZDO.set_Distant(bool)",
+        "call ZDO.set_Persistent(bool)",
+        "call ZDO.set_Type(ZDO+ObjectType)",
+        "call ZDODataHelper.ReadData<UnityEngine.Quaternion>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<UnityEngine.Vector#>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<byte[]>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<float>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<int>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<long>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<string>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDOExtraData.Add(ZDOID, int, UnityEngine.Quaternion)",
+        "call ZDOExtraData.Add(ZDOID, int, UnityEngine.Vector3)",
+        "call ZDOExtraData.Add(ZDOID, int, byte[])",
+        "call ZDOExtraData.Add(ZDOID, int, float)",
+        "call ZDOExtraData.Add(ZDOID, int, int)",
+        "call ZDOExtraData.Add(ZDOID, int, long)",
+        "call ZDOExtraData.Add(ZDOID, int, string)",
+        "call ZDOExtraData.SetConnection(ZDOID, ZDOExtraData+ConnectionType, ZDOID)",
+        "call ZPackage.ReadByte()",
+        "call ZPackage.ReadByteArray()",
+        "call ZPackage.ReadInt()",
+        "call ZPackage.ReadLong()",
+        "call ZPackage.ReadQuaternion()",
+        "call ZPackage.ReadSingle()",
+        "call ZPackage.ReadString()",
+        "call ZPackage.ReadUShort()",
+        "call ZPackage.ReadVector3()",
+        "call ZPackage.ReadZDOID()",
+        "field ZDO.m_prefab",
+        "field ZDO.m_rotation",
+        "field ZDO.m_uid"
+      ]
+    },
+    "holds.note-remove": {
+      "hash": "e77ed7f63c21c0fddb7b3bb35ec805a9e39194ed73de4faa6245296a2e092be0",
+      "instructions": 5,
+      "references": [
+        "call ZDOExtraData.RemoveByteArray(ZDOID, int)",
+        "field ZDO.m_uid"
+      ]
+    },
+    "holds.note-send": {
+      "hash": "6207fb5ff31d5287c344120a88ac78ab7ffb33b3411482a1d3d99c9e614ec2ef",
+      "instructions": 156,
+      "references": [
+        "call FastIterableKeyValues<int,UnityEngine.Quaternion>.get_Count()",
+        "call FastIterableKeyValues<int,UnityEngine.Vector3>.get_Count()",
+        "call FastIterableKeyValues<int,byte[]>.get_Count()",
+        "call FastIterableKeyValues<int,float>.get_Count()",
+        "call FastIterableKeyValues<int,int>.get_Count()",
+        "call FastIterableKeyValues<int,long>.get_Count()",
+        "call FastIterableKeyValues<int,string>.get_Count()",
+        "call UnityEngine.Vector3.op_Inequality(UnityEngine.Vector3, UnityEngine.Vector3)",
+        "call ZDO.IsFlagSet(ZDO+ExtraDataFlags, ZDO+ExtraDataFlags)",
+        "call ZDO.SetFlag(ref ZDO+ExtraDataFlags, ZDO+ExtraDataFlags)",
+        "call ZDO.get_Distant()",
+        "call ZDO.get_Persistent()",
+        "call ZDO.get_Type()",
+        "call ZDODataHelper.WriteData<UnityEngine.Quaternion>(ZPackage, FastIterableKeyValues<int,TType>, System.Action<ZPackage,TType>)",
+        "call ZDODataHelper.WriteData<UnityEngine.Vector#>(ZPackage, FastIterableKeyValues<int,TType>, System.Action<ZPackage,TType>)",
+        "call ZDODataHelper.WriteData<byte[]>(ZPackage, FastIterableKeyValues<int,TType>, System.Action<ZPackage,TType>)",
+        "call ZDODataHelper.WriteData<float>(ZPackage, FastIterableKeyValues<int,TType>, System.Action<ZPackage,TType>)",
+        "call ZDODataHelper.WriteData<int>(ZPackage, FastIterableKeyValues<int,TType>, System.Action<ZPackage,TType>)",
+        "call ZDODataHelper.WriteData<long>(ZPackage, FastIterableKeyValues<int,TType>, System.Action<ZPackage,TType>)",
+        "call ZDODataHelper.WriteData<string>(ZPackage, FastIterableKeyValues<int,TType>, System.Action<ZPackage,TType>)",
+        "call ZDOExtraData.GetData(ZDOID, ref FastIterableKeyValues<int,float>, ref FastIterableKeyValues<int,UnityEngine.Vector3>, ref FastIterableKeyValues<int,UnityEngine.Quaternion>, ref FastIterableKeyValues<int,int>, ref FastIterableKeyValues<int,long>, ref FastIterableKeyValues<int,string>, ref FastIterableKeyValues<int,byte[]>, ref ZDOConnection)",
+        "call ZPackage.Write(UnityEngine.Vector3)",
+        "call ZPackage.Write(ZDOID)",
+        "call ZPackage.Write(byte)",
+        "call ZPackage.Write(int)",
+        "call ZPackage.Write(ushort)",
+        "field ZDO.WriteByteArray",
+        "field ZDO.WriteFloat",
+        "field ZDO.WriteInt",
+        "field ZDO.WriteLong",
+        "field ZDO.WriteQuaternion",
+        "field ZDO.WriteString",
+        "field ZDO.WriteVec3",
+        "field ZDO.c_quaternionIdentity",
+        "field ZDO.m_prefab",
+        "field ZDO.m_rotation",
+        "field ZDO.m_uid",
+        "field ZDOConnection.m_target",
+        "field ZDOConnection.m_type"
+      ]
+    },
+    "holds.note-sweep": {
+      "hash": "9dfd043c3e8ce8d8279475ef9ed3a3bb3b584286e4c396cdc6e6e6540beb9df9",
+      "instructions": 4,
+      "references": [
+        "call ZDOHelper.Remove<byte[]>(System.Collections.Generic.Dictionary<ZDOID,BinarySearchDictionary<int,TType>>, System.Collections.Generic.List<int>)",
+        "field ZDOExtraData.s_byteArrays"
+      ]
+    },
+    "holds.world-loaded": {
+      "hash": "686f8d0d388b8d2ffde0724ca23bba1291dcde768c221057e86a1c2fdc8fbc0f",
+      "instructions": 34,
+      "references": [
+        "call System.Action<System.Collections.Generic.IReadOnlyList<ZNet+CrossNetworkUserInfo>>.Invoke(!0)",
+        "call System.Collections.Generic.List<ZNet+CrossNetworkUserInfo>.get_Count()",
+        "call System.Collections.Generic.List<ZNet+CrossNetworkUserInfo>.get_Item(int)",
+        "call ZLog.Log(object)",
+        "call object.ToString()",
+        "call string.Format(string, object, object)",
+        "field World.m_playerHistory",
+        "field ZNet.HistoricalPlayersLoaded",
+        "field ZNet.m_world"
+      ]
+    },
+    "holds.world-uid": {
+      "hash": "139101e87fa6878672601c36b923d3a804bcd15bb61018c0ebdd18c37b2a9515",
+      "instructions": 3,
+      "references": [
+        "field World.m_uid",
+        "field ZNet.m_world"
       ]
     },
     "humanoid.block-attack": {
@@ -2717,6 +3422,189 @@
         "field UnityEngine.Vector3.z"
       ]
     },
+    "net.admin-list-rpc": {
+      "hash": "b356a08dd47e143a4c252aede7f17376249da8ae92d97f53b9b4207c554e5b4d",
+      "instructions": 24,
+      "references": [
+        "call System.Collections.Generic.List<string>.Add(!0)",
+        "call System.Collections.Generic.List<string>.Clear()",
+        "call ZPackage.ReadInt()",
+        "call ZPackage.ReadString()",
+        "field ZNet.m_adminListForRpc"
+      ]
+    },
+    "net.is-admin": {
+      "hash": "82b6100641e1c5a7945bb4a95c4b739a4bbac3348c83d010a1c3836f8605ac0e",
+      "instructions": 6,
+      "references": [
+        "call ZNet.ListContainsId(SyncedList, string)",
+        "field ZNet.m_adminList"
+      ]
+    },
+    "net.is-server": {
+      "hash": "20f9b339bfb6c0074fecfe132a8bcbb07afe7fe972f2d1d31c86faaa62c01eca",
+      "instructions": 2,
+      "references": [
+        "field ZNet.m_isServer"
+      ]
+    },
+    "net.object-sync": {
+      "hash": "ef7ec5e7859800d26ec245c1c88bc9e1affd87542e470fad965796e58b642374",
+      "instructions": 192,
+      "references": [
+        "call ISocket.GetSendQueueSize()",
+        "call System.Collections.Generic.Dictionary<ZDOID,ZDOMan+ZDOPeer+PeerZDOInfo>.set_Item(!0, !1)",
+        "call System.Collections.Generic.HashSet+Enumerator<ZDOID>.MoveNext()",
+        "call System.Collections.Generic.HashSet+Enumerator<ZDOID>.get_Current()",
+        "call System.Collections.Generic.HashSet<ZDOID>.Clear()",
+        "call System.Collections.Generic.HashSet<ZDOID>.GetEnumerator()",
+        "call System.Collections.Generic.HashSet<ZDOID>.Remove(!0)",
+        "call System.Collections.Generic.HashSet<ZDOID>.get_Count()",
+        "call System.Collections.Generic.List+Enumerator<ZDO>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<ZDO>.get_Current()",
+        "call System.Collections.Generic.List<ZDO>.Clear()",
+        "call System.Collections.Generic.List<ZDO>.GetEnumerator()",
+        "call System.Collections.Generic.List<ZDO>.get_Count()",
+        "call System.IDisposable.Dispose()",
+        "call UnityEngine.Time.get_time()",
+        "call ZDO.GetOwner()",
+        "call ZDO.GetPosition()",
+        "call ZDO.Serialize(ZPackage)",
+        "call ZDO.get_DataRevision()",
+        "call ZDO.get_OwnerRevision()",
+        "call ZDOMan+ZDOPeer+PeerZDOInfo..ctor(uint, ushort, float)",
+        "call ZDOMan.CreateSyncList(ZDOMan+ZDOPeer, System.Collections.Generic.List<ZDO>)",
+        "call ZNet.IsServer()",
+        "call ZNet.get_instance()",
+        "call ZPackage..ctor()",
+        "call ZPackage.Clear()",
+        "call ZPackage.Size()",
+        "call ZPackage.Write(UnityEngine.Vector3)",
+        "call ZPackage.Write(ZDOID)",
+        "call ZPackage.Write(ZPackage)",
+        "call ZPackage.Write(int)",
+        "call ZPackage.Write(long)",
+        "call ZPackage.Write(uint)",
+        "call ZPackage.Write(ushort)",
+        "call ZRpc.Invoke(string, object[])",
+        "field ZDO.m_uid",
+        "field ZDOID.None",
+        "field ZDOMan+ZDOPeer.m_forceSend",
+        "field ZDOMan+ZDOPeer.m_invalidSector",
+        "field ZDOMan+ZDOPeer.m_peer",
+        "field ZDOMan+ZDOPeer.m_zdos",
+        "field ZDOMan.m_clientChangeQueue",
+        "field ZDOMan.m_tempToSync",
+        "field ZDOMan.m_zdosSent",
+        "field ZNetPeer.m_rpc",
+        "field ZNetPeer.m_socket"
+      ]
+    },
+    "net.package-bytes": {
+      "hash": "61e44d9ffe422368e6bb0287a2bc81093ba471c33f8ff599e5a28211064933ef",
+      "instructions": 6,
+      "references": [
+        "call System.IO.MemoryStream.ToArray()",
+        "call ZPackage.Flush()",
+        "field ZPackage.m_stream"
+      ]
+    },
+    "net.package-create": {
+      "hash": "563aaa2037bbb62dccd5be13cfb7015cbada46a773c17d154b2f637169a860a1",
+      "instructions": 29,
+      "references": [
+        "call System.IO.BinaryReader..ctor(System.IO.Stream)",
+        "call System.IO.BinaryWriter..ctor(System.IO.Stream)",
+        "call System.IO.MemoryStream..ctor()",
+        "call System.IO.Stream.Write(byte[], int, int)",
+        "call System.IO.Stream.set_Position(long)",
+        "call object..ctor()",
+        "field ZPackage.m_reader",
+        "field ZPackage.m_stream",
+        "field ZPackage.m_writer"
+      ]
+    },
+    "net.package-size": {
+      "hash": "bbd4dff4a475a8c8ab5b3d08c9ed8e9b0586b3275a6b03c772f780775943774f",
+      "instructions": 7,
+      "references": [
+        "call System.IO.Stream.get_Length()",
+        "call ZPackage.Flush()",
+        "field ZPackage.m_stream"
+      ]
+    },
+    "net.peer-ready": {
+      "hash": "834436f636ae04cd7b09276e7d1bc874af9493f45b3c57e294b6478262063395",
+      "instructions": 6,
+      "references": [
+        "field ZNetPeer.m_uid"
+      ]
+    },
+    "net.playfab-host": {
+      "hash": "383a953fad743684fbcc6ea530cfba8f952162cd5afafc5457f82121349a58d8",
+      "instructions": 5,
+      "references": [
+        "call object.ToString()",
+        "field ZPlayFabSocket.m_platformPlayerId"
+      ]
+    },
+    "net.rpc-invoke": {
+      "hash": "209ece74987a700f14e3835cc0909fb66bf10e46ed8bf98c5e863d17b5107576",
+      "instructions": 29,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call ZPackage.Clear()",
+        "call ZPackage.Write(int)",
+        "call ZPackage.Write(string)",
+        "call ZRpc.IsConnected()",
+        "call ZRpc.SendPackage(ZPackage)",
+        "call ZRpc.Serialize(object[], ref ZPackage)",
+        "field ZRpc.m_DEBUG",
+        "field ZRpc.m_pkg"
+      ]
+    },
+    "net.rpc-register": {
+      "hash": "af56fd6a8da9aec323603896f14a15a0037b60fa186fea7c5fe66edf3c8fc4fe",
+      "instructions": 15,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call System.Collections.Generic.Dictionary<int,ZRpc+RpcMethodBase>.Add(!0, !1)",
+        "call System.Collections.Generic.Dictionary<int,ZRpc+RpcMethodBase>.Remove(!0)",
+        "call ZRpc+RpcMethod<T>..ctor(System.Action<ZRpc,T>)",
+        "field ZRpc.m_functions"
+      ]
+    },
+    "net.socket-host": {
+      "status": "no-body"
+    },
+    "net.socket-queue": {
+      "status": "no-body"
+    },
+    "net.steam-backend": {
+      "hash": "e5191660e508405c2dded69a76b65b69419338cd29c8c017a1f5b9f9bb9caced",
+      "instructions": 0,
+      "references": [
+        "OnlineBackendType OnlineBackendType::Steamworks=0"
+      ]
+    },
+    "net.steam-host": {
+      "hash": "a776463d0326c5d9afd2b96cec07d3c34dedb259dd271d28bee13d311806902a",
+      "instructions": 8,
+      "references": [
+        "call Steamworks.SteamNetworkingIdentity.GetSteamID()",
+        "call object.ToString()",
+        "field ZSteamSocket.m_peerID"
+      ]
+    },
+    "owner.key-create": {
+      "hash": "392032d009774b6fde0353692da67311f33ef084c30ff10b2bec849dd7a0c5f5",
+      "instructions": 8,
+      "references": [
+        "call ZDOID.AddUser(long)",
+        "call ZDOID.set_ID(uint)",
+        "call ZDOID.set_UserKey(ushort)"
+      ]
+    },
     "player.attach-start": {
       "hash": "f347ed97e198e3a50bc414698fce366a7d693fc29f463cc14a7fdb373eb25881",
       "instructions": 88,
@@ -2972,6 +3860,564 @@
         "field Player.s_crouching"
       ]
     },
+    "records.clear-fields": {
+      "hash": "ba591ee5b1beab5f1b0d6018a7eb8f877143921cecba179e211ba411ddcc661d",
+      "instructions": 19,
+      "references": [
+        "call ZDOExtraData.ReleaseByteArrays(ZDOID)",
+        "call ZDOExtraData.ReleaseConnection(ZDOID)",
+        "call ZDOExtraData.ReleaseFloats(ZDOID)",
+        "call ZDOExtraData.ReleaseInts(ZDOID)",
+        "call ZDOExtraData.ReleaseLongs(ZDOID)",
+        "call ZDOExtraData.ReleaseOwner(ZDOID)",
+        "call ZDOExtraData.ReleaseQuats(ZDOID)",
+        "call ZDOExtraData.ReleaseStrings(ZDOID)",
+        "call ZDOExtraData.ReleaseVec3(ZDOID)"
+      ]
+    },
+    "records.create": {
+      "hash": "9f7ecbcaad8caaaf40350265e831ab6e6f6bae67415cd306a7015860d1433bb7",
+      "instructions": 37,
+      "references": [
+        "call ZDOID..ctor(long, uint)",
+        "call ZDOMan.CreateNewZDO(ZDOID, UnityEngine.Vector3, int)",
+        "call ZDOMan.GetZDO(ZDOID)",
+        "field ZDOMan.m_nextUid",
+        "field ZDOMan.m_sessionID"
+      ]
+    },
+    "records.dirty": {
+      "hash": "aa68225a95a7a9f5fa5ca9c8fcd5b7c2ae3430de5214d22ea22c7b0fd0079c18",
+      "instructions": 8,
+      "references": [
+        "call ZDO.GetSectorIndex()",
+        "call ZDO.get_Persistent()",
+        "call ZDOMan.SetDirtyChunks(ZoneSystem+SectorIndex)"
+      ]
+    },
+    "records.dirty-chunk": {
+      "hash": "19c32bc2b7b639f6b7a4ea6956c5c9459a0729a8350095a2416b42149b32b37e",
+      "instructions": 38,
+      "references": [
+        "call System.Collections.Generic.HashSet<ZoneSystem+ChunkIndex>.Add(!0)",
+        "call ZDOMan.get_DirtyChunks()",
+        "call ZoneSystem.ChunkIndexFromIndexAndSize(ZoneSystem+ChunkIndex, byte)",
+        "call ZoneSystem.GetZonesChunk(ZoneSystem+SectorIndex)"
+      ]
+    },
+    "records.dirty-portals": {
+      "hash": "fd73feca149e3b69fbb6b8497d2b456c2c9f31c7d8cd5892c7bdffa8219b2d5f",
+      "instructions": 4,
+      "references": [
+        "call ZDOMan.set_DirtyPortalObjects(bool)"
+      ]
+    },
+    "records.distant": {
+      "hash": "848215f6896553be38610d671cb854cb1360fd2ea279e0c9e2d198fcc84a06bf",
+      "instructions": 11,
+      "references": [
+        "call ZDO.IncreaseDataRevision()",
+        "call ZDO.get_Distant()",
+        "call ZDO.set_Distant(bool)"
+      ]
+    },
+    "records.format-user": {
+      "hash": "4f13d255ced08fa7be0523438193fee57836be7d6ad7491c2c5b3b4f56174854",
+      "instructions": 12,
+      "references": [
+        "call Splatform.PlatformUserID.GetPlatformPrefix(Splatform.Platform)",
+        "call Splatform.PlatformUserID.get_IsValid()",
+        "call string.Concat(string, string)",
+        "field Splatform.PlatformUserID.m_platform",
+        "field Splatform.PlatformUserID.m_userID"
+      ]
+    },
+    "records.get-position": {
+      "hash": "40db2a34040803b6f2bb4cb7d988539bc6eee1cf7efef4bef8111205fb2181bf",
+      "instructions": 3,
+      "references": [
+        "field ZDO.m_position"
+      ]
+    },
+    "records.get-text": {
+      "hash": "10304ae4d7e6323f54c747d44eb109a79498b58310c157364d2ef38c821f7517",
+      "instructions": 6,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call ZDO.GetString(int, string)"
+      ]
+    },
+    "records.incoming-route": {
+      "hash": "0dab365d799f78103a39614e02db33022cc62263dddada994dae04e542e45057",
+      "instructions": 28,
+      "references": [
+        "call ZRoutedRpc+RoutedRPCData..ctor()",
+        "call ZRoutedRpc+RoutedRPCData.Deserialize(ZPackage)",
+        "call ZRoutedRpc.HandleRoutedRPC(ZRoutedRpc+RoutedRPCData)",
+        "call ZRoutedRpc.RouteRPC(ZRoutedRpc+RoutedRPCData)",
+        "field ZRoutedRpc+RoutedRPCData.m_targetPeerID",
+        "field ZRoutedRpc.m_id",
+        "field ZRoutedRpc.m_server"
+      ]
+    },
+    "records.invalidate": {
+      "hash": "874f3ec304d155e727152b2884c413e24f0216e6ad9a636d9f1e5ce0b804cf03",
+      "instructions": 6,
+      "references": [
+        "call ZDO.GetSectorIndex()",
+        "call ZDO.SetSector(ZoneSystem+SectorIndex, ZoneSystem+SectorIndex)",
+        "field ZoneSystem.SectorZero"
+      ]
+    },
+    "records.local-player-id": {
+      "hash": "076349238b2e74840fc50b119c6e1c6e85edf518d7c121fe8dc44b7f4aefa9be",
+      "instructions": 15,
+      "references": [
+        "call ZDO.GetLong(int, long)",
+        "call ZNetView.GetZDO()",
+        "call ZNetView.IsValid()",
+        "field Character.m_nview",
+        "field ZDOVars.s_playerID"
+      ]
+    },
+    "records.local-route": {
+      "hash": "f59f374a380a26f323d431e2dd3d11038c3338702c240766dcd18575190edeaf",
+      "instructions": 56,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call ZPackage.SetPos(int)",
+        "call ZRoutedRpc+RoutedRPCData..ctor()",
+        "call ZRoutedRpc.HandleRoutedRPC(ZRoutedRpc+RoutedRPCData)",
+        "call ZRoutedRpc.RouteRPC(ZRoutedRpc+RoutedRPCData)",
+        "call ZRpc.Serialize(object[], ref ZPackage)",
+        "field ZRoutedRpc+RoutedRPCData.m_methodHash",
+        "field ZRoutedRpc+RoutedRPCData.m_msgID",
+        "field ZRoutedRpc+RoutedRPCData.m_parameters",
+        "field ZRoutedRpc+RoutedRPCData.m_senderPeerID",
+        "field ZRoutedRpc+RoutedRPCData.m_targetPeerID",
+        "field ZRoutedRpc+RoutedRPCData.m_targetZDO",
+        "field ZRoutedRpc.m_id",
+        "field ZRoutedRpc.m_rpcMsgID"
+      ]
+    },
+    "records.local-user": {
+      "hash": "8dafa89190cacaeeccea41af7980210bbe2395b4f21357ab17c834740b31082d",
+      "instructions": 12,
+      "references": [
+        "call Game.GetPlayerProfile()",
+        "call Game.get_instance()",
+        "call PlayerProfile.GetName()",
+        "call Splatform.IDistributionPlatform.get_LocalUser()",
+        "call Splatform.IUser.get_PlatformUserID()",
+        "call Splatform.PlatformManager.get_DistributionPlatform()",
+        "call UserInfo..ctor()",
+        "field UserInfo.Name",
+        "field UserInfo.UserId"
+      ]
+    },
+    "records.network-fields": {
+      "hash": "e3461b73abee73ef4a655cd5bcb754c386188b55d7ccce10313eed3ba611ae06",
+      "instructions": 40,
+      "references": [
+        "call ZDOExtraData.GetConnection(ZDOID)",
+        "call ZDOHelper.GetValuesOrEmpty<UnityEngine.Quaternion>(System.Collections.Generic.Dictionary<ZDOID,BinarySearchDictionary<int,TType>>, ZDOID)",
+        "call ZDOHelper.GetValuesOrEmpty<UnityEngine.Vector#>(System.Collections.Generic.Dictionary<ZDOID,BinarySearchDictionary<int,TType>>, ZDOID)",
+        "call ZDOHelper.GetValuesOrEmpty<byte[]>(System.Collections.Generic.Dictionary<ZDOID,BinarySearchDictionary<int,TType>>, ZDOID)",
+        "call ZDOHelper.GetValuesOrEmpty<float>(System.Collections.Generic.Dictionary<ZDOID,BinarySearchDictionary<int,TType>>, ZDOID)",
+        "call ZDOHelper.GetValuesOrEmpty<int>(System.Collections.Generic.Dictionary<ZDOID,BinarySearchDictionary<int,TType>>, ZDOID)",
+        "call ZDOHelper.GetValuesOrEmpty<long>(System.Collections.Generic.Dictionary<ZDOID,BinarySearchDictionary<int,TType>>, ZDOID)",
+        "call ZDOHelper.GetValuesOrEmpty<string>(System.Collections.Generic.Dictionary<ZDOID,BinarySearchDictionary<int,TType>>, ZDOID)",
+        "field ZDOExtraData.s_byteArrays",
+        "field ZDOExtraData.s_floats",
+        "field ZDOExtraData.s_ints",
+        "field ZDOExtraData.s_longs",
+        "field ZDOExtraData.s_quats",
+        "field ZDOExtraData.s_strings",
+        "field ZDOExtraData.s_vec3"
+      ]
+    },
+    "records.object-type": {
+      "hash": "2ba36ec84cab08fbd628a7ddf352b4a8234699d62ef1b68b8dcb74f94b0daaa5",
+      "instructions": 11,
+      "references": [
+        "call ZDO.IncreaseDataRevision()",
+        "call ZDO.get_Type()",
+        "call ZDO.set_Type(ZDO+ObjectType)"
+      ]
+    },
+    "records.portals": {
+      "hash": "c04b193a728398df54fd79be209a45a162b2eb2386f723f227f02c81b7d2a7c9",
+      "instructions": 3,
+      "references": [
+        "field ZDOMan.m_portalObjects"
+      ]
+    },
+    "records.prefab": {
+      "hash": "4cd33ff754129baf06177265cc263e81b113396be4c7204636b196f1f72bc2cc",
+      "instructions": 3,
+      "references": [
+        "field ZDO.m_prefab"
+      ]
+    },
+    "records.read-network-data": {
+      "hash": "9e94cdf51d350800a09f8ca0e2e2ecc526ef69c61c593fdf4ca322eac9752e9e",
+      "instructions": 167,
+      "references": [
+        "call System.Action<ZDOID,int,UnityEngine.Quaternion>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,UnityEngine.Vector3>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,byte[]>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,float>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,int>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,long>..ctor(object, nint)",
+        "call System.Action<ZDOID,int,string>..ctor(object, nint)",
+        "call System.Func<UnityEngine.Quaternion>..ctor(object, nint)",
+        "call System.Func<UnityEngine.Vector#>..ctor(object, nint)",
+        "call System.Func<byte[]>..ctor(object, nint)",
+        "call System.Func<float>..ctor(object, nint)",
+        "call System.Func<int>..ctor(object, nint)",
+        "call System.Func<long>..ctor(object, nint)",
+        "call System.Func<string>..ctor(object, nint)",
+        "call ZDO.IsFlagSet(ZDO+ExtraDataFlags, ZDO+ExtraDataFlags)",
+        "call ZDO.set_Distant(bool)",
+        "call ZDO.set_Persistent(bool)",
+        "call ZDO.set_Type(ZDO+ObjectType)",
+        "call ZDODataHelper.ReadData<UnityEngine.Quaternion>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<UnityEngine.Vector#>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<byte[]>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<float>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<int>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<long>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDODataHelper.ReadData<string>(bool, ZPackage, ZDOExtraData+Type, ZDOID, System.Func<TType>, System.Action<ZDOID,int,TType>)",
+        "call ZDOExtraData.Add(ZDOID, int, UnityEngine.Quaternion)",
+        "call ZDOExtraData.Add(ZDOID, int, UnityEngine.Vector3)",
+        "call ZDOExtraData.Add(ZDOID, int, byte[])",
+        "call ZDOExtraData.Add(ZDOID, int, float)",
+        "call ZDOExtraData.Add(ZDOID, int, int)",
+        "call ZDOExtraData.Add(ZDOID, int, long)",
+        "call ZDOExtraData.Add(ZDOID, int, string)",
+        "call ZDOExtraData.SetConnection(ZDOID, ZDOExtraData+ConnectionType, ZDOID)",
+        "call ZPackage.ReadByte()",
+        "call ZPackage.ReadByteArray()",
+        "call ZPackage.ReadInt()",
+        "call ZPackage.ReadLong()",
+        "call ZPackage.ReadQuaternion()",
+        "call ZPackage.ReadSingle()",
+        "call ZPackage.ReadString()",
+        "call ZPackage.ReadUShort()",
+        "call ZPackage.ReadVector3()",
+        "call ZPackage.ReadZDOID()",
+        "field ZDO.m_prefab",
+        "field ZDO.m_rotation",
+        "field ZDO.m_uid"
+      ]
+    },
+    "records.remove": {
+      "hash": "d093d54f06a7b2a8435416fb2f9aa44cc5baedb8bba1aad98c36d024676061ce",
+      "instructions": 106,
+      "references": [
+        "call Game.get_PortalPrefabHash()",
+        "call Game.get_instance()",
+        "call System.Action<ZDO>.Invoke(!0)",
+        "call System.Collections.Generic.Dictionary<ZDOID,ZDO>.Remove(!0)",
+        "call System.Collections.Generic.Dictionary<ZDOID,ZDOMan+ZDOPeer+PeerZDOInfo>.Remove(!0)",
+        "call System.Collections.Generic.Dictionary<ZDOID,long>.set_Item(!0, !1)",
+        "call System.Collections.Generic.Dictionary<ZoneSystem+SectorIndex,System.Collections.Generic.List<ZDO>>.Remove(!0)",
+        "call System.Collections.Generic.Dictionary<ZoneSystem+SectorIndex,System.Collections.Generic.List<ZDO>>.TryGetValue(!0, ref !1)",
+        "call System.Collections.Generic.List+Enumerator<ZDOMan+ZDOPeer>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<ZDOMan+ZDOPeer>.get_Current()",
+        "call System.Collections.Generic.List<ZDO>.Remove(!0)",
+        "call System.Collections.Generic.List<ZDO>.get_Count()",
+        "call System.Collections.Generic.List<ZDOMan+ZDOPeer>.GetEnumerator()",
+        "call System.Collections.Generic.List<int>.Contains(!0)",
+        "call System.DateTime.get_Ticks()",
+        "call System.IDisposable.Dispose()",
+        "call ZDO.GetPrefab()",
+        "call ZDO.GetSectorIndex()",
+        "call ZDOID.get_ID()",
+        "call ZDOID.get_UserID()",
+        "call ZDOMan.GetZDO(ZDOID)",
+        "call ZDOMan.RemoveFromSector(ZDO, ZoneSystem+SectorIndex)",
+        "call ZDOMan.set_DirtyPortalObjects(bool)",
+        "call ZDOPool.Release(ZDO)",
+        "call ZNet.GetTime()",
+        "call ZNet.IsServer()",
+        "call ZNet.get_instance()",
+        "field ZDO.m_uid",
+        "field ZDOMan+ZDOPeer.m_zdos",
+        "field ZDOMan.m_deadZDOs",
+        "field ZDOMan.m_nextUid",
+        "field ZDOMan.m_objectsByID",
+        "field ZDOMan.m_onZDODestroyed",
+        "field ZDOMan.m_peers",
+        "field ZDOMan.m_portalObjects",
+        "field ZDOMan.m_sessionID"
+      ]
+    },
+    "records.remove-key": {
+      "hash": "1a68ece6276422870bc4e36dfe656bd3b664a062548ebbca6c431288a38122e8",
+      "instructions": 11,
+      "references": [
+        "call ZoneSystem.GlobalKeyRemove(string, bool)",
+        "call ZoneSystem.SendGlobalKeys(long)"
+      ]
+    },
+    "records.reown": {
+      "hash": "ceb4a187a6a11f2e691cebcfb2d4133c223ee8f27884072e57081cee6833ac46",
+      "instructions": 12,
+      "references": [
+        "call ZDO.IncreaseOwnerRevision()",
+        "call ZDO.SetOwnerInternal(long)",
+        "call ZDOExtraData.GetOwner(ZDOID)",
+        "field ZDO.m_uid"
+      ]
+    },
+    "records.rotation": {
+      "hash": "577c446e542ff66841591a2d5a7567e5b0559db4bcc47797bdad4e150f6cf3f7",
+      "instructions": 14,
+      "references": [
+        "call UnityEngine.Quaternion.get_eulerAngles()",
+        "call UnityEngine.Vector3.op_Equality(UnityEngine.Vector3, UnityEngine.Vector3)",
+        "call ZDO.IncreaseDataRevision()",
+        "field ZDO.m_rotation"
+      ]
+    },
+    "records.route": {
+      "hash": "93e7b70e96650575bff253014f5412c199ea5bd30a30cc954bf99101a088c091",
+      "instructions": 96,
+      "references": [
+        "call System.Collections.Generic.List+Enumerator<ZNetPeer>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<ZNetPeer>.get_Current()",
+        "call System.Collections.Generic.List<ZNetPeer>.GetEnumerator()",
+        "call System.IDisposable.Dispose()",
+        "call ZNetPeer.IsReady()",
+        "call ZPackage..ctor()",
+        "call ZRoutedRpc+RoutedRPCData.Serialize(ZPackage)",
+        "call ZRoutedRpc.GetPeer(long)",
+        "call ZRpc.Invoke(string, object[])",
+        "field ZNetPeer.m_rpc",
+        "field ZNetPeer.m_uid",
+        "field ZRoutedRpc+RoutedRPCData.m_senderPeerID",
+        "field ZRoutedRpc+RoutedRPCData.m_targetPeerID",
+        "field ZRoutedRpc.m_peers",
+        "field ZRoutedRpc.m_server"
+      ]
+    },
+    "records.scene-awake": {
+      "hash": "fc560554fbbad13571236471c29ccff437efdddf1a158f3b530ae28a719520c8",
+      "instructions": 64,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call System.Action<ZDO>..ctor(object, nint)",
+        "call System.Action<long,UnityEngine.Vector3,UnityEngine.Quaternion,int>..ctor(object, nint)",
+        "call System.Collections.Generic.Dictionary<int,UnityEngine.GameObject>.Add(!0, !1)",
+        "call System.Collections.Generic.List+Enumerator<UnityEngine.GameObject>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<UnityEngine.GameObject>.get_Current()",
+        "call System.Collections.Generic.List<UnityEngine.GameObject>.GetEnumerator()",
+        "call System.Delegate.Combine(System.Delegate, System.Delegate)",
+        "call System.IDisposable.Dispose()",
+        "call UnityEngine.Object.get_name()",
+        "call ZDOMan.get_instance()",
+        "call ZNetScene.OnZDODestroyed(ZDO)",
+        "call ZNetScene.RPC_SpawnObject(long, UnityEngine.Vector3, UnityEngine.Quaternion, int)",
+        "call ZRoutedRpc.Register<UnityEngine.Vector#,UnityEngine.Quaternion,int>(string, System.Action<long,T,U,V>)",
+        "call ZRoutedRpc.get_instance()",
+        "field ZDOMan.m_onZDODestroyed",
+        "field ZNetScene.m_namedPrefabs",
+        "field ZNetScene.m_nonNetViewPrefabs",
+        "field ZNetScene.m_prefabs",
+        "field ZNetScene.s_instance"
+      ]
+    },
+    "records.sector-index": {
+      "hash": "76fb424932bd885b87ab74234b3143e6a9c3352c26ee0c75b345a69e5829fd0c",
+      "instructions": 4,
+      "references": [
+        "field ZoneSystem+SectorIndex.Sector"
+      ]
+    },
+    "records.send": {
+      "hash": "ef7ec5e7859800d26ec245c1c88bc9e1affd87542e470fad965796e58b642374",
+      "instructions": 192,
+      "references": [
+        "call ISocket.GetSendQueueSize()",
+        "call System.Collections.Generic.Dictionary<ZDOID,ZDOMan+ZDOPeer+PeerZDOInfo>.set_Item(!0, !1)",
+        "call System.Collections.Generic.HashSet+Enumerator<ZDOID>.MoveNext()",
+        "call System.Collections.Generic.HashSet+Enumerator<ZDOID>.get_Current()",
+        "call System.Collections.Generic.HashSet<ZDOID>.Clear()",
+        "call System.Collections.Generic.HashSet<ZDOID>.GetEnumerator()",
+        "call System.Collections.Generic.HashSet<ZDOID>.Remove(!0)",
+        "call System.Collections.Generic.HashSet<ZDOID>.get_Count()",
+        "call System.Collections.Generic.List+Enumerator<ZDO>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<ZDO>.get_Current()",
+        "call System.Collections.Generic.List<ZDO>.Clear()",
+        "call System.Collections.Generic.List<ZDO>.GetEnumerator()",
+        "call System.Collections.Generic.List<ZDO>.get_Count()",
+        "call System.IDisposable.Dispose()",
+        "call UnityEngine.Time.get_time()",
+        "call ZDO.GetOwner()",
+        "call ZDO.GetPosition()",
+        "call ZDO.Serialize(ZPackage)",
+        "call ZDO.get_DataRevision()",
+        "call ZDO.get_OwnerRevision()",
+        "call ZDOMan+ZDOPeer+PeerZDOInfo..ctor(uint, ushort, float)",
+        "call ZDOMan.CreateSyncList(ZDOMan+ZDOPeer, System.Collections.Generic.List<ZDO>)",
+        "call ZNet.IsServer()",
+        "call ZNet.get_instance()",
+        "call ZPackage..ctor()",
+        "call ZPackage.Clear()",
+        "call ZPackage.Size()",
+        "call ZPackage.Write(UnityEngine.Vector3)",
+        "call ZPackage.Write(ZDOID)",
+        "call ZPackage.Write(ZPackage)",
+        "call ZPackage.Write(int)",
+        "call ZPackage.Write(long)",
+        "call ZPackage.Write(uint)",
+        "call ZPackage.Write(ushort)",
+        "call ZRpc.Invoke(string, object[])",
+        "field ZDO.m_uid",
+        "field ZDOID.None",
+        "field ZDOMan+ZDOPeer.m_forceSend",
+        "field ZDOMan+ZDOPeer.m_invalidSector",
+        "field ZDOMan+ZDOPeer.m_peer",
+        "field ZDOMan+ZDOPeer.m_zdos",
+        "field ZDOMan.m_clientChangeQueue",
+        "field ZDOMan.m_tempToSync",
+        "field ZDOMan.m_zdosSent",
+        "field ZNetPeer.m_rpc",
+        "field ZNetPeer.m_socket"
+      ]
+    },
+    "records.send-destroyed": {
+      "hash": "dd5f19070103d55f0186fc67125f21b56f268bbf993974cc3acb2f16e533f9a0",
+      "instructions": 46,
+      "references": [
+        "call System.Collections.Generic.List+Enumerator<ZDOID>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<ZDOID>.get_Current()",
+        "call System.Collections.Generic.List<ZDOID>.Clear()",
+        "call System.Collections.Generic.List<ZDOID>.GetEnumerator()",
+        "call System.Collections.Generic.List<ZDOID>.get_Count()",
+        "call System.IDisposable.Dispose()",
+        "call ZPackage..ctor()",
+        "call ZPackage.Write(ZDOID)",
+        "call ZPackage.Write(int)",
+        "call ZRoutedRpc.InvokeRoutedRPC(long, string, object[])",
+        "call ZRoutedRpc.get_instance()",
+        "field ZDOMan.m_destroySendList"
+      ]
+    },
+    "records.set-key": {
+      "hash": "eac1583a3c215de204e7981030b789614d09412388d32bafc6a49a7f45bad8c8",
+      "instructions": 15,
+      "references": [
+        "call System.Collections.Generic.HashSet<string>.Contains(!0)",
+        "call ZoneSystem.GlobalKeyAdd(string, bool)",
+        "call ZoneSystem.SendGlobalKeys(long)",
+        "field ZoneSystem.m_globalKeys"
+      ]
+    },
+    "records.set-long": {
+      "hash": "bfcd54f3bdc54d804db87fec0814a6f0b23a486bfe5fbcd4945c2a2ef6623a60",
+      "instructions": 6,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call ZDO.Set(int, long)"
+      ]
+    },
+    "records.set-position": {
+      "hash": "098cfa6f6752eabb67490e993e94dfcdbfa55510afea5718dde326556f894467",
+      "instructions": 4,
+      "references": [
+        "call ZDO.InternalSetPosition(UnityEngine.Vector3)"
+      ]
+    },
+    "records.set-prefab": {
+      "hash": "bfdc3a12c9fa19a99e52a2a059c9068e36027b286a5366467257a2d8594cb5a0",
+      "instructions": 11,
+      "references": [
+        "call ZDO.IncreaseDataRevision()",
+        "field ZDO.m_prefab"
+      ]
+    },
+    "records.set-text": {
+      "hash": "531709c47a3aa00a659b1c1f670e6abbd0551e22b100ad769a83855e618d90af",
+      "instructions": 6,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call ZDO.Set(int, string)"
+      ]
+    },
+    "records.stable-hash": {
+      "hash": "98b21aa0a674c4c911b7cc4bbf90856c539dd73484cc7e384f1c5980ed1e26f7",
+      "instructions": 59,
+      "references": [
+        "call string.get_Chars(int)",
+        "call string.get_Length()"
+      ]
+    },
+    "records.sync": {
+      "hash": "03623e622cb443aa46b6a91daa543d3a046325bf3f08f9d78d2504cd7beec717",
+      "instructions": 153,
+      "references": [
+        "call System.Collections.Generic.HashSet+Enumerator<ZDOID>.MoveNext()",
+        "call System.Collections.Generic.HashSet+Enumerator<ZDOID>.get_Current()",
+        "call System.Collections.Generic.HashSet<ZDOID>.GetEnumerator()",
+        "call System.Collections.Generic.HashSet<ZDOID>.Remove(!0)",
+        "call System.Collections.Generic.List+Enumerator<ZDO>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<ZDO>.get_Current()",
+        "call System.Collections.Generic.List+Enumerator<ZDOID>.MoveNext()",
+        "call System.Collections.Generic.List+Enumerator<ZDOID>.get_Current()",
+        "call System.Collections.Generic.List<ZDO>.Add(!0)",
+        "call System.Collections.Generic.List<ZDO>.Clear()",
+        "call System.Collections.Generic.List<ZDO>.GetEnumerator()",
+        "call System.Collections.Generic.List<ZDO>.get_Count()",
+        "call System.Collections.Generic.List<ZDOID>.Add(!0)",
+        "call System.Collections.Generic.List<ZDOID>.Clear()",
+        "call System.Collections.Generic.List<ZDOID>.GetEnumerator()",
+        "call System.IDisposable.Dispose()",
+        "call ZDOMan+ZDOPeer.ShouldSend(ZDO)",
+        "call ZDOMan.AddForceSendZdos(ZDOMan+ZDOPeer, System.Collections.Generic.List<ZDO>)",
+        "call ZDOMan.ClientSortSendZDOS(System.Collections.Generic.List<ZDO>, ZDOMan+ZDOPeer)",
+        "call ZDOMan.FindSectorObjects(Vector2s, SimulationDistance, System.Collections.Generic.List<ZDO>, System.Collections.Generic.List<ZDO>)",
+        "call ZDOMan.GetZDO(ZDOID)",
+        "call ZDOMan.ServerSortSendZDOS(System.Collections.Generic.List<ZDO>, UnityEngine.Vector3, ZDOMan+ZDOPeer)",
+        "call ZNet.IsServer()",
+        "call ZNet.get_instance()",
+        "call ZNetPeer.GetRefPos()",
+        "call ZoneSystem.GetZone(UnityEngine.Vector3)",
+        "field ZDOMan+ZDOPeer.m_peer",
+        "field ZDOMan.m_clientChangeQueue",
+        "field ZDOMan.m_tempRemoveList",
+        "field ZDOMan.m_tempSectorObjects",
+        "field ZDOMan.m_tempToSyncDistant",
+        "field ZNetPeer.m_simulationDistance"
+      ]
+    },
+    "records.world-load": {
+      "hash": "ee406f7e9b897c02f41382936e0d41a185b70865111dd93b32579655de9d02a6",
+      "instructions": 23,
+      "references": [
+        "call AltBiomeWorldData.VerifyBiomeData(World)",
+        "call System.Action..ctor(object, nint)",
+        "call World.IsChunkedSave()",
+        "call ZLog.LogError(object)",
+        "call ZNet.LoadOldWorld()",
+        "call ZNet.LoadWorld()",
+        "call ZNet.OnGenerationFinished()",
+        "call ZoneSystem.GenerateLocationsIfNeeded()",
+        "call ZoneSystem.add_GenerateLocationsCompleted(System.Action)",
+        "call ZoneSystem.get_instance()",
+        "field ZNet.m_loadError",
+        "field ZNet.m_world"
+      ]
+    },
+    "records.world-uid": {
+      "hash": "139101e87fa6878672601c36b923d3a804bcd15bb61018c0ebdd18c37b2a9515",
+      "instructions": 3,
+      "references": [
+        "field World.m_uid",
+        "field ZNet.m_world"
+      ]
+    },
     "rigidbody.get-point-velocity": {
       "hash": "b34f56a10bd1da9dbbf22042dd3e5a5841aeb275719755c9ee960ffbf94de83b",
       "instructions": 12,
@@ -2979,6 +4425,15 @@
         "call UnityEngine.Bindings.ThrowHelper.ThrowNullReferenceException(object)",
         "call UnityEngine.Object+MarshalledUnityObject.MarshalNotNull<UnityEngine.Rigidbody>(!!0)",
         "call UnityEngine.Rigidbody.GetPointVelocity_Injected(nint, ref UnityEngine.Vector3, ref UnityEngine.Vector3)"
+      ]
+    },
+    "status.name-hash": {
+      "hash": "99e1f6bdc5a97d72b1d8198b7f24e03a65c488bcb904ccee3c171a05bc6189d7",
+      "instructions": 11,
+      "references": [
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call UnityEngine.Object.get_name()",
+        "field StatusEffect.m_nameHash"
       ]
     },
     "surface.attack": {
@@ -3417,6 +4872,38 @@
         "call ZDO.IncreaseDataRevision()",
         "call ZDOExtraData.Set(ZDOID, int, int)",
         "field ZDO.m_uid"
+      ]
+    },
+    "znet.load-clock": {
+      "hash": "ee406f7e9b897c02f41382936e0d41a185b70865111dd93b32579655de9d02a6",
+      "instructions": 23,
+      "references": [
+        "call AltBiomeWorldData.VerifyBiomeData(World)",
+        "call System.Action..ctor(object, nint)",
+        "call World.IsChunkedSave()",
+        "call ZLog.LogError(object)",
+        "call ZNet.LoadOldWorld()",
+        "call ZNet.LoadWorld()",
+        "call ZNet.OnGenerationFinished()",
+        "call ZoneSystem.GenerateLocationsIfNeeded()",
+        "call ZoneSystem.add_GenerateLocationsCompleted(System.Action)",
+        "call ZoneSystem.get_instance()",
+        "field ZNet.m_loadError",
+        "field ZNet.m_world"
+      ]
+    },
+    "znet.receive-time": {
+      "hash": "bde38385af9ebaef667e5a0e8f6e6245a513975a2420b9ee2a62c63729fa97bc",
+      "instructions": 4,
+      "references": [
+        "field ZNet.m_netTime"
+      ]
+    },
+    "znet.set-time": {
+      "hash": "2cf809ace706654769ff8e1aad77c854b27d58462a36fda46d81fe5fc3d92558",
+      "instructions": 4,
+      "references": [
+        "field ZNet.m_netTime"
       ]
     },
     "znetscene.get-prefab": {

@@ -1,0 +1,73 @@
+# Release gates: the services together
+
+Each service has its own in-game gate document: [peer channel](peer-channel-gates.md), [owner requests](owner-requests-gates.md), [world clock](world-clock-gates.md), [damage credit and health floors](health-credit-gate.md), [server records](server-records-gates.md) and [body holds](body-holds-gates.md). The boot checks are in [releasing.md](releasing.md). This document adds the scenarios that only make sense with every service installed at once, and lists the smallest set of scenarios that must pass before a release is tagged.
+
+Rules for every run:
+- Valheim 1.0.32, both builds: a dedicated server and one client (`DS+1`), or single player or a listen host (`SP`).
+- Use a throwaway world made for the run.
+- A test-only plugin may read Volund's internal state by reflection, force a fault, and act as a server-side requester. It never ships.
+- Collect `BepInEx/LogOutput.log` and `BepInEx/volund-selfcheck.json` from every machine after each run.
+
+## Scenarios
+
+1. **`server.all.idle-cost`** (`DS+1`)
+   - On the server and on the client, register one channel, one owner-request handler, one hold scope, one record scope and one listener on each of `Kills.Reported` and `Kills.Credited`. Use none of them. Stand still in an ordinary area for 600 frames.
+   - Measure managed allocation per frame with Unity's profiler (GC Alloc), once with Volund installed and once without it. The difference is at most 64 bytes per frame on average on each role. Off-game the same setup measures zero for every network service (`IdleCostTests`).
+   - Record the frame time with and without Volund, and the time spent in Volund's patches on `ZDO.Serialize` and `ZDO.Deserialize` per object sent or received.
+   - Key lookups: the test plugin fills a `Dictionary<ObjectKey, int>` with 100,000 keys (4 creators, 25,000 sequential IDs each) and probes it 800,000 times, half with keys that are present. Record the fill and probe times and the allocation during the probes. The probes allocate at most 256 bytes in all, and fill plus probes take under 2 seconds. Off-game this takes well under a second (`KeyEqualityTests`).
+
+2. **`server.all.busy`** (`DS+1`, with a server-side requester)
+   - Ten creatures fight the client's player, three of them under holds requested from the server. Owner requests run at 8 per second to the client's creatures. A 16 KB server record is granted twice a second for 30 seconds. A consumer channel sends 50 frames a second from the client to the server.
+   - Each second, record from the server's self-check report and the test plugin: object-sync bytes sent to the client per round, the client's socket queue, `RateLimited` results per service, `peerRateDrops`, `peerRelayDrops`.
+   - The library's replicated bytes per round stay within the guide's estimate (81 per held body, at most 131 per struck creature, 19 per player).
+   - No hold ends with `Owner renewal capacity reached`, and none ends because its owner heard nothing for `ConfirmSeconds`.
+   - Drive on each held creature is continuous: renewals every `ResendSeconds` keep its lease from lapsing (`ConfirmSeconds` ≥ 2 × `ResendSeconds` + 1 covers a lost renewal and the probe's age). Over the workload, the longest real-time gap between two drive steps is at most the longest frame interval in the same span plus one fixed step, with 10 ms for timer resolution. A lapsed lease would show as a gap of a round trip or more.
+   - Every kill raises exactly one `Kills.Reported` on the server, and each contributor gets one `Kills.Credited`.
+   - Every owner request gets exactly one final answer, none of them `NoAnswer`.
+   - After the grants stop, the client's `RequestOwn` returns the last revision, whole, within 10 seconds.
+   - `peerRateDrops` stays zero.
+
+3. **`server.all.peer-fault`** (`DS+1`)
+   - With a hold running, an owner request outstanding and a record scope registered, the test plugin forces a fault in `peer-channel` on the server and, in a second run, on the client.
+   - Within that frame, `Api.GetStatus("peer-channel").State` is `Disabled`. `owner-requests`, `server-records` and `body-holds` are `Disabled`, each with one failure whose `Outcome` is `dependency` and whose `EntryId` is `peer-channel`. `damage-credit` is `Degraded` with the same kind of failure. `world-clock`, `admin-list-guard` and `health` stay `Available`.
+   - Subscribers to `Api.StatusChanged` hear each of those five changes on the next Volund `Update`, not inside the frame that faulted.
+   - The log has exactly one line starting `Volund: peer-channel disabled after a fault in`, and one line for each of the four dependents naming `peer-channel`, and no exception.
+   - The outstanding owner request answers once with `Unavailable`. The held body stops moving under the hold within `ConfirmSeconds` (2 seconds at the defaults). New `ServerRecords.Register`, `BodyHolds.Register` and `OwnerRequests.Handle` calls throw `ServiceUnavailableException` naming the dependency.
+   - In a third run the test plugin forces a fault in health floor selection instead. `health` becomes `Degraded` with failure `health.floor`, `Health.Floor` throws `InvalidOperationException`, and an ordinary hit, `Health.TryHeal` and a damage rule registered with `Health.Intercept` behave as without floors. The log has one line naming `health.floor`.
+
+## The smallest set before release
+
+For 0.7.0, every runnable row in this set must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
+
+| Service | Scenarios |
+|---|---|
+| Boot ([releasing.md](releasing.md)) | `boot.server`, `boot.client`, `boot.compare-live` (at the release candidate), `boot.host` |
+| Peer channel | `channel.local`, `server.channel.hello`, `server.channel.loopback`, `server.channel.admin` |
+| World clock | `clock.sleep-limit`, `server.clock.sleep-limit`, `server.clock.validity`, `server.clock.headless` |
+| Damage credit and floors | `credit.direct`, `credit.status.poison`, `credit.corpse`, `health.floor.paths`, `server.health.floor`, `server.credit.request-own`, `server.credit.credited` |
+| Owner requests | `owner-request.local`, `server.owner-request.unloaded` |
+| Server records | `records.local`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
+| Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
+
+### Not proven in a game for 0.7.0
+
+- `server.records.crash`. The bench must reopen the same world after an unsaved quit. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run. This is first on the 0.7.1 list.
+- `server.clock.vanilla`. The bench cannot yet declare a server without Volund. No in-game coverage. Due in 0.7.1.
+- `credit.vanilla-server`. The bench cannot yet declare a server without Volund for the restart. No in-game coverage. Due in 0.7.1.
+- `server.channel.vanilla-peer`. The bench cannot yet declare a server without Volund. The protocol mismatch check also needs a second protocol build. No in-game coverage. Due in 0.7.1.
+- `credit.receive-parity`. Needs a second client and a mixed installation with credit off. No in-game coverage. Runs when a second account is available.
+- `server.credit.report`. Needs a second client as spectator and control over lookup, forwarding and restart timing. No in-game coverage. Runs when a second account is available.
+- `credit.vanilla-unchanged`. No row is registered and there is no in-game coverage. Write the row with the Volund-free setup in 0.7.1.
+- `server.all.idle-cost`. Needs a Volund-free baseline and a Unity profiler capture. `IdleCostTests` and `KeyEqualityTests` cover the logic off-game. Follows.
+- `credit.sync-cost`. Needs a switch to turn credit off in the same build and capture of individual sends. No in-game coverage. Due in 0.8.
+- `server.all.busy`. Needs public per-service rate-limit counters and a server-side workload fixture. No in-game coverage. Due in 0.8.
+- `server.all.peer-fault`. Needs a way to force faults on a dedicated server. A consumer mod exercises fallback after client outages. The dedicated fault and its dependency effects still need a run. Due in 0.8.
+- `server.owner-request.from-server`. Needs a fixture that fills the world-sync queue. `server.owner-request.unloaded` and `server.owner-request.rebuild` cover the path without pressure. Follows.
+- `server.records.exclusion`. Needs a modpack setup that can run the restart check. A consumer mod's pack runs exercise records beside six third-party mods without asserting the order. Follows.
+- `server.records.forged-vehicle`. Needs an edited save because the game never saves the non-persistent vehicle. The kit's tests cover the forged object. Follows.
+- `server.records.fail-closed`. Needs a listen host with a remote client and a way to force startup and replication faults. The kit's tests cover the filter failures. Follows.
+- `clock.ready`. Needs a listen host to check readiness after a saved reload or failed load. The kit's tests cover the logic. `server.clock.validity`, `clock.sleep-limit` and `server.clock.headless` cover ordinary loads in a game. Follows.
+- `holds.local.pause-locomotion`. Needs a public service stop and fixtures for setup timeout, world exit, reload and ownership change. A consumer mod's creature-pause row covers the pause while the hold is live. The endings still need a run. The row stays explicit-only until its endings have fixtures.
+- `holds.local.unload-ending`. Explicit-only: it destroys the Volund plugin object on a listen host while a hold is live. No in-game coverage.
+
+What stays unproven until two real clients exist: a relay between clients keeping the true sender, and membership events; credit on another client's creature, the handoff of a ledger summary and status credit across owners; a request to a body another client owns, an owner whose view lags and two machines that both believe they own; the hold fence across a real ownership change (no two machines driving one body), observer notes and forged releases; account isolation, binding and the latch race; client clocks agreeing at a schedule boundary; a floor after an ownership transfer. The off-game kit proves the rules of each, but not the game's real ownership timing.

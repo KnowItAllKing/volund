@@ -1,7 +1,7 @@
 {
   "name": "Volund",
-  "version_number": "0.6.0",
+  "version_number": "0.7.0",
   "website_url": "https://github.com/KnowItAllKing/volund",
-  "description": "Movement leases, surface footing, loose bodies, damage and item APIs for Valheim mods.",
+  "description": "Shared mechanics for Valheim mods: movement leases, footing, bodies, damage and items, plus peer messages, owner requests, world time, server records, kill credit and body holds.",
   "dependencies": ["denikson-BepInExPack_Valheim-5.4.2360"]
 }

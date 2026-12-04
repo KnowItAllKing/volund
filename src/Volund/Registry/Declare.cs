@@ -25,6 +25,11 @@ namespace Volund.Registry
             [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
             new FieldDependency(id, why, needs, Where(file, line), assembly, type, name, scope, fieldType);
 
+        internal static FieldDependency Constant(string id, string why, string assembly, string type, string name,
+            string fieldType, Need[] needs, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
+            new FieldDependency(id, why, needs, Where(file, line), assembly, type, name, Scope.Static, fieldType)
+                { FingerprintConstant = true };
+
         /// <summary>A property with an exact type; <paramref name="get"/>/<paramref name="set"/> say which accessors must exist.</summary>
         internal static PropertyDependency Property(string id, string why, string assembly, string type, string name,
             Scope scope, string propertyType, bool get, bool set, Need[] needs,
@@ -69,6 +74,16 @@ namespace Volund.Registry
             Dependency[] watch, Need[] needs,
             [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
             new AssumptionDependency(id, why, needs, Where(file, line), statement, scenario, watch);
+
+        /// <summary>
+        /// Marks a declaration whose game method Volund never calls or patches: a rule Volund mirrors, so a change to its
+        /// body needs review. The reach check expects no code to reach it.
+        /// </summary>
+        internal static T WatchOnly<T>(this T entry) where T : Dependency
+        {
+            entry.IsWatchOnly = true;
+            return entry;
+        }
 
         /// <summary>Turns a compiler-supplied absolute path into a repository-relative one (from <c>src/</c> or <c>tests/</c>).</summary>
         internal static string Where(string file, int line)

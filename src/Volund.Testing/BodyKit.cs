@@ -7,16 +7,25 @@ namespace Volund.Testing
     /// <summary>Scripted body with the provider's claim and fixed-step rules.</summary>
     public sealed class BodyKit
     {
-        private sealed class Adapter : IBodyAdapter, IBodySpin, IBodyLocomotion
+        internal enum Kind { Both, Creature, Loose }
+
+        private abstract class Adapter : IBodyAdapter
         {
             internal bool Owned = true, Present = true;
             internal BodyPathKit Path;
             internal int Stack = 1;
             internal int Writes;
-            internal Vector3 Velocity;
+            internal Vector3 Velocity, Center;
+            internal bool Integrate;
+            internal int Contacts;
+            internal Vector3 ContactPoint, Steepest;
+            // As in a game, only a creature's frame reports contacts; an item's never does.
+            internal virtual bool ReportsContacts => true;
             public MotionEnd? Authority => !Owned || !Present ? MotionEnd.OwnershipLost :
                 Path != null && Stack != 1 ? MotionEnd.Blocked : null;
-            public BodyFrame Measure() => new BodyFrame(Vector3.Zero, Velocity, -Vector3.UnitY * 10, Vector3.UnitY, 40, true, path: Path, radius: .2f, bottom: .1f);
+            public BodyFrame Measure() => ReportsContacts && Contacts > 0
+                ? new BodyFrame(Center, Velocity, -Vector3.UnitY * 10, Vector3.UnitY, 40, true, Contacts, ContactPoint, Steepest, path: Path, radius: .2f, bottom: .1f)
+                : new BodyFrame(Center, Velocity, -Vector3.UnitY * 10, Vector3.UnitY, 40, true, path: Path, radius: .2f, bottom: .1f);
             internal int SpinStops;
             internal int LocomotionStops;
             public void StopLocomotion() { Velocity = Vector3.Zero; ++LocomotionStops; }
@@ -25,25 +34,38 @@ namespace Volund.Testing
             public void End(bool successor) { }
         }
 
-        private readonly Adapter _adapter = new Adapter();
+        private sealed class MixedAdapter : Adapter, IBodySpin, IBodyLocomotion { }
+        private sealed class CreatureAdapter : Adapter, IBodyLocomotion { }
+        private sealed class LooseAdapter : Adapter, IBodySpin { internal override bool ReportsContacts => false; }
+
+        private readonly Adapter _adapter;
         private readonly CallbackGuard _guard;
         private readonly System.Collections.Generic.List<BodySubject> _subjects;
         /// <summary>Create an owned, present body with no active lease.</summary>
         public BodyKit() : this(new CallbackGuard(null), new System.Collections.Generic.List<BodySubject>()) { }
-        private BodyKit(CallbackGuard guard, System.Collections.Generic.List<BodySubject> subjects)
+        private BodyKit(CallbackGuard guard, System.Collections.Generic.List<BodySubject> subjects, Kind kind = Kind.Both)
         {
+            _adapter = kind switch
+            {
+                Kind.Creature => new CreatureAdapter(),
+                Kind.Loose => new LooseAdapter(),
+                _ => new MixedAdapter()
+            };
             _guard = guard;
             _subjects = subjects;
             Subject = new BodySubject(_adapter, guard, null);
             subjects.Add(Subject);
         }
 
+        internal BodyKit(CallbackGuard guard, Kind kind = Kind.Both)
+            : this(guard, new System.Collections.Generic.List<BodySubject>(), kind) { }
         /// <summary>Create another body sharing the same callback guard and shutdown.</summary>
         public BodyKit AnotherBody() => new BodyKit(_guard, _subjects);
-        /// <summary>Create a loose body with the supplied scene queries.</summary>
+        /// <summary>Create a loose body (an item: spin, no locomotion, no contacts in its frames) with the supplied scene
+        /// queries, which may be null.</summary>
         public static BodyKit Loose(BodyPathKit path)
         {
-            var kit = new BodyKit();
+            var kit = new BodyKit(new CallbackGuard(null), Kind.Loose);
             kit._adapter.Path = path;
             return kit;
         }
@@ -69,7 +91,38 @@ namespace Volund.Testing
         /// <summary>Simulated velocity in world metres per second.</summary>
         public Vector3 Velocity => _adapter.Velocity;
         /// <summary>Run one fixed step of the specified duration in seconds.</summary>
-        public bool Tick(float dt) => Subject.FixedStep(dt);
+        public bool Tick(float dt)
+        {
+            try { return Subject.FixedStep(dt); }
+            finally
+            {
+                // A game's physics moves the body at the velocity written; a driven body gets no engine gravity.
+                if (_adapter.Integrate) _adapter.Center += _adapter.Velocity * dt;
+                _adapter.Contacts = 0;
+            }
+        }
+        /// <summary>The body's centre as its frames report it (<see cref="BodyFrame.Center"/>). In a <c>NetKit</c> it is the
+        /// object's position as the owning machine sees it, which the kit moves by the written velocity each step. A body
+        /// made on its own starts at the origin and stays there unless set, or unless <see cref="Integrate"/> moves it.</summary>
+        public Vector3 Center { get => _adapter.Center; set => _adapter.Center = value; }
+        /// <summary>For a body made on its own: when true, each fixed step moves <see cref="Center"/> by the velocity last
+        /// written times the step, as a game moves a driven body. No gravity is added: while a lease drives a body, a game
+        /// cancels the engine's gravity for that step. Off by default. A <c>NetKit</c> body needs no integrator: its
+        /// <see cref="Center"/> follows the object's position.</summary>
+        public bool Integrate { get => _adapter.Integrate; set => _adapter.Integrate = value; }
+        /// <summary>Report a contact in the next frame (<see cref="BodyFrame.ContactCount"/>, <see cref="BodyFrame.ContactPoint"/>,
+        /// <see cref="BodyFrame.SteepestNormal"/>), as a creature's collision does in a game. Contacts add up until the next
+        /// fixed step ends, and the steepest is the one with the lowest normal Y. An item's frame never reports contacts, in a
+        /// game or here, so this has no effect on a loose body. A contact while the body is not owned or not present is not
+        /// counted.</summary>
+        public void AddContact(Vector3 point, Vector3 normal)
+        {
+            // As a creature's collision hook, which counts nothing while this machine does not own a present body.
+            if (!_adapter.Owned || !_adapter.Present) return;
+            if (_adapter.Contacts++ > 0 && normal.Y >= _adapter.Steepest.Y) return;
+            _adapter.ContactPoint = point;
+            _adapter.Steepest = normal;
+        }
         /// <summary>Request shutdown through the shared callback guard.</summary>
         public void Shutdown() => _guard.RequestShutdown(() => { foreach (var subject in _subjects) subject.Close(); });
     }

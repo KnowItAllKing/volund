@@ -45,7 +45,11 @@ namespace Volund.Game
             return peer == null ? null : Connection.Get(peer);
         }
 
-        /// <summary>Resolves a sender to the character its connection currently owns.</summary>
+        /// <summary>Look up the character reported by the connection currently using this Volund peer ID.
+        /// Use an ID from <see cref="ChannelMessage.Sender"/> or <see cref="PeerConnection"/>.
+        /// Never pass a routed call's sender because the game forwards it unchecked.
+        /// Use <see cref="Volund.Peers.TryIdentify(PeerConnection, out PeerIdentity)"/> for a safe lookup
+        /// that rejects a replacement connection.</summary>
         public static bool Identify(ZNet net, long sender, out ZDOID character, out long playerId)
         {
             var peer = Peer.Call(net, sender);

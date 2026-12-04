@@ -46,6 +46,254 @@ namespace Volund.Tests
             return new Outcome { Exit = exit, Text = output.ToString(), Error = error.ToString(), Json = JsonDocument.Parse(File.ReadAllText(json)).RootElement };
         }
 
+        internal static string FixtureBaseline => s_baseline.Value;
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BodyPresenceChangesRequireReview(bool previouslyNative)
+        {
+            string path = s_baseline.Value;
+            if (previouslyNative)
+            {
+                path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "baseline.json");
+                Assert.Equal(0, Program.Run(new[] { "check", "--assemblies", Fixture.GameDir("NO_BODY"),
+                    "--baseline", path, "--update-baseline" }, new StringWriter(), new StringWriter(), FixtureDependencies.Catalog()));
+                Assert.Null(Baseline.Load(path).Methods["character.update-walking"]);
+            }
+            var check = CheckWith(path, previouslyNative ? Array.Empty<string>() : new[] { "NO_BODY" });
+            Assert.Equal(CheckReport.ExitBodyChanged, check.Exit);
+            Assert.Equal("changed", check.Entry("character.update-walking").GetProperty("body").GetProperty("status").GetString());
+        }
+
+        [Fact]
+        public void RoleSelectsItsOwnBaseline()
+        {
+            Assert.EndsWith("/baseline.json", Program.DefaultBaseline());
+            Assert.EndsWith("/baseline.server.json", Program.DefaultBaseline("server"));
+            Assert.Equal(Program.DefaultBaseline(), Program.DefaultBaseline("client"));
+        }
+
+        [Theory]
+        [InlineData("reviewed", 0)]
+        [InlineData("unknown", 3)]
+        [InlineData("stale-hash", 3)]
+        [InlineData("stale-client-hash", 3)]
+        [InlineData("client-missing", 3)]
+        [InlineData("update-unreviewed", 3)]
+        [InlineData("blank-reason", 2)]
+        [InlineData("bad-date", 2)]
+        [InlineData("obsolete", 0)]
+        [InlineData("update-vanished", 2)]
+        [InlineData("vanished", 3)]
+        public void ServerChecksReviewedPairsEvenAgainstABlessedServer(string scenario, int expected)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())).FullName;
+            File.Copy(FixtureBaseline, Path.Combine(dir, "baseline.json"));
+            string server = Path.Combine(dir, "baseline.server.json");
+            string managed = scenario is "vanished" or "update-vanished" or "obsolete" ? Fixture.GameDir() : Fixture.GameDir("BODY_CHANGED");
+            using var view = new CecilView(managed);
+            var catalog = FixtureDependencies.Catalog();
+            var actual = OfflineChecker.MakeBaseline(OfflineChecker.Run(catalog, view, null, null));
+            actual.Save(server);
+            const string id = "character.update-walking";
+            var client = Baseline.Load(FixtureBaseline);
+            string reviewedClient = client.Methods[id].Hash;
+            if (scenario == "client-missing")
+            {
+                client.Methods.Remove(id);
+                client.Save(Path.Combine(dir, "baseline.json"));
+                reviewedClient = "no-body"; // The value a missing record would otherwise compare as.
+            }
+            var row = new { id = scenario == "obsolete" ? "removed-entry" : id,
+                client = scenario == "stale-client-hash" ? new string('0', 64) : reviewedClient,
+                server = scenario is "stale-hash" or "vanished" ? new string('0', 64) : actual.Methods[id].Hash,
+                reason = scenario == "blank-reason" ? "" : "Fixture compile", reviewDate = scenario == "bad-date" ? "yesterday" : "2026-12-01" };
+            File.WriteAllText(Path.Combine(dir, "baseline.divergence.json"),
+                scenario is "unknown" or "update-unreviewed" ? "[]" : JsonSerializer.Serialize(new[] { row }));
+            var output = new StringWriter();
+            string json = Path.Combine(dir, "report.json");
+            var args = new List<string> { "check", "--role", "server", "--baseline", server, "--assemblies", managed, "--json", json };
+            if (scenario.StartsWith("update-"))
+            {
+                args.Add("--update-baseline");
+                File.AppendAllText(server, " "); // A rewrite changes the bytes even if the fingerprints match.
+            }
+            byte[] before = File.ReadAllBytes(server);
+            Assert.Equal(expected, Program.Run(args.ToArray(), output, new StringWriter(), catalog));
+            Assert.Equal(before, File.ReadAllBytes(server));
+            if (scenario == "obsolete") Assert.Contains("Review obsolete divergence removed-entry", output.ToString());
+            if (expected != 2)
+            {
+                var report = JsonDocument.Parse(File.ReadAllText(json)).RootElement;
+                Assert.Equal("server", report.GetProperty("role").GetString());
+                Assert.Contains("role server", output.ToString());
+            }
+            if (scenario == "vanished") Assert.Contains("Remove vanished divergence " + id, output.ToString());
+        }
+
+        [Theory]
+        [InlineData("server", "baseline.json")]
+        [InlineData("client", "baseline.server.json")]
+        public void CannotUpdateTheOtherRolesBaseline(string role, string other)
+        {
+            string root = Directory.CreateTempSubdirectory("volund-role-").FullName;
+            string registry = Directory.CreateDirectory(Path.Combine(root, "src", "Volund", "Registry")).FullName;
+            foreach (string name in new[] { "baseline.json", "baseline.server.json" })
+                File.Copy(FixtureBaseline, Path.Combine(registry, name));
+            File.WriteAllText(Path.Combine(registry, "baseline.divergence.json"), "[]");
+            string path = Path.Combine(registry, other);
+            File.AppendAllText(path, " ");
+            byte[] before = File.ReadAllBytes(path);
+            string cwd = Directory.GetCurrentDirectory();
+            try
+            {
+                Directory.SetCurrentDirectory(root);
+                var error = new StringWriter();
+                Assert.Equal(2, Program.Run(new[] { "--role", role, "--assemblies", Fixture.GameDir(),
+                    "--baseline", path, "--update-baseline" }, new StringWriter(), error, FixtureDependencies.Catalog()));
+                Assert.Contains("other role", error.ToString());
+                Assert.Equal(before, File.ReadAllBytes(path));
+            }
+            finally { Directory.SetCurrentDirectory(cwd); }
+        }
+
+        [Fact]
+        public void ServerBodyChangeAndSuccessfulUpdateNameTheServerRole()
+        {
+            string dir = Directory.CreateTempSubdirectory("volund-role-").FullName;
+            string path = Path.Combine(dir, "baseline.server.json");
+            File.Copy(FixtureBaseline, Path.Combine(dir, "baseline.json"));
+            File.Copy(FixtureBaseline, path);
+            using var view = new CecilView(Fixture.GameDir("BODY_CHANGED"));
+            var catalog = FixtureDependencies.Catalog();
+            var report = OfflineChecker.Run(catalog, view, Baseline.Load(path), path, "server");
+            var entry = Assert.Single(report.Results, r => r.Body?.Status == BodyStatus.Changed);
+            var row = new { id = entry.Entry.Id, client = entry.Body.Baseline.Hash, server = entry.Body.Current.Hash,
+                reason = "Fixture compile", reviewDate = "2026-12-01" };
+            File.WriteAllText(Path.Combine(dir, "baseline.divergence.json"), JsonSerializer.Serialize(new[] { row }));
+            const string command = "scripts/volund-check.sh --role server --update-baseline";
+            Assert.Contains(command, report.ToText());
+            string json = Path.Combine(dir, "result.json");
+            Assert.Equal(0, Program.Run(new[] { "--role", "server", "--assemblies", view.Directory, "--update-baseline",
+                "--baseline", path, "--json", json }, new StringWriter(), new StringWriter(), catalog));
+            Assert.Equal("server", JsonDocument.Parse(File.ReadAllText(json)).RootElement.GetProperty("role").GetString());
+            Assert.Contains(command, JsonDocument.Parse(File.ReadAllText(path)).RootElement.GetProperty("note").GetString());
+        }
+
+        private static string ServerManaged => Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(RegistryTests.Managed)), "server");
+
+        /// <summary>A copy of the committed registry files in a fresh folder, for runs that may write a baseline.</summary>
+        private static string CopyRegistry()
+        {
+            string dir = Directory.CreateTempSubdirectory("volund-role-").FullName;
+            foreach (string name in new[] { "baseline.json", "baseline.server.json", "baseline.divergence.json" })
+                File.Copy(Path.Combine(ClientBuild.Registry, name), Path.Combine(dir, name));
+            return dir;
+        }
+
+        [Fact]
+        public void TheRefusalComparesModuleIdentityNotJustTheName()
+        {
+            var other = new Baseline();
+            other.Game.Assemblies.Add(new AssemblyIdentity { Name = "assembly_valheim", Mvid = "11111111-1111-1111-1111-111111111111" });
+            GameIdentity Build(string mvid)
+            {
+                var game = new GameIdentity();
+                game.Assemblies.Add(new AssemblyIdentity { Name = "assembly_valheim", Mvid = mvid });
+                return game;
+            }
+            Assert.Null(Program.OtherRolesBuild("server", Build("22222222-2222-2222-2222-222222222222"), other));
+            Assert.Null(Program.OtherRolesBuild("client", Build("22222222-2222-2222-2222-222222222222"), other));
+            Assert.Null(Program.OtherRolesBuild("server", Build("11111111-1111-1111-1111-111111111111"), null));
+            Assert.Contains("client MVID", Program.OtherRolesBuild("server", Build("11111111-1111-1111-1111-111111111111"), other));
+            Assert.Contains("server MVID", Program.OtherRolesBuild("client", Build("11111111-1111-1111-1111-111111111111"), other));
+        }
+
+        // A server-role update from the genuine server build, with the committed client baseline beside it (another
+        // assembly_valheim MVID), is accepted and leaves the recorded server identity as it was.
+        [Fact]
+        public void AcceptsTheServerBuildForAServerUpdate()
+        {
+            string dir = CopyRegistry();
+            string path = Path.Combine(dir, "baseline.server.json");
+            var error = new StringWriter();
+            Assert.Equal(0, Program.Run(new[] { "--role", "server", "--assemblies", ServerManaged, "--baseline", path,
+                "--update-baseline", "--quiet" }, new StringWriter(), error));
+            Assert.Equal("", error.ToString());
+            Assert.Equal(Baseline.Load(Path.Combine(ClientBuild.Registry, "baseline.server.json")).Game.Assemblies.Select(a => a.Mvid),
+                Baseline.Load(path).Game.Assemblies.Select(a => a.Mvid));
+        }
+
+        // The mirror of the server-role refusal: a client-role update against the dedicated server's DLLs would write the
+        // server's identity into baseline.json.
+        [Fact]
+        public void RefusesServerModulesForClientUpdate()
+        {
+            string dir = CopyRegistry();
+            string path = Path.Combine(dir, "baseline.json");
+            byte[] before = File.ReadAllBytes(path);
+            var error = new StringWriter();
+            Assert.Equal(2, Program.Run(new[] { "--assemblies", ServerManaged, "--baseline", path, "--update-baseline" },
+                new StringWriter(), error));
+            Assert.Contains("client update refused: assembly_valheim matches the server MVID", error.ToString());
+            Assert.Equal(before, File.ReadAllBytes(path));
+        }
+
+        // After a client baseline was blessed from the server build, every reviewed divergence vanishes; the server check
+        // must then ask for review instead of passing.
+        [Fact]
+        public void AServerCheckWithVanishedDivergencesNeedsReview()
+        {
+            string dir = CopyRegistry();
+            File.Copy(Path.Combine(dir, "baseline.server.json"), Path.Combine(dir, "baseline.json"), overwrite: true);
+            string json = Path.Combine(dir, "check.json");
+            var output = new StringWriter();
+            Assert.Equal(CheckReport.ExitBodyChanged, Program.Run(new[] { "--role", "server", "--assemblies", ServerManaged,
+                "--baseline", Path.Combine(dir, "baseline.server.json"), "--json", json, "--quiet" }, output, new StringWriter()));
+            var report = JsonDocument.Parse(File.ReadAllText(json)).RootElement;
+            Assert.Equal("review", report.GetProperty("verdict").GetString());
+            Assert.NotEmpty(report.GetProperty("summary").GetProperty("vanishedDifferences").EnumerateArray());
+            Assert.Contains("vanished-divergence", output.ToString());
+        }
+
+        [ClientBuildFact]
+        public void RefusesClientModulesForServerUpdateEvenAfterDivergenceRemoval()
+        {
+            string dir = Directory.CreateTempSubdirectory("volund-role-").FullName;
+            File.Copy(Program.DefaultBaseline(), Path.Combine(dir, "baseline.json"));
+            File.WriteAllText(Path.Combine(dir, "baseline.divergence.json"), "[]");
+            string path = Path.Combine(dir, "baseline.server.json");
+            File.Copy(Program.DefaultBaseline("server"), path);
+            byte[] before = File.ReadAllBytes(path);
+            var error = new StringWriter();
+            Assert.Equal(2, Program.Run(new[] { "--role", "server", "--assemblies", RegistryTests.Managed,
+                "--baseline", path, "--update-baseline" }, new StringWriter(), error));
+            Assert.Contains("client MVID", error.ToString());
+            Assert.Equal(before, File.ReadAllBytes(path));
+        }
+
+        [Fact]
+        public void AnUnexpectedErrorKeepsItsStackTraceAndAUsageErrorDoesNot()
+        {
+            var error = new StringWriter();
+            Assert.Equal(2, Program.Guarded(() => throw new InvalidOperationException("checker defect"), error));
+            Assert.Contains("checker defect", error.ToString());
+            Assert.Contains(nameof(AnUnexpectedErrorKeepsItsStackTraceAndAUsageErrorDoesNot), error.ToString());
+            error = new StringWriter();
+            Assert.Equal(2, Program.Guarded(() => Program.Run(new[] { "--bogus" }, new StringWriter(), error), error));
+            Assert.Contains("unexpected argument '--bogus'", error.ToString());
+            Assert.DoesNotContain(" at ", error.ToString().Split('\n')[0]);
+            Assert.DoesNotContain("unexpected error", error.ToString());
+        }
+
+        [Fact]
+        public void MalformedRoleCannotSilentlySelectClient()
+        {
+            Assert.Equal(2, Program.Run(new[] { "--assemblies", Fixture.GameDir(), "--role=server", "--quiet" },
+                new StringWriter(), new StringWriter(), FixtureDependencies.Catalog()));
+        }
+
         [Fact]
         public void MatchingGameIsOkWithExitZero()
         {

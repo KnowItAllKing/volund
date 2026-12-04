@@ -46,6 +46,41 @@ namespace Volund.Registry
         internal static Need Optional(Service service) => new Need(service, NeedKind.Optional);
     }
 
+    /// <summary>
+    /// One service building on another: the dependent's status follows the dependency's. A required link disables the
+    /// dependent while the dependency is unusable; an optional one degrades it. Declared once, in
+    /// <see cref="ServiceCatalog.Links"/>, and followed by the start-up self-check, the offline checker and every
+    /// later fault alike (see <c>Volund.Checking.ServiceStatusRules.Follow</c>).
+    /// </summary>
+    internal sealed class ServiceLink
+    {
+        internal ServiceLink(Service dependent, Service dependency, NeedKind kind, string loses, string declaredAt)
+        {
+            Dependent = dependent;
+            Dependency = dependency;
+            Kind = kind;
+            Loses = loses;
+            DeclaredAt = declaredAt;
+        }
+
+        internal Service Dependent { get; }
+        internal Service Dependency { get; }
+        internal NeedKind Kind { get; }
+        /// <summary>What the dependent cannot do while the dependency is unusable, as a sentence fragment.</summary>
+        internal string Loses { get; }
+        internal string DeclaredAt { get; }
+
+        internal static ServiceLink Requires(Service dependent, Service dependency, string loses,
+            [System.Runtime.CompilerServices.CallerFilePath] string file = "", [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) =>
+            new ServiceLink(dependent, dependency, NeedKind.Required, loses, Declare.Where(file, line));
+
+        internal static ServiceLink Uses(Service dependent, Service dependency, string loses,
+            [System.Runtime.CompilerServices.CallerFilePath] string file = "", [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) =>
+            new ServiceLink(dependent, dependency, NeedKind.Optional, loses, Declare.Where(file, line));
+
+        public override string ToString() => $"{Dependent.Id} -> {Dependency.Id} ({Kind.ToString().ToLowerInvariant()})";
+    }
+
     /// <summary>What kind of thing a dependency points at. Shown in reports as the lower-case name.</summary>
     internal enum DependencyKind
     {
@@ -142,6 +177,12 @@ namespace Volund.Registry
         /// <summary>Repository-relative file and line of the declaration, captured by the compiler.</summary>
         internal string DeclaredAt { get; }
 
+        /// <summary>
+        /// True for a method Volund never calls or patches but whose body it mirrors (see <see cref="Declare.WatchOnly{T}"/>):
+        /// its fingerprint is watched for review, and no code is expected to reach it.
+        /// </summary>
+        internal bool IsWatchOnly { get; set; }
+
         /// <summary>The C# handle, <c>Class.Field</c>, filled in when the catalog is built. Grep for it to find users.</summary>
         internal string Handle { get; set; }
 
@@ -234,6 +275,7 @@ namespace Volund.Registry
             FieldType = TypeNames.Canonicalize(fieldType);
         }
 
+        internal bool FingerprintConstant { get; set; }
         internal string FieldType { get; }
         internal override string Expected => ScopeWord + " " + FieldType + " " + Name;
     }

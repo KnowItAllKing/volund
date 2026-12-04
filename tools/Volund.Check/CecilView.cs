@@ -76,14 +76,14 @@ namespace Volund.Check
         private static TypeView Describe(TypeDefinition t)
         {
             var view = new TypeView { FullName = Format(t), Native = t };
-            foreach (MethodDefinition m in t.Methods.Where(m => !m.IsConstructor))
+            foreach (MethodDefinition m in t.Methods.Where(m => !m.IsConstructor || !m.IsStatic))
             {
                 var mv = new MethodView { Name = m.Name, IsStatic = m.IsStatic, ReturnType = FormatReturn(m.ReturnType), Native = m };
                 foreach (ParameterDefinition p in m.Parameters) mv.Parameters.Add(Param(p));
                 view.Methods.Add(mv);
             }
             foreach (FieldDefinition f in t.Fields)
-                view.Fields.Add(new FieldView { Name = f.Name, IsStatic = f.IsStatic, Type = Format(f.FieldType), Native = f });
+                view.Fields.Add(new FieldView { Literal = f.IsLiteral, Name = f.Name, IsStatic = f.IsStatic, Type = Format(f.FieldType), Native = f });
             foreach (PropertyDefinition p in t.Properties)
                 view.Properties.Add(new PropertyView
                 {

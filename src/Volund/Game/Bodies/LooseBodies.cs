@@ -66,7 +66,7 @@ namespace Volund.Game
                 catch (Exception e)
                 {
                     ServiceStates.Fault(ServiceNames.LooseBodies, "applying loose-body movement", e);
-                    a.Subject.Close();
+                    a.Subject.Close(MotionEnd.Faulted);
                 }
             }
             Steps.Clear();
@@ -234,6 +234,8 @@ namespace Volund.Game
             {
                 get
                 {
+                    // An outage of the service is a fault, not a change of owner.
+                    if (!Api.IsUsable(ServiceNames.LooseBodies)) return MotionEnd.Faulted;
                     if (!HandoffReady(_item, out _) || _view != _item.GetComponent<ZNetView>() || !ReferenceEquals(_zdo, C.ViewData.Call(_view)) ||
                         !EqualityComparer<ZDOID>.Default.Equals(_id, B.Identity.Get(_zdo)) ||
                         _body == null || _body != _item.GetComponent<Rigidbody>()) return MotionEnd.OwnershipLost;

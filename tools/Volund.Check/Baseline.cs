@@ -34,6 +34,13 @@ namespace Volund.Check
             }
             foreach (KeyValuePair<string, JsonNode> kv in root["methods"]?.AsObject() ?? new JsonObject())
             {
+                if ((string)kv.Value["status"] == "no-body")
+                {
+                    b.Methods.Add(kv.Key, null);
+                    continue;
+                }
+                if (!System.Text.RegularExpressions.Regex.IsMatch((string)kv.Value["hash"] ?? "", "^[0-9a-f]{64}$"))
+                    throw new InvalidDataException("Invalid method fingerprint for " + kv.Key);
                 b.Methods[kv.Key] = new MethodFingerprint
                 {
                     Hash = (string)kv.Value["hash"],
@@ -44,14 +51,14 @@ namespace Volund.Check
             return b;
         }
 
-        internal void Save(string path)
+        internal void Save(string path, string role = "client")
         {
             var assemblies = new JsonArray();
             foreach (AssemblyIdentity a in Game.Assemblies)
                 assemblies.Add(new JsonObject { ["name"] = a.Name, ["mvid"] = a.Mvid, ["sha256"] = a.Sha256, ["fileVersion"] = a.FileVersion });
             var methods = new JsonObject();
             foreach (KeyValuePair<string, MethodFingerprint> kv in Methods)
-                methods[kv.Key] = new JsonObject
+                methods[kv.Key] = kv.Value == null ? new JsonObject { ["status"] = "no-body" } : new JsonObject
                 {
                     ["hash"] = kv.Value.Hash,
                     ["instructions"] = kv.Value.Instructions,
@@ -61,7 +68,7 @@ namespace Volund.Check
             {
                 ["schema"] = Schema,
                 ["note"] = "Body fingerprints of Volund's method dependencies in the last blessed game build. " +
-                           "Refresh only with 'scripts/volund-check.sh --update-baseline' after reviewing body changes (docs/volund-update-runbook.md).",
+                           $"Refresh only with '{CheckReport.UpdateCommand(role)}' after reviewing body changes (docs/volund-update-runbook.md).",
                 ["game"] = new JsonObject { ["version"] = Game.Version, ["assemblies"] = assemblies },
                 ["methods"] = methods,
             };

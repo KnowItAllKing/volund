@@ -48,7 +48,7 @@ namespace Volund.Registry.Dependencies
             Game, "Character", "IsDrawingBow", Scope.Instance, "bool", new string[0], Pose);
 
         internal static readonly MethodDependency IsBlocking = Declare.Method("character.is-blocking",
-            "No crouch animation while blocking.", Game, "Character", "IsBlocking", Scope.Instance, "bool", new string[0], Pose);
+            "No crouch animation while blocking.", Game, "Character", "IsBlocking", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.TraversalInput) });
 
         internal static readonly MethodDependency InDodge = Declare.Method("character.in-dodge",
             "No crouch animation during a dodge.", Game, "Character", "InDodge", Scope.Instance, "bool", new string[0], Pose);
@@ -58,7 +58,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency Jump = Declare.Method("character.jump",
             "In the low-slide pose a jump press is one native jump, never the guard or crouch dodge.",
-            Game, "Character", "Jump", Scope.Instance, "void", new[] { "bool" }, Pose);
+            Game, "Character", "Jump", Scope.Instance, "void", new[] { "bool" }, new[] { Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.TraversalInput) });
 
         internal static readonly MethodDependency ZdoGetInt = Declare.Method("zdo.get-int",
             "Read a replica's low-slide flag.", Game, "ZDO", "GetInt", Scope.Instance, "int", new[] { "int", "int" }, Pose);

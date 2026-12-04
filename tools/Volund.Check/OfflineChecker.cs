@@ -13,11 +13,12 @@ namespace Volund.Check
     /// </summary>
     internal static class OfflineChecker
     {
-        internal static CheckReport Run(Catalog catalog, CecilView view, Baseline baseline, string baselinePath)
+        internal static CheckReport Run(Catalog catalog, CecilView view, Baseline baseline, string baselinePath, string role = "client")
         {
             var report = new CheckReport
             {
                 Mode = "offline",
+                Role = role,
                 ServiceDefinitions = catalog.Services.ToList(),
                 BaselinePath = baselinePath,
                 BaselineGame = baseline?.Game,
@@ -29,12 +30,24 @@ namespace Volund.Check
                 if (d is MethodDependency && r.Outcome == EntryOutcome.Ok && r.Native is MethodDefinition md)
                 {
                     MethodFingerprint before = null;
-                    baseline?.Methods.TryGetValue(d.Id, out before);
-                    r.Body = Fingerprint.Compare(before, Fingerprint.Of(md));
+                    bool recorded = baseline?.Methods.TryGetValue(d.Id, out before) == true;
+                    r.Body = Fingerprint.Compare(before, Fingerprint.Of(md), recorded);
+                }
+                else if (d is FieldDependency { FingerprintConstant: true } && r.Native is FieldDefinition field)
+                {
+                    MethodFingerprint before = null;
+                    bool recorded = baseline?.Methods.TryGetValue(d.Id, out before) == true;
+                    string literal = field.HasConstant ? System.FormattableString.Invariant($"{field.FullName}={field.Constant}") : null;
+                    var current = literal == null ? null : new MethodFingerprint
+                    {
+                        Hash = System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(literal))).ToLowerInvariant(),
+                        References = new List<string> { literal }
+                    };
+                    r.Body = Fingerprint.Compare(before, current, recorded);
                 }
                 report.Results.Add(r);
             }
-            report.Services = ServiceStatusRules.EvaluateAll(catalog.Services, report.Results);
+            report.Services = ServiceStatusRules.Follow(ServiceStatusRules.EvaluateAll(catalog.Services, report.Results), catalog.Links);
             return report;
         }
 
@@ -59,7 +72,7 @@ namespace Volund.Check
         {
             var b = new Baseline { Game = new GameIdentity { Version = report.Game.Version, Assemblies = report.Game.Assemblies } };
             foreach (EntryResult r in report.Results)
-                if (r.Body?.Current != null) b.Methods[r.Entry.Id] = r.Body.Current;
+                if (r.Body != null) b.Methods[r.Entry.Id] = r.Body.Current;
             return b;
         }
     }

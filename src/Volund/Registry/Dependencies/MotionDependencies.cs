@@ -74,7 +74,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency IsOnGround = Declare.Method("character.is-on-ground",
             "Ground contact: chooses between walking with drift and driving the body, and between ground and air wind.",
-            Game, "Character", "IsOnGround", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints) });
+            Game, "Character", "IsOnGround", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.TraversalInput) });
 
         internal static readonly MethodDependency WaterContact = Declare.Method("character.in-water",
             "Water contact at any positive depth, including wading.",
@@ -130,7 +130,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency PlayerIsSleeping = Declare.Method("player.is-sleeping",
             "A sleeping player is not controlled.",
-            Game, "Player", "IsSleeping", Scope.Instance, "bool", new string[0], MotionOnly);
+            Game, "Player", "IsSleeping", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Optional(ServiceCatalog.WorldClock) });
 
         internal static readonly MethodDependency PlayerGetDoodadController = Declare.Method("player.get-doodad-controller",
             "A player steering something (ship, cart) is not controlled.",
@@ -150,19 +150,19 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency ZNetViewIsValid = Declare.Method("znetview.is-valid",
             "Ownership check: never write to a player whose network view is gone.",
-            Game, "ZNetView", "IsValid", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput) });
+            Game, "ZNetView", "IsValid", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.BodyHolds), Need.Required(ServiceCatalog.TestInput) });
 
         internal static readonly MethodDependency ZNetViewIsOwner = Declare.Method("znetview.is-owner",
             "Ownership check: only the owning machine may move a player.",
-            Game, "ZNetView", "IsOwner", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput) });
+            Game, "ZNetView", "IsOwner", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.BodyHolds), Need.Required(ServiceCatalog.TestInput) });
 
         // ------------------------------------------------------------------ fields read and written
 
         internal static readonly FieldDependency LocalPlayer = Declare.Field("player.local-player",
             "The local player: the only character this machine may control, push or feed test input to.",
             Game, "Player", "m_localPlayer", Scope.Static, "Player",
-            new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.TestInput), Need.Optional(Diagnostics), Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.PlayerContacts),
-                Need.Required(ServiceCatalog.PlayerSpeed), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput) });
+            new[] { Need.Optional(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.ServerRecords), Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.TestInput), Need.Optional(Diagnostics), Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.PlayerContacts),
+                Need.Required(ServiceCatalog.PlayerSpeed), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Optional(ServiceCatalog.WorldClock), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly FieldDependency Body = Declare.Field("character.body",
             "The player's rigidbody: velocity, gravity and collision mode are written through it.",
@@ -174,7 +174,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency NView = Declare.Field("character.nview",
             "The player's network view, for the ownership check.",
-            Game, "Character", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput) });
+            Game, "Character", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.TestInput) });
 
         internal static readonly FieldDependency ZAnim = Declare.Field("character.zanim",
             "The synchronised animator: a driven player's pose is written here so other players see it.",
@@ -183,7 +183,7 @@ namespace Volund.Registry.Dependencies
         internal static readonly FieldDependency MoveDir = Declare.Field("character.move-dir",
             "World-space movement input: read as steering by a controller, overwritten by test input.",
             Game, "Character", "m_moveDir", Scope.Instance, "UnityEngine.Vector3",
-            new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.TestInput), Need.Required(ServiceCatalog.Bodies) });
+            new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.TestInput), Need.Required(ServiceCatalog.Bodies), Need.Optional(ServiceCatalog.BodyHolds) });
 
         internal static readonly FieldDependency LastGroundNormal = Declare.Field("character.last-ground-normal",
             "Surface normal under the player, for projecting forces onto the ground.",
@@ -203,7 +203,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency LastGroundBody = Declare.Field("character.last-ground-body",
             "The moving body the player last stood on (a ship, a cart), whose velocity a controller's frame reports as the support velocity.",
-            Game, "Character", "m_lastGroundBody", Scope.Instance, "UnityEngine.Rigidbody", MotionOptional);
+            Game, "Character", "m_lastGroundBody", Scope.Instance, "UnityEngine.Rigidbody", new[] { Need.Optional(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Bodies) });
 
         internal static readonly FieldDependency LastGroundTouch = Declare.Field("character.last-ground-touch",
             "Seconds since the last ground contact (the game's own ground test adds a 0.2 s grace on top); reported in frames.",
@@ -223,7 +223,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly FieldDependency CurrentVel = Declare.Field("character.current-vel",
             "Vanilla's smoothed walking velocity: zeroed while driven, seeded from the real velocity on release.",
-            Game, "Character", "m_currentVel", Scope.Instance, "UnityEngine.Vector3", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Bodies) });
+            Game, "Character", "m_currentVel", Scope.Instance, "UnityEngine.Vector3", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Bodies), Need.Optional(ServiceCatalog.BodyHolds) });
 
         internal static readonly FieldDependency CurrentTurnVel = Declare.Field("character.current-turn-vel",
             "Smoothed turning speed, written while driven so the turn animation stays continuous.",
@@ -289,7 +289,7 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly PropertyDependency LinearVelocity = Declare.Property("rigidbody.linear-velocity",
             "Read and written every driven tick (renamed from 'velocity' in Unity 6, the kind of change this guards).",
-            Physics, "UnityEngine.Rigidbody", "linearVelocity", Scope.Instance, "UnityEngine.Vector3", get: true, set: true, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) });
+            Physics, "UnityEngine.Rigidbody", "linearVelocity", Scope.Instance, "UnityEngine.Vector3", get: true, set: true, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Optional(ServiceCatalog.BodyHolds) });
 
         internal static readonly PropertyDependency AngularVelocity = Declare.Property("rigidbody.angular-velocity",
             "Zeroed while driven so the capsule does not tumble.",

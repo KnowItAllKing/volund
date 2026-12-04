@@ -10,9 +10,8 @@ namespace Volund.Game
 {
     /// <summary>
     /// The in-game half of the self-check: data-side entries that only exist once the game is running. Animator
-    /// parameters are checked on the local player's animator when one first spawns (never on a dedicated server, where
-    /// they stay deferred); prefabs and environments when a world's scene and environment manager exist. Runs only
-    /// while the diagnostics service is usable; every probe runs behind <see cref="ServiceGate"/>.
+    /// parameters need a local player's controller. Optional location types can be checked once the world's scene
+    /// exists on either client or server. Prefab and environment keys use their respective managers.
     /// </summary>
     internal sealed class Probes
     {
@@ -25,8 +24,13 @@ namespace Volund.Game
         private static readonly GameField<EnvMan, List<EnvSetup>> s_environments = Bind.Field<EnvMan, List<EnvSetup>>(DiagnosticsDependencies.Environments);
         private static readonly GameField<EnvSetup, string> s_envName = Bind.Field<EnvSetup, string>(DiagnosticsDependencies.EnvName);
 
+        private static readonly GameProperty<ZNet> s_net = Bind.Property<ZNet>(PresentationDependencies.Net);
+        private static readonly GameMethod<Func<ZNet, ZNetPeer>> s_serverPeer = Bind.Method<Func<ZNet, ZNetPeer>>(BodyDependencies.ServerPeer);
+
+        private ZNet _classifiedSession;
         private readonly SelfCheck _check;
         private float _next;
+        private bool _roleWarningLogged;
 
         internal Probes(SelfCheck check) => _check = check;
 
@@ -35,10 +39,36 @@ namespace Volund.Game
         {
             if (Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + 1f;
+            try { UpdateRole(); }
+            catch (Exception e)
+            {
+                if (!_roleWarningLogged) VolundPlugin.Warn("Volund: could not update the self-check role: " + e.Message);
+                _roleWarningLogged = true;
+            }
+            if (_check.PendingTypes.Count != 0 && DiagnosticsDependencies.SceneInstance.Resolved != null && s_scene.Get(null) != null)
+                VolundPlugin.CompleteWorldTypes(inspectingLocation: false);
             if (!Api.IsUsable(ServiceNames.Diagnostics)) return;
             ProbeAnimator();
             ProbeWorld(DependencyKind.Prefab, ProbePrefabs);
             ProbeWorld(DependencyKind.Environment, ProbeEnvironments);
+        }
+
+        private void UpdateRole()
+        {
+            if (_check.Report.Role == "dedicated server" || PresentationDependencies.Net.Resolved == null ||
+                BodyDependencies.ServerPeer.Resolved == null || MotionDependencies.LocalPlayer.Resolved == null) return;
+            var net = s_net.Get(null);
+            if (net == null)
+            {
+                _classifiedSession = null;
+                _check.ReportHost(false);
+            }
+            else if (net != _classifiedSession && s_localPlayer.Get() != null)
+            {
+                // A joining client can lack a server peer until connected. Wait for its player to spawn.
+                _check.ReportHost(s_serverPeer.Call(net) == null);
+                _classifiedSession = net;
+            }
         }
 
         private void ProbeAnimator()

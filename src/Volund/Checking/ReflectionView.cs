@@ -35,26 +35,26 @@ namespace Volund.Checking
             }
         }
 
-        /// <summary>A view of everything loaded in the current AppDomain.</summary>
-        internal static ReflectionView OfCurrentDomain(IEnumerable<TypeDependency> typeEntries)
-        {
-            var view = new ReflectionView(AppDomain.CurrentDomain.GetAssemblies());
-            // Optional components have no compiled reference to bring their assembly in
-            // before plugin Awake. Ask the normal loader once for each such assembly.
-            foreach (string name in typeEntries.Select(t => t.Assembly).Distinct())
-            {
-                if (view.HasAssembly(name)) continue;
-                try { view._assemblies[name] = Assembly.Load(new AssemblyName(name)); }
-                catch (Exception e) when (e is System.IO.FileNotFoundException || e is System.IO.FileLoadException ||
-                    e is BadImageFormatException || e is TypeLoadException || e is System.Security.SecurityException)
-                {
-                    // Leave it absent so the self-check reports each affected optional entry.
-                }
-            }
-            return view;
-        }
+        /// <summary>Snapshot the assemblies already loaded for the self-check. Never request an assembly load.</summary>
+        internal static ReflectionView FromLoadedAssemblies() => new ReflectionView(AppDomain.CurrentDomain.GetAssemblies());
 
-        internal Assembly GetAssembly(string name) => _assemblies.TryGetValue(name, out Assembly a) ? a : null;
+        private Assembly GetAssembly(string name) => _assemblies.TryGetValue(name, out Assembly a) ? a : null;
+
+        internal void RecordIdentity(GameIdentity game, string name)
+        {
+            Assembly a = GetAssembly(name);
+            if (a == null) return;
+            var id = new AssemblyIdentity { Name = name };
+            try
+            {
+                id.Mvid = a.ManifestModule.ModuleVersionId.ToString();
+            }
+            catch
+            {
+                // Identity is best effort.
+            }
+            game.Assemblies.Add(id);
+        }
 
         public bool HasAssembly(string assembly) => _assemblies.ContainsKey(assembly);
 
@@ -69,30 +69,10 @@ namespace Volund.Checking
             return view;
         }
 
-        public IReadOnlyList<string> FindTypesBySimpleName(string assembly, string simpleName)
-        {
-            Assembly a = GetAssembly(assembly);
-            if (a == null) return new string[0];
-            return LoadableTypes(a).Where(t => TypeNames.StripArity(t.Name) == simpleName).Select(Format).OrderBy(x => x).ToList();
-        }
+        // Only the offline checker searches an entire assembly for rename candidates.
+        public IReadOnlyList<string> FindTypesBySimpleName(string assembly, string simpleName) => Array.Empty<string>();
 
         public bool? TypeUsesString(string assembly, string canonicalType, string literal) => null;
-
-        private static IEnumerable<Type> LoadableTypes(Assembly a)
-        {
-            try
-            {
-                return a.GetTypes();
-            }
-            catch (ReflectionTypeLoadException e)
-            {
-                return e.Types.Where(t => t != null);
-            }
-            catch
-            {
-                return new Type[0];
-            }
-        }
 
         private static TypeView Describe(Type t)
         {
@@ -103,8 +83,14 @@ namespace Volund.Checking
                 foreach (ParameterInfo p in m.GetParameters()) mv.Parameters.Add(Param(p));
                 view.Methods.Add(mv);
             }
+            foreach (ConstructorInfo constructor in t.GetConstructors(All).Where(c => !c.IsStatic))
+            {
+                var mv = new MethodView { Name = ".ctor", ReturnType = "void", Native = constructor };
+                foreach (ParameterInfo parameter in constructor.GetParameters()) mv.Parameters.Add(Param(parameter));
+                view.Methods.Add(mv);
+            }
             foreach (FieldInfo f in t.GetFields(All))
-                view.Fields.Add(new FieldView { Name = f.Name, IsStatic = f.IsStatic, Type = Format(f.FieldType), Native = f });
+                view.Fields.Add(new FieldView { Literal = f.IsLiteral, Name = f.Name, IsStatic = f.IsStatic, Type = Format(f.FieldType), Native = f });
             foreach (PropertyInfo p in t.GetProperties(All))
             {
                 MethodInfo get = p.GetGetMethod(true), set = p.GetSetMethod(true);

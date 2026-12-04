@@ -54,8 +54,8 @@ namespace Volund
     /// The local player's crouch key, sneak state and jump (service <see cref="ServiceNames.PlayerPose"/>), and the
     /// <see cref="MotionPose.LowSlide"/> Drive pose. Three separate holds, so a consumer states each effect for exactly as
     /// long as it needs it: the visible crouch animation follows grounded low-slide Drives; <see cref="SuppressSneak"/>
-    /// keeps the player from counting as sneaking (on every peer) for the whole form; <see cref="ClaimJump"/> makes a jump
-    /// press one native jump, never a dodge, from before the lease that drives the form is even admitted.
+    /// keeps the player from counting as sneaking (on every peer) while held; <see cref="ClaimJump"/> makes a jump
+    /// press one native jump, never a dodge, even before the motion lease starts.
     /// Every call is refused (null) when the service is not usable or shut down, the player is not the local player, the
     /// source is invalid or already holding, or the call comes from inside a Volund callback.
     /// </summary>
@@ -197,12 +197,12 @@ namespace Volund.Game
             if (headless) return;
             // Each service installs behind its own fault boundary: one failing leaves the other as it was.
             try { InstallSpeed(); }
-            catch (Exception e) { Fault(ServiceNames.PlayerSpeed, "installing the player speed hooks", e); }
+            catch (Exception e) { FaultSpeed("installing the player speed hooks", e); }
             try { InstallPose(); }
             catch (Exception e)
             {
                 Hooks.Remove(ServiceCatalog.PlayerPose);
-                Fault(ServiceNames.PlayerPose, "installing the player pose hooks", e);
+                FaultPose("installing the player pose hooks", e);
             }
         }
 
@@ -245,11 +245,19 @@ namespace Volund.Game
 
         private static bool IsLocal(Player p) => p && ReferenceEquals(p, s_local.Get());
 
-        private static void Fault(string service, string what, Exception e)
+        // One boundary per service: each ends only its own holds before the service is disabled.
+        private static void FaultSpeed(string what, Exception e)
         {
-            if (service == ServiceNames.PlayerSpeed) { s_speedUsable = false; EndSpeedService(); }
-            else { s_poseUsable = false; EndPoseService(); }
-            ServiceStates.Fault(service, what, e);
+            s_speedUsable = false;
+            EndSpeedService();
+            ServiceStates.Fault(ServiceNames.PlayerSpeed, what, e);
+        }
+
+        private static void FaultPose(string what, Exception e)
+        {
+            s_poseUsable = false;
+            EndPoseService();
+            ServiceStates.Fault(ServiceNames.PlayerPose, what, e);
         }
 
         private static void EndSpeedService() => s_speeds.EndAll(HoldEnd.ServiceFault);
@@ -275,7 +283,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                Fault(ServiceNames.PlayerSpeed, "holding a speed factor", e);
+                FaultSpeed("holding a speed factor", e);
                 return null;
             }
         }
@@ -296,7 +304,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                Fault(ServiceNames.PlayerSpeed, "applying a speed factor", e);
+                FaultSpeed("applying a speed factor", e);
             }
         }
 
@@ -306,7 +314,7 @@ namespace Volund.Game
         {
             if (!PoseUsable) return null;
             try { return TakeCrouch(player, source, s_claims); }
-            catch (Exception e) { Fault(ServiceNames.PlayerPose, "claiming the crouch key", e); return null; }
+            catch (Exception e) { FaultPose("claiming the crouch key", e); return null; }
         }
 
         // Binding errors in this path belong to the traversal hold that requested the latch.
@@ -344,7 +352,7 @@ namespace Volund.Game
             catch (Exception e)
             {
                 if (traversal) TraversalFrame.InputFault("giving the crouch toggle back", e);
-                else Fault(ServiceNames.PlayerPose, "giving the crouch toggle back", e);
+                else FaultPose("giving the crouch toggle back", e);
             }
         }
 
@@ -363,7 +371,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                Fault(ServiceNames.PlayerPose, what, e);
+                FaultPose(what, e);
                 return null;
             }
         }
@@ -372,14 +380,14 @@ namespace Volund.Game
         {
             if (!PoseUsable || !player) return false;
             try { return s_latch.Get(player); }
-            catch (Exception e) { Fault(ServiceNames.PlayerPose, "reading the crouch latch", e); return false; }
+            catch (Exception e) { FaultPose("reading the crouch latch", e); return false; }
         }
 
         internal static bool Suppressed(Player player)
         {
             if (!PoseUsable || !player) return false;
             try { return IsLocal(player) ? LocalSuppressed(player) : ReplicaSuppressed(player); }
-            catch (Exception e) { Fault(ServiceNames.PlayerPose, "reading a player's sneak suppression", e); return false; }
+            catch (Exception e) { FaultPose("reading a player's sneak suppression", e); return false; }
         }
 
         private static bool LocalSuppressed(Player p) => s_sneaks.Any(p) || MotionDriver.LowSlideHeld(p);
@@ -429,7 +437,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                Fault(ServiceNames.PlayerPose, "reading the crouch and jump controls", e);
+                FaultPose("reading the crouch and jump controls", e);
                 __state = false;
                 if (!traversal) return;
                 buttons = filtered;
@@ -456,7 +464,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                Fault(ServiceNames.PlayerPose, "replacing a dodge with a jump", e);
+                FaultPose("replacing a dodge with a jump", e);
             }
         }
 
@@ -474,7 +482,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                Fault(ServiceNames.PlayerPose, "showing the low-slide pose", e);
+                FaultPose("showing the low-slide pose", e);
                 return true;
             }
         }
@@ -489,7 +497,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                Fault(ServiceNames.PlayerPose, "reading whether a player sneaks", e);
+                FaultPose("reading whether a player sneaks", e);
             }
         }
 
@@ -512,8 +520,8 @@ namespace Volund.Game
             try { local = s_local.Get(); }
             catch (Exception e)
             {
-                if (speed) Fault(ServiceNames.PlayerSpeed, "reading the local player", e);
-                if (pose) Fault(ServiceNames.PlayerPose, "reading the local player", e);
+                if (speed) FaultSpeed("reading the local player", e);
+                if (pose) FaultPose("reading the local player", e);
                 return;
             }
             if (!local) local = null;
@@ -535,7 +543,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                Fault(ServiceNames.PlayerPose, "publishing the sneak flag", e);
+                FaultPose("publishing the sneak flag", e);
             }
         }
 

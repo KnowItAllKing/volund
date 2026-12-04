@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Offline check of Volund's game dependencies (no game is started).
 #
-#   scripts/volund-check.sh [Managed dir] [--update-baseline] [--quiet] [--json FILE]
+#   scripts/volund-check.sh [Managed dir] [--role client|server] [--update-baseline] [--quiet] [--json FILE]
 #       Check every registry entry against the game's assemblies (default: configured reference directory, game subdirectory). Writes the JSON report to
 #       out/volund-check/report.json unless --json says otherwise. --update-baseline blesses the current method
-#       bodies into src/Volund/Registry/baseline.json (refused while anything is broken).
+#       bodies into the selected role's baseline (refused while anything is broken).
 #   scripts/volund-check.sh coverage      Build Volund and fail if it reaches the game outside the registry.
 #   scripts/volund-check.sh list          Print every registry entry as JSON.
+#   scripts/volund-check.sh reach --volund DLL   Print each service's derived registry reach (coverage enforces it).
 #
 # Exit codes: 0 ok, 1 something moved (or a coverage violation), 2 usage or tool error,
 #             3 only method bodies changed (review), 4 placeholder plugin id (release-guard).
@@ -35,15 +36,22 @@ case "${1:-}" in
             echo "volund-check: building Volund failed" >&2
             exit 2
         fi
-        exec dotnet "$TOOL_DLL" coverage --volund "$ROOT/src/Volund/bin/Debug/Volund.dll" "$@"
+        refs="$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)"
+        exec dotnet "$TOOL_DLL" coverage --assemblies "${refs}game" --server-assemblies "${refs}server" --volund "$ROOT/src/Volund/bin/Debug/Volund.dll" "$@"
         ;;
-    list|release-guard)
+    list|release-guard|compare-live|reach)
         exec dotnet "$TOOL_DLL" "$@"
         ;;
 esac
 
-MANAGED="$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)game"
-if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then MANAGED="$1"; shift; fi
+explicit_dir=""
+if [[ $# -gt 0 && "$1" != --* ]]; then explicit_dir=$1; shift; fi
+args=("$@")
+subdir=game
+for ((i=0; i<${#args[@]}; i++)); do
+    if [[ ${args[i]} == --role && ${args[i+1]:-} == server ]]; then subdir=server; fi
+done
+MANAGED=${explicit_dir:-"$(dotnet msbuild src/Volund/Volund.csproj -getProperty:LibDir)$subdir"}
 JSON_ARGS=(--json "$ROOT/out/volund-check/report.json")
 for a in "$@"; do [ "$a" = "--json" ] && JSON_ARGS=(); done
-exec dotnet "$TOOL_DLL" check --assemblies "$MANAGED" --baseline "$ROOT/src/Volund/Registry/baseline.json" "${JSON_ARGS[@]}" "$@"
+exec dotnet "$TOOL_DLL" check --assemblies "$MANAGED" "${JSON_ARGS[@]}" "$@"

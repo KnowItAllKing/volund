@@ -171,4 +171,24 @@ namespace Volund.Control
             return guard.Decide(decide, state);
         }
     }
+
+    /// <summary>A consumer notification with two arguments (a connection and its identity).</summary>
+    [CallbackWrapper]
+    internal sealed class ConsumerAction<T1, T2>
+    {
+        private readonly Action<T1, T2> fn;
+        internal ConsumerAction(Action<T1, T2> fn) => this.fn = fn ?? throw new ArgumentNullException(nameof(fn));
+        internal bool Wraps(Action<T1, T2> other) => Equals(fn, other);
+
+        /// <summary>See <see cref="ConsumerFunc{TResult}.Call{TState}"/>.</summary>
+        internal bool Call(CallbackGuard guard, T1 a, T2 b, out string error)
+        {
+            error = null;
+            guard.Enter();
+            try { fn(a, b); }
+            catch (Exception e) { error = CallbackGuard.Describe(e); }
+            finally { guard.Exit(); }
+            return guard.Decide<object>(null, null);
+        }
+    }
 }

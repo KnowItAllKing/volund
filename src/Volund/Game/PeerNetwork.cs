@@ -42,6 +42,21 @@ namespace Volund
             add => Game.PeerNetwork.Instance.Protocol.Listen(false, value, true);
             remove => Game.PeerNetwork.Instance.Protocol.Listen(false, value, false);
         }
+        /// <summary>On the server, a ready remote connection's identity changed: the values <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/>
+        /// gives now differ from the last ones raised for that connection, in practice <see cref="PeerIdentity.ReportedPlayerId"/>
+        /// and <see cref="PeerIdentity.ReportedCharacter"/> on a join, a death, a respawn or a relog. Delivered during Volund
+        /// Update. Each ready connection is read once a second, so a change that lasts less than a second can be missed and
+        /// only the latest identity is reported. It fires when <c>ReportedPlayerId</c> goes to 0 as well as when it returns:
+        /// the 0 tells a consumer to stop work for a player who has no character. A connection's first reading raises
+        /// nothing while its <c>ReportedPlayerId</c> is 0. Nothing is raised on a client, at <see cref="Left"/>, or for a
+        /// connection that has left. A subscriber sees nothing for a connection already ready when it subscribed until that
+        /// connection's next change, so read <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/> once for each
+        /// connection in <see cref="Ready"/> when subscribing.</summary>
+        public static event Action<PeerConnection, PeerIdentity> IdentityChanged
+        {
+            add => Game.PeerNetwork.Instance.Protocol.ListenIdentity(value, true);
+            remove => Game.PeerNetwork.Instance.Protocol.ListenIdentity(value, false);
+        }
         /// <summary>This machine's peer-channel counters since Volund loaded, read live with no allocation: the values the
         /// self-check report records (which it writes at most once a minute when only they change). On a client, that
         /// client's own counts.</summary>
@@ -129,7 +144,7 @@ namespace Volund.Game
         }
     }
 
-    internal sealed class PeerNetwork : IPeerTransport
+    internal sealed class PeerNetwork : IPeerTransport, IPeerIdentities
     {
         internal static PeerNetwork Instance { get; private set; } = new PeerNetwork();
         internal readonly PeerProtocol Protocol;
@@ -279,6 +294,8 @@ namespace Volund.Game
             identity = Identify(p);
             return true;
         }
+
+        bool IPeerIdentities.Identify(long peer, out PeerIdentity who) => Peers.TryIdentify(peer, out who);
 
         // Subject grants use native connections, including peers that have yet to announce Volund.
         internal PeerIdentity[] ConnectedCharacters() =>

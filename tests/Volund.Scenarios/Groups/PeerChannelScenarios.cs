@@ -1190,6 +1190,9 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(who.Long("player"), (long?)playerId, "who.ReportedPlayerId is the client's Player.m_localPlayer.GetPlayerID()");
                     ctx.AssertEqual(who.Long("charUser"), (long?)key.User, "who.ReportedCharacter is the client's Peers.KeyOf(Player.m_localPlayer) (user)");
                     ctx.AssertEqual(who.Long("charId"), (long?)key.Id, "who.ReportedCharacter is the client's Peers.KeyOf(Player.m_localPlayer) (id)");
+                    // The character's creator is the connection's own peer ID (both are the client's session ID).
+                    ctx.Log($"creator check: server peer ID {who.Text("peer")}, character creator {who.Text("charUser")}");
+                    ctx.AssertEqual(who.Long("charUser"), who.Long("peer"), "the character's creator is the server's peer ID for this connection");
                     ctx.Assert(key.IsValid && playerId != 0, "the client's own player ID and key are set");
                 }
                 ctx.AssertEqual(who.Long("handle"), (long?)handle, "identify used the handle from the server's Joined");

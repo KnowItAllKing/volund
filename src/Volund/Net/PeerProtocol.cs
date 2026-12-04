@@ -323,7 +323,8 @@ namespace Volund.Net
                 }
                 // Nothing is raised until the player ID has been non-zero once, so a first event carries a real ID; from
                 // then on every change is raised, the ID going to 0 and back included. The character key can arrive
-                // before the player ID (ZNetPeer.m_characterID), and a change while the ID is still 0 raises nothing.
+                // before the player ID (ZNetPeer.m_characterID): a change before the first real ID raises nothing, and
+                // after it a key change while the ID is 0 raises another 0 event.
                 bool armed = last.Armed || who.ReportedPlayerId != 0;
                 bool raise = armed && (!last.Armed || !who.Equals(last.Who));
                 identities[c] = (armed ? who : default, armed, now + 1);

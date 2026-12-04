@@ -32,7 +32,7 @@ These are manual steps for the maintainer. For a newly verified game build that 
 5. Run the in-game gates. Every scenario in [the smallest set](release-gates.md#the-smallest-set-before-release) must pass before the release is tagged.
 
    The gates run on the gated drop, which carries the previous version. The version bump then changes the plugin's bytes, so the proof has two parts. The gate proves the code. A release-candidate run proves the bytes that ship.
-   - **Reference build:** from an export of the gated commit with only the bump commit's `Directory.Build.props` and `src/Volund/PluginIdentity.cs` applied. The release build from step 4 must have exactly its `Volund.dll` and `Volund.Contracts.dll`.
+   - **Reference build:** from an export of the gated commit with only the bump commit's `Directory.Build.props` and `src/Volund/PluginIdentity.cs` applied, plus its `thunderstore/manifest.json` and `CHANGELOG.md`, which `scripts/package.sh` checks against the version but which are not built into the DLLs. The release build from step 4 must have exactly its `Volund.dll` and `Volund.Contracts.dll`.
    - **Candidate drop:** cut the build of the bump commit on `next` as a release-candidate drop. Run the first-session rows on it through the test bench, and have each consumer boot against it once with a small suite.
    - Publish nothing until both parts pass.
 6. Merge `next` into `main` through a pull request, then tag the merge commit. Only the maintainer pushes, opens the pull request and merges it, and writes its title and description. If a draft is wanted, it is the release notes in plain words, with no credit or attribution lines.
@@ -82,6 +82,6 @@ Use the launcher's assigned UDP port pair and a disposable world. The 1.0.32 ded
    scripts/volund-check.sh compare-live --report "$CLIENT/BepInEx/volund-selfcheck.json"
    ```
 
-   Expect exit 0 and `compare-live ok | role dedicated server | 5 module version IDs match` for the server, then the same line with `role client`. Each report's top-level `role` must agree with its log.
+   Expect exit 0 and `compare-live ok | role dedicated server | 6 module version IDs match` for the server, then the same line with `role client`. Each report's top-level `role` must agree with its log.
 
-4. In the same isolated client profile, host a fresh local world with the test character. After spawn, expect `role host` in the log and JSON. Run the client comparison again while in that world and expect five matching IDs.
+4. In the same isolated client profile, host a fresh local world with the test character. After spawn, expect `role host` in the log and JSON. Run the client comparison again while in that world and expect six matching IDs.

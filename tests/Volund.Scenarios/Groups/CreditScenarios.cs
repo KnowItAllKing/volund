@@ -63,6 +63,7 @@ namespace Volund.Scenarios.Groups
                 ServerReport, 240f);
             r.ServerCheck("volund.server.credit.request-own", RequestOwn, 240f);
             r.ServerCheck("volund.server.credit.credited", ServerCredited, 120f);
+            r.ServerCheck("volund.server.credit.held-notice", HeldNotice, 180f);
             r.Explicit("volund.server.credit.request-from-server",
                 "a server-side RequestHit target: the dedicated server loads no Character (server Game.cs:667-675, ZNetScene.cs:360-367)",
                 RequestFromServer, 120f);
@@ -1910,6 +1911,136 @@ namespace Volund.Scenarios.Groups
             }
         }
 
+        // ---------------------------------------------------------------- server.credit.held-notice
+
+        /// <summary>
+        /// A kill notice the server holds while its contributor is between characters, built so the kill lands in the 0 window.
+        /// This client credits its player on a creature as server.credit.credited does, then dies with the respawn held
+        /// (HeldDeath). Once the server reads ID 0 for this connection, the client, which still owns the creature because its
+        /// reference position stays where it died, lands the lethal hit. The server records the reporter's TryIdentify reading
+        /// when Kills.Reported fires; a reading other than 0 means the window was missed, and the row fails. No notice arrives
+        /// while the respawn is held. After the respawn, Kills.Credited fires exactly once for the kill, within 60 s of it.
+        /// </summary>
+        private static IEnumerator HeldNotice(TestContext ctx)
+        {
+            const double NoticeBound = 60;
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            long playerId = player.GetPlayerID();
+            if (playerId == 0)
+            {
+                ctx.Fail("not observable: the local player has ID 0");
+                yield break;
+            }
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ClearRagdolls(scope, Ragdolls());
+                var credited = new List<(KillReport Report, double At)>();
+                Action<KillReport> onCredited = k => credited.Add((k, Time.realtimeSinceStartupAsDouble));
+                scope.Subscribe("credited listener", () => Kills.Credited += onCredited, () => Kills.Credited -= onCredited);
+                string listener = null;
+                yield return ListenReports(ctx, id => listener = id);
+                if (listener == null) yield break;
+
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                if (!v) yield break;
+                SetHp(v, 1000f, 1000f);
+                Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(playerId, Src("held-notice")), "the player's hit");
+                var watch = scope.Add("death watch", new DeathWatch(v));
+                double killedAt = double.NaN;
+                Action onKilled = () =>
+                {
+                    if (double.IsNaN(killedAt)) killedAt = Time.realtimeSinceStartupAsDouble;
+                };
+                scope.Subscribe("kill time", () => v.m_onDeath += onKilled, () => { if (v) v.m_onDeath -= onKilled; });
+                if (ctx.Failed) yield break;
+
+                var death = HeldDeath.Open(ctx, scope, "held-notice");
+                if (death == null) yield break;
+                death.Kill(ctx);
+                yield return Waits.Until(ctx, () => !player || player.IsDead(), 10f, "the player's death");
+                if (ctx.Failed) yield break;
+                yield return Waits.Until(ctx, () => Player.m_localPlayer == null, 20f, "the dead character's removal");
+                if (ctx.Failed) yield break;
+
+                // The respawn is held, so the window lasts until the row releases it: a run that never reads 0 fails here.
+                ServerReply who = null;
+                yield return Poll(ctx, new[] { "who" },
+                    r => r.Values.TryGetValue("known", out var k) && k == "true" && r.Values.TryGetValue("player", out var p) && p == "0",
+                    10f, r => who = r);
+                if (ctx.Failed) yield break;
+                if (who == null || who.Values["known"] != "true" || who.Values["player"] != "0")
+                {
+                    ctx.Fail($"not observable: the server never read ID 0 for this connection with the respawn held (last read {who})");
+                    yield break;
+                }
+                var view = v ? v.GetComponent<ZNetView>() : null;
+                if (!view || !view.IsValid() || !view.IsOwner())
+                {
+                    ctx.Fail("not observable: this client no longer owns the creature in the 0 window, so it cannot land and report the kill");
+                    yield break;
+                }
+                ctx.Assert(Rows(v).Any(c => c.PlayerId == playerId), "the creature still credits this client's player in the 0 window: " + Text(Rows(v)));
+                bool ok = Health.TryDamage(v, Plain(v, Blunt(1000000f)), null, out var status);
+                ctx.Assert(ok && status == HealthSubmission.Submitted, $"the lethal hit is submitted ({status})");
+                yield return Waits.Until(ctx, () => watch.Died, 5f, "the victim dies");
+                if (!watch.Died || watch.Report == null)
+                {
+                    ctx.Fail("no owner report");
+                    yield break;
+                }
+                var report = watch.Report;
+                string kill = report.KillId.ToString("N");
+                ctx.Assert(report.Contributions.Any(c => c.PlayerId == playerId), "the report credits this client's player");
+
+                ServerReply receipt = null;
+                yield return Poll(ctx, new[] { "receipt", kill }, r => r.Values.TryGetValue("found", out var f) && f == "true", 10f, r => receipt = r);
+                if (receipt == null || receipt.Values["found"] != "true")
+                {
+                    ctx.Fail("no Reported on the server");
+                    yield break;
+                }
+                bool reporterKnown = receipt.Values["known"] == "true";
+                string reporter = reporterKnown ? "player " + receipt.Values["player"] : "an unidentified connection";
+                ctx.Log($"when Kills.Reported fired the server read the reporter as {reporter}");
+                if (!reporterKnown || receipt.Values["player"] != "0")
+                {
+                    ctx.Fail($"not observable: when the kill reached the server it read the reporter as {reporter}, not ID 0; the 0 window was missed");
+                    yield break;
+                }
+                yield return Waits.Never(ctx, () => credited.Any(k => k.Report.KillId == report.KillId), 2f, "a Credited while the respawn is held");
+                if (ctx.Failed) yield break;
+
+                death.Release();
+                yield return Waits.Until(ctx, () => Player.m_localPlayer != null && !Player.m_localPlayer.IsDead(), 30f, "the respawn");
+                if (ctx.Failed) yield break;
+                double left = killedAt + NoticeBound - Time.realtimeSinceStartupAsDouble;
+                if (left <= 0)
+                {
+                    ctx.Fail(FormattableString.Invariant($"the respawn took past {NoticeBound:0} s after the kill, and no Credited had arrived"));
+                    yield break;
+                }
+                yield return Waits.Until(ctx, () => credited.Any(k => k.Report.KillId == report.KillId), (float)left,
+                    FormattableString.Invariant($"Kills.Credited for the kill within {NoticeBound:0} s of it"));
+                if (ctx.Failed) yield break;
+                // Past a 5 s retry, so a second notice would show.
+                yield return ctx.WaitRealtime(6f);
+                var notices = credited.Where(k => k.Report.KillId == report.KillId).ToList();
+                ctx.AssertEqual(notices.Count, 1, "one Credited for the kill ID");
+                double delay = notices[0].At - killedAt;
+                ctx.Log(FormattableString.Invariant($"kill to Kills.Credited: {delay:0.000} s (bound {NoticeBound:0} s)"));
+                ctx.Assert(delay <= NoticeBound, FormattableString.Invariant($"Kills.Credited {delay:0.000} s after the kill, within {NoticeBound:0} s"));
+                yield return Poll(ctx, new[] { "receipt", kill }, _ => true, 5f, r => receipt = r);
+                string count = null;
+                if (receipt != null) receipt.Values.TryGetValue("count", out count);
+                ctx.AssertEqual(count, "1", "one Reported on the server for the kill ID");
+                yield return ServerFixtures.Release(ctx, listener);
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
         // ---------------------------------------------------------------- server.credit.request-own
 
         private static int s_frames;
@@ -2286,14 +2417,22 @@ namespace Volund.Scenarios.Groups
 
         // ---------------------------------------------------------------- the server's side (volund-credit)
 
-        /// <summary>Kills.Reported on the server, held as a fixture: the reports, their arrival times and the asking peer.</summary>
+        /// <summary>
+        /// Kills.Reported on the server, held as a fixture: the reports, their arrival times, and the reporting connection's
+        /// identity as the server read it on receipt (whether it could identify it, and its ReportedPlayerId).
+        /// </summary>
         private sealed class ReportLog : IDisposable
         {
-            internal readonly List<(KillReport Report, double At)> Reports = new List<(KillReport, double)>();
+            internal readonly List<(KillReport Report, double At, bool Known, long Player)> Reports =
+                new List<(KillReport, double, bool, long)>();
             private readonly Action<KillReport> handler;
             internal ReportLog()
             {
-                handler = r => Reports.Add((r, Time.realtimeSinceStartupAsDouble));
+                handler = r =>
+                {
+                    bool known = Peers.TryIdentify(r.ReportingConnection, out var who);
+                    Reports.Add((r, Time.realtimeSinceStartupAsDouble, known, known ? who.ReportedPlayerId : 0));
+                };
                 Kills.Reported += handler;
             }
             public void Dispose()
@@ -2343,6 +2482,25 @@ namespace Volund.Scenarios.Groups
                     bool reporter = connection.Peer == sender && Peers.TryIdentify(connection, out var who) && who.Peer == sender;
                     answer.Put("canon", Canon(r, r.LethalMarkerComplete)).Put("marker", r.Lethal.Marker ?? "")
                         .Put("complete", r.LethalMarkerComplete).Put("reporter", reporter);
+                    return null;
+                }
+                case "receipt":
+                {
+                    // The reporter's identity as the server read it when Kills.Reported fired for this kill.
+                    if (args.Length != 2 || !Guid.TryParseExact(args[1], "N", out var kill)) break;
+                    if (s_reports == null) return "no report listener held";
+                    var matches = s_reports.Reports.Where(x => x.Report.KillId == kill).ToList();
+                    answer.Put("found", matches.Count > 0).Put("count", matches.Count);
+                    if (matches.Count == 0) return null;
+                    answer.Put("known", matches[0].Known).Put("player", matches[0].Player).Put("at", matches[0].At);
+                    return null;
+                }
+                case "who":
+                {
+                    // The asking connection's identity now.
+                    if (args.Length != 1) break;
+                    bool known = Peers.TryIdentify(sender, out var who) && who.Peer == sender;
+                    answer.Put("known", known).Put("player", known ? who.ReportedPlayerId : 0L).Put("at", Time.realtimeSinceStartupAsDouble);
                     return null;
                 }
                 case "read":
@@ -2420,7 +2578,7 @@ namespace Volund.Scenarios.Groups
                     return null;
                 }
             }
-            return "usage: volund-credit listen | reports | report <kill> | read <user> <id> | near <prefab> <x> <y> <z> | channel | " +
+            return "usage: volund-credit listen | reports | report <kill> | receipt <kill> | who | read <user> <id> | near <prefab> <x> <y> <z> | channel | " +
                    "server-hit <user> <id> <player> <weak spot> <label> | answers <label>";
         }
     }

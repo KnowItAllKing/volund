@@ -1210,7 +1210,7 @@ namespace Volund.Scenarios.Groups
             if (args.Length == 1 && args[0] == "identity")
             {
                 bool known = Peers.TryIdentify(sender, out var who);
-                answer.Put("known", known).Put("player", known ? who.ReportedPlayerId : 0L);
+                answer.Put("known", known).Put("player", known ? who.ReportedPlayerId : 0L).Put("peer", known ? who.Peer : 0L);
                 return null;
             }
             if (args.Length == 1 && args[0] == "open")
@@ -1235,7 +1235,14 @@ namespace Volund.Scenarios.Groups
             ZDO data = Record(key);
             answer.Put("owner", data?.GetOwner() ?? 0);
             if (data == null) return null;
-            answer.Put("hasNote", Note(data) != null).Put("revision", (long)data.DataRevision);
+            byte[] held = Note(data);
+            answer.Put("hasNote", held != null).Put("revision", (long)data.DataRevision);
+            // The server's copy keeps a note only while the server has a matching live operation: it erases any other
+            // whenever the object comes in or goes out (HoldNetwork.Notes.cs:66-75, HoldService.cs:222-224).
+            if (held?.Length == 72)
+                answer.Put("noteId", new Guid(held.AsSpan(0, 16)).ToString())
+                    .Put("noteDeadline", BitConverter.Int64BitsToDouble(BitConverter.ToInt64(held, 56)))
+                    .Put("now", ZNet.instance.GetTimeSeconds());
             if (args[0] == "wire")
             {
                 var package = new ZPackage();
@@ -1622,9 +1629,9 @@ namespace Volund.Scenarios.Groups
         }
 
         // A payer's slots follow its player across a relog. The server reads the player ID from the client's character, so
-        // the four holds started before the relog, still live, count when the same player asks from its new connection,
-        // and the fifth is refused (MaxPerPayer 4, BodyHold.cs:55; BodyHoldScope.Server.cs:186). Ask once the server has
-        // the new character: before then the new connection has no player ID and pays under its own peer ID.
+        // the four holds started before the relog, still live on the server, count when the same player asks from its new
+        // connection, and the fifth is refused (MaxPerPayer 4, BodyHold.cs:55; BodyHoldScope.Server.cs:187). Ask once the
+        // server has the new character: before then the new connection has no player ID and pays under its own peer ID.
         private static IEnumerator RelogSlots(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -1641,9 +1648,11 @@ namespace Volund.Scenarios.Groups
                 fixtures.Add(fixture);
                 traces.Add(Watch(scope, fixture));
             }
+            long peerBefore = 0, peerAfter = 0;
+            bool sawZero = false;
             if (!ctx.Failed)
             {
-                yield return Identified(ctx, player, "before the relog");
+                yield return Identified(ctx, player, "before the relog", peer: p => peerBefore = p);
                 foreach (var trace in traces.Take(4)) trace.Request(55);
                 foreach (var trace in traces.Take(4)) yield return Committed(ctx, trace);
             }
@@ -1651,19 +1660,28 @@ namespace Volund.Scenarios.Groups
             {
                 double firstDeadline = traces.Take(4).Min(t => t.Deadline);
                 yield return AutoLoader.Rejoin(ctx.Fail);
-                if (!ctx.Failed) yield return Identified(ctx, player, "after the relog", (float)(10 + JoinSyncWait));
+                if (!ctx.Failed)
+                    yield return Identified(ctx, player, "after the relog", (float)(10 + JoinSyncWait), p => peerAfter = p, z => sawZero = z);
                 if (!ctx.Failed)
                 {
+                    ctx.Assert(peerAfter != 0 && peerAfter != peerBefore,
+                        $"the relog gave the client a new connection (peer {peerBefore} before, {peerAfter} after)");
+                    if (!sawZero)
+                        ctx.Log("the new character reached the server before the first identity sample after the relog: " +
+                            "this row did not observe the player-ID-0 window (the kit tests cover it)");
                     ctx.Assert(traces.Take(4).All(t => !t.Finished) && Observe.WorldTime < firstDeadline,
-                        "the four holds from before the relog are still live");
+                        "the four holds from before the relog are still live on the client");
                     yield return Waits.Until(ctx, () => fixtures[4].Body != null, 10, "the fifth body is loaded again");
+                }
+                if (!ctx.Failed)
+                {
                     var fifth = traces[4];
+                    yield return Free(ctx, fifth, "before the fifth request");
+                    yield return LiveOnServer(ctx, traces.Take(4), "before the fifth request");
                     fifth.Request(20);
                     yield return Waits.Until(ctx, () => fifth.Outcomes.Count != 0, (float)(5 + JoinSyncWait), "the fifth request is decided");
-                    ctx.Assert(fifth.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Aborted }) &&
-                        fifth.Outcomes[0].Reason == "Invalid request, occupied body or capacity reached",
-                        "the same player's fifth hold is refused for capacity after the relog");
-                    ctx.AssertEqual(fifth.Debits, 0, "the refused hold is never paid");
+                    yield return LiveOnServer(ctx, traces.Take(4), "after the fifth request is decided");
+                    Refused(ctx, fifth, "after the relog");
                 }
             }
             if (ServerLink.Connected)
@@ -1750,14 +1768,22 @@ namespace Volund.Scenarios.Groups
             Hits.Land(player, Hits.Melee(traces[0].Fixture.Body, player, new HitData.DamageTypes { m_blunt = 100000f }));
             yield return Waits.Until(ctx, () => !player || player.IsDead(), 10f, "the payer's player dies");
             if (ctx.Failed) yield break;
+            // The dead character stays for 10 s (Player.cs:3448, Game.cs:626-634) and still carries the player's ID.
+            if (Player.m_localPlayer != null) yield return Identified(ctx, playerId, "while the dead character remains", 1f);
+            if (ctx.Failed) yield break;
             yield return Waits.Until(ctx, () => Player.m_localPlayer == null, 20f, "the dead character is gone");
             if (ctx.Failed) yield break;
+            // The respawn is held, so the window lasts until the row releases it: a run that never reads 0 fails here.
             yield return Identified(ctx, 0, "while it has no character");
             if (ctx.Failed) yield break;
 
             var inWindow = traces[4];
+            yield return Free(ctx, inWindow, "without a character");
+            yield return LiveOnServer(ctx, traces.Take(4), "without a character");
+            if (ctx.Failed) yield break;
             inWindow.Request(20);
             yield return Waits.Until(ctx, () => inWindow.Outcomes.Count != 0, 5, "the request without a character is decided");
+            yield return Identified(ctx, 0, "when the request without a character was decided", 1f);
             Refused(ctx, inWindow, "without a character");
 
             s_holdRespawn = false;
@@ -1768,6 +1794,9 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(traces.Take(4).All(t => !t.Finished), "the four holds outlived the death");
             var after = traces[5];
             ctx.Assert(after.Fixture.Body != null, "the sixth creature is still loaded after the respawn");
+            yield return Free(ctx, after, "after the respawn");
+            yield return LiveOnServer(ctx, traces.Take(4), "after the respawn");
+            if (ctx.Failed) yield break;
             after.Request(20);
             yield return Waits.Until(ctx, () => after.Outcomes.Count != 0, 5, "the request after the respawn is decided");
             Refused(ctx, after, "after the respawn");
@@ -1778,25 +1807,80 @@ namespace Volund.Scenarios.Groups
             foreach (var trace in traces.Take(4)) EndedAtDeadline(ctx, trace);
         }
 
+        // The server gives one reason for every admission refusal it checks first (BodyHoldScope.Server.cs:185-188).
+        // In these rows every other cause is ruled out: the scope is open and serving the four holds; 20 s is within
+        // MaxSeconds 60; the target is a valid, loaded body that Free found without a hold on the server; and four live
+        // holds are far below the 512 target and MaxLiveHolds limits. What remains is the payer's slot count.
         private static void Refused(TestContext ctx, Trace trace, string when)
         {
             ctx.Assert(trace.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Aborted }) &&
                 trace.Outcomes[0].Reason == "Invalid request, occupied body or capacity reached",
-                "a fifth hold is refused for capacity " + when);
+                "a fifth hold is refused for the payer's slot count " + when);
             ctx.AssertEqual(trace.Debits, 0, "the refused hold is never paid " + when);
         }
 
-        private static IEnumerator Identified(TestContext ctx, long player, string when, float seconds = 10f)
+        // The target exists on the server and carries no hold note there.
+        private static IEnumerator Free(TestContext ctx, Trace trace, string when)
+        {
+            bool exists = false, held = true;
+            yield return s_query.Ask(ctx, Args("record", trace.Key), reply =>
+            {
+                exists = reply != null && reply.Has("hasNote");
+                held = reply?.Has("hasNote") == true && reply.Bool("hasNote") == true;
+            });
+            ctx.Assert(exists && !held, "the target is on the server and carries no hold " + when);
+        }
+
+        // Polls until the server reads this client's player ID as expected. A connection the server cannot identify fails
+        // the row: it is not read as player 0. "zero" reports whether any sample read 0, "peer" the server's peer number.
+        private static IEnumerator Identified(TestContext ctx, long player, string when, float seconds = 10f,
+            Action<long> peer = null, Action<bool> zero = null)
         {
             double end = Time.realtimeSinceStartupAsDouble + seconds;
-            long seen = 0;
+            long seen = -1, at = 0;
+            bool known = false, sawZero = false;
             do
             {
-                yield return s_query.Ask(ctx, new[] { "identity" }, reply => seen = reply?.Long("player") ?? 0L);
-                if (ctx.Failed || seen == player) break;
+                known = false;
+                yield return s_query.Ask(ctx, new[] { "identity" }, reply =>
+                {
+                    known = reply?.Bool("known") == true;
+                    seen = reply?.Long("player") ?? -1;
+                    at = reply?.Long("peer") ?? 0;
+                });
+                if (ctx.Failed) yield break;
+                if (!known)
+                {
+                    ctx.Fail("the server identifies this client's connection " + when);
+                    yield break;
+                }
+                sawZero |= seen == 0;
+                if (seen == player) break;
                 yield return ctx.WaitRealtime(.25f);
             } while (Time.realtimeSinceStartupAsDouble < end);
             ctx.AssertEqual(seen, player, "the server reads this client's player ID from its character " + when);
+            peer?.Invoke(at);
+            zero?.Invoke(sawZero);
+        }
+
+        // Each hold is live on the server: the server's copy of its body carries that hold's note, unexpired.
+        private static IEnumerator LiveOnServer(TestContext ctx, IEnumerable<Trace> traces, string when)
+        {
+            foreach (var trace in traces)
+            {
+                string id = null;
+                double deadline = double.NaN, now = double.NaN;
+                yield return s_query.Ask(ctx, Args("record", trace.Key), reply =>
+                {
+                    if (reply == null || !reply.Has("noteId")) return;
+                    id = reply.Text("noteId");
+                    deadline = reply.Double("noteDeadline") ?? double.NaN;
+                    now = reply.Double("now") ?? double.NaN;
+                });
+                if (ctx.Failed) yield break;
+                ctx.Assert(id == trace.Ticket?.Id.ToString() && now < deadline,
+                    $"hold {trace.Ticket?.Id} is live on the server {when} (note {id ?? "none"}, now {now:R}, deadline {deadline:R})");
+            }
         }
 
         private static IEnumerator RelogOwner(TestContext ctx)

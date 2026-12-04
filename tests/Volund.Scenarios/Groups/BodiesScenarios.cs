@@ -68,6 +68,7 @@ namespace Volund.Scenarios.Groups
                 var body = creature.GetComponent<Rigidbody>();
                 var part = MainPart(creature, body);
                 if (part == null) { ctx.Fail("the creature has no solid collider on its rigidbody"); yield break; }
+                if (!OneCaster(ctx, creature, body)) yield break;
                 if (!Physics.Raycast(part.bounds.center, Vector3.down, out var below, 5f, terrain, QueryTriggerInteraction.Ignore))
                 {
                     ctx.Fail("no terrain below the creature");
@@ -115,6 +116,7 @@ namespace Volund.Scenarios.Groups
                         "the capture's point is the terrain hit behind the item");
                     ctx.Assert(behind.collider.attachedRigidbody == null, "the anchor's collider has no rigidbody");
                     ctx.AssertEqual(capture.Id, ZDOID.None, "the terrain anchor has no network identity");
+                    ctx.Assert(capture.TryError(out _), "the capture's first recheck accepts it on the same frame");
                 }
 
                 // Part 2: a built floor in front of the terrain, on a spot where only terrain lies under its footprint.
@@ -147,12 +149,21 @@ namespace Volund.Scenarios.Groups
                 var secondBody = second.GetComponent<Rigidbody>();
                 var secondPart = MainPart(second, secondBody);
                 if (secondPart == null) { ctx.Fail("the second creature has no solid collider on its rigidbody"); yield break; }
+                if (!OneCaster(ctx, second, secondBody)) yield break;
                 if (!OnlyKnownHits(ctx, second, secondBody, Vector3.down, floor, Floor)) yield break;
                 var floorHits = Ray(secondPart, Vector3.down);
                 foreach (var h in floorHits) ctx.Log("floor ray hit " + Describe(h, secondBody));
                 var first = floorHits.FirstOrDefault(h => h.rigidbody == null);
                 ctx.Assert(first.collider != null && first.collider.GetComponentInParent<Piece>() != null,
                     "the first hit without a rigidbody under the second creature is the built floor");
+                // Without the floor the terrain would be a capture: it lies behind the floor on the ray and within the gap,
+                // measured as the capture measures it, from the closest point on the part.
+                var under = floorHits.FirstOrDefault(h => IsTerrain(h.collider));
+                float underGap = under.collider != null ? Vector3.Distance(secondPart.ClosestPoint(under.point), under.point) : float.NaN;
+                ctx.Log(F("floor distance={0:R} terrain distance={1:R} terrain gap={2:R}/{3:R}", first.distance, under.distance,
+                    underGap, Gap));
+                ctx.Assert(first.collider != null && under.collider != null && under.distance > first.distance && underGap <= Gap,
+                    "the terrain lies behind the floor on the ray and within the body's gap");
                 int before = refusals.Lines.Count;
                 var refused = FixedSurface.Capture(second, Vector3.down, Gap, Tolerance, Alignment, true);
                 ctx.Assert(refused == null, "a built floor in front of the terrain still refuses the capture");
@@ -252,6 +263,18 @@ namespace Volund.Scenarios.Groups
                 }
             ctx.Assert(true, F("the capture's rays hit only the creature, the placed {0} and terrain", placedName));
             return true;
+        }
+
+        // The row compares the capture with one part's ray, so it holds only while one collider casts: the capture casts from
+        // every enabled, non-trigger collider on the creature's rigidbody and keeps the smallest gap across them.
+        private static bool OneCaster(TestContext ctx, Character creature, Rigidbody body)
+        {
+            var casters = creature.GetComponentsInChildren<Collider>()
+                .Where(c => c.enabled && !c.isTrigger && c.attachedRigidbody == body).ToList();
+            if (casters.Count == 1) return true;
+            ctx.Fail(F("fixture: {0} colliders on the creature's rigidbody would cast a capture ray ({1}); the row checks one " +
+                "part's ray and needs exactly one", casters.Count, string.Join(", ", casters.Select(c => c.name))));
+            return false;
         }
 
         // The creature's largest solid collider on its own rigidbody: the part whose ray decides the capture here.

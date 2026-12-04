@@ -2010,7 +2010,7 @@ namespace Volund.Scenarios.Groups
                     ctx.Fail($"not observable: when the kill reached the server it read the reporter as {reporter}, not ID 0; the 0 window was missed");
                     yield break;
                 }
-                yield return Waits.Never(ctx, () => credited.Any(k => k.Report.KillId == report.KillId), 2f, "a Credited while the respawn is held");
+                yield return Waits.Never(ctx, () => credited.Any(k => k.Report.KillId == report.KillId), 2f, "none of this kill's Credited arrives in 2 s while the respawn is held");
                 if (ctx.Failed) yield break;
 
                 death.Release();

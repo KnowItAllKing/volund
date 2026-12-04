@@ -13,7 +13,9 @@ namespace Volund
         /// <summary>Register a guarded handler on this machine.</summary>
         public static IDisposable Handle(Source key, Func<OwnerRequest, OwnerVerdict> handler) =>
             Game.OwnerNetwork.Running().Handle(key, handler);
-        /// <summary>Submit on the game thread. The final callback runs after Send returns.</summary>
+        /// <summary>Submit on the game thread. The final callback runs after Send returns. <paramref name="payload"/> is at
+        /// most 512 bytes, each part of <paramref name="key"/> at most 512 UTF-8 bytes, and <paramref name="timeoutSeconds"/>
+        /// above 0 and at most 10; otherwise, or with a null payload, the ticket is answered Unavailable.</summary>
         public static OwnerRequestTicket Send(Source key, ObjectKey target, byte[] payload, float timeoutSeconds,
             Action<OwnerAnswer> answered, Action<OwnerAnswer> ended = null)
         {

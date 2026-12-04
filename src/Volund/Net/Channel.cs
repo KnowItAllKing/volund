@@ -94,7 +94,8 @@ namespace Volund
         TooLarge,
         /// <summary>The sender's budget was exhausted.</summary>
         RateLimited,
-        /// <summary>The channel or requested operation is unavailable.</summary>
+        /// <summary>The channel or requested operation is unavailable. Also returned while the peer-channel service is
+        /// unusable (a fault or a test outage); frames that arrive meanwhile are dropped without notice or count.</summary>
         Unavailable,
         /// <summary>Some broadcast destinations accepted the frame and others failed.</summary>
         Partial,

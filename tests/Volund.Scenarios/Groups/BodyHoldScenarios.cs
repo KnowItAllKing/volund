@@ -1047,17 +1047,26 @@ namespace Volund.Scenarios.Groups
                 }
                 Character rebuilt = null;
                 bool ready = false;
-                // Ends on readiness or on the hold running out; only neither within the limit is a failure.
+                double returned = Time.realtimeSinceStartupAsDouble, rebuiltAt = double.NaN;
+                // Ends on readiness or on the hold running out; only neither within the limit is a failure. The scene
+                // rebuilds the area's whole backlog in a bounded number per tick (ZNetScene.cs:197-239, 349-357), so the
+                // rebuild has no fixed bound of its own: the hold's deadline ends the wait, a second later at the latest.
                 yield return Waits.Until(ctx, () =>
                 {
                     rebuilt = fixture.Body;
                     if (rebuilt && !ReferenceEquals(rebuilt, original))
                     {
+                        if (double.IsNaN(rebuiltAt))
+                        {
+                            rebuiltAt = Time.realtimeSinceStartupAsDouble;
+                            ctx.Log(FormattableString.Invariant($"{seconds} s hold: new incarnation {rebuiltAt - returned:0.###} s after the return"));
+                        }
                         Quiet(rebuilt);
                         ready = CreatureBodies.HandoffReady(rebuilt, out _);
                     }
                     return ready || !(Observe.WorldTime < trace.Deadline);
-                }, 2, "the new incarnation is ready and locally owned, or the hold ran out");
+                }, seconds + 1, "the new incarnation is ready and locally owned, or the hold ran out");
+                if (double.IsNaN(rebuiltAt)) ctx.Log($"{seconds} s hold: no new incarnation before the wait ended");
                 double readyAt = Time.realtimeSinceStartupAsDouble;
                 double allowed = .5 + (dedicated ? RoundTripSeconds() : Time.unscaledDeltaTime);
                 if (ctx.Failed) yield break;
@@ -1153,10 +1162,14 @@ namespace Volund.Scenarios.Groups
                     body.angularVelocity = spin;
                     body.useGravity = gravity;
                     net.SetReferencePosition(reference);
+                    // Character.m_maxAirAltitude is protected (Character.cs:432); reset it so landing takes no fall damage.
+                    MaxAirAltitude?.SetValue(player, position.y);
                     Physics.SyncTransforms();
                 }
             }
         }
+
+        private static readonly System.Reflection.FieldInfo MaxAirAltitude = AccessTools.Field(typeof(Character), "m_maxAirAltitude");
 
         private static void AssertConsecutiveWrites(TestContext ctx, IEnumerable<Write> writes)
         {

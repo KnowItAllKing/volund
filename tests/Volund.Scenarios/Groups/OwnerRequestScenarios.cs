@@ -1188,6 +1188,16 @@ namespace Volund.Scenarios.Groups
 
         private static void BeforeRpcInvoke(ZRpc __instance, string method) => s_rpcInvoke?.Invoke(__instance, method);
 
+        private static ZDO s_unsynced;
+
+        // Postfix on ZDOMan.CreateSyncList: leave s_unsynced out of the list SendZDOs packs (ZDOMan.cs:1060-1126, 1264-1313).
+        // SendZDOs removes from m_clientChangeQueue only what it packs (ZDOMan.cs:1104-1107), so the object stays queued.
+        private static void HoldOutOfSync(List<ZDO> __1)
+        {
+            var held = s_unsynced;
+            if (held != null && __1 != null) __1.RemoveAll(z => ReferenceEquals(z, held));
+        }
+
         private static bool s_holdRespawn;
 
         // Prefix on Game.FindSpawnPoint: no spawn point while a row holds the respawn screen (Game.cs:728-733).
@@ -1360,19 +1370,24 @@ namespace Volund.Scenarios.Groups
             if (refreshedIdentity == null) yield break;
 
             // ---- Part 3: relay path
-            // Freeze ZSyncTransform (ZSyncTransform.cs:91-99) and wait until the server has the current DataRevision
-            // so ZDOMan.ZDOPeer.ShouldSend (ZDOMan.cs:45-56, 1295-1312) does not sync our local owner flip to the server.
-            var sync = creature.GetComponent<ZSyncTransform>();
-            if (sync != null)
-            {
-                bool wasSyncEnabled = sync.enabled;
-                sync.enabled = false;
-                scope.Undo("restore creature ZSyncTransform", () => { if (sync) sync.enabled = wasSyncEnabled; });
-            }
-            yield return Poll(ctx, RecordArgs("record", key), r =>
-                r.Bool("exists") == true && r.Long("owner") == me && r.Long("dataRevision") == (long)data.DataRevision,
-                "server copy names client and matches client DataRevision before relay test", _ => { });
+            // The local owner flip below must not reach the server. A client sends a ZDO's owner only in ZDOData, packed by
+            // SendZDOs from CreateSyncList's list (ZDOMan.cs:1060-1126, 1264-1313), and the server adopts that owner whenever
+            // the DataRevision is newer (server ZDOMan.cs:1145-1163). The Boar writes its ZDO as it lives (tilt, body
+            // velocity, noise, animator: Character.cs:2083-2087, 3987-3993, 3820-3824, 1851-1856), so its copy is nearly
+            // always queued and the next sync would carry owner 0. Keep it out of every list the client builds while the
+            // flip lasts; it goes out after the restore, naming this client again.
+            yield return Poll(ctx, RecordArgs("record", key), r => r.Bool("exists") == true && r.Long("owner") == me,
+                "server copy names client before relay test", _ => { });
             if (ctx.Failed) yield break;
+            var syncHold = new Harmony(ScenarioPlugin.Guid + ".owner-loopback-sync");
+            scope.Undo("release the creature's ZDO sync", () =>
+            {
+                s_unsynced = null;
+                syncHold.UnpatchSelf();
+            });
+            syncHold.Patch(AccessTools.DeclaredMethod(typeof(ZDOMan), "CreateSyncList", new[] { typeof(ZDOMan.ZDOPeer), typeof(List<ZDO>) })
+                    ?? throw new MissingMethodException(nameof(ZDOMan), "CreateSyncList"),
+                postfix: new HarmonyMethod(typeof(OwnerRequestScenarios), nameof(HoldOutOfSync)));
 
             // Observe outgoing Volund.PeerChannel frames to the server to prove Dispatch took the relay path, not local.
             var serverRpc = ZNet.instance.GetServerPeer()?.m_rpc;
@@ -1395,10 +1410,12 @@ namespace Volund.Scenarios.Groups
 
             // SetOwnerInternal(0L) clears local ownership without bumping OwnerRevision or queueing a client ZDO sync
             // (ZDO.cs:1405-1420), leaving the server's copy naming this client while the client's copy names none.
+            // Registered after the sync hold, so on an early exit the owner is restored before the hold is released.
             scope.Undo("restore local creature ownership after relay test", () =>
             {
                 if (data != null && data.IsValid() && data.GetOwner() == 0L) data.SetOwnerInternal(me);
             });
+            s_unsynced = data;
             data.SetOwnerInternal(0L);
             int sendsBefore = peerChannelSends;
             var relay = Send(scope, key, listen: true);
@@ -1411,6 +1428,7 @@ namespace Volund.Scenarios.Groups
 
             // Restore local ownership before the server's relayed Execute returns (Start -> Probe -> Permit -> Offer -> Check -> Execute).
             data.SetOwnerInternal(me);
+            s_unsynced = null;
             yield return Finish(ctx, relay, OwnerAnswerKind.Admitted, me, me);
             var relayReq = calls.Once(ctx, relay.Id, creature, key, Payload);
             if (relayReq == null) yield break;

@@ -69,6 +69,7 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck(Server + "rebuild-alive", ctx => Rebuild(ctx, true));
             r.ServerCheck(Server + "from-server", FromServer);
             r.ServerCheck(Server + "relog-payer", RelogPayer, 240f);
+            r.ServerCheck(Server + "relog-slots", RelogSlots, 240f);
             r.ServerCheck(Server + "owner-relog", RelogOwner, 240f);
             MissingServer(r, "slow-payer", "controlled round-trip delay and a public observation of both payment confirmations and replies");
             r.ServerCheck(Server + "restart", ctx => Restart(ctx, false), 240f);
@@ -1205,6 +1206,12 @@ namespace Volund.Scenarios.Groups
         private static string State(long sender, string[] args, ServerAnswer answer)
         {
             if (args.Length == 1 && args[0] == "diagnostics") return ProcessProblem();
+            if (args.Length == 1 && args[0] == "identity")
+            {
+                bool known = Peers.TryIdentify(sender, out var who);
+                answer.Put("known", known).Put("player", known ? who.ReportedPlayerId : 0L);
+                return null;
+            }
             if (args.Length == 1 && args[0] == "open")
             {
                 string problem = ProcessProblem();
@@ -1611,6 +1618,71 @@ namespace Volund.Scenarios.Groups
                 yield return Clean(ctx, fixture.Marker);
                 yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
             }
+        }
+
+        // A payer's slots follow its player across a relog. The server reads the player ID from the client's character, so
+        // the four holds started before the relog, still live, count when the same player asks from its new connection,
+        // and the fifth is refused (MaxPerPayer 4, BodyHold.cs:55; BodyHoldScope.Server.cs:186). Ask once the server has
+        // the new character: before then the new connection has no player ID and pays under its own peer ID.
+        private static IEnumerator RelogSlots(TestContext ctx)
+        {
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            long player = Player.m_localPlayer.GetPlayerID();
+            var fixtures = new List<Fixture>();
+            var traces = new List<Trace>();
+            for (int i = 0; i < 5; i++)
+            {
+                Fixture fixture = null;
+                yield return Spawn(ctx, got => fixture = got, i * 72, survivesSession: true);
+                if (fixture == null) break;
+                fixtures.Add(fixture);
+                traces.Add(Watch(scope, fixture));
+            }
+            if (!ctx.Failed)
+            {
+                yield return Identified(ctx, player, "before the relog");
+                foreach (var trace in traces.Take(4)) trace.Request(55);
+                foreach (var trace in traces.Take(4)) yield return Committed(ctx, trace);
+            }
+            if (!ctx.Failed)
+            {
+                double firstDeadline = traces.Take(4).Min(t => t.Deadline);
+                yield return AutoLoader.Rejoin(ctx.Fail);
+                if (!ctx.Failed) yield return Identified(ctx, player, "after the relog", (float)(10 + JoinSyncWait));
+                if (!ctx.Failed)
+                {
+                    ctx.Assert(traces.Take(4).All(t => !t.Finished) && Observe.WorldTime < firstDeadline,
+                        "the four holds from before the relog are still live");
+                    yield return Waits.Until(ctx, () => fixtures[4].Body != null, 10, "the fifth body is loaded again");
+                    var fifth = traces[4];
+                    fifth.Request(20);
+                    yield return Waits.Until(ctx, () => fifth.Outcomes.Count != 0, (float)(5 + JoinSyncWait), "the fifth request is decided");
+                    ctx.Assert(fifth.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Aborted }) &&
+                        fifth.Outcomes[0].Reason == "Invalid request, occupied body or capacity reached",
+                        "the same player's fifth hold is refused for capacity after the relog");
+                    ctx.AssertEqual(fifth.Debits, 0, "the refused hold is never paid");
+                }
+            }
+            if (ServerLink.Connected)
+            {
+                foreach (var fixture in fixtures) yield return Clean(ctx, fixture.Marker);
+                yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
+            }
+        }
+
+        private static IEnumerator Identified(TestContext ctx, long player, string when, float seconds = 10f)
+        {
+            double end = Time.realtimeSinceStartupAsDouble + seconds;
+            long seen = 0;
+            do
+            {
+                yield return s_query.Ask(ctx, new[] { "identity" }, reply => seen = reply?.Long("player") ?? 0L);
+                if (ctx.Failed || seen == player) break;
+                yield return ctx.WaitRealtime(.25f);
+            } while (Time.realtimeSinceStartupAsDouble < end);
+            ctx.AssertEqual(seen, player, "the server reads this client's player ID from its character " + when);
         }
 
         private static IEnumerator RelogOwner(TestContext ctx)

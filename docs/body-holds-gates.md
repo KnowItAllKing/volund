@@ -173,20 +173,26 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 ## Hold slots across a relog on one client on a dedicated server
 
 25. **`server.holds.relog-slots`**
-    - The server reads the client's player ID from its character. The client holds four creatures it owns with 60 s holds, all `Committed`. The four tickets' queries are then held back, so no query moves an operation onto the new connection. The client leaves and rejoins.
+    - The server reads the client's player ID from its character. The client holds four creatures it owns with 60 s holds, all `Committed`. The four tickets' next queries are then held back (the internal `HoldTicket.Next`, set by the scenario), so no query moves an operation onto the new connection. The client leaves and rejoins.
     - After the rejoin the server identifies the client under a new peer ID. Any identity sample for which `Peers.TryIdentify` returns false fails the row. If no sample read player ID 0 before the character arrived, the row logs that it did not observe that window.
-    - Once the server again reads the same player ID, the fifth creature is on the server with no hold note. In one query each, before the fifth request and after its decision, the server's copy of each of the four bodies carries its hold's unexpired note. The fifth request returns `Aborted` with `Reason == "Invalid request, occupied body or capacity reached"`, and its `tryPay` never runs. The four operations are still on the old connection, so only the player-ID match can count them against the new one.
-    - Control: the tickets query again, one of the four is released, and the same request on the fifth creature is `Committed` and paid once. That reason also covers invalid terms, an occupied target and the service and scope counts, and the control shows none of those refused the fifth.
-    - Before each step the row checks the time left before the earliest of the four deadlines. If setup has used it, the row fails and says so rather than failing on a passed deadline.
+    - Once the server again reads the same player ID, the row waits for the fifth creature to be owned by this client on both machines, free on the server and with all four operations running there. The fifth request returns `Aborted` with `Reason == "Invalid request, occupied body or capacity reached"`, and its `tryPay` never runs.
+    - That reason also covers invalid terms, an occupied target and the service and scope caps. The server's admission state is sampled just before the request and again at the refusal, read by the scenario's query handler from the server's own scope. Both samples must show all of the following:
+      - the target holds no reservation;
+      - the service holds fewer than 512 targets, and the scope fewer than `MaxLiveHolds` operations;
+      - the four operations are running;
+      - the payer's four slots are counted by the player-ID key alone: four by key, none by connection, no receipts.
+
+      Only the player-ID match can refuse the request. No other client asks for holds in this run, so nothing reserves the target between the two samples.
+    - Every probe and wait after the commits is bounded by the earliest of the four deadlines less 3 s and rechecked after each yield. When that limit is reached first, the row fails with "setup used the hold time".
 
 26. **`server.holds.payer-death`**
     - The client holds four creatures it owns with 60 s holds, all `Committed`, and the server reads its character on its connection. Its own player is then killed, with an empty inventory, and the respawn screen is held.
     - The original character must be seen dead before it is removed. While it still exists, the server reads the old player ID with that character on the same connection. Any identity sample for which `Peers.TryIdentify` returns false fails the row.
-    - Once the dead character is gone, the server must read player ID 0 with no character on the same connection within 10 s, or the row fails. A fifth hold request on a creature with no note on the server returns `Aborted` for capacity, and its `tryPay` never runs. The four holds are live on the server before it, and the ID still reads 0 on the same connection after its decision.
-    - After the respawn the server reads the same player ID with the new character on the same connection. With the four still live on the server, another hold request on a free creature is again `Aborted` for capacity.
-    - Control: one of the four is released, and the same request is `Committed` and paid once.
+    - Once the dead character is gone, the server must read player ID 0 with no character on the same connection. The row waits for the fifth creature to be owned by this client on both machines, free on the server and with all four operations running. A request for it returns `Aborted` for capacity, its `tryPay` never runs, and the ID still reads 0 on the same connection afterwards. Admission samples before the request and at the refusal show the four running, the target free, the service and scope below their caps, and the four slots counted by the connection alone: four by connection, none by key.
+    - After the respawn the server reads the same player ID with the new character on the same connection. A request for the sixth creature, checked the same way, is again `Aborted`; now the four slots count by both key and connection.
+    - Control: the payer releases one of the four. Its ticket must end `Ended` with `Reason == "Released"` before that hold's deadline, which rules out a deadline ending. The row then waits for its receipt to settle and the other three to still be running on the server, with the slot count down to three. The same request for the sixth creature is `Committed` and paid once, and the three are still running on the server afterwards.
     - The other three end at their deadlines: one debit, no refund, `Committed` then `Ended` with `Reason == "Deadline reached"`. The released one was paid once and not refunded.
-    - The row checks the time left before the earliest deadline as `server.holds.relog-slots` does.
+    - Probes and waits are bounded and reported as in `server.holds.relog-slots`; for the control the bound is the earliest of the remaining three deadlines.
     - The ragdoll, any tombstone and the death pin are removed and skills restored.
 
 ## Summary

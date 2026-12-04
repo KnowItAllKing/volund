@@ -439,7 +439,7 @@ Inspect current state with `PlayerPose.CrouchLatched(player)` and `PlayerPose.Sn
 
 ### Traversal on fixed surfaces
 
-Volund can check footing for walking on steep faces and capture a creature’s contact with a fixed surface inside soft-referenced locations and dungeons—including parts with renderer-fading or asset-loading components. A first capture takes the nearest hit that is not the creature's own body and refuses if that hit is not fixed (for example another body's ragdoll limb); it does not look past it, so a creature beside a fresh corpse can be refused there:
+Volund can check footing for walking on steep faces and capture a creature’s contact with a fixed surface inside soft-referenced locations and dungeons—including parts with renderer-fading or asset-loading components. A first capture takes, on each collider's ray, the nearest hit without a rigidbody, so a corpse, dropped item or limb in front of fixed ground within the gap is skipped. It refuses if that hit is not fixed. A built piece carries no rigidbody, so a piece in front of the ground stays the hit and is refused. Across colliders the smallest gap wins:
 
 - **`surface-footprints`:** Tests boot support and capsule clearance for both upright and turned bodies.
   - Obtain a footprint with `FixedSurface.Aim`, and call `Sample` with zero travel at the current pose before querying a proposed displacement.

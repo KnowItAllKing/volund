@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `FixedSurface.Capture` and `CaptureAt` skip hits with a rigidbody: a corpse, dropped item or limb in front of fixed ground within the gap no longer refuses the capture. Built pieces are still refused. No wire change, but a capture can now succeed where 0.7.0 refused, so a preview on one version and a commit on the other can disagree (a refusal, never a wrong success); update server and clients together.
+
 ## 0.7.0 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the required game runs and the cases still unproven in a game for 0.7.0. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run.

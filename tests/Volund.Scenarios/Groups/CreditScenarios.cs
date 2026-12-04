@@ -507,22 +507,37 @@ namespace Volund.Scenarios.Groups
 
         private static bool Has(Character c, int hash) => c && c.GetSEMan().HaveStatusEffect(hash);
 
-        /// <summary>A prefab whose own resistances satisfy <paramref name="fits"/>: the first of <paramref name="preferred"/>, else the first non-boss creature by name.</summary>
+        /// <summary>
+        /// A declared fixture prefab whose own resistances satisfy <paramref name="fits"/>: the first of <paramref name="preferred"/>,
+        /// else the first declared non-boss creature by name. Undeclared prefabs are never chosen (Registrar.IsDeclaredFixture).
+        /// </summary>
         private static string FindPrefab(Func<Character, bool> fits, params string[] preferred)
         {
             var scene = ZNetScene.instance;
             foreach (string name in preferred)
             {
                 var c = scene.GetPrefab(name)?.GetComponent<Character>();
-                if (c && !(c is Player) && fits(c)) return name;
+                if (c && !(c is Player) && Registrar.IsDeclaredFixture(name) && fits(c)) return name;
             }
-            return scene.m_prefabs.Where(p => p && p.GetComponent<Character>() is Character c && !(c is Player) && !c.IsBoss() && fits(c))
+            return scene.m_prefabs.Where(p => p && Registrar.IsDeclaredFixture(p.name) && p.GetComponent<Character>() is Character c && !(c is Player) && !c.IsBoss() && fits(c))
                 .Select(p => p.name).OrderBy(n => n, StringComparer.Ordinal).FirstOrDefault();
         }
 
         private static bool Normal(HitData.DamageModifier m) => m == HitData.DamageModifier.Normal;
 
-        private static readonly System.Reflection.FieldInfo SmokeCheckTimer = AccessTools.Field(typeof(Character), "m_smokeCheckTimer");
+        private static readonly FieldInfo SmokeCheckTimer = AccessTools.Field(typeof(Character), "m_smokeCheckTimer");
+
+        /// <summary>
+        /// Adds Smoked so its first tick lands. Character.UpdateSmoke removes Smoked every 2 s when no smoke is overhead
+        /// (Character.cs:934-953) and the effect first ticks after 1 s (SE_Smoke.cs:26), so the check's timer restarts first.
+        /// </summary>
+        private static void AddSmoke(Character v)
+        {
+            if (SmokeCheckTimer == null)
+                throw new InvalidOperationException("Character.m_smokeCheckTimer is missing: the smoke fixture cannot keep Smoked until its first tick");
+            SmokeCheckTimer.SetValue(v, 0f);
+            v.GetSEMan().AddStatusEffect(SEMan.s_statusEffectSmoked, resetTime: true);
+        }
 
         /// <summary>
         /// A's poison credits A; B's weaker dose keeps A; B's equal and stronger accepted doses move credit to B; a lethal tick
@@ -712,7 +727,7 @@ namespace Volund.Scenarios.Groups
                 // Smoke as Character.UpdateSmoke adds it (Character.cs:944-947); SE_Smoke ticks through ApplyDamage (SE_Smoke.cs:22-35).
                 var smokeAsset = ObjectDB.instance.GetStatusEffect(SEMan.s_statusEffectSmoked) as SE_Smoke;
                 if (smokeAsset == null || !(smokeAsset.m_damage.GetTotalDamage() > 0.1f)) { ctx.Fail("the game's Smoked effect deals no damage"); yield break; }
-                seman.AddStatusEffect(SEMan.s_statusEffectSmoked, resetTime: true);
+                AddSmoke(v);
                 yield return Waits.Until(ctx, () => Ticks(v, 0) >= 1, 6f, "an environmental smoke tick is an anonymous StatusTick row");
                 seman.RemoveStatusEffect(SEMan.s_statusEffectSmoked, quiet: true);
 
@@ -1389,10 +1404,7 @@ namespace Volund.Scenarios.Groups
                 case "spirit": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_spirit = 1000f })); break;
                 // Character.UpdateSmoke removes Smoked every 2 s when no smoke is overhead (Character.cs:934-953); restart its
                 // timer so the effect's first tick after 1 s (SE_Smoke.cs:26) always lands before that check.
-                case "smoke":
-                    SmokeCheckTimer?.SetValue(v, 0f);
-                    seman.AddStatusEffect(SEMan.s_statusEffectSmoked, resetTime: true);
-                    break;
+                case "smoke": AddSmoke(v); break;
                 case "stats": seman.AddStatusEffect(drain, resetTime: true); break; // SE_Stats.cs:208-232
                 case "wet": v.m_tolerateWater = false; seman.AddStatusEffect(SEMan.s_statusEffectWet, resetTime: true); break; // Character.cs:3517-3523, SE_Wet.cs:17-31
                 // A mod-submitted fall: the game's landing hit kind (Character.cs:2814-2822).

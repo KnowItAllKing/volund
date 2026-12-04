@@ -35,6 +35,70 @@ public class KillNoticeHoldTests
         while (k.Elapsed < end) k.Step(.25f);
     }
 
+    // Kill notice frames the server handed to the transport for this client.
+    private static int NoticeFrames(NetKit k, KitMachine to) => k.Trace.Count(t =>
+    {
+        if (t.Kind != "send" || t.From != k.Server.Peer || t.To != to.Peer) return false;
+        var frame = System.Convert.FromBase64String(t.Data);
+        if (frame.Length < 11) return false;
+        int name = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(9));
+        return frame.Length >= 11 + name && System.Text.Encoding.UTF8.GetString(frame, 11, name).Contains("kill-credit");
+    });
+
+    [Fact]
+    public void ARetryIsNotSentWhileASecondConnectionReportsTheId()
+    {
+        var k = World(3); var owner = k.Clients[0]; var a = k.Clients[1]; var b = k.Clients[2];
+        var d = k.Server.Kills.Delivery;
+        long player = a.ReportedPlayerId;
+        int reports = 0;
+        k.Server.Kills.Reported += _ => reports++;
+        k.CharacterDelay = double.PositiveInfinity;
+        k.Respawn(a);
+        Kill(k, owner, player);
+        Assert.True(k.RunUntil(() => reports == 1, 2));
+        Assert.Equal(1, d.HeldNotices);
+        // A's socket is full when the held notice resolves to A alone.
+        k.Link(k.Server, a).QueuedBytes = 8192;
+        k.CharacterDelay = .1;
+        k.Respawn(a);
+        Assert.True(k.RunUntilServerHasCharacter(a));
+        Assert.True(k.RunUntil(() => d.PendingNotices == 1 && d.HeldNotices == 0, 3));
+        // Before the retry goes, B reports the same ID; then A's socket drains.
+        b.ReportedPlayerId = player;
+        Assert.True(k.RunUntilServerHasCharacter(b));
+        k.Link(k.Server, a).QueuedBytes = 0;
+        Wait(k, 3);
+        Assert.Equal((0, 0), (NoticeFrames(k, a), NoticeFrames(k, b)));
+        Assert.Equal(1, d.HeldNotices);
+        // Once A alone reports it again, inside the 60 s, A gets one frame.
+        b.ReportedPlayerId = player + 1;
+        Assert.True(k.RunUntilServerHasCharacter(b));
+        Assert.True(k.RunUntil(() => NoticeFrames(k, a) == 1, 3));
+        Wait(k, 2);
+        Assert.Equal((1, 0), (NoticeFrames(k, a), NoticeFrames(k, b)));
+    }
+
+    [Fact]
+    public void OneConnectionGetsOneFramePerKillUnderTwoContributorIds()
+    {
+        var k = World(2); var owner = k.Clients[0]; var helper = k.Clients[1];
+        long first = helper.ReportedPlayerId, second = first + 50;
+        int notices = 0;
+        helper.Kills.Credited += _ => notices++;
+        Kill(k, owner, first, second);
+        Assert.True(k.RunUntil(() => notices == 1, 2));
+        Assert.Equal(1, NoticeFrames(k, helper));
+        Assert.Equal(1, k.Server.Kills.Delivery.HeldNotices);
+        // The same connection now reports the held contributor ID of the same kill.
+        helper.ReportedPlayerId = second;
+        Assert.True(k.RunUntilServerHasCharacter(helper));
+        Assert.True(k.RunUntil(() => k.Server.Kills.Delivery.HeldNotices == 0, 3));
+        Wait(k, 2);
+        Assert.Equal(1, NoticeFrames(k, helper));
+        Assert.Equal(1, notices);
+    }
+
     [Fact]
     public void AContributorWhoJoinsAfterTheKillGetsIt()
     {

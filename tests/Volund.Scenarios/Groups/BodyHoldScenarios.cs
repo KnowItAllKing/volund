@@ -658,8 +658,12 @@ namespace Volund.Scenarios.Groups
             if (SelfCheckReport.Read(out var problem) == null) return problem;
             var lines = LogFile.ReadLines();
             if (lines == null) return "cannot read the BepInEx log";
-            return lines.FirstOrDefault(line => line.IndexOf("Volund", StringComparison.OrdinalIgnoreCase) >= 0 && HoldFault(line));
+            return lines.FirstOrDefault(line => !ScenarioLine(line) &&
+                line.IndexOf("Volund", StringComparison.OrdinalIgnoreCase) >= 0 && HoldFault(line));
         }
+
+        // The harness's own lines carry each scenario's log, and a scenario logs the exceptions it expects (re-register).
+        private static bool ScenarioLine(string line) => line.IndexOf(":Bench harness]", StringComparison.Ordinal) >= 0;
 
         private static IEnumerator Spawn(TestContext ctx, Action<Fixture> got, float degrees = 90f, bool survivesSession = false)
         {

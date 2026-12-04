@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A held body rebuilt on its owner asks the server for its full terms as soon as it loads, when a renewal arrived while it was unloaded, instead of waiting for the next renewal: about a round trip instead of up to one resend interval. It sends the same `Refresh` frame as `BodyHoldScope.Refresh`, which a 0.7.0 server already accepts.
+- A held body rebuilt on its owner asks the server for its full terms once, without waiting for the next renewal, when a renewal arrived while it was unloaded and is still valid, and the body is owned locally and carries this scope's unexpired note. A round trip is typical instead of up to one resend interval. It sends the same `Refresh` frame as `BodyHoldScope.Refresh`, which a 0.7.0 server already accepts.
 
 ## 0.7.0 (Valheim 1.0.32)
 

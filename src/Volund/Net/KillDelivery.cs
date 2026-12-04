@@ -96,6 +96,12 @@ namespace Volund.Net
         internal readonly ReportWindow Reports = new ReportWindow();
         private readonly Queue<double> sends = new Queue<double>();
         private readonly Queue<(PeerConnection Peer, long Player, byte[] Bytes, double Until)> retries = new Queue<(PeerConnection, long, byte[], double)>();
+        // On the server, notices for contributors no single connection reported when the kill was forwarded, oldest first.
+        private const double HoldSeconds = 60;
+        private const int HoldCapacity = 256;
+        private readonly List<(long Player, byte[] Bytes, double Until)> held = new();
+        private double nextHeld;
+        internal int HeldNotices => held.Count;
 
         private static void ExpireRate(Queue<double> times, double now)
         {
@@ -196,7 +202,7 @@ namespace Volund.Net
         private void ClearSession()
         {
             incoming.Clear(); outgoing.Clear(); rates.Clear();
-            submitted.Clear(); credited.Clear(); Reports.Clear(); sends.Clear(); retries.Clear();
+            submitted.Clear(); credited.Clear(); Reports.Clear(); sends.Clear(); retries.Clear(); held.Clear();
         }
         internal void Submit(KillReport report)
         {
@@ -261,6 +267,7 @@ namespace Volund.Net
                 if (retry.Until > world.Now && peers.IsCurrent(retry.Peer) && world.Player(retry.Peer) == retry.Player &&
                     notice.ToPeer(retry.Peer, retry.Bytes) == SendResult.RateLimited) retries.Enqueue(retry);
             }
+            if (held.Count != 0) Redeliver();
             Sweep.Departed(rates, peers, departed);
             while (outgoing.Count > 0 && sends.Count < PerPeer && peers.IsCurrent(peers.Connection(peers.Server)))
             {
@@ -312,18 +319,53 @@ namespace Volund.Net
         private void Forward(KillReport report, byte[] payload)
         {
             var recipients = report.Contributions.Where(c => c.PlayerId != 0).Select(c => c.PlayerId).ToHashSet();
+            var destinations = Destinations(recipients);
+            foreach (long player in recipients)
+            {
+                if (destinations.TryGetValue(player, out var connection) && connection != default) Send(connection, player, payload);
+                else
+                {
+                    // No one connection reports this contributor now: hold the notice for when one does.
+                    if (held.Count == 0) nextHeld = world.Now + 1;
+                    if (held.Count >= HoldCapacity) held.RemoveAt(0);
+                    held.Add((player, payload, world.Now + HoldSeconds));
+                }
+            }
+        }
+        // Exactly one ready connection (or this machine) whose current character reports the ID. Conflicting identity
+        // reports do not identify one destination: the ID maps to the default connection.
+        private Dictionary<long, PeerConnection> Destinations(HashSet<long> recipients)
+        {
             var destinations = new Dictionary<long,PeerConnection>();
             foreach (long peer in peers.Ready.Prepend(peers.Local))
             {
                 var connection = peers.Connection(peer);
                 long player = world.Player(connection);
                 if (!recipients.Contains(player)) continue;
-                // Conflicting identity reports do not identify one destination.
                 if (!destinations.TryAdd(player, connection)) destinations[player] = default;
             }
-            foreach (var pair in destinations)
-                if (peers.IsCurrent(pair.Value) && notice.ToPeer(pair.Value, payload) == SendResult.RateLimited && retries.Count < 1024)
-                    retries.Enqueue((pair.Value, pair.Key, payload, world.Now + 5));
+            return destinations;
+        }
+        private void Send(PeerConnection connection, long player, byte[] payload)
+        {
+            if (peers.IsCurrent(connection) && notice.ToPeer(connection, payload) == SendResult.RateLimited && retries.Count < 1024)
+                retries.Enqueue((connection, player, payload, world.Now + 5));
+        }
+        // Held notices leave at their deadline, sending nothing; once a second the rest are resolved again.
+        private void Redeliver()
+        {
+            while (held.Count > 0 && held[0].Until <= world.Now) held.RemoveAt(0);
+            if (held.Count == 0 || world.Now < nextHeld) return;
+            nextHeld = world.Now + 1;
+            var destinations = Destinations(held.Select(h => h.Player).ToHashSet());
+            int kept = 0;
+            for (int i = 0; i < held.Count; i++)
+            {
+                var h = held[i];
+                if (destinations.TryGetValue(h.Player, out var connection) && connection != default) Send(connection, h.Player, h.Bytes);
+                else held[kept++] = h;
+            }
+            held.RemoveRange(kept, held.Count - kept);
         }
 
         public void Dispose()

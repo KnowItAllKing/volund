@@ -1102,7 +1102,11 @@ namespace Volund.Scenarios.Groups
                 // that lands before the rebuilt body exists is ignored. The guide sizes one rebuild at one resend interval
                 // plus ceil(N / 50) s plus transit and local updates; a fixed step covers the first write.
                 double roundTrip = dedicated ? RoundTripSeconds() : 0;
-                if (double.IsNaN(roundTrip)) { ctx.Log("no round-trip reading; counted as 0"); roundTrip = 0; }
+                if (double.IsNaN(roundTrip))
+                {
+                    ctx.Fail("no round-trip reading from the server connection, so the rebuilt write's bound cannot be set");
+                    yield break;
+                }
                 double allowed = dedicated
                     ? HoldRules.ResendSeconds + Math.Ceiling(1 / 50.0) + roundTrip + Time.fixedDeltaTime
                     : .5 + Time.unscaledDeltaTime;

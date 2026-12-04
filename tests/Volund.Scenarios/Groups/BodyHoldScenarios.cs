@@ -44,7 +44,8 @@ namespace Volund.Scenarios.Groups
 
         public override void Register(Registrar r)
         {
-            Host(r, "rebuild", ctx => Rebuild(ctx, false));
+            // Two holds of 4 s and 15 s, each with a rebuild watchdog of its length plus 5 s and an end wait as long.
+            Host(r, "rebuild", ctx => Rebuild(ctx, false), 180f);
             Host(r, "expiry", Expiry);
             Host(r, "save-load", ctx => ReloadHost(ctx, false), 180f);
             Host(r, "sleep", Sleep);
@@ -66,7 +67,7 @@ namespace Volund.Scenarios.Groups
             r.WithTestOutages(Local + "bodies-outage-faulted", BodiesOutageFaulted, 60f);
             r.HostOnly(Local + "bodies-outage-faulted", "puts the local bodies service into a test outage");
             r.ServerCheck(Server + "re-register", ReRegister, 90f);
-            r.ServerCheck(Server + "rebuild-alive", ctx => Rebuild(ctx, true));
+            r.ServerCheck(Server + "rebuild-alive", ctx => Rebuild(ctx, true), 180f);
             r.ServerCheck(Server + "from-server", FromServer);
             r.ServerCheck(Server + "relog-payer", RelogPayer, 240f);
             r.ServerCheck(Server + "owner-relog", RelogOwner, 240f);
@@ -1050,7 +1051,8 @@ namespace Volund.Scenarios.Groups
                 double returned = Time.realtimeSinceStartupAsDouble, rebuiltAt = double.NaN;
                 // Ends on readiness or on the hold running out; only neither within the limit is a failure. The scene
                 // rebuilds the area's whole backlog in a bounded number per tick (ZNetScene.cs:197-239, 349-357), so the
-                // rebuild has no fixed bound of its own: the hold's deadline ends the wait, a second later at the latest.
+                // rebuild has no fixed bound of its own: the hold's world-time deadline ends the wait. The real-time limit
+                // is only a watchdog, kept above the hold's length since world time moves in fixed steps and corrections.
                 yield return Waits.Until(ctx, () =>
                 {
                     rebuilt = fixture.Body;
@@ -1065,7 +1067,7 @@ namespace Volund.Scenarios.Groups
                         ready = CreatureBodies.HandoffReady(rebuilt, out _);
                     }
                     return ready || !(Observe.WorldTime < trace.Deadline);
-                }, seconds + 1, "the new incarnation is ready and locally owned, or the hold ran out");
+                }, seconds + 5, "the new incarnation is ready and locally owned, or the hold ran out");
                 if (double.IsNaN(rebuiltAt)) ctx.Log($"{seconds} s hold: no new incarnation before the wait ended");
                 double readyAt = Time.realtimeSinceStartupAsDouble;
                 double allowed = .5 + (dedicated ? RoundTripSeconds() : Time.unscaledDeltaTime);
@@ -1793,11 +1795,13 @@ namespace Volund.Scenarios.Groups
                 {
                     fixture.Id = new ZDOID(user, (uint)id);
                     yield return ctx.TeleportTo(fixture.Position);
+                    // The scene's backlog after the rejoin (ZNetScene.cs:197-239, 349-357), then the server's ownership pass
+                    // every 2 s on a position reported every 2 s (ZDOMan.cs:907-915, ZNet.cs:1504-1511).
                     yield return Waits.Until(ctx, () =>
                     {
                         if (fixture.Body) Quiet(fixture.Body);
                         return Ready(fixture.Body);
-                    }, 8, "reloaded creature became owned and ready");
+                    }, 30, "reloaded creature became owned and ready");
                     if (!ctx.Failed)
                     {
                         ctx.Assert(Note(fixture.Data) == null, "client's matching record has no note");
@@ -1888,7 +1892,8 @@ namespace Volund.Scenarios.Groups
                 else
                 {
                     yield return ctx.TeleportTo(fixture.Position);
-                    yield return Waits.Until(ctx, () => fixture.Key.IsValid, 10, "saved creature's scene object loaded");
+                    // The scene rebuilds the loaded area's backlog in a bounded number per tick (ZNetScene.cs:197-239, 349-357).
+                    yield return Waits.Until(ctx, () => fixture.Key.IsValid, 30, "saved creature's scene object loaded");
                     yield return Waits.Until(ctx, () => trace.Finished, 5, "old ticket ended after the reload");
                     ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "scope reads no note on reloaded creature");
                     ctx.Assert(trace.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended }),

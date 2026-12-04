@@ -1134,7 +1134,8 @@ namespace Volund.Scenarios.Groups
                     continue;
                 }
                 ctx.Log($"rebuilt {seconds} s hold ready with {left:F3} s left; first write allowed within {allowed:F3} s");
-                yield return Waits.Until(ctx, () => trace.Writes.Any(w => ReferenceEquals(w.Body, rebuilt)), 2,
+                // Wait past the bound, so a late write is measured and reported against it rather than timing out.
+                yield return Waits.Until(ctx, () => trace.Writes.Any(w => ReferenceEquals(w.Body, rebuilt)), (float)Math.Max(2, allowed + 1),
                     "a write on the rebuilt incarnation");
                 if (ctx.Failed) yield break;
                 var first = trace.Writes.First(w => ReferenceEquals(w.Body, rebuilt));

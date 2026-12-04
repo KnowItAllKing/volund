@@ -108,24 +108,25 @@ public class CharacterArrivalTests
         Assert.Equal(first + 7, Reported(kit, client));
     }
 
-    // No 1.0.32 client sends "PlayerID"; a test that wants the field names it.
+    // No 1.0.32 client sends "PlayerID", and the server never reads its field: without an owned character the ID is 0.
     [Fact]
-    public void ThePlayerIdCallIsReadOnlyWhileNoCharacterGivesAnId()
+    public void ThePlayerIdCallChangesNothing()
     {
         var kit = Joined();
         var client = kit.Clients[0];
         Assert.Throws<InvalidOperationException>(() => kit.Server.SendPlayerIdCall(5));
+        Assert.True(kit.Server.TryIdentify(client.Peer, out var before));
         client.SendPlayerIdCall(55);
-        Assert.Equal(55, Reported(kit, client));
+        kit.RunUntil(() => false, .5f);
+        Assert.True(kit.Server.TryIdentify(client.Peer, out var after));
+        Assert.Equal(before, after);
+        Assert.Equal(0, Reported(kit, client));
         kit.CharacterDelay = .1;
         kit.Respawn(client);
         Assert.True(kit.RunUntilServerHasCharacter(client));
         Assert.Equal(client.ReportedPlayerId, Reported(kit, client));
         kit.CharacterDelay = double.PositiveInfinity;
         kit.Respawn(client);
-        Assert.Equal(55, Reported(kit, client));
-        kit.Relog(client);
-        kit.RunUntil(() => false, 1);
         Assert.Equal(0, Reported(kit, client));
     }
 

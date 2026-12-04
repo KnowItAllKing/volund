@@ -443,7 +443,7 @@ namespace Volund.Testing
         internal bool CharacterGone;
         internal long PlayerIdCall;
         /// <summary>Send the game's "PlayerID" call on this connection, which no 1.0.32 client sends. The server keeps the
-        /// value until this connection ends and reads it only while the character gives no player ID.</summary>
+        /// value until this connection ends and never reads it: the identity is unchanged.</summary>
         public void SendPlayerIdCall(long id)
         {
             if (!Connected || this == kit.Server) throw new InvalidOperationException("Only a connected client sends PlayerID.");
@@ -524,10 +524,9 @@ namespace Volund.Testing
         {
             var other = kit.Clients.FirstOrDefault(c => c.Connected && c.Peer == peer);
             if (this != kit.Server || other == null) { identity = default; return false; }
-            // PeerNetwork.Identify: the character's player ID, else the peer's PlayerID field.
-            long player = other.ServerCharacterPlayerId != 0 ? other.ServerCharacterPlayerId : other.PlayerIdCall;
+            // PeerNetwork.Identify: the player ID on the character this connection owns, else 0.
             identity = new PeerIdentity(peer, other.PlatformUser, other.ReportedPlatformUser,
-                other.Backend, player, other.ReportedCharacter);
+                other.Backend, other.ServerCharacterPlayerId, other.ReportedCharacter);
             return true;
         }
 

@@ -211,7 +211,7 @@ namespace Volund
             return Submit(target, hit, marker, routed, out status, credit);
         }
 
-        /// <summary>Record zero-damage displacement on an owned living victim.</summary>
+        /// <summary>Record zero-damage displacement on an owned living victim. Volund never records a displacement itself.</summary>
         public static bool RecordContribution(Character victim, CreditTag credit, ContributionKind kind = ContributionKind.Displacement) =>
             RecordContribution(victim, credit, default, kind);
 

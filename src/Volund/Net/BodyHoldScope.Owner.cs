@@ -29,7 +29,8 @@ namespace Volund
         private readonly Dictionary<ObjectKey, (long Revision, string Reason)> refused = new Dictionary<ObjectKey, (long, string)>();
         private readonly Dictionary<ObjectKey, long> revoked = new Dictionary<ObjectKey, long>();
         // Targets renewed while their body was not loaded here, until that renewal's validity ends: the rebuilt
-        // body asks for its terms as soon as it loads instead of waiting for the next renewal.
+        // body asks for its terms once it is loaded and carries this scope's live note, instead of waiting for the
+        // next renewal.
         private readonly Dictionary<ObjectKey, double> unloaded = new Dictionary<ObjectKey, double>();
         private void Owner(HoldFrame f)
         {
@@ -254,9 +255,11 @@ namespace Volund
             {
                 if (World.Now >= pair.Value) { unloaded.Remove(pair.Key); continue; }
                 if (World.Loaded(pair.Key) == null || World.Owner(pair.Key) != Peers.Local) continue;
-                // Once only: the same frame a consumer's Refresh sends, from the rebuilt body's live note.
-                unloaded.Remove(pair.Key);
-                if (!drivers.TryGetValue(pair.Key, out var d) || d.Live == null || !CurrentDriver(d)) Refresh(pair.Key);
+                // A current live driver already has the terms.
+                if (drivers.TryGetValue(pair.Key, out var d) && d.Live != null && CurrentDriver(d)) { unloaded.Remove(pair.Key); continue; }
+                // Once only: the same frame a consumer's Refresh sends, from the rebuilt body's live note. Until this
+                // scope's note is readable and the frame goes out, keep the reminder to its expiry.
+                if (Refresh(pair.Key)) unloaded.Remove(pair.Key);
             }
         }
     }

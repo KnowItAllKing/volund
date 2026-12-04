@@ -440,6 +440,7 @@ namespace Volund.Testing
         /// <summary>The player ID on this client's character as the server has it: 0 while it has none.</summary>
         public long ServerCharacterPlayerId { get; internal set; }
         internal double CharacterDue = double.PositiveInfinity;
+        internal bool CharacterGone;
         internal long PlayerIdCall;
         /// <summary>Send the game's "PlayerID" call on this connection, which no 1.0.32 client sends. The server keeps the
         /// value until this connection ends and reads it only while the character gives no player ID.</summary>
@@ -809,6 +810,7 @@ namespace Volund.Testing
             client.Connected = false;
             client.ServerCharacterPlayerId = client.PlayerIdCall = 0;
             client.CharacterDue = double.PositiveInfinity;
+            client.CharacterGone = false;
             client.ForgetHealthMemory();
             foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
             // ZDOMan.RemoveOrphanNonPersistentZDOS: client 1458-1470, dedicated 1441-1453.
@@ -881,12 +883,14 @@ namespace Volund.Testing
         private double characterDelay = .1;
 
         /// <summary>The client destroys its character and spawns a new one (Game._RequestRespawn): the server has no
-        /// character for it, so player ID 0, until the new one arrives after <see cref="CharacterDelay"/>.</summary>
+        /// character for it, so player ID 0, until the new one arrives after <see cref="CharacterDelay"/>. Both travel on
+        /// the client-to-server link: while it is held the server keeps the old character.</summary>
         public void Respawn(KitMachine client)
         {
             if (client == null || !Clients.Contains(client)) throw new ArgumentException("Expected a client of this world.", nameof(client));
             if (!client.Connected) return;
-            client.ServerCharacterPlayerId = 0;
+            if (Link(client, Server).Held) client.CharacterGone = true;
+            else client.ServerCharacterPlayerId = 0;
             client.CharacterDue = Elapsed + CharacterDelay;
         }
 
@@ -901,16 +905,19 @@ namespace Volund.Testing
         public bool RunUntilServerHasCharacters(float timeoutSeconds = 2) =>
             RunUntil(() => Clients.All(c => !c.Connected || HasCharacter(c)), timeoutSeconds);
 
-        private static bool HasCharacter(KitMachine client) => client.Connected &&
+        private static bool HasCharacter(KitMachine client) => client.Connected && !client.CharacterGone &&
             client.CharacterDue == double.PositiveInfinity && client.ServerCharacterPlayerId == client.ReportedPlayerId;
 
         private void ArriveCharacters()
         {
             foreach (var client in Clients)
             {
-                if (!client.Connected || client.CharacterDue > Elapsed) continue;
+                if (!client.Connected || !client.CharacterGone && client.CharacterDue > Elapsed) continue;
                 var up = Link(client, Server);
                 if (up.Held || up.Disconnected) continue;
+                if (client.CharacterGone) client.ServerCharacterPlayerId = 0;
+                client.CharacterGone = false;
+                if (client.CharacterDue > Elapsed) continue;
                 client.ServerCharacterPlayerId = client.ReportedPlayerId;
                 client.CharacterDue = double.PositiveInfinity;
             }

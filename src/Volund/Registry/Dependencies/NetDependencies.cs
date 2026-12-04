@@ -50,9 +50,6 @@ namespace Volund.Registry.Dependencies
         internal static readonly FieldDependency Socket = Declare.Field("net.peer-socket",
             "Read the connection socket.", Assemblies.Valheim, "ZNetPeer", "m_socket", Scope.Instance, "ISocket", new[] { Need.Required(ServiceCatalog.PeerChannel) });
 
-        internal static readonly FieldDependency Player = Declare.Field("net.peer-player",
-            "Read the last reported player.", Assemblies.Valheim, "ZNetPeer", "m_playerID", Scope.Instance, "long", new[] { Need.Required(ServiceCatalog.PeerChannel) });
-
         internal static readonly FieldDependency DropView = Declare.Field("net.drop-view",
             "Identify a dropped object.", Assemblies.Valheim, "ItemDrop", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.PeerChannel) });
 

@@ -5,7 +5,7 @@ namespace Volund.Tests;
 
 /// <summary>
 /// No 1.0.32 client sends "PlayerID": it writes its player ID on its own character (Player.SetPlayerID), and the
-/// server reads it there. The game's object type cannot be built outside Unity (its type initializer calls the
+/// server reads it there, from the character that connection owns, or reports 0. The game's object type cannot be built outside Unity (its type initializer calls the
 /// engine), so these read the built adapter; Volund.Testing.Tests runs the same rule on the kit's server.
 /// </summary>
 public class ReportedPlayerIdTests
@@ -34,18 +34,18 @@ public class ReportedPlayerIdTests
         Assert.Contains(code.Take(sender), i => Reads(i, "net"));
     }
 
+    // ZNetPeer.m_playerID is set only by the "PlayerID" call, which no 1.0.32 client sends, and it takes any number with
+    // no tie to an owned character. Volund never reads it or declares it: without an owned character the ID is 0.
     [Fact]
-    public void ThePeerFieldIsReadOnlyWhenTheCharacterGivesNoId()
+    public void ThePeerPlayerFieldIsNeverRead()
     {
-        var code = RemoteIdentity();
-        int call = code.FindIndex(i => Calls(i, "Volund.Game.BodyPeers", "Identify"));
-        var branch = code[call + 1];
-        int field = Assert.Single(Enumerable.Range(0, code.Count), n => Reads(code[n], "player"));
-        Assert.True(branch.OpCode.FlowControl == FlowControl.Cond_Branch, $"{branch} after BodyPeers.Identify does not test its answer.");
-        int target = code.IndexOf((Instruction)branch.Operand);
-        bool onFalse = branch.OpCode == OpCodes.Brtrue || branch.OpCode == OpCodes.Brtrue_S ? field > call + 1 && field < target :
-            (branch.OpCode == OpCodes.Brfalse || branch.OpCode == OpCodes.Brfalse_S) && field >= target;
-        Assert.True(onFalse, $"The peer's PlayerID field is read where the character gave an ID ({branch}).");
+        static IEnumerable<TypeDefinition> All(TypeDefinition t) => new[] { t }.Concat(t.NestedTypes.SelectMany(All));
+        var uses = CallbackDisciplineTests.Volund().Types.SelectMany(All).SelectMany(t => t.Methods).Where(m => m.HasBody)
+            .SelectMany(m => m.Body.Instructions
+                .Where(i => i.Operand is FieldReference { Name: "m_playerID" } || i.Operand is string text && text == "m_playerID")
+                .Select(i => $"{m.FullName}: {i}"))
+            .ToList();
+        Assert.Empty(uses);
     }
 
     // A ready peer is identified with or without a character: after a join, on the respawn screen, after death. Only

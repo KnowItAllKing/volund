@@ -1098,7 +1098,14 @@ namespace Volund.Scenarios.Groups
                 }, seconds + 5, "the new incarnation is ready and locally owned, or the hold ran out");
                 if (double.IsNaN(rebuiltAt)) ctx.Log($"{seconds} s hold: no new incarnation before the wait ended");
                 double readyAt = Time.realtimeSinceStartupAsDouble;
-                double allowed = .5 + (dedicated ? RoundTripSeconds() : Time.unscaledDeltaTime);
+                // On a server the owner asks for the full terms only in reply to a renewal, sent every resend interval; one
+                // that lands before the rebuilt body exists is ignored. The guide sizes one rebuild at one resend interval
+                // plus ceil(N / 50) s plus transit and local updates; a fixed step covers the first write.
+                double roundTrip = dedicated ? RoundTripSeconds() : 0;
+                if (double.IsNaN(roundTrip)) { ctx.Log("no round-trip reading; counted as 0"); roundTrip = 0; }
+                double allowed = dedicated
+                    ? HoldRules.ResendSeconds + Math.Ceiling(1 / 50.0) + roundTrip + Time.fixedDeltaTime
+                    : .5 + Time.unscaledDeltaTime;
                 if (ctx.Failed) yield break;
                 // A clock that vanished during the wait also ends it; that is neither readiness nor the hold running out.
                 if (Observe.WorldTime == null)
@@ -1127,7 +1134,10 @@ namespace Volund.Scenarios.Groups
                     "a write on the rebuilt incarnation");
                 if (ctx.Failed) yield break;
                 var first = trace.Writes.First(w => ReferenceEquals(w.Body, rebuilt));
-                ctx.Assert(first.Real - readyAt <= allowed, $"first rebuilt write within {allowed:R}s of readiness");
+                double delay = first.Real - readyAt;
+                ctx.Log(FormattableString.Invariant($"{seconds} s hold: first rebuilt write {delay:0.###} s after readiness (allowed {allowed:0.###} s)"));
+                ctx.Assert(delay <= allowed,
+                    FormattableString.Invariant($"{seconds} s hold: first rebuilt write {delay:0.###} s after readiness, within {allowed:0.###} s"));
 
                 yield return Waits.Until(ctx, () => trace.Finished && Observe.WorldTime >= trace.Deadline, seconds + 5,
                     "ticket ended and owner's clock reached the deadline");

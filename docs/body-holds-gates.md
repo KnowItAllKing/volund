@@ -46,7 +46,7 @@ Rules for every run:
 5. **`server.holds.rebuild-alive`**
    - The client holds a creature it owns. Run once with a 4 s hold and once with a 15 s hold. While the hold is live, the client leaves the creature's zone and comes back before the deadline, still owning it.
    - The operation is the original one: the hold ID is unchanged, and there is no second `Committed` and no `Aborted`.
-   - Writes resume on the rebuilt creature. The first comes within 0.5 s plus one round trip of the creature being ready, and writes continue each fixed step until the deadline.
+   - Writes resume on the rebuilt creature. The first comes within one resend interval plus 1 s plus one round trip plus one fixed step of the creature being ready (the guide's sizing for one rebuild), and writes continue each fixed step until the deadline.
    - `OwnerRestore` runs once, and the rebuilt contact point is within 0.1 m of the recorded one.
    - The last write is within one fixed step plus 1 ms of the deadline, by the client's world clock.
    - There is one debit and no refund.

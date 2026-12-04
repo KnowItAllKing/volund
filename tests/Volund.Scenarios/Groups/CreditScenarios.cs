@@ -1613,18 +1613,27 @@ namespace Volund.Scenarios.Groups
                 }
 
                 scope.Add("floor 10", Health.Floor(Src("floor-cb"), Applies, 10f));
-                // A floor registered while a replica is loaded: give the record away first (see HandBack), register, then let the sweep return it.
-                var view = replica.GetComponent<ZNetView>();
-                view.GetZDO().SetOwner(HarnessMode.ClientOfServer && ZNet.instance.GetServerPeer() != null ? ZNet.instance.GetServerPeer().m_uid : 1L);
-                ctx.Assert(!view.IsOwner(), "the replica is not owned here when its floor is registered");
-                scope.Add("replica floor", Health.Floor(Src("floor-cb-replica"), o => ReferenceEquals(o, replica), 10f));
-
+                // X's whole check runs before any other floor is registered: a registration refreshes selections still due a
+                // retry (HealthFloors.cs:59-88, docs/volund-guide.md:544), which would ask X again and spend its update retry.
                 // One exception protects X: a nested hit at once (before any update could retry) keeps it at 10.
                 nested = () => Nested(x);
                 Health.TryHit(trigger, Plain(trigger, Blunt(1f)));
                 ctx.AssertEqual(x.GetHealth(), 10f, "X, whose selection threw, is protected at 10");
                 int xAfterHit = xCalls;
                 ctx.AssertEqual(xAfterHit, 1, "X's selection was asked once, and failed");
+
+                // X: a successful retry on the next update replaces the protective answer, without another hit.
+                yield return Waits.Until(ctx, () => xCalls > xAfterHit, 5f, "X's selection is retried on an update with no hit");
+                if (!x) { ctx.Fail("X is gone before its full-damage hit"); yield break; }
+                Health.TryHit(x, Plain(x, Blunt(1000000f)));
+                ctx.Assert(x.GetHealth() <= 0f, "after the successful retry X takes full damage");
+                ctx.AssertEqual(warnings.Lines.Count(l => l.Contains("first selection of X")), 1, "X's exception is logged once");
+
+                // A floor registered while a replica is loaded: give the record away first (see HandBack), register, then let the sweep return it.
+                var view = replica.GetComponent<ZNetView>();
+                view.GetZDO().SetOwner(HarnessMode.ClientOfServer && ZNet.instance.GetServerPeer() != null ? ZNet.instance.GetServerPeer().m_uid : 1L);
+                ctx.Assert(!view.IsOwner(), "the replica is not owned here when its floor is registered");
+                scope.Add("replica floor", Health.Floor(Src("floor-cb-replica"), o => ReferenceEquals(o, replica), 10f));
 
                 // Selected and unselected loaded creatures, and one created and hit inside the callback.
                 yield return Fire(() =>
@@ -1676,12 +1685,6 @@ namespace Volund.Scenarios.Groups
                 yield return ctx.WaitFrames(1);
                 yield return Fire(() => Nested(boss));
                 ctx.AssertEqual(boss.GetHealth(), 20f, "the next nested hit on the boss preserves 20");
-
-                // X: a successful retry on the next update replaces the protective answer, without another hit.
-                yield return Waits.Until(ctx, () => xCalls > xAfterHit, 5f, "X's selection is retried on an update with no hit");
-                Health.TryHit(x, Plain(x, Blunt(1000000f)));
-                ctx.Assert(x.GetHealth() <= 0f, "after the successful retry X takes full damage");
-                ctx.AssertEqual(warnings.Lines.Count(l => l.Contains("first selection of X")), 1, "X's exception is logged once");
 
                 // Y: three failures, then it stays selected.
                 yield return Waits.Until(ctx, () => yCalls >= 3, 5f, "Y's selection is tried three times");

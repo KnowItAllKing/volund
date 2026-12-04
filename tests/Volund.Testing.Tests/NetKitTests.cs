@@ -283,6 +283,7 @@ public class NetKitTests
         for (int i = 0; i < 4; i++) kit.Step();
         Assert.Empty(seen);
         Assert.DoesNotContain(before.Peer, kit.Server.Ready);
+        Assert.True(kit.RunUntilServerHasCharacter(c));
         Assert.True(kit.Server.TryIdentify(c.Peer, out var after));
         Assert.NotEqual(before.Peer, after.Peer);
         Assert.NotEqual(before.ReportedCharacter, after.ReportedCharacter);

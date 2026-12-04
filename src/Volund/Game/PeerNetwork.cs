@@ -149,7 +149,6 @@ namespace Volund.Game
         private readonly GameStaticField<OnlineBackendType> steamBackend = Bind.StaticField<OnlineBackendType>(D.SteamBackend);
         private readonly GameMethod<Func<ZSteamSocket, string>> steamHost = Bind.Method<Func<ZSteamSocket, string>>(D.SteamHost);
         private readonly GameField<ZNetPeer, ISocket> socket = Bind.Field<ZNetPeer, ISocket>(D.Socket);
-        private readonly GameField<ZNetPeer, long> player = Bind.Field<ZNetPeer, long>(D.Player);
         private readonly GameField<ZNetPeer, ZDOID> character = Bind.Field<ZNetPeer, ZDOID>(BodyDependencies.PeerCharacter);
         private readonly GameMethod<Func<ISocket, int>> queueSize = Bind.Method<Func<ISocket, int>>(D.QueueSize);
         private readonly GameMethod<Func<ZPlayFabSocket, string>> playFabHost = Bind.Method<Func<ZPlayFabSocket, string>>(D.PlayFabHost);
@@ -298,7 +297,10 @@ namespace Volund.Game
             var steam = transport as ZSteamSocket;
             var kind = steam != null && backend.Get() == steamBackend.Get() ? PeerBackend.Steam :
                 transport is ZPlayFabSocket ? PeerBackend.PlayFab : PeerBackend.Other;
-            return new PeerIdentity(id.Get(p), steam == null ? "" : steamHost.Call(steam), gameUser, kind, player.Get(p), Key(character.Get(p)));
+            // The ID on the character this connection owns, else 0 (Player.SetPlayerID). ZNetPeer.m_playerID is not read:
+            // only the "PlayerID" call sets it, which no 1.0.32 client sends, and it takes any number.
+            BodyPeers.Identify(net.Get(), id.Get(p), out _, out long reported);
+            return new PeerIdentity(id.Get(p), steam == null ? "" : steamHost.Call(steam), gameUser, kind, reported, Key(character.Get(p)));
         }
 
         private bool InServerWorld => Protocol.IsServer && world != null && ReferenceEquals(net.Get(), world);

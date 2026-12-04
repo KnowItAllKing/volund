@@ -1188,6 +1188,16 @@ namespace Volund.Scenarios.Groups
 
         private static void BeforeRpcInvoke(ZRpc __instance, string method) => s_rpcInvoke?.Invoke(__instance, method);
 
+        private static bool s_holdRespawn;
+
+        // Prefix on Game.FindSpawnPoint: no spawn point while a row holds the respawn screen (Game.cs:728-733).
+        private static bool HoldSpawnPoint(ref bool __result)
+        {
+            if (!s_holdRespawn) return true;
+            __result = false;
+            return false;
+        }
+
         private static void CheckMatchesServerIdentity(TestContext ctx, PeerIdentity actual, ServerReply serverWho, string label)
         {
             ctx.AssertEqual(serverWho.Bool("known"), true, label + ": server Peers.TryIdentify found client");
@@ -1224,8 +1234,8 @@ namespace Volund.Scenarios.Groups
             if (ctx.Failed) yield break;
 
             // ---- Part 1: local path
-            // The client reports its player ID and character ZDOID to the server by RPC (ZNet.cs:2099-2137);
-            // wait until the server's TryIdentify reflects this character before comparing.
+            // The client reports its character ZDOID by RPC (ZNet.cs:2099-2105) and writes its player ID on that character
+            // (Player.cs:745-751); the server reads the ID once the character reaches it. Wait for both before comparing.
             var initialPlayer = Player.m_localPlayer;
             long initialPlayerId = initialPlayer.GetPlayerID();
             ObjectKey initialCharKey = Peers.KeyOf(initialPlayer);
@@ -1289,6 +1299,36 @@ namespace Volund.Scenarios.Groups
             Hits.Land(initialPlayer, Hits.Melee(creature, initialPlayer, new HitData.DamageTypes { m_blunt = 100000f }));
             yield return Waits.Until(ctx, () => died || !initialPlayer || initialPlayer.IsDead(), 10f, "local player dies");
             if (ctx.Failed) yield break;
+
+            // Gate: the server still identifies this connection once its dead character is gone and before the respawn.
+            // Game._RequestRespawn destroys the character and reports none (Game.cs:626-634); hold the respawn screen
+            // there until the server reads no player ID.
+            var respawnHold = new Harmony(ScenarioPlugin.Guid + ".owner-respawn");
+            scope.Undo("release the respawn screen", () =>
+            {
+                s_holdRespawn = false;
+                respawnHold.UnpatchSelf();
+            });
+            s_holdRespawn = true;
+            respawnHold.Patch(AccessTools.DeclaredMethod(typeof(global::Game), "FindSpawnPoint"),
+                prefix: new HarmonyMethod(typeof(OwnerRequestScenarios), nameof(HoldSpawnPoint)));
+            yield return Waits.Until(ctx, () => Player.m_localPlayer == null, 20f, "the dead character is gone");
+            if (ctx.Failed) yield break;
+            ServerReply characterless = null;
+            yield return Poll(ctx, new[] { "identity" }, r => r.Bool("known") == true && r.Long("player") == 0L,
+                "server reads no player ID while the client has no character", r => characterless = r);
+            if (characterless == null) yield break;
+            ctx.AssertEqual(characterless.Bool("known"), true, "server Peers.TryIdentify identifies the client with no character");
+            ctx.Assert(characterless.Long("peer") == me, "the identity is this client's connection");
+            yield return ctx.WaitRealtime(2f);
+            ctx.Assert(Player.m_localPlayer == null, "the respawn screen was held throughout");
+            characterless = null;
+            yield return s_query.Ask(ctx, new[] { "identity" }, r => characterless = r);
+            ctx.AssertEqual(characterless?.Bool("known"), true, "server still identifies the client 2 s later, before the respawn");
+            ctx.Assert(characterless?.Long("peer") == me && characterless.Long("player") == 0L &&
+                characterless.Long("charUser") == 0L && characterless.Long("charId") == 0L,
+                "2 s later the identity is still this connection with no player ID and no character");
+            s_holdRespawn = false;
 
             Player respawned = null;
             yield return Waits.Until(ctx, () =>

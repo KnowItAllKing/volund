@@ -69,6 +69,9 @@ public class KillDeliveryTests
     {
         var k = World(3);
         var owner = k.Clients[0]; var helper = k.Clients[1]; var spectator = k.Clients[2];
+        // Count no identity republication: the server sends a changed identity at most once a second.
+        Assert.True(k.RunUntilServerHasCharacters());
+        k.RunUntil(() => false, 1.1f);
         k.Link(owner, k.Server).Duplicate = 1;
         k.Link(owner, k.Server).Reorder = .15;
         foreach (var c in k.Clients) { k.Link(k.Server,c).Duplicate = 1; k.Link(k.Server,c).Reorder = .15; }
@@ -295,11 +298,35 @@ public class KillDeliveryTests
         Assert.All(credits,id => Assert.Equal(report.KillId,id));
     }
 
+    // Notices go to the connection whose character carries the contributor's player ID. A contributor whose character
+    // has not reached the server (dead, respawning) is player 0 then and is not sent that notice, now or later.
+    [Fact]
+    public void AContributorWithoutACharacterGetsNoNotice()
+    {
+        var k = World(2); var owner = k.Clients[0]; var helper = k.Clients[1];
+        Assert.True(k.RunUntilServerHasCharacters());
+        int notices = 0, reports = 0;
+        helper.Kills.Credited += _ => notices++;
+        k.Server.Kills.Reported += _ => reports++;
+        k.CharacterDelay = double.PositiveInfinity;
+        k.Respawn(helper);
+        Kill(k, owner, helper.ReportedPlayerId);
+        Assert.True(k.RunUntil(() => reports == 1, 2));
+        k.CharacterDelay = .1;
+        k.Respawn(helper);
+        Assert.True(k.RunUntilServerHasCharacter(helper));
+        k.RunUntil(() => false, 6);
+        Assert.Equal(0, notices);
+        Kill(k, owner, helper.ReportedPlayerId);
+        Assert.True(k.RunUntil(() => notices == 1, 2));
+    }
+
     [Fact]
     public void AnAmbiguousPlayerIdentityReceivesNoNotice()
     {
         var k = World(3); var owner = k.Clients[0];
         k.Clients[2].ReportedPlayerId = k.Clients[1].ReportedPlayerId;
+        Assert.True(k.RunUntilServerHasCharacter(k.Clients[2]));
         int notices = 0, reports = 0;
         foreach (var c in k.Clients) c.Kills.Credited += _ => notices++;
         k.Server.Kills.Reported += _ => reports++;

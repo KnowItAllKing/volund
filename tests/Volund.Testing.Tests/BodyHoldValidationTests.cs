@@ -54,6 +54,7 @@ public partial class BodyHoldTests
         kit.Server.Holds.Register(Source, new Rules());
         var scopes = kit.Clients.Select(c => c.Holds.Register(Source, new Rules())).ToArray();
         Assert.True(kit.RunUntil(() => kit.Server.Ready.Count == 2 && kit.Clients.All(c => c.Ready.Count == 1), 2));
+        Assert.True(kit.RunUntilServerHasCharacters());
         int paid = 0, refused = 0;
         for (int i = 0; i < 5; i++)
         {

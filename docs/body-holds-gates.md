@@ -170,6 +170,22 @@ These need a second account and cannot run today. Synchronize the machines' cloc
     - On a single player or host started with `--volund-test-outages`, claim a creature with `CreatureBodies.Claim`, activate the lease and let it drive two fixed steps.
     - Inject a test outage on the bodies service and deliver it. Within three fixed steps the lease ends, and its `ended` callback receives `MotionEnd.Faulted`, not `OwnershipLost`.
 
+## Hold slots across a relog on one client on a dedicated server
+
+25. **`server.holds.relog-slots`**
+    - The server reads the client's player ID from its character. The client holds four creatures it owns with 55 s holds, all `Committed`, then leaves and rejoins.
+    - After the rejoin the server identifies the client under a new peer ID. Any identity sample for which `Peers.TryIdentify` returns false fails the row. If no sample read player ID 0 before the character arrived, the row logs that it did not observe that window.
+    - Once the server again reads the same player ID, the fifth creature is on the server with no hold note, and the server's copy of each of the four bodies carries its hold's unexpired note before the fifth request and after its decision. The fifth request returns `Aborted` with `Reason == "Invalid request, occupied body or capacity reached"`, and its `tryPay` never runs. That reason covers several refusals. Every other one is ruled out here: the scope is open, 20 s is within `MaxSeconds`, the target is valid and free, and four live holds are far under the 512 limits. That leaves the payer's slot count.
+
+26. **`server.holds.payer-death`**
+    - The client holds four creatures it owns with 50 s holds, all `Committed`. Its own player is then killed, with an empty inventory, and the respawn screen is held.
+    - While the dead character remains, the server still reads the old player ID. Any identity sample for which `Peers.TryIdentify` returns false fails the row.
+    - Once the dead character is gone, the server must read player ID 0 within 10 s, or the row fails. A fifth hold request, on a creature the server holds no note for, returns `Aborted` for capacity and its `tryPay` never runs. The four holds are live on the server before it, and the ID still reads 0 after its decision.
+    - After the respawn the server reads the same player ID again. With the four still live on the server, another hold request on a free creature is again `Aborted` for capacity.
+    - The capacity reason is matched as in `server.holds.relog-slots`, with every other refusal ruled out.
+    - Each of the four holds ends at its deadline: one debit, no refund, `Committed` then `Ended` with `Reason == "Deadline reached"`.
+    - The ragdoll, any tombstone and the death pin are removed and skills restored.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -181,6 +197,8 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 | `server.holds.rebuild-alive` | one client on a dedicated server | yes |
 | `server.holds.from-server` | one client on a dedicated server | yes |
 | `server.holds.relog-payer` | one client on a dedicated server | no |
+| `server.holds.relog-slots` | one client on a dedicated server | no |
+| `server.holds.payer-death` | one client on a dedicated server | no |
 | `server.holds.owner-relog` | one client on a dedicated server | yes |
 | `server.holds.slow-payer` | one client on a dedicated server | no |
 | `server.holds.restart` | one client on a dedicated server | yes |

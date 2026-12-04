@@ -538,6 +538,9 @@ public class OwnerTransitionTests
         var identities = new List<PeerIdentity>();
         Caller.Requests.Handle(Key, r => { identities.Add(r.From); return OwnerVerdict.Admit(); });
         long first = Caller.ReportedPlayerId;
+        // The server republishes a changed identity to its client at most once a second.
+        Assert.True(k.RunUntilServerHasCharacter(Caller));
+        k.RunUntil(() => false, 1.1f);
         void Submit()
         {
             var t = Caller.Requests.Send(Key, local.Key, Array.Empty<byte>(), 2, _ => { });

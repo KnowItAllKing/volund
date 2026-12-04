@@ -134,6 +134,7 @@ namespace Volund.Scenarios.Groups
 
             r.ServerCheck("volund.server.records.own-read", ServerOwnRead, 120f);
             r.ServerCheck("volund.server.records.forged-subject", ServerForgedSubject, 120f);
+            r.ServerCheck("volund.server.records.connection-grant", ServerConnectionGrant, 120f);
 
             r.ServerCheck("volund.server.latch.once", ServerLatchOnce, 480f);
             r.RestartsServer("volund.server.latch.once");
@@ -642,7 +643,16 @@ namespace Volund.Scenarios.Groups
                         job.Done = true;
                         return;
                     }
-                    long savedPlayerId = peer.m_playerID;
+                    // The server reads a client's player ID from its character (Player.SetPlayerID, Player.cs:745-751). Forge it in
+                    // the server's copy only: with no revision change nothing syncs, and the finally restores it in this frame.
+                    var character = peer.m_characterID;
+                    if (character == ZDOID.None || ZDOMan.instance.GetZDO(character) == null)
+                    {
+                        job.Error = "the client's character is not on the server";
+                        job.Done = true;
+                        return;
+                    }
+                    long savedPlayerId = ZDOExtraData.GetLong(character, ZDOVars.s_playerID);
                     var payload16k = new byte[16384];
                     for (int b = 0; b < payload16k.Length; b++) payload16k[b] = (byte)(b * 31 + 7);
                     try
@@ -660,7 +670,7 @@ namespace Volund.Scenarios.Groups
                             {
                                 long synthPlayer = 8800000000000L + idx;
                                 if (idx == 1) job.SamplePlayerId = synthPlayer;
-                                peer.m_playerID = synthPlayer;
+                                ZDOExtraData.Set(character, ZDOVars.s_playerID, synthPlayer);
                                 subject = RecordSubject.Character(synthPlayer);
                             }
                             for (int g = 0; g < 1024; g++)
@@ -682,7 +692,7 @@ namespace Volund.Scenarios.Groups
                     }
                     finally
                     {
-                        peer.m_playerID = savedPlayerId;
+                        ZDOExtraData.Set(character, ZDOVars.s_playerID, savedPlayerId);
                     }
                     if (job.RecordsCreated >= 4096)
                     {
@@ -849,9 +859,14 @@ namespace Volund.Scenarios.Groups
         {
             if (!s_serverScopes.TryGetValue(scopeName, out var scope)) return $"scope '{scopeName}' not open";
             var subject = playerId == 0 ? RecordSubject.World : RecordSubject.Character(playerId);
+            // Forge the player ID on the asking client's character in the server's copy only (no revision change, so
+            // nothing syncs), as the server reads it there (Player.SetPlayerID, Player.cs:745-751), and restore it at once.
             ZNetPeer peer = synthPeer != 0 ? ZNet.instance.GetPeer(synthPeer) : null;
-            long savedId = peer != null ? peer.m_playerID : 0L;
-            if (peer != null && playerId != 0) peer.m_playerID = playerId;
+            var character = peer?.m_characterID ?? ZDOID.None;
+            bool forge = playerId != 0 && character != ZDOID.None && ZDOMan.instance.GetZDO(character) != null;
+            if (synthPeer != 0 && playerId != 0 && !forge) return "the client's character is not on the server";
+            long savedId = forge ? ZDOExtraData.GetLong(character, ZDOVars.s_playerID) : 0L;
+            if (forge) ZDOExtraData.Set(character, ZDOVars.s_playerID, playerId);
             RecordWrite result;
             try
             {
@@ -859,7 +874,7 @@ namespace Volund.Scenarios.Groups
             }
             finally
             {
-                if (peer != null && playerId != 0) peer.m_playerID = savedId;
+                if (forge) ZDOExtraData.Set(character, ZDOVars.s_playerID, savedId);
             }
             bool found = scope.TryRead(subject, out var view);
             a.Put("result", result.ToString()).Put("found", found)
@@ -3099,6 +3114,11 @@ namespace Volund.Scenarios.Groups
 
         // ---------------------------------------------------------------- 13. server.records.forged-subject
 
+        // The local character's player ID. Player.SetPlayerID writes it once (Player.cs:745-751); a client can write again.
+        private static ZDO LocalCharacter() => Player.m_localPlayer ? Player.m_localPlayer.GetComponent<ZNetView>()?.GetZDO() : null;
+        private static long CharacterPlayerId() => LocalCharacter()?.GetLong(ZDOVars.s_playerID) ?? 0L;
+        private static void SetCharacterPlayerId(long playerId) => LocalCharacter()?.Set(ZDOVars.s_playerID, playerId);
+
         private static IEnumerator ServerForgedSubject(TestContext ctx)
         {
             long localMark = s_log.Mark();
@@ -3120,10 +3140,10 @@ namespace Volund.Scenarios.Groups
 
             using (var scope = Scope.Open(ctx))
             {
-                // Always restore the client's real player ID on the server (server ZNet.cs:1084, 2087-2095).
-                scope.Undo("restore client PlayerID on server", () =>
+                // Always restore the real player ID on this client's character, which the server reads.
+                scope.Undo("restore the character's player ID", () =>
                 {
-                    ZNet.instance?.GetServerPeer()?.m_rpc?.Invoke("PlayerID", realPlayerId);
+                    if (CharacterPlayerId() == victimPlayerId) SetCharacterPlayerId(realPlayerId);
                 });
 
                 RecordScope cs = null;
@@ -3140,8 +3160,8 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("ok"), true, "victim record bound to another account"),
                     "rebind", scopeName, Observe.Text(victimPlayerId), "76561199999999998");
 
-                // Misbehaving client reports victim's player ID to the server.
-                ZNet.instance.GetServerPeer().m_rpc.Invoke("PlayerID", victimPlayerId);
+                // A misbehaving client writes the victim's player ID on its own character; the server reads it there.
+                SetCharacterPlayerId(victimPlayerId);
                 yield return AskPoll(ctx, new[] { "peer-check" }, r => r.Long("reportedPlayer") == victimPlayerId,
                     "server sees client reporting victim player ID", _ => { }, 10f);
 
@@ -3165,8 +3185,8 @@ namespace Volund.Scenarios.Groups
                 // Bound record keeps its revision and bytes.
                 yield return AssertServerRead(ctx, scopeName, victimPlayerId, 1L, victimBytes, "bound victim record unchanged");
 
-                // Restore real PlayerID and verify before removing victim record.
-                ZNet.instance.GetServerPeer().m_rpc.Invoke("PlayerID", realPlayerId);
+                // Restore the real player ID and verify before removing victim record.
+                SetCharacterPlayerId(realPlayerId);
                 yield return AskPoll(ctx, new[] { "peer-check" }, r => r.Long("reportedPlayer") == realPlayerId,
                     "server sees restored client player ID", _ => { }, 10f);
                 yield return Ask(ctx, _ => { }, "remove", scopeName, Observe.Text(victimPlayerId));
@@ -3177,6 +3197,62 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
+
+        // ---------------------------------------------------------------- server.records.connection-grant
+
+        // Nothing forged: the server grants to the character this connection reports, whose player ID it reads from the
+        // client's own character (Player.SetPlayerID, Player.cs:745-751), and the client reads that record back.
+        private static IEnumerator ServerConnectionGrant(TestContext ctx)
+        {
+            long localMark = s_log.Mark();
+            var held = new List<string>();
+            string token = RunToken();
+            string scopeName = "cgrant-" + token;
+            string chName = "cgrant-ch-" + token;
+            long playerId = Player.m_localPlayer.GetPlayerID();
+            byte[] bytes = { 61, 62 };
+
+            ServerReply st = null;
+            yield return Ask(ctx, r => st = r, "status");
+            if (st == null) yield break;
+            long serverMark = st.Long("logMark") ?? 0L;
+            ctx.Assert(playerId != 0, "the client's character has a player ID");
+            yield return AskPoll(ctx, new[] { "peer-check" }, r => r.Long("reportedPlayer") == playerId,
+                "server reads this client's player ID from its character", _ => { }, 10f);
+
+            using (var scope = Scope.Open(ctx))
+            {
+                RecordScope cs = null;
+                yield return OpenBoth(ctx, scope, held, scopeName, s => cs = s);
+                ServerReply chOpen = null;
+                yield return Ask(ctx, r => chOpen = r, "open-conn-channel", chName);
+                if (chOpen != null && chOpen.Has("hold")) held.Add(chOpen.Text("hold"));
+                var ch = scope.Add("client conn channel", Channels.Open(ScopeSource(chName), 64, _ => { }));
+                if (cs == null) yield break;
+
+                ch.ToServer(new byte[] { 1 });
+                yield return AskPoll(ctx, new[] { "conn-seen" }, r => r.Bool("valid") == true,
+                    "server captured live PeerConnection", _ => { }, 10f);
+
+                ServerReply grant = null;
+                yield return Ask(ctx, r => grant = r, "apply-conn", scopeName,
+                    Guid.NewGuid().ToString("D"), Convert.ToBase64String(bytes));
+                ctx.AssertEqual(grant?.Text("result"), "Applied", "TryApply(connection, ...) returns Applied");
+                ctx.AssertEqual(grant?.Bool("ran"), true, "TryApply(connection, ...) runs its callback");
+                yield return AssertServerRead(ctx, scopeName, playerId, 1L, bytes, "the record is the client's own player ID's");
+
+                RecordView? own = null;
+                yield return RequestOwnAsync(ctx, cs, (v, _) => own = v);
+                ctx.Assert(own.HasValue && BytesEqual(own.Value.Bytes, bytes) && own.Value.Subject.PlayerId == playerId,
+                    "RequestOwn returns the granted record");
+
+                yield return Ask(ctx, _ => { }, "remove", scopeName, Observe.Text(playerId));
+                yield return ReleaseAll(ctx, held);
+            }
+
+            yield return CheckServerLogsClean(ctx, serverMark);
+            CheckLocalLogsClean(ctx, localMark);
+        }
 
         // ---------------------------------------------------------------- 14. server.latch.once
 

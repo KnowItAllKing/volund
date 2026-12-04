@@ -88,7 +88,7 @@ The last section maps each part of the game adapter that only a game can exercis
     - Change the client's reported account to trigger refusals. Six refused reads within ten seconds produce exactly one `"refused character access"` warning on the server.
 
 13. **`server.records.forged-subject`**
-    - On Steam, the client reports another player ID that already has a record bound to another account.
+    - On Steam, the client writes another player ID on its own character, where the server reads it. That ID already has a record bound to another account.
     - `RequestOwn` returns null. `TryApply(connection, ...)` returns `Refused` and its callback does not run. The bound record keeps its revision and bytes.
 
 14. **`server.latch.once`**
@@ -189,6 +189,12 @@ The game saves the world by chunk and writes no chunk left without objects, even
 
 29. **`server.records.update-loaded`**
     - Write the world record of a new scope, save and restart. Read it at revision 1, change it, save and restart. It reads at revision 2 with the changed bytes.
+
+## A grant to the connection, nothing forged
+
+30. **`server.records.connection-grant`**
+    - The server's `Peers.TryIdentify` gives the client's own `Player.m_localPlayer.GetPlayerID()`, read from its character.
+    - `TryApply(connection, ...)` with the client's live connection returns `Applied` and runs its callback. The server reads revision 1 under that player ID, and `RequestOwn` on the client returns the same bytes.
 
 ## What each scenario catches
 

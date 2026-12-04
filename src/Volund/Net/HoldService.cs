@@ -143,7 +143,7 @@ namespace Volund.Net
             return null;
         }
         private static string Name(Source source) => source.PluginGuid + "/" + source.Name;
-        internal int Count((bool Player, long Id) payer) => scopes.Values.Sum(s => s.Count(payer));
+        internal int Count((bool Player, long Id) payer, PeerConnection from) => scopes.Values.Sum(s => s.Count(payer, from));
         internal int CountOwner(PeerConnection owner) => scopes.Values.Sum(s => s.CountOwner(owner));
         internal double LongestConfirm { get; private set; }
         internal void Remove(Source scope)

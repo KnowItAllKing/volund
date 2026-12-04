@@ -30,6 +30,8 @@ public class SingleShotRefillTests
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
+        // Asked before its character reaches the server, a client is player 0: no own record, no latch.
+        Assert.True(kit.RunUntilServerHasCharacter(client));
         KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
         using var server = kit.Server.Records(RecordSource);
@@ -53,6 +55,8 @@ public class SingleShotRefillTests
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
+        // Asked before its character reaches the server, a client is player 0: no own record, no latch.
+        Assert.True(kit.RunUntilServerHasCharacter(client));
         KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
         using var server = kit.Server.Records(RecordSource);
@@ -78,6 +82,8 @@ public class SingleShotRefillTests
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
+        // Asked before its character reaches the server, a client is player 0: no own record, no latch.
+        Assert.True(kit.RunUntilServerHasCharacter(client));
         KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
         var opts = new RecordOptions { ClientLatchKeys = new[] { "gate" } };
@@ -102,6 +108,8 @@ public class SingleShotRefillTests
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
+        // Asked before its character reaches the server, a client is player 0: no own record, no latch.
+        Assert.True(kit.RunUntilServerHasCharacter(client));
         KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
         var source = new Source("mod.example", "join-state");

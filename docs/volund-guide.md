@@ -625,12 +625,13 @@ The game forwards a routed call's sender unchecked. Never pass it to a Volund id
 - A kill report the server forwards in that window sends no notice to that connection, then or later, as described below.
 - A hold request counts against the connection, as below. A hold's `HoldSnapshot.PayerPlayerId` and its replicated note keep the ID the server read at admission, 0 included, for the hold's whole life.
 
-`Peers.Joined` tracks channel membership on its own, so the ID may or may not be known when it fires. On the server, `Peers.IdentityChanged` (0.7.1) reports a ready connection's identity when it changes. Volund reads each ready connection once a second during its update and raises the event when the identity differs from the last one raised for that connection, so a change shorter than a second can be missed and only the latest identity arrives. It fires when `ReportedPlayerId` goes to 0 as well as when it returns: the 0 says the player has no character, so stop work you were doing for them. A connection's first reading raises nothing while its ID is 0. Nothing is raised on a client, at `Left`, or after a connection leaves. A handler added after a connection became ready sees nothing for it until its next change, so read `TryIdentify` once for each ready connection when you subscribe:
+`Peers.Joined` tracks channel membership on its own, so the ID may or may not be known when it fires. On the server, `Peers.IdentityChanged` (0.7.1) reports a ready connection's identity when it changes. Volund reads each ready connection once a second during its update and raises the event when the identity differs from the last one raised for that connection, so a change shorter than a second can be missed and only the latest identity arrives. A connection raises nothing until its `ReportedPlayerId` has been non-zero once; from then on every change is raised, including to 0 and back. So your first event for a connection always carries a real ID, and a 0 always means the player this connection had is between characters: stop work you were doing for them. The character key (`ReportedCharacter`) can reach the server before the player ID; a change while the ID is still 0 raises nothing. Nothing is raised on a client, at `Left`, or after a connection leaves. A handler added after a connection became ready sees nothing for it until its next change, so when you subscribe, read `TryIdentify` once for each ready connection and take the ones already identified, those with a non-zero ID:
 
 ```csharp
 Peers.IdentityChanged += OnIdentity;
 foreach (long peer in Peers.Ready)
-    if (Peers.TryConnection(peer, out var connection) && Peers.TryIdentify(connection, out var who))
+    if (Peers.TryConnection(peer, out var connection) && Peers.TryIdentify(connection, out var who)
+        && who.ReportedPlayerId != 0)
         OnIdentity(connection, who);
 
 void OnIdentity(PeerConnection connection, PeerIdentity who)

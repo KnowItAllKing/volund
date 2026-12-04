@@ -292,9 +292,10 @@ namespace Volund.Net
                 }
             }
         }
-        // Peers.IdentityChanged: the last identity raised per connection (Known false until a first sample), and when to
-        // sample it next. Once a second, the cadence OwnerRouter.PublishIdentities uses for the same reads.
-        private readonly Dictionary<PeerConnection, (PeerIdentity Who, bool Known, double Next)> identities = new();
+        // Peers.IdentityChanged: the last identity raised per connection (Armed false until a reading's player ID has been
+        // non-zero), and when to sample it next. Once a second, the cadence OwnerRouter.PublishIdentities uses for the same
+        // reads.
+        private readonly Dictionary<PeerConnection, (PeerIdentity Who, bool Armed, double Next)> identities = new();
         internal int IdentityEntries => identities.Count;
         private readonly List<long> identityPeers = new();
         private readonly List<PeerConnection> identityGone = new();
@@ -317,12 +318,15 @@ namespace Volund.Net
                 if (now < last.Next) continue;
                 if (!source.Identify(peer, out var who) || who.Peer != peer)
                 {
-                    identities[c] = (last.Who, last.Known, now + 1);
+                    identities[c] = (last.Who, last.Armed, now + 1);
                     continue;
                 }
-                // A first sample with no player ID yet is the baseline, not a change.
-                bool raise = last.Known ? !who.Equals(last.Who) : who.ReportedPlayerId != 0;
-                identities[c] = (who, true, now + 1);
+                // Nothing is raised until the player ID has been non-zero once, so a first event carries a real ID; from
+                // then on every change is raised, the ID going to 0 and back included. The character key can arrive
+                // before the player ID (ZNetPeer.m_characterID), and a change while the ID is still 0 raises nothing.
+                bool armed = last.Armed || who.ReportedPlayerId != 0;
+                bool raise = armed && (!last.Armed || !who.Equals(last.Who));
+                identities[c] = (armed ? who : default, armed, now + 1);
                 if (!raise) continue;
                 foreach (var listener in identityListeners.ToArray())
                 {

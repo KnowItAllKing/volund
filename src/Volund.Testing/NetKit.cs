@@ -406,8 +406,9 @@ namespace Volund.Testing
             remove => Protocol.Listen(false, value, false);
         }
         /// <summary>On the server, as <c>Peers.IdentityChanged</c>: a ready client's <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/>
-        /// read once a second and raised on this machine's update when it differs from the last one raised. Here the
-        /// player ID changes as the client's character arrives, respawns (<see cref="NetKit.Respawn"/>) or relogs.</summary>
+        /// read once a second and raised on this machine's update when it differs from the last one raised, nothing for a
+        /// connection until its player ID has been non-zero once. Here the player ID changes as the client's character
+        /// arrives, respawns (<see cref="NetKit.Respawn"/>) or relogs.</summary>
         public event Action<PeerConnection, PeerIdentity> IdentityChanged
         {
             add => Protocol.ListenIdentity(value, true);

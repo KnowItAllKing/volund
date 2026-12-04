@@ -46,12 +46,14 @@ namespace Volund
         /// gives now differ from the last ones raised for that connection, in practice <see cref="PeerIdentity.ReportedPlayerId"/>
         /// and <see cref="PeerIdentity.ReportedCharacter"/> on a join, a death, a respawn or a relog. Delivered during Volund
         /// Update. Each ready connection is read once a second, so a change that lasts less than a second can be missed and
-        /// only the latest identity is reported. It fires when <c>ReportedPlayerId</c> goes to 0 as well as when it returns:
-        /// the 0 tells a consumer to stop work for a player who has no character. A connection's first reading raises
-        /// nothing while its <c>ReportedPlayerId</c> is 0. Nothing is raised on a client, at <see cref="Left"/>, or for a
+        /// only the latest identity is reported. A connection raises nothing until its <c>ReportedPlayerId</c> has been
+        /// non-zero once; from then on every change is raised, including to 0 and back. So a consumer's first event for a
+        /// connection always carries a real ID, and a 0 always means the player this connection had is between
+        /// characters. Nothing is raised on a client, at <see cref="Left"/>, or for a
         /// connection that has left. A subscriber sees nothing for a connection already ready when it subscribed until that
-        /// connection's next change, so read <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/> once for each
-        /// connection in <see cref="Ready"/> when subscribing.</summary>
+        /// connection's next change, so when subscribing read <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/>
+        /// once for each connection in <see cref="Ready"/> and take the ones already identified, those with a non-zero
+        /// <c>ReportedPlayerId</c>.</summary>
         public static event Action<PeerConnection, PeerIdentity> IdentityChanged
         {
             add => Game.PeerNetwork.Instance.Protocol.ListenIdentity(value, true);

@@ -275,6 +275,9 @@ namespace Volund.Game
             var reason = FixedRejection(best, out var view, out var id, out var group);
             if (reason != null) { if (trace) Log($"capture rejected: {reason}"); return null; }
             var contact = new FixedSurface(rb, best, view, id, group, bodyPoint, tolerance, alignment);
+            // Invariant: whatever Capture returns, Trace's first recheck (TryError) accepts on the same frame. The picker
+            // looks past bodies on a ray of any length; Trace refuses a full buffer before it filters them.
+            if (!contact.TryError(out _)) { if (trace) Log("capture rejected: first recheck refused the contact"); return null; }
             bool clear = contact.Clear(ToN(best.point - rb.transform.TransformPoint(bodyPoint)), trace);
             if (trace && subject is Character character)
             {
@@ -299,6 +302,8 @@ namespace Volund.Game
                 { Point = point, Normal = normal, LocalPoint = localPoint, LocalNormal = localNormal };
         }
 
+        // Rechecks a contact for TryError and Restore. Capture returns only a contact whose TryError, and so this, accepts
+        // it on the same frame.
         private static bool Trace(Vector3 p, Vector3 n, float tolerance, out RaycastHit hit)
         {
             hit = default;

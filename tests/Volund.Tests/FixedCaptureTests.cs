@@ -1,3 +1,5 @@
+using Mono.Cecil;
+using Mono.Cecil.Cil;
 using Volund.Bodies;
 
 namespace Volund.Tests
@@ -58,6 +60,30 @@ namespace Volund.Tests
             Assert.True(choice.Closer(.25f, limit));
             Assert.False(choice.Closer(candidate, limit));
             Assert.Equal(.25f, choice.Gap);
+        }
+
+        // Capture and Trace need the game's physics, so this reads the built Volund.dll. The picker looks past bodies on a
+        // ray of any length, while Trace refuses a full hit buffer before it filters them; Capture must therefore run the
+        // contact through TryError, which runs Trace, after building it and before the clearance check, and must branch
+        // on the answer rather than discard it.
+        [Fact]
+        public void CaptureRunsTheFirstRecheckBeforeReturningAContact()
+        {
+            using var dll = CallbackDisciplineTests.Volund();
+            var surface = dll.GetType("Volund.Game.FixedSurface");
+            var capture = Assert.Single(surface.Methods, m => m.Name == "Capture" && m.IsPrivate);
+            var code = capture.Body.Instructions.ToList();
+            bool Calls(Instruction i, string name, int parameters) => (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt) &&
+                i.Operand is MethodReference m && m.DeclaringType.FullName == surface.FullName && m.Name == name &&
+                m.Parameters.Count == parameters;
+            int built = Assert.Single(Enumerable.Range(0, code.Count), i => code[i].OpCode == OpCodes.Newobj &&
+                code[i].Operand is MethodReference m && m.DeclaringType.FullName == surface.FullName);
+            int recheck = code.FindIndex(i => Calls(i, "TryError", 1));
+            int clear = code.FindIndex(i => Calls(i, "Clear", 2));
+            Assert.True(recheck >= 0, "Capture never calls TryError, so it can return a contact that Trace refuses.");
+            Assert.True(built < recheck && recheck < clear, $"Capture builds at {built}, rechecks at {recheck}, clears at {clear}.");
+            Assert.True(code[recheck + 1].OpCode.FlowControl == FlowControl.Cond_Branch,
+                $"Capture follows TryError with {code[recheck + 1]}, not a branch on its answer.");
         }
 
         // Per part the first hit without a rigidbody, across parts the smallest gap within the limit; a part whose hits

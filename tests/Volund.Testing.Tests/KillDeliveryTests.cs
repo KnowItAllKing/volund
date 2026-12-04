@@ -298,6 +298,29 @@ public class KillDeliveryTests
         Assert.All(credits,id => Assert.Equal(report.KillId,id));
     }
 
+    // Notices go to the connection whose character carries the contributor's player ID. A contributor whose character
+    // has not reached the server (dead, respawning) is player 0 then and is not sent that notice, now or later.
+    [Fact]
+    public void AContributorWithoutACharacterGetsNoNotice()
+    {
+        var k = World(2); var owner = k.Clients[0]; var helper = k.Clients[1];
+        Assert.True(k.RunUntilServerHasCharacters());
+        int notices = 0, reports = 0;
+        helper.Kills.Credited += _ => notices++;
+        k.Server.Kills.Reported += _ => reports++;
+        k.CharacterDelay = double.PositiveInfinity;
+        k.Respawn(helper);
+        Kill(k, owner, helper.ReportedPlayerId);
+        Assert.True(k.RunUntil(() => reports == 1, 2));
+        k.CharacterDelay = .1;
+        k.Respawn(helper);
+        Assert.True(k.RunUntilServerHasCharacter(helper));
+        k.RunUntil(() => false, 6);
+        Assert.Equal(0, notices);
+        Kill(k, owner, helper.ReportedPlayerId);
+        Assert.True(k.RunUntil(() => notices == 1, 2));
+    }
+
     [Fact]
     public void AnAmbiguousPlayerIdentityReceivesNoNotice()
     {

@@ -186,7 +186,8 @@ namespace Volund
         /// <summary>
         /// The game's own walking (or swimming) runs this tick: running, jumping, dodging, attacking all work. In the
         /// walking branch <paramref name="driftMetresPerSecond"/> is added once to the velocity the game wants, where
-        /// moving ground and knockback are added. Coming from Drive, the game's walking velocity starts from the actual one.
+        /// moving ground and knockback are added. In the swimming branch it adds no drift and Volund applies no wind.
+        /// Coming from Drive, the game's walking velocity starts from the actual one.
         /// </summary>
         public static MotionCommand Walk(Vector3 driftMetresPerSecond) =>
             new MotionCommand(Kinds.Walk, driftMetresPerSecond, BodyMode.EngineGravity, GameFriction, FallMode.Vanilla, MotionPose.Airborne);

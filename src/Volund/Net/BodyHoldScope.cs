@@ -76,7 +76,10 @@ namespace Volund
         /// <see cref="HoldTicket.Pending"/> (<see cref="HoldOutcomeKind.Committed"/> or <see cref="HoldOutcomeKind.Aborted"/>)
         /// at most 3P + C after the request when no payment was taken, and at most S + 3P + C + 60 seconds after
         /// payment, with S the requested seconds and P and C this scope's registered rules; an abort after payment
-        /// refunds once. These are upper bounds; a later release may only lower them.</summary>
+        /// refunds once. These are upper bounds; a later release may only lower them. <paramref name="payload"/> is at
+        /// most 1,024 bytes: a null or larger payload returns a ticket already Aborted, and nothing is sent. A target that
+        /// already has an operation in any scope, paid or not, is refused before payment. Tickets live in memory only: if
+        /// the payer process crashes before settling a ticket, the ticket and its callbacks are lost.</summary>
         public HoldTicket Request(ObjectKey target, byte[] payload, double seconds, Func<bool> tryPay,
             Action<HoldOutcome> refund, Action<HoldOutcome> outcome)
         {

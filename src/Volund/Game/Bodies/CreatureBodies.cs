@@ -75,7 +75,11 @@ namespace Volund.Game
                          Hooks.Postfix(ServiceCatalog.Bodies, D.BaseTick, type.GetMethod(nameof(Decision), flags)) != null;
         }
 
-        /// <summary>Checks ownership, dynamic state and source rank before a reservation.</summary>
+        /// <summary>Checks ownership, dynamic state and source rank before a reservation. False while the creature is dead,
+        /// attacking, kinematic, in liquid, flying, attached or sleeping, or its AI is not a <c>MonsterAI</c>. At the next
+        /// authority check, a held claim ends with <see cref="MotionEnd.Blocked"/> if one of these conditions persists, the
+        /// creature is still owned here and the service is still usable. A true answer does not evaluate claim gates or rule
+        /// out a same-source duplicate.</summary>
         public static bool CanClaim(Character character, Source source) => Resolve(character)?.Subject.CanClaim(source) == true;
 
         /// <summary>Measures the owned body without reserving or mutating it.</summary>
@@ -89,7 +93,7 @@ namespace Volund.Game
         }
 
         /// <summary>Ranks and installs a dormant claim. Activate the returned lease to begin fixed-step
-        /// commands. A null result means the creature is unavailable or a claim outranks this source.
+        /// commands. A null result means the creature is unavailable (see <see cref="CanClaim"/>) or a claim outranks this source.
         /// Callbacks must not synchronously transfer ownership, unload a zone, or destroy a body.
         /// The enclosing game method has already checked ownership when it enters locomotion.</summary>
         public static BodyLease Claim(Character character, Source source, Func<BodyFrame, float, NVector> step, Action<MotionEnd> ended)

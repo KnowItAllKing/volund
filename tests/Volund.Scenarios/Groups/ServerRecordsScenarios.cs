@@ -122,9 +122,8 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck("volund.server.records.update-loaded", ServerUpdateLoaded, 300f);
             r.RestartsServer("volund.server.records.update-loaded");
 
-            r.Explicit("volund.server.records.crash",
-                "restarting the server on the same throwaway world after quit_unsaved",
-                ServerCrash, 240f);
+            // Needs the run's throwaway world (game-test-server.sh --throwaway-world); skipped on any other world.
+            r.ServerCheck("volund.server.records.crash", ServerCrash, 300f);
             r.RestartsServer("volund.server.records.crash");
 
             r.Explicit("volund.server.records.backup",
@@ -795,6 +794,7 @@ namespace Volund.Scenarios.Groups
                     case "build-large-poll" when args.Length == 1: return QueryBuildLargePoll(a);
                     case "fault-filter" when args.Length == 2: return QueryFaultFilter(sender, args[1], a);
                     case "cleanup-tagged" when args.Length == 2: return QueryCleanupTagged(args[1], a);
+                    case "count-tagged" when args.Length == 2: return QueryCountTagged(args[1], a);
                 }
             }
             catch (Exception e) { return $"{verb} threw {e.GetType().Name}: {e.Message}"; }
@@ -1569,6 +1569,19 @@ namespace Volund.Scenarios.Groups
                 removed++;
             }
             a.Put("removed", removed);
+            return null;
+        }
+
+        // Read only: the objects carrying this exact fixture tag. ZDO IDs are not kept across a reload, the tag is.
+        private static string QueryCountTagged(string tag, ServerAnswer a)
+        {
+            int count = 0;
+            foreach (var id in ZDOExtraData.GetAllZDOIDsWithHash(ZDOExtraData.Type.String, FixtureTag.GetStableHashCode()))
+            {
+                var z = ZDOMan.instance.GetZDO(id);
+                if (z != null && z.GetString(FixtureTag, "") == tag) count++;
+            }
+            a.Put("count", count);
             return null;
         }
 
@@ -3006,16 +3019,34 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
-        // ---------------------------------------------------------------- 10. server.records.crash (explicit)
+        // ---------------------------------------------------------------- 10. server.records.crash
 
+        // Grant revision 1 and place a piece, save; grant revision 2 and place a second piece; end the server with the
+        // harness's quit_unsaved reopen (nothing saved from the request on), which game-test-server.sh carries out by
+        // starting the server again on the same throwaway world. After the reopen, revision 1 is current, the saved piece
+        // is there and the unsaved one is not. Runs only on the run's throwaway world (--throwaway-world).
         private static IEnumerator ServerCrash(TestContext ctx)
         {
             if (!HarnessMode.ClientOfServer) { ctx.Skip("needs a dedicated server"); yield break; }
+            long localMark = s_log.Mark();
             var held = new List<string>();
             string token = RunToken();
             string scopeName = "crash-" + token;
-            string tag = "crash-piece-" + token;
+            string savedTag = "crash-saved-" + token;
+            string lostTag = "crash-lost-" + token;
             long playerId = Player.m_localPlayer.GetPlayerID();
+            byte[] saved = { 1 }, lost = { 2 };
+
+            ServerReply st0 = null;
+            yield return Ask(ctx, r => st0 = r, "status");
+            if (st0 == null) yield break;
+            if (st0.Bool("throwaway") != true)
+            {
+                ctx.Skip("not observable here: the server's world is not this run's throwaway (game-test-server.sh --throwaway-world)");
+                yield break;
+            }
+            long oldSession = st0.Long("session") ?? 0L;
+            long worldUid = st0.Long("worldUid") ?? 0L;
 
             using (var scope = Scope.Open(ctx))
             {
@@ -3023,22 +3054,85 @@ namespace Volund.Scenarios.Groups
                 yield return OpenBoth(ctx, scope, held, scopeName, s => cs = s);
                 if (cs != null)
                 {
-                    yield return Ask(ctx, _ => { }, "apply", scopeName, Observe.Text(playerId),
-                        Guid.NewGuid().ToString("D"), Convert.ToBase64String(new byte[] { 1 }));
-                    yield return Ask(ctx, _ => { }, "save");
-                    yield return Ask(ctx, _ => { }, "apply", scopeName, Observe.Text(playerId),
-                        Guid.NewGuid().ToString("D"), Convert.ToBase64String(new byte[] { 2 }));
-                    Vector3 pt = ctx.PointNearHome(5f, 30f);
-                    yield return Ask(ctx, _ => { }, "create-obj", R(pt.x), R(pt.y), R(pt.z), tag);
-                    // Clean up since we cannot restart the same throwaway world after quit_unsaved.
-                    yield return Ask(ctx, _ => { }, "remove", scopeName, Observe.Text(playerId));
-                    yield return Ask(ctx, _ => { }, "cleanup-tagged", tag);
-                    yield return Ask(ctx, _ => { }, "save");
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "revision 1 applied"),
+                        "apply", scopeName, Observe.Text(playerId), Guid.NewGuid().ToString("D"), Convert.ToBase64String(saved));
+                    Vector3 p1 = ctx.PointNearHome(5f, 30f);
+                    yield return Ask(ctx, _ => { }, "create-obj", R(p1.x), R(p1.y), R(p1.z), savedTag);
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("saved"), true, "the server saved"), "save");
+
+                    // After the last save: a second grant and a second piece.
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "revision 2 applied"),
+                        "apply", scopeName, Observe.Text(playerId), Guid.NewGuid().ToString("D"), Convert.ToBase64String(lost));
+                    Vector3 p2 = ctx.PointNearHome(5f, 60f);
+                    yield return Ask(ctx, _ => { }, "create-obj", R(p2.x), R(p2.y), R(p2.z), lostTag);
+                    yield return AssertServerRead(ctx, scopeName, playerId, 2L, lost, "before the unsaved quit");
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("count"), 1L, "the unsaved piece is on the server before the quit"),
+                        "count-tagged", lostTag);
                 }
                 yield return ReleaseAll(ctx, held);
             }
+            if (ctx.Failed) yield break;
 
-            ctx.Fail("Bench.Harness quit_unsaved ends a --bench-throwaway-world server without saving, but neither restarts it on that world nor allows reloading it (game-test-server.sh removes the throwaway world after exit, and HarnessPatches.ServerWorldSeed refuses an already-existing throwaway world when --bench-throwaway-world is passed)");
+            // The reply may not arrive: the server ends about a second after accepting (harness-api.md, quit_unsaved).
+            Run.ExpectDisconnect();
+            ServerLink.Reply quit = null;
+            yield return ServerLink.Query("quit_unsaved", new[] { "reopen" }, r => quit = r, 15f);
+            if (quit != null && !quit.Ok)
+            {
+                ctx.Fail("quit_unsaved reopen was refused: " + (quit.Error ?? "no message"));
+                yield break;
+            }
+            ctx.Log("quit_unsaved reopen: " + (quit == null ? "no reply (the server ended first)" : "accepted"));
+            string problem = null;
+            yield return AutoLoader.RejoinAfterLoss(e => problem = e, 240f);
+            if (problem != null)
+            {
+                ctx.Fail("rejoin after the reopen failed: " + problem);
+                yield break;
+            }
+            yield return Waits.Until(ctx, () => Peers.Ready.Count > 0, 15f, "reopened server is peer-ready");
+            if (ctx.Failed) yield break;
+
+            ServerReply st1 = null;
+            yield return Ask(ctx, r => st1 = r, "status");
+            if (st1 == null) yield break;
+            long newSession = st1.Long("session") ?? 0L;
+            ctx.Assert(newSession != oldSession, $"the reopened server has a new session ID ({newSession} != {oldSession})");
+            ctx.AssertEqual(st1.Long("worldUid"), worldUid, "the reopened server loaded the same world");
+            ctx.AssertEqual(st1.Bool("usable"), true, "server-records usable after the reopen");
+
+            using (var scope = Scope.Open(ctx))
+            {
+                RecordScope cs = null;
+                yield return OpenBoth(ctx, scope, held, scopeName, s => cs = s);
+                if (cs != null)
+                {
+                    yield return AssertServerRead(ctx, scopeName, playerId, 1L, saved, "after the reopen, the saved revision is current");
+                    RecordView? own = null;
+                    yield return RequestOwnAsync(ctx, cs, (v, _) => own = v);
+                    ctx.Assert(own.HasValue, "RequestOwn returns a view after the reopen");
+                    if (own.HasValue)
+                    {
+                        ctx.Assert(BytesEqual(own.Value.Bytes, saved), "RequestOwn returns the saved bytes");
+                        ctx.AssertEqual(own.Value.Revision, 1L, "RequestOwn returns the saved revision 1");
+                        ctx.AssertEqual(own.Value.WorldUid, worldUid, "WorldUid matches the world");
+                        ctx.AssertEqual(own.Value.Session, newSession, "Session equals the reopened server's session ID");
+                    }
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("count"), 1L, "the piece placed before the save is there after the reopen"),
+                        "count-tagged", savedTag);
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("count"), 0L, "the piece placed after the save is absent after the reopen"),
+                        "count-tagged", lostTag);
+                    yield return Ask(ctx, _ => { }, "remove", scopeName, Observe.Text(playerId));
+                }
+                yield return Ask(ctx, _ => { }, "cleanup-tagged", savedTag);
+                yield return Ask(ctx, _ => { }, "cleanup-tagged", lostTag);
+                yield return Ask(ctx, _ => { }, "save");
+                yield return ReleaseAll(ctx, held);
+            }
+
+            // The reopened process's log, from its start; and this client's, across the whole row.
+            yield return CheckServerLogsClean(ctx, 0L);
+            CheckLocalLogsClean(ctx, localMark);
         }
 
         // ---------------------------------------------------------------- 11. server.records.backup (explicit)

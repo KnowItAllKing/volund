@@ -8,12 +8,6 @@ using Mono.Cecil.Cil;
 
 namespace Volund.Check
 {
-    /// <summary>
-    /// Catch accidental loading APIs, type enumeration and native imports in shipped IL. A name scan cannot
-    /// establish what reflection composed at runtime, Expression.Compile, function pointers or Reflection.Emit will do.
-    /// Volund itself compiles an expression to cache a getter for a registry-bound static field.
-    /// A determined author can use dynamic code in ways this regression check cannot detect.
-    /// </summary>
     internal static class AssemblyLoadGuard
     {
         internal static List<string> Scan(string dll) => Scan(File.ReadAllBytes(dll));
@@ -92,8 +86,6 @@ namespace Volund.Check
         private static bool Allowed(MethodDefinition caller, MethodReference member)
         {
             if (caller.Module.Assembly.Name.Name != "Volund") return false;
-            // The self-check looks up a registry type on a captured Assembly instance. The bindings
-            // construct delegates from verified MethodInfo handles. No operation here accepts an assembly name.
             const string instructions = "System.Collections.Generic.List`1<HarmonyLib.CodeInstruction>";
             const string rewriteArgs = "(" + instructions + ",System.Reflection.Emit.ILGenerator)";
             return member.FullName switch

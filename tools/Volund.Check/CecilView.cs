@@ -10,10 +10,6 @@ using Volund.Registry;
 
 namespace Volund.Check
 {
-    /// <summary>
-    /// <see cref="IMetadataView"/> over the assembly files in one folder (the game's Managed folder), read with
-    /// Mono.Cecil. Nothing is loaded for execution and no type references are resolved across assemblies.
-    /// </summary>
     internal sealed class CecilView : IMetadataView, IDisposable
     {
         private readonly string _dir;
@@ -117,7 +113,6 @@ namespace Volund.Check
             return t;
         }
 
-        /// <summary>Canonical spelling of a Cecil type reference (see <see cref="TypeNames"/>).</summary>
         internal static string Format(TypeReference t)
         {
             switch (t)
@@ -134,7 +129,6 @@ namespace Volund.Check
             return TypeNames.Alias(string.IsNullOrEmpty(t.Namespace) ? name : t.Namespace + "." + name);
         }
 
-        /// <summary>Canonical <c>Type.Member(params)</c> spelling of a method reference, for fingerprints and coverage.</summary>
         internal static string FormatMethod(MethodReference m)
         {
             string generic = m is GenericInstanceMethod gim ? "<" + string.Join(",", gim.GenericArguments.Select(Format)) + ">" : "";
@@ -148,7 +142,6 @@ namespace Volund.Check
 
         internal static string FormatField(FieldReference f) => Format(f.DeclaringType) + "." + f.Name;
 
-        /// <summary>Identity of an assembly file: module version id, SHA-256 and file version (if any).</summary>
         internal AssemblyIdentity Identity(string name)
         {
             AssemblyDefinition a = Assembly(name);
@@ -162,10 +155,6 @@ namespace Volund.Check
             return new AssemblyIdentity { Name = name, Mvid = a.MainModule.Mvid.ToString(), Sha256 = sha, FileVersion = fileVersion };
         }
 
-        /// <summary>
-        /// Reads the game version from the static initialiser of the game's <c>Version</c> class (the
-        /// <c>CurrentVersion = new GameVersion(major, minor, patch)</c> assignment). Null if the pattern is not found.
-        /// </summary>
         internal string GameVersion(string assembly)
         {
             try
@@ -191,7 +180,6 @@ namespace Volund.Check
             }
             catch
             {
-                // Best effort.
             }
             return null;
         }

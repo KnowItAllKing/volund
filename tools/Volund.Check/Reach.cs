@@ -8,33 +8,8 @@ using Volund.Registry;
 
 namespace Volund.Check
 {
-    /// <summary>
-    /// Derives from a built Volund.dll which registry entries each service's code reaches, and compares that with what
-    /// the registry says each service needs. Run by <c>volund-check coverage</c> and by the unit tests, so a requirement
-    /// list that a merge or an edit leaves short fails the build instead of misreporting a service after a game update.
-    /// <para>
-    /// How a service's code is found (its roots): the delegates passed to <c>ServiceGate.TryRun/Run/Call</c> with that
-    /// service's name, and the methods that check exactly one service (<c>Api.Require</c>, <c>Api.IsUsable</c>, a gate,
-    /// <c>ServiceStates.Fault</c>, a hook installation) and mention no other. From the roots it follows calls, delegate
-    /// creation, constructors of compiler-generated state machines, in-assembly virtual and interface implementations,
-    /// and methods named in a string next to a type token or inside their own type (patch methods installed by name and
-    /// methods a transpiler places in the game's code). It does not enter another service's roots: that code runs behind
-    /// the other service's own check. An entry is reached when a reached method loads its registry field, or loads a
-    /// binding field that was initialised from it.
-    /// </para>
-    /// <para>
-    /// A service may reach, without listing them, the entries of a service it requires (<see cref="ServiceCatalog.Links"/>):
-    /// its status already follows that service. Anything else must be listed in the entry's needs, or appear in
-    /// <see cref="Shared"/> with the reason.
-    /// </para>
-    /// </summary>
     internal static class Reach
     {
-        /// <summary>
-        /// Reviewed paths through code that two services genuinely share, where the analysis cannot tell which concrete
-        /// subject or caller is involved. Each item names the method the path passes through and the services that may
-        /// pass through it without listing what lies beyond. Keep it short; every item is a judgement.
-        /// </summary>
         internal static readonly SharedPath[] Shared =
         {
             SharedPath.Dispatch("Volund.Bodies.IBody", new[] { ServiceNames.Bodies, ServiceNames.LooseBodies },
@@ -49,11 +24,6 @@ namespace Volund.Check
                 "exception and faults oriented-presentation, not the caller."),
         };
 
-        /// <summary>
-        /// Services whose requirement lists were derived with this check, added in 0.7.0: for them a listed entry the
-        /// code never reaches fails too (a mirror of another service's list must not come back). The older services'
-        /// lists predate the check and include members reached in ways it does not follow; for those it is information.
-        /// </summary>
         internal static readonly string[] Strict =
         {
             ServiceNames.PeerChannel, ServiceNames.AdminListGuard, ServiceNames.OwnerRequests, ServiceNames.WorldClock,
@@ -70,18 +40,12 @@ namespace Volund.Check
                 Why = why;
             }
 
-            /// <summary>
-            /// The in-assembly interfaces or base types (full-name prefix) whose implementations these services follow only
-            /// into types they own.
-            /// </summary>
             internal static SharedPath Dispatch(string typePrefix, string[] services, string why) => new SharedPath(typePrefix, services, null, why);
 
-            /// <summary>A method (<c>Type::Name</c>) that is <paramref name="owner"/>'s own guarded code, wherever it is called from.</summary>
             internal static SharedPath Boundary(string method, string owner, string why) => new SharedPath(method, Array.Empty<string>(), owner, why);
 
             internal string Target { get; }
             internal string[] Services { get; }
-            /// <summary>Null for a dispatch narrowing; the owning service for a boundary.</summary>
             internal string Owner { get; }
             internal string Why { get; }
         }
@@ -90,7 +54,7 @@ namespace Volund.Check
         {
             internal string Service;
             internal string Entry;
-            internal string Path; // null: listed but never reached
+            internal string Path;
             public override string ToString() => Path == null
                 ? $"{Service} lists {Entry}, which its code never reaches (remove it, or mark a mirrored rule with WatchOnly)"
                 : $"{Service} reaches {Entry} without requiring it, via {Path}";
@@ -98,25 +62,19 @@ namespace Volund.Check
 
         internal sealed class Result
         {
-            /// <summary>Per service, each reached entry id with one call path (innermost first).</summary>
             internal readonly Dictionary<string, Dictionary<string, string>> Reached = new Dictionary<string, Dictionary<string, string>>();
             internal readonly Dictionary<string, int> Roots = new Dictionary<string, int>();
             internal readonly List<Finding> Findings = new List<Finding>();
-            /// <summary>Per service, declared entries the analysis did not see it reach (information only).</summary>
             internal readonly Dictionary<string, List<string>> Unreached = new Dictionary<string, List<string>>();
         }
 
         private sealed class Edge
         {
             internal MethodDefinition To;
-            internal string GatedBy; // a service name when the edge is a delegate handed to that service's gate
-            internal MethodDefinition Dispatch; // the virtual or interface method, when the edge is one of its implementations
+            internal string GatedBy;
+            internal MethodDefinition Dispatch;
         }
 
-        /// <summary>
-        /// Analyses <paramref name="volundDll"/> against <paramref name="catalog"/>. Tests pass other needs, links or shared
-        /// paths to show that a dropped requirement, a dropped link or a mirrored list is caught.
-        /// </summary>
         internal static Result Analyse(string volundDll, Catalog catalog, SharedPath[] shared = null,
             Func<Dependency, IReadOnlyList<Need>> needs = null, IReadOnlyList<ServiceLink> links = null)
         {
@@ -124,7 +82,6 @@ namespace Volund.Check
             resolver.AddSearchDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(volundDll)));
             using AssemblyDefinition assembly = AssemblyDefinition.ReadAssembly(volundDll, new ReaderParameters { AssemblyResolver = resolver, InMemory = true });
             ModuleDefinition module = assembly.MainModule;
-            // Only the library itself has services to attribute; the coverage tests' fixture assemblies have none.
             if (module.GetType("Volund.Registry.ServiceCatalog") == null)
             {
                 var none = new Result();
@@ -273,7 +230,6 @@ namespace Volund.Check
                     if (i.Operand is FieldReference fr)
                     {
                         string entry = EntryOf(fr);
-                        // Asking whether an entry resolved uses no game member.
                         bool check = i.Next?.Operand is MethodReference next && next.Name == "get_Resolved" &&
                                      next.DeclaringType.FullName == "Volund.Registry.Dependency";
                         if (entry != null && !check)
@@ -321,7 +277,6 @@ namespace Volund.Check
                             md.DeclaringType.Interfaces.Any(x => x.InterfaceType.Name.StartsWith("IEnumerator", StringComparison.Ordinal) || x.InterfaceType.Name == "IAsyncStateMachine"))
                             foreach (MethodDefinition x in md.DeclaringType.Methods) edges.Add(new Edge { To = x });
                     }
-                    // A method named in a string: by a type token in the same method, or in its own type (patches by name).
                     if (i.OpCode == OpCodes.Ldstr && i.Operand is string name && _byName.TryGetValue(name, out var named))
                     {
                         foreach (MethodDefinition target in named)
@@ -337,10 +292,8 @@ namespace Volund.Check
             }
 
             private readonly Dictionary<MethodDefinition, HashSet<string>> _singles = new Dictionary<MethodDefinition, HashSet<string>>();
-            // Delegates handed to a service's gate belong to that service alone, whatever else they check inside.
             private readonly HashSet<MethodDefinition> _gated = new HashSet<MethodDefinition>();
 
-            // A field that can hold a binding: not a flag, number, text or installed hook (reading those uses no member).
             private static bool HoldsBinding(FieldDefinition field)
             {
                 TypeReference t = field.FieldType;
@@ -358,7 +311,6 @@ namespace Volund.Check
                         foreach (string s in services) _roots[s].Add(m);
                 foreach (SharedPath boundary in _shared.Where(p => p.Owner != null))
                 {
-                    // A boundary renamed away stops applying, and the findings it hid come back.
                     foreach (MethodDefinition m in _methods.Where(m => m.DeclaringType.FullName + "::" + m.Name == boundary.Target))
                         _roots[boundary.Owner].Add(m);
                 }
@@ -412,8 +364,6 @@ namespace Volund.Check
                 return result;
             }
 
-            // A type belongs to a service when it, or the type it is nested in, holds one of the service's roots
-            // (the adapters nest their subject classes: CreatureBodies.Creature, LooseBodies.Loose).
             private bool OwnsType(TypeDefinition type, string service)
             {
                 TypeDefinition outer = type;
@@ -445,7 +395,6 @@ namespace Volund.Check
                 }
             }
 
-            // Every service this one requires, directly or through a chain of required links.
             private IEnumerable<Service> Required(Service service)
             {
                 var found = new HashSet<Service>();

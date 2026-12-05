@@ -210,11 +210,17 @@ namespace Volund.Game
                 $"distance={hit.distance:R} point={hit.point:F5} normal={hit.normal:F5} fixed={FixedRejection(hit, out _, out _, out _) ?? "accepted"}");
         }
 
-        /// <summary>Find a fixed surface within the gap along the given direction and check clearance to the contact.</summary>
+        /// <summary>Find a fixed surface within the gap along the given direction and check clearance to the contact.
+        /// Each enabled, non-trigger collider attached to the subject's own rigidbody casts one ray; a trigger, or a collider
+        /// on a separate child rigidbody, casts none. Each ray takes its nearest hit without a rigidbody, so a corpse, dropped
+        /// item or limb in front of fixed ground within the gap is skipped. Across colliders the smallest gap wins. A built
+        /// piece without a rigidbody is refused when it is the winning hit; a piece that carries a rigidbody, such as a
+        /// modded kinematic one, is skipped like any rigidbody hit.</summary>
         public static FixedSurface Capture(Component subject, Vector3 direction, float gap, float tolerance, float alignment) =>
             Capture(subject, direction, false, gap, tolerance, alignment, false);
 
-        /// <summary>Find a fixed surface within the gap along the given direction and check clearance to the contact.</summary>
+        /// <summary>Find a fixed surface within the gap along the given direction and check clearance to the contact,
+        /// skipping hits with a rigidbody as the other overload does.</summary>
         public static FixedSurface Capture(Component subject, Vector3 direction, float gap, float tolerance, float alignment, bool trace) =>
             Capture(subject, direction, false, gap, tolerance, alignment, trace);
 
@@ -233,7 +239,7 @@ namespace Volund.Game
             var rb = subject.GetComponent<Rigidbody>();
             if (rb == null) { if (trace) Log("subject has no rigidbody"); return null; }
             RaycastHit best = default;
-            float bestGap = float.PositiveInfinity;
+            var choice = new FixedCapture();
             Vector3 bodyPoint = default;
             foreach (var part in subject.GetComponentsInChildren<Collider>())
             {
@@ -252,24 +258,28 @@ namespace Volund.Game
                     Log($"part={part.name} ray origin={part.bounds.center:F5} extents={part.bounds.extents:F5} direction={direction:F5} length={length:R} mask={Physics.DefaultRaycastLayers} hits={hits.Length}");
                     foreach (var hit in hits.OrderBy(h => h.distance)) LogHit(hit, rb);
                 }
-                float nearest = float.PositiveInfinity;
-                RaycastHit first = default;
-                foreach (var hit in hits)
-                    if (hit.rigidbody != rb && hit.distance < nearest) { nearest = hit.distance; first = hit; }
-                if (first.collider == null) continue;
+                var candidates = new FixedCapture.Hit[hits.Length];
+                for (int i = 0; i < hits.Length; i++)
+                    candidates[i] = new FixedCapture.Hit(hits[i].distance, hits[i].rigidbody != null, hits[i].rigidbody == rb);
+                int index = FixedCapture.First(candidates);
+                if (index < 0) { if (trace) Log($"part={part.name} no hit without a rigidbody"); continue; }
+                var first = hits[index];
                 Vector3 onBody = BodyWorld.Closest.Call(part, first.point);
                 float distance = Vector3.Distance(onBody, first.point);
-                bool skip = distance > gap || distance >= bestGap || worldPoint && Vector3.Distance(first.point, aim) > tolerance;
+                float previous = choice.Gap;
+                bool skip = worldPoint && Vector3.Distance(first.point, aim) > tolerance || !choice.Closer(distance, gap);
                 if (trace) Log($"nearest={first.collider.name}#{first.collider.GetInstanceID()} onBody={onBody:F5} gap={distance:R}/{gap:R} " +
-                    $"previousBest={bestGap:R} aimError={Vector3.Distance(first.point, aim):R} consider={!skip}");
+                    $"previousBest={previous:R} aimError={Vector3.Distance(first.point, aim):R} consider={!skip}");
                 if (skip) continue;
-                bestGap = distance;
                 best = first;
                 bodyPoint = rb.transform.InverseTransformPoint(onBody);
             }
             var reason = FixedRejection(best, out var view, out var id, out var group);
             if (reason != null) { if (trace) Log($"capture rejected: {reason}"); return null; }
             var contact = new FixedSurface(rb, best, view, id, group, bodyPoint, tolerance, alignment);
+            // Invariant: whatever Capture returns, Trace's first recheck (TryError) accepts on the same frame. The picker
+            // looks past bodies on a ray of any length; Trace refuses a full buffer before it filters them.
+            if (!contact.TryError(out _)) { if (trace) Log("capture rejected: first recheck refused the contact"); return null; }
             bool clear = contact.Clear(ToN(best.point - rb.transform.TransformPoint(bodyPoint)), trace);
             if (trace && subject is Character character)
             {
@@ -294,6 +304,8 @@ namespace Volund.Game
                 { Point = point, Normal = normal, LocalPoint = localPoint, LocalNormal = localNormal };
         }
 
+        // Rechecks a contact for TryError and Restore. Capture returns only a contact whose TryError, and so this, accepts
+        // it on the same frame.
         private static bool Trace(Vector3 p, Vector3 n, float tolerance, out RaycastHit hit)
         {
             hit = default;

@@ -5,13 +5,11 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// When the kit answers a request made during an outage, what its storage model compares, and where a body's centre is.
 public class KitTimingAndStorageTests
 {
     private static readonly Source Tag = new("example", "timing");
     private static readonly Vector3 Storage = new(16320, 0, 16320);
 
-    // A request made during a step, from a channel callback, is answered in the next step, not in the one that ran it.
     [Fact]
     public void AnOutageRequestFromACallbackIsAnsweredInTheNextStep()
     {
@@ -28,7 +26,6 @@ public class KitTimingAndStorageTests
         Assert.Equal(OwnerAnswerKind.Unavailable, Assert.Single(answers).Kind);
     }
 
-    // A loaded copy of a retained storage file holds the same contents, so an unchanged save after the load writes nothing.
     [Fact]
     public void AnUnchangedSaveAfterLoadingARetainedCopyWritesNothing()
     {
@@ -42,7 +39,6 @@ public class KitTimingAndStorageTests
         Assert.False(kit.StorageChunkWritten);
     }
 
-    // A field changed from null to empty is a change: the save writes it, and a later reload of that file keeps it empty.
     [Fact]
     public void ANullFieldMadeEmptyIsSavedAsEmpty()
     {
@@ -63,7 +59,6 @@ public class KitTimingAndStorageTests
         Assert.Empty(value);
     }
 
-    // A body's centre is where its machine sees it, from creation and after every change of that view.
     [Fact]
     public void ABodyCentreFollowsItsMachinesViewFromCreation()
     {

@@ -3,7 +3,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Edge cases of receipt retries, non-claim latch answer keeping, and PayerCharged across ending paths.
 public partial class BodyHoldTests
 {
     [Fact]
@@ -13,10 +12,8 @@ public partial class BodyHoldTests
         var toPayer = s.Kit.Link(s.Kit.Server, s.Payer);
         s.Paying = () => toPayer.QueuedBytes = 10240;
         s.Request(1);
-        // Wait for the hold to commit and end while the queue stays full: 1 Committed + 1 Ended kept.
         Assert.True(s.Kit.RunUntil(() => s.Kit.Server.Protocol.KeptCount == 2, 6));
         long refusalsBefore = s.Kit.Server.QueueRefusals;
-        // Let several 1-second receipt retries fire while the queue stays full.
         s.Kit.RunUntil(() => false, 3.5f);
         Assert.True(s.Kit.Server.Protocol.KeptCount <= 2);
         Assert.True(s.Kit.Server.QueueRefusals > refusalsBefore);
@@ -34,7 +31,6 @@ public partial class BodyHoldTests
         using var server = kit.Server.Records(recSource, options);
         using var scope = client.Records(recSource, options);
 
-        // Permanently latch the key first so the client's request produces AlreadyLatched (remaining == 0).
         Assert.Equal(LatchState.Latched, server.TryLatch("gate", 1).State);
         var toClient = kit.Link(kit.Server, client);
         toClient.QueuedBytes = 10240;
@@ -55,7 +51,6 @@ public partial class BodyHoldTests
         s.ServerScope.OperationEnded += endings.Add;
         s.Start();
 
-        // Stop the server's hold service while the hold is running: PayerCharged must remain true.
         s.Kit.Server.StopHolds();
         var stopped = Assert.Single(endings);
         Assert.Equal("Body hold service stopped", stopped.Reason);
@@ -63,7 +58,6 @@ public partial class BodyHoldTests
         Assert.True(stopped.DriveGrantSent);
         Assert.True(stopped.PayerCharged);
 
-        // Now test starting-phase stop: PayerCharged must be false.
         var s2 = new Setup();
         var endings2 = new List<HoldEnding>();
         s2.ServerScope.OperationEnded += endings2.Add;

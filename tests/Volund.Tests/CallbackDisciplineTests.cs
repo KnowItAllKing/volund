@@ -3,18 +3,11 @@ using Mono.Cecil.Cil;
 
 namespace Volund.Tests
 {
-    /// <summary>
-    /// The one callback rule, checked on the built Volund.dll: a consumer delegate (one held by a wrapper type, or one a
-    /// public member takes) is invoked only inside a type marked <c>[CallbackWrapper]</c> (or a closure it creates), in a
-    /// method that enters the guard, leaves it and takes the decision; it is stored nowhere else; and only wrappers enter
-    /// the guard. A synthetic assembly shows the scan reports each kind of breach.
-    /// </summary>
     public class CallbackDisciplineTests
     {
         private const string WrapperAttribute = "CallbackWrapperAttribute";
         private const string GuardType = "Volund.Control.CallbackGuard";
 
-        /// <summary>The built Volund.dll; fails (does not skip) when it is missing or older than its sources.</summary>
         internal static ModuleDefinition Volund()
         {
             string root = RegistryTests.RepoRoot();
@@ -35,8 +28,6 @@ namespace Volund.Tests
             resolver.AddSearchDirectory(Path.GetDirectoryName(dll));
             return ModuleDefinition.ReadModule(dll, new ReaderParameters { AssemblyResolver = resolver });
         }
-
-        // ------------------------------------------------------------------ the scan
 
         internal sealed class Findings
         {
@@ -103,10 +94,6 @@ namespace Volund.Tests
         private static bool Inside(Instruction at, Instruction start, Instruction end) =>
             at.Offset >= start.Offset && (end == null || at.Offset < end.Offset);
 
-        /// <summary>
-        /// Enter, invoke, exit, decide in that order; the invocation inside a try whose finally holds the exit; the
-        /// decision's result returned unchanged. A void method (the terminal path) must be Notify and takes no decision.
-        /// </summary>
         private static string WrapperOrder(MethodDefinition md, int invokeAt, int enterAt, int exitAt, int decideAt)
         {
             var ins = md.Body.Instructions;
@@ -119,7 +106,6 @@ namespace Volund.Tests
             if (terminal) return md.Name == "Notify" && decideAt < 0 ? null : "a void wrapper method must be the terminal Notify, without a decision";
             if (decideAt < 0) return "invokes a consumer delegate without a decision";
             if (decideAt < exitAt) return "decides before the exit";
-            // The decision's value goes straight to ret (possibly through a local and a branch, as debug builds emit).
             Instruction next = ins[decideAt].Next;
             int? local = null;
             for (int guard = 0; next != null && guard < 6; guard++)
@@ -163,7 +149,6 @@ namespace Volund.Tests
         {
             var f = new Findings();
             List<TypeDefinition> types = AllTypes(m).ToList();
-            // What wrappers hold, and every delegate the public surface takes from a consumer.
             foreach (TypeDefinition t in types.Where(IsWrapper))
                 foreach (FieldDefinition fd in t.Fields.Where(x => IsDelegate(x.FieldType)))
                     f.ConsumerTypes.Add(fd.FieldType.FullName);
@@ -182,8 +167,6 @@ namespace Volund.Tests
             {
                 bool wrapper = IsWrapper(t);
                 bool guardItself = t.FullName == GuardType;
-                // The compiler's caches of delegates Volund itself creates (method groups, lambdas without captures) are
-                // not consumer delegates; a closure capturing one is (a display class field), and is reported.
                 bool delegateCache = t.Name == "<>O" || t.Name == "<>c";
                 if (!wrapper && !delegateCache)
                     foreach (FieldDefinition fd in t.Fields.Where(x => f.ConsumerTypes.Contains(x.FieldType.FullName)))
@@ -211,12 +194,10 @@ namespace Volund.Tests
                             if ((mr.Name == "Enter" || mr.Name == "Exit") && !wrapper && !guardItself)
                                 f.GuardEnteredOutside.Add($"{md.FullName} calls {GuardType}::{mr.Name}");
                         }
-                        // A caller that drops a wrapper's decision (the terminal Notify returns none).
                         if (ins[k].OpCode.Code is Code.Call or Code.Callvirt && mr.ReturnType.FullName == "System.Boolean" &&
                             IsWrapperMethod(mr) && k + 1 < ins.Count && ins[k + 1].OpCode.Code == Code.Pop)
                             f.DiscardedDecisions.Add($"{md.FullName} discards the decision of {mr.DeclaringType.Name}::{mr.Name}");
                     }
-                    // A closure a wrapper creates runs only inside that wrapper's guarded call.
                     bool closure = t.Name.StartsWith("<") || md.Name.StartsWith("<");
                     if (!wrapper || closure) continue;
                     foreach (int invocation in invocations)
@@ -229,14 +210,11 @@ namespace Volund.Tests
             return f;
         }
 
-        // ------------------------------------------------------------------ Volund
-
         [Fact]
         public void ConsumerDelegatesAreInvokedOnlyInsideWrappersThroughTheGuard()
         {
             using ModuleDefinition m = Volund();
             Findings f = Scan(m);
-            // The scan knows the consumer shapes (a sanity check that it is looking at the real thing).
             Assert.Contains("Volund.Contracts.Step", f.ConsumerTypes);
             Assert.Contains(f.ConsumerTypes, t => t.Contains("MotionStep"));
             Assert.Contains(f.ConsumerTypes, t => t.Contains("DamageChange") && t.Contains("DamageCause"));
@@ -292,7 +270,6 @@ namespace Volund.Tests
         public void KitGuardsTheCompiledStep()
         {
             using var kit = ReadAssembly(Path.Combine(RegistryTests.RepoRoot(), "src", "Volund.Testing", "bin", RegistryTests.Configuration, "Volund.Testing.dll"));
-            // The kit also accepts test predicates (RunUntil), which run between physics steps.
             var f = Scan(kit, "Volund.Contracts.Step", "Volund.Testing.KitStep");
             Assert.Contains("Volund.Contracts.Step", f.ConsumerTypes);
             Assert.Empty(f.RawInvocations);
@@ -301,8 +278,6 @@ namespace Volund.Tests
             Assert.Empty(f.GuardEnteredOutside);
             Assert.Empty(f.DiscardedDecisions);
         }
-
-        // ------------------------------------------------------------------ the scan itself
 
         private const string Breaches = @"
 namespace Volund.Control

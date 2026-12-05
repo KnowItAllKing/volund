@@ -3,13 +3,10 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// How long the server keeps a record answer that found no queue room.
 public class RecordAnswerKeepTests
 {
     private static readonly Source RecordSource = new("example.answers", "records");
 
-    // The asker gives up after five seconds, and the server keeps the answer no longer than that: a latch answer and
-    // the answer to a read of a missing record are each dropped five seconds after they were kept.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -39,8 +36,6 @@ public class RecordAnswerKeepTests
         if (latch) Assert.Equal(LatchState.NoAnswer, answer!.Value.State);
         else Assert.Null(view);
     }
-    // A claim answer is kept no longer than its claim has left: one that found no room is dropped, not delivered,
-    // once another client may hold the key, and the asker hears NoAnswer at its own deadline.
     [Fact]
     public void AClaimAnswerIsNotDeliveredAfterItsClaimEnds()
     {

@@ -9,7 +9,7 @@ public class KeptSendTests
     private static readonly Source Other = new("mod.example", "other");
     private static readonly Source Third = new("mod.example", "third");
     private static readonly byte[] One = { 1 };
-    private const int SourceFrameOverhead = 11 + 18; // Header and UTF-8 channel key.
+    private const int SourceFrameOverhead = 11 + 18;
 
     private static NetKit Ready(int clients = 1, int seed = 1, NetKitOptions options = null, int? expectedReady = null)
     {
@@ -69,10 +69,9 @@ public class KeptSendTests
 
         var payload = new byte[] { 42, 7 };
         Assert.Equal(SendResult.Queued, server.ToPeer(a.Peer, payload));
-        payload[0] = 99; // Mutating caller buffer after Queued must not alter the kept frame.
+        payload[0] = 99;
         Assert.Equal(0, kit.Server.QueueRefusals);
 
-        // Broadcast: B receives immediately (Sent), A is kept (Queued) -> overall Queued (all accepted).
         Assert.Equal(SendResult.Queued, server.ToAll(new byte[] { 5 }, out var each));
         Assert.Equal(SendResult.Queued, each[a.Peer]);
         Assert.Equal(SendResult.Sent, each[b.Peer]);
@@ -106,17 +105,14 @@ public class KeptSendTests
         Assert.Equal(SendResult.NotConnected, server.ToPeer(99999, One));
         Assert.Equal(SendResult.NoPeerSupport, server.ToPeer(mismatch.Peer, One));
 
-        // Frame larger than the 8,128-byte cap can never pass even on an empty queue: refused and counted, not kept.
         Assert.Equal(SendResult.RateLimited, server.ToPeer(good.Peer, new byte[8192]));
         Assert.Equal(1, kit.Server.QueueRefusals);
 
-        // Loopback rate limit still refuses with RateLimited and increments RateDrops, not QueueRefusals.
         for (int i = 0; i < 200; i++) Assert.Equal(SendResult.Queued, server.ToServer(One));
         Assert.Equal(SendResult.RateLimited, server.ToServer(One));
         Assert.Equal(1, kit.Server.RateDrops);
         Assert.Equal(1, kit.Server.QueueRefusals);
 
-        // Relays are never kept, even on a channel opened with KeepSeconds > 0.
         kit.Link(kit.Server, good).QueuedBytes = 10240;
         Assert.Equal(SendResult.Sent, client.ToPeer(good.Peer, One));
         kit.Step();
@@ -143,7 +139,6 @@ public class KeptSendTests
         using var clientB = client.Open(Other, 8192, m => orderB.Add(m.Payload[0]));
 
         var link = kit.Link(kit.Server, client);
-        // Leave 1,000 bytes of room: a 2,000-byte frame does not fit, a 10-byte frame does.
         link.QueuedBytes = 7128;
 
         var big = new byte[2000]; big[0] = 1;
@@ -151,17 +146,13 @@ public class KeptSendTests
         var otherSmall = new byte[10]; otherSmall[0] = 9;
 
         Assert.Equal(SendResult.Queued, serverA.ToPeer(client.Peer, big));
-        // Even though small fits in 1,000 bytes of room, it must wait behind big on channel A.
         Assert.Equal(SendResult.Queued, serverA.ToPeer(client.Peer, small));
-        // Channel B has no kept frame ahead of it, so otherSmall goes out immediately.
         Assert.Equal(SendResult.Sent, serverB.ToPeer(client.Peer, otherSmall));
 
         kit.Step();
         Assert.Empty(orderA);
         Assert.Equal(new[] { 9 }, orderB);
 
-        // Even after another flush with 1,000 bytes of room, channel A stays blocked behind big,
-        // while a kept frame on channel B that fits in 1,000 bytes still flushes.
         link.QueuedBytes = 10240;
         Assert.Equal(SendResult.Queued, serverB.ToPeer(client.Peer, new byte[] { 10 }));
         link.QueuedBytes = 7128;
@@ -170,7 +161,6 @@ public class KeptSendTests
         Assert.Empty(orderA);
         Assert.Equal(new[] { 9, 10 }, orderB);
 
-        // Once room returns for big, channel A drains in strict submission order.
         link.QueuedBytes = 0;
         kit.Step();
         kit.Step();
@@ -195,8 +185,6 @@ public class KeptSendTests
             Assert.Equal(SendResult.Queued, server.ToPeer(client.Peer, data));
         }
 
-        // With QueuedBytes = 0, each 3,000-byte frame (+ header + key + 64 overhead ~3,090 B) fits at most two per update
-        // without crossing 8,128 bytes.
         link.QueuedBytes = 0;
         int sendsBefore = kit.Trace.Count(e => e.Kind == "send" && e.From == kit.Server.Peer && e.To == client.Peer);
         kit.Step();
@@ -228,28 +216,22 @@ public class KeptSendTests
         kit.Link(kit.Server, a).QueuedBytes = 10240;
         kit.Link(kit.Server, b).QueuedBytes = 10240;
 
-        // Frame bound: 64 frames across both channels for client A.
         for (int i = 0; i < ChannelOptions.MaxKeptFramesPerConnection; i++)
             Assert.Equal(SendResult.Queued, (i % 2 == 0 ? serverA : serverB).ToPeer(a.Peer, new[] { (byte)i }));
         Assert.Equal(SendResult.RateLimited, serverA.ToPeer(a.Peer, One));
         Assert.Equal(1, kit.Server.QueueRefusals);
 
-        // Broadcast now queues for B (under bound) and refuses A (at bound) -> Partial.
         Assert.Equal(SendResult.Partial, serverA.ToAll(new byte[] { 77 }, out var results));
         Assert.Equal(SendResult.RateLimited, results[a.Peer]);
         Assert.Equal(SendResult.Queued, results[b.Peer]);
         Assert.Equal(2, kit.Server.QueueRefusals);
 
-        // Byte bound on client B: 65,536 frame bytes max.
-        // Client B already holds 1 small frame; fill with 7,000-byte payloads across three channels (each stays under
-        // its 32,768-byte share) until the byte bound refuses.
         var rotation = new[] { serverA, serverB, serverC };
         int queuedBig = 0;
         while (rotation[queuedBig % 3].ToPeer(b.Peer, new byte[7000]) == SendResult.Queued) queuedBig++;
-        Assert.Equal(9, queuedBig); // 9 * ~7,030 + 30 = ~63,300 <= 65,536; 10th crosses 65,536.
+        Assert.Equal(9, queuedBig);
         Assert.Equal(3, kit.Server.QueueRefusals);
 
-        // Drain both clients and verify kept frames arrive.
         kit.Link(kit.Server, a).QueuedBytes = 0;
         kit.Link(kit.Server, b).QueuedBytes = 0;
         Assert.True(kit.RunUntil(() => seenA.Count == ChannelOptions.MaxKeptFramesPerConnection && seenB.Count == 1 + queuedBig, 2));
@@ -316,7 +298,6 @@ public class KeptSendTests
         kit.Link(kit.Server, a).QueuedBytes = 10240;
         Assert.Equal(SendResult.Queued, server.ToPeer(handleA, new byte[] { 1 }));
 
-        // Client A leaves and rejoins with the EXACT same peer ID and same player: kept frame must drop and never arrive.
         kit.Relog(a, oldPeerA);
         kit.Link(kit.Server, a).QueuedBytes = 0;
         for (int i = 0; i < 6; i++) kit.Step();
@@ -327,12 +308,10 @@ public class KeptSendTests
         Assert.Equal(new byte[] { 1 }, drop1.Payload);
         Assert.Equal(1, kit.Server.KeptDrops);
 
-        // Stale handle from before relog is refused as NotConnected, not kept.
         kit.Link(kit.Server, a).QueuedBytes = 10240;
         Assert.Equal(SendResult.NotConnected, server.ToPeer(handleA, new byte[] { 2 }));
         Assert.Equal(0, kit.Server.QueueRefusals);
 
-        // Channel dispose drops kept frames with ChannelClosed.
         var handleB = kit.Server.Protocol.Connection(b.Peer);
         kit.Link(kit.Server, b).QueuedBytes = 10240;
         Assert.Equal(SendResult.Queued, server.ToPeer(handleB, new byte[] { 3 }));
@@ -345,7 +324,6 @@ public class KeptSendTests
         Assert.Equal(KeptDropReason.ChannelClosed, drops[1].Reason);
         Assert.Equal(2, kit.Server.KeptDrops);
 
-        // Server restart drops everything kept and never sends after clients reconnect.
         var restartDrops = new List<KeptSendDrop>();
         using var server2 = kit.Server.Open(Source, 64, _ => { }, new ChannelOptions { KeepSeconds = 10, OnDropped = restartDrops.Add });
         kit.Link(kit.Server, b).QueuedBytes = 10240;
@@ -357,11 +335,9 @@ public class KeptSendTests
         Assert.Empty(seenB);
         Assert.Equal(3, oldProtocol.KeptDrops);
         var restartDrop = Assert.Single(restartDrops);
-        // A restart ends the session (the game: PeerNetwork.Stop -> PeerProtocol.Shutdown -> Reset).
         Assert.Equal(KeptDropReason.SessionEnded, restartDrop.Reason);
         Assert.Equal(new byte[] { 4 }, restartDrop.Payload);
 
-        // An abrupt protocol reset (world change or plugin unload) drops kept frames with SessionEnded.
         var sessionDrops = new List<KeptSendDrop>();
         using var server3 = kit.Server.Open(Source, 64, _ => { }, new ChannelOptions { KeepSeconds = 10, OnDropped = sessionDrops.Add });
         kit.Link(kit.Server, b).QueuedBytes = 10240;
@@ -384,18 +360,15 @@ public class KeptSendTests
             SyncRefill = SyncRefillMode.Instant });
         var client = kit.Clients[0];
         var link = kit.Link(kit.Server, client);
-        // Join starts world-sync refill to 10,240 plus the server's 9-byte Hello (+ 64-byte RPC envelope).
         Assert.Equal(10240 + 9 + Volund.Net.PeerProtocol.SocketOverhead, link.QueuedBytes);
         Assert.Equal(20480, link.SyncBacklogBytes);
 
-        // Over the first second at 20,480 B/s, the backlog keeps refilling to 10,240 whenever the queue reaches 8,192.
         for (int i = 0; i < 40; i++)
         {
             kit.Step(0.02f);
             Assert.InRange(link.QueuedBytes, 8192 + 1, 10240 + 256);
         }
 
-        // Once the backlog drains (30,720 B at 20,480 B/s = 1.5 s total, plus handshake), the queue drains to 0.
         Assert.True(kit.RunUntil(() => link.SyncBacklogBytes == 0 && link.QueuedBytes == 0, 3));
     }
 
@@ -404,7 +377,6 @@ public class KeptSendTests
     [InlineData(SyncRefillMode.Instant)]
     public void RefillModeRefusesUnkeptSendsAndDeliversKeptSendsAfterSyncDrains(SyncRefillMode mode)
     {
-        // ~1.5 s of world-sync backlog after join at 20,480 B/s.
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
@@ -426,7 +398,6 @@ public class KeptSendTests
         Assert.Equal(SendResult.Sent, clientKept.ToServer(One));
         kit.Step();
 
-        // Both handlers ran during join sync: unkept was refused and counted; kept was queued.
         Assert.Equal(SendResult.RateLimited, unkeptReply);
         Assert.Equal(SendResult.Queued, keptReply);
         Assert.Equal(1, kit.Server.QueueRefusals - refusalsBefore);
@@ -447,7 +418,6 @@ public class KeptSendTests
     [InlineData(SyncRefillMode.Instant)]
     public void RefillModeEnforcesOrderBoundsDeadlineLeaveAndRestart(SyncRefillMode mode)
     {
-        // Continuous refill for testing order, bounds, deadline, leave and restart.
         var kit = new NetKit(2, options: new NetKitOptions { JoinSyncBytes = 200000, QueueDrainBytesPerSecond = 20000, SyncRefill = mode });
         var a = kit.Clients[0];
         var b = kit.Clients[1];
@@ -465,14 +435,12 @@ public class KeptSendTests
         using var cA2 = a.Open(Other, 4096, m => seenA.Add(m.Payload[0]));
         using var cB = b.Open(Source, 4096, m => seenB.Add(m.Payload[0]));
 
-        // Deadline expires while refill is still active.
         Assert.Equal(SendResult.Queued, chShort.ToPeer(a.Peer, new byte[] { 99 }));
         kit.Step(0.6f);
         Assert.Single(dropsShort);
         Assert.Equal(KeptDropReason.Expired, dropsShort[0].Reason);
         Assert.Equal(1, kit.Server.KeptDrops);
 
-        // Order under refill: large frame then small frames on chLong to client A; when backlog is shortened, they drain in order.
         var big = new byte[3000]; big[0] = 10;
         Assert.Equal(SendResult.Queued, chLong.ToPeer(a.Peer, big));
         Assert.Equal(SendResult.Queued, chLong.ToPeer(a.Peer, new byte[] { 11 }));
@@ -481,14 +449,12 @@ public class KeptSendTests
         Assert.True(kit.RunUntil(() => seenA.Count == 3, 2));
         Assert.Equal(new byte[] { 10, 11, 12 }, seenA);
 
-        // Bounds under refill on client B: 64-frame bound (two channels of 32) refuses the 65th and counts QueueRefusals.
         long refusalsBefore = kit.Server.QueueRefusals;
         for (int i = 0; i < ChannelOptions.MaxKeptFramesPerConnection; i++)
             Assert.Equal(SendResult.Queued, (i % 2 == 0 ? chLong : chLong2).ToPeer(b.Peer, new[] { (byte)i }));
         Assert.Equal(SendResult.RateLimited, chLong.ToPeer(b.Peer, One));
         Assert.Equal(1, kit.Server.QueueRefusals - refusalsBefore);
 
-        // Client B leaves and rejoins with the same peer ID while 64 frames are kept -> all 64 dropped, never sent.
         long peerB = b.Peer;
         kit.Relog(b, peerB);
         kit.Link(kit.Server, b).SyncBacklogBytes = 0;
@@ -499,7 +465,6 @@ public class KeptSendTests
         Assert.All(dropsA, d => Assert.Equal(KeptDropReason.Disconnected, d.Reason));
         Assert.Equal(1 + ChannelOptions.MaxKeptFramesPerConnection, kit.Server.KeptDrops);
 
-        // Server restart while frames are kept in refill mode drops everything and refills again on reconnect.
         var restartDrops = new List<KeptSendDrop>();
         using var chRestart = kit.Server.Open(new Source("mod.example", "restart"), 64, _ => { },
             new ChannelOptions { KeepSeconds = 20, OnDropped = restartDrops.Add });
@@ -517,15 +482,12 @@ public class KeptSendTests
         Assert.Equal(3, seenA.Count);
     }
 
-    // Steps until world sync holds the queue above 8,192. The instant mode is already there; in the game mode the
-    // queue dips between checks, so a test that needs a full queue waits for one.
     internal static void Busy(NetKit kit, KitLink link) =>
         Assert.True(kit.RunUntil(() => link.QueuedBytes > KitLink.SyncRefillThreshold, 1));
 
     private static int ServerSends(NetKit kit, KitMachine client) =>
         kit.Trace.Count(e => e.Kind == "send" && e.From == kit.Server.Peer && e.To == client.Peer);
 
-    // Fills the connection's byte budget with 7,000-byte payloads across three channels, each under its share.
     private static int FillBytes(Channel[] channels, long peer)
     {
         int count = 0;
@@ -546,7 +508,6 @@ public class KeptSendTests
         using var other = kit.Server.Open(Other, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
         using var third = kit.Server.Open(Third, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5 });
         kit.Link(kit.Server, client).QueuedBytes = 10240;
-        // Two channels at exactly their 32,768-byte shares: 65,536 exactly.
         for (int i = 0; i < 4; i++)
         {
             Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, new byte[8000 - SourceFrameOverhead]));
@@ -555,7 +516,6 @@ public class KeptSendTests
         Assert.Equal(SendResult.Queued, channel.ToPeer(client.Peer, new byte[768 - SourceFrameOverhead]));
         Assert.Equal(SendResult.Queued, other.ToPeer(client.Peer, new byte[768 - SourceFrameOverhead - 1]));
         Assert.Equal(0, kit.Server.QueueRefusals);
-        // A third channel, well under its share, meets the connection's budget.
         Assert.Equal(SendResult.RateLimited, third.ToPeer(client.Peer, One));
         Assert.Equal(1, kit.Server.QueueRefusals);
     }
@@ -570,7 +530,6 @@ public class KeptSendTests
         using var rx = client.Open(Source, 8192, m => got.Add(m.Payload[0]));
         var link = kit.Link(kit.Server, client);
         link.QueuedBytes = 10240;
-        // The two frame sizes fit together only if the first frame's envelope is ignored.
         var first = new byte[4050 - SourceFrameOverhead];
         var second = new byte[4050 - SourceFrameOverhead];
         first[0] = 1;

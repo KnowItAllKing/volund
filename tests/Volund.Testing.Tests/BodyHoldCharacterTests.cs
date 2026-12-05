@@ -3,8 +3,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// A connection with no character on the server (just joined, dead, respawning) pays under its peer ID, and under its
-// player ID once its character arrives. Its slots count under both, so the change frees none.
 public partial class BodyHoldTests
 {
     private static (NetKit Kit, KitMachine Client, BodyHoldScope Scope) OnePayer()
@@ -53,10 +51,6 @@ public partial class BodyHoldTests
         Assert.Equal((4, 1), (paid, refused));
     }
 
-    // Across a relog the old connection's live holds and unsettled receipts stay keyed by its player ID. The new
-    // connection is a separate client reporting the same player, so no old ticket can query and move an operation onto
-    // it. Until its character arrives it pays under its own peer ID, and the old holds and receipts do not count: four
-    // more are admitted. Once the character arrives the old two holds and two receipts fill the cap on their own.
     [Fact]
     public void ARelogWithoutACharacterPaysUnderTheNewConnectionAlone()
     {
@@ -84,7 +78,6 @@ public partial class BodyHoldTests
         }
         (int, int) Server() => (CountEntries(server, "operations"), CountEntries(server, "receipts"));
 
-        // Two live holds, and two short ones whose end the payer never hears: their receipts stay on the server.
         Ask(old, 0, 30); Ask(old, 1, 30); Ask(old, 2, 1); Ask(old, 3, 1);
         Assert.True(kit.RunUntil(() => paid == 4, 3));
         kit.Link(kit.Server, before).Hold();
@@ -104,7 +97,6 @@ public partial class BodyHoldTests
         Assert.Equal(8, paid);
         Assert.Equal((6, 2), Server());
 
-        // Free the window's four: only the old connection's holds and receipts remain.
         foreach (var t in window.Where(t => decided[t.Id] == HoldOutcomeKind.Committed)) Assert.True(scope.Release(t.Id));
         Assert.True(kit.RunUntil(() => Server() == (2, 2), 3));
         kit.CharacterDelay = .1;
@@ -114,7 +106,6 @@ public partial class BodyHoldTests
         Assert.Equal(HoldOutcomeKind.Aborted, Decision(Ask(scope, 9, 20)));
         Assert.Equal(8, paid);
 
-        // Control: once the old holds have ended (30 s) and their receipts expired (60 s later), the same request is admitted.
         Assert.True(kit.RunUntil(() => Server() == (0, 0), 95));
         Assert.Equal(HoldOutcomeKind.Committed, Decision(Ask(scope, 9, 20)));
         Assert.Equal(9, paid);

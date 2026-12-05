@@ -3,11 +3,6 @@ using Mono.Cecil.Cil;
 
 namespace Volund.Tests;
 
-/// <summary>
-/// No 1.0.32 client sends "PlayerID": it writes its player ID on its own character (Player.SetPlayerID), and the
-/// server reads it there, from the character that connection owns, or reports 0. The game's object type cannot be built outside Unity (its type initializer calls the
-/// engine), so these read the built adapter; Volund.Testing.Tests runs the same rule on the kit's server.
-/// </summary>
 public class ReportedPlayerIdTests
 {
     private static MethodDefinition Method(string type, string name, Func<MethodDefinition, bool> pick) =>
@@ -28,14 +23,11 @@ public class ReportedPlayerIdTests
         var code = RemoteIdentity();
         int call = code.FindIndex(i => Calls(i, "Volund.Game.BodyPeers", "Identify"));
         Assert.True(call > 0, "Identify(ZNetPeer) does not read the character through BodyPeers.Identify.");
-        // Arguments: the current network, then this peer's own ID (the id field read from the peer argument).
         int sender = code.FindLastIndex(call, i => Reads(i, "id"));
         Assert.True(sender > 0 && code[sender + 1].OpCode == OpCodes.Ldarg_1, "The sender is not the identified peer's own ID.");
         Assert.Contains(code.Take(sender), i => Reads(i, "net"));
     }
 
-    // ZNetPeer.m_playerID is set only by the "PlayerID" call, which no 1.0.32 client sends, and it takes any number with
-    // no tie to an owned character. Volund never reads it or declares it: without an owned character the ID is 0.
     [Fact]
     public void ThePeerPlayerFieldIsNeverRead()
     {
@@ -48,8 +40,6 @@ public class ReportedPlayerIdTests
         Assert.Empty(uses);
     }
 
-    // A ready peer is identified with or without a character: after a join, on the respawn screen, after death. Only
-    // the player ID reads zero then.
     [Fact]
     public void APeerWithoutACharacterIsStillIdentified()
     {
@@ -66,8 +56,6 @@ public class ReportedPlayerIdTests
         Assert.Contains(after, i => i.OpCode == OpCodes.Ldc_I4_1);
     }
 
-    // BodyPeers.Identify keeps a character's ID only while the asking connection owns that character, so a client that
-    // reports someone else's character, or one the server has not received, gives no ID.
     [Fact]
     public void OnlyACharacterTheSenderOwnsGivesAnId()
     {
@@ -76,7 +64,6 @@ public class ReportedPlayerIdTests
         int id = code.FindIndex(i => Calls(i, "Volund.Game.BodyWorld", "CharacterIdentity"));
         Assert.True(owner > 0 && id > owner, "The owner is not checked before the character's ID is read.");
         Assert.Equal(OpCodes.Ldarg_1, code[owner + 1].OpCode);
-        // Equal owner: the character's ID. Any other owner: zero.
         var compare = code[owner + 2];
         var (same, other) = compare.OpCode == OpCodes.Beq || compare.OpCode == OpCodes.Beq_S ? ((Instruction)compare.Operand, compare.Next) :
             compare.OpCode == OpCodes.Bne_Un || compare.OpCode == OpCodes.Bne_Un_S ? (compare.Next, (Instruction)compare.Operand) :
@@ -85,8 +72,6 @@ public class ReportedPlayerIdTests
         Assert.True(code.IndexOf(same) <= id, $"An equal owner does not lead to the character's ID ({same}).");
     }
 
-    // The game creates every object a client spawns under that client's session ID, which is the server's ID for the
-    // connection. A character the sender owns but did not create (taken over through replicated ownership) gives no ID.
     [Fact]
     public void OnlyACharacterTheSenderCreatedGivesAnId()
     {

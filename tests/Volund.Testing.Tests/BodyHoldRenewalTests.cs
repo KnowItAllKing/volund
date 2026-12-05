@@ -68,7 +68,6 @@ public partial class BodyHoldTests
         Assert.Equal(count, group.Outcomes.Count);
     }
 
-    // Between 0.5 and 1 s the second arm, 2R + 1, decides the minimum.
     [Theory]
     [InlineData(.75, 2.5)]
     [InlineData(.9, 2.8)]
@@ -78,7 +77,6 @@ public partial class BodyHoldTests
         _ = new Population(1, false, resend, minimum);
     }
 
-    // A resend interval above 2 s is refused whatever the confirmation period.
     [Theory]
     [InlineData(2.5, 60)]
     [InlineData(10, 1000)]
@@ -139,7 +137,6 @@ public partial class BodyHoldTests
             kit.Load(g.Destination, b);
             kit.Handoff(b, g.Destination, kit.Server);
         }
-        // Tick the hold coordinator on the reassigned view before in-flight positions arrive.
         kit.Server.Holds.Service.Update();
         Assert.Equal(120, g.Bodies.Count(b => b.OwnerSeenBy(kit.Server) == g.Destination.Peer));
         Assert.True(kit.RunUntil(() => g.Bodies.All(b => b.OwnerSeenBy(kit.Server) != g.Destination.Peer), .5f));
@@ -238,7 +235,6 @@ public partial class BodyHoldTests
         var connection = s.Owner.Protocol.Connection(s.Kit.Server.Peer);
         s.OwnerScope.Receive(connection, true, clear);
         Assert.Equal(revision, s.Body.Views[s.Owner].DataRevision);
-        // An in-flight object update can restore old bytes after the clear.
         s.Kit.SetData(s.Body, s.Owner, HoldNote.Name, s.Body.DataSeenBy(s.Payer, HoldNote.Name));
         revision = s.Body.Views[s.Owner].DataRevision;
         s.OwnerScope.Receive(connection, true, clear);
@@ -267,7 +263,6 @@ public partial class BodyHoldTests
     public void DispatchOrdersUrgentRenewalFirstStartRetryOrdinaryRenewalAndClear()
     {
         var s = new Setup(stationary: true);
-        // Both later bodies reach the server first, so the clear below is still queued when they start.
         var retryBody = s.Kit.Spawn("retry", default, s.Owner);
         var firstBody = s.Kit.Spawn("first", default, s.Owner);
         Assert.True(s.Kit.RunUntilServerHas(retryBody) && s.Kit.RunUntilServerHas(firstBody));
@@ -277,19 +272,16 @@ public partial class BodyHoldTests
         var clear = s.Body.Key;
         Assert.True(s.ServerScope.Release(ended.Id));
         s.Kit.Link(s.Kit.Server, s.Owner).Loss = 1;
-        // The first attempt to send a clear is lost, leaving the real clear in the dispatch queue.
         s.Kit.Step();
         s.Kit.Link(s.Kit.Server, s.Owner).Loss = 0;
         var retry = retryBody.Key;
         s.PayerScope.Request(retry, Array.Empty<byte>(), 10, () => true, _ => {}, _ => {});
         bool LiveSent(ObjectKey key) => s.Kit.Trace.Any(t => t.Kind == "send" && Message(t) is { Op: HoldOp.Live } f && f.Target.Equals(key));
         Assert.True(s.Kit.RunUntil(() => LiveSent(retry), .5f));
-        // Keep the first start receipt outstanding while the next body starts.
         s.Kit.Unload(s.Owner, s.Kit.Find(retry));
         var first = firstBody.Key;
         s.PayerScope.Request(first, Array.Empty<byte>(), 10, () => true, _ => {}, _ => {});
         Assert.True(s.Kit.RunUntil(() => LiveSent(first), .5f));
-        // All candidates are due together, in reverse priority order except the two real starts.
         var dispatch = service.Dispatch;
         var now = s.Kit.Elapsed;
         var ordinary = new ObjectKey(5, 100);
@@ -327,7 +319,6 @@ public partial class BodyHoldTests
         }
         else
         {
-            // Keep the excess body's revision fixed while it regains a renewal slot.
             kit.Handoff(g.Bodies[0], null, kit.Server);
             kit.Step();
             kit.Handoff(g.Bodies[0], g.Destination, kit.Server);

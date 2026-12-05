@@ -4,10 +4,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// A hold service that stops on one machine (an outage there) and starts afresh, as the plugin does once the service is
-// usable again. Only that machine stops. Nothing from before the stop resumes, a re-registered scope with the same
-// source picks up no old operation, and the kit's monitors hold throughout: no body driven by two machines, no hold paid
-// twice. Record objects stay on the server.
 public partial class BodyHoldTests
 {
     private static readonly Source Ledger = new("example", "ledger");
@@ -36,9 +32,6 @@ public partial class BodyHoldTests
         machine.StartHolds();
     }
 
-    // The payer stops while its paid hold runs. Its ticket ends once, charge kept; the server ends the operation on the
-    // payer's release; replies for it never reach the scope registered again with the same source, and that scope's own
-    // hold on the same body runs and is paid once.
     [Fact]
     public void APayerRestartInAPaidRunningHoldEndsItOnceAndResumesNothing()
     {
@@ -57,7 +50,6 @@ public partial class BodyHoldTests
         s.Payer.StartHolds();
 
         var again = s.Payer.Holds.Register(Source, new Rules());
-        // The server's kept Ended and its receipt replays for the old operation are all ignored.
         s.Kit.RunUntil(() => false, 3);
         Assert.Equal(2, s.Outcomes.Count);
         Assert.Equal((1, 0), (s.Debits, s.Refunds));
@@ -72,8 +64,6 @@ public partial class BodyHoldTests
         RecordsStayOnTheServer(s.Kit);
     }
 
-    // The payer stops after paying and before it hears Committed. Its ticket aborts and refunds once, whatever the server
-    // does with the payment it had already received; the restarted payer is never asked to pay for it again.
     [Fact]
     public void APayerRestartBetweenPaymentAndCommitRefundsOnceAndNeverPaysAgain()
     {
@@ -99,10 +89,6 @@ public partial class BodyHoldTests
         RecordsStayOnTheServer(s.Kit);
     }
 
-    // The owner stops while it drives a paid hold. The server, which did not stop, keeps renewing the operation to that
-    // owner, now with the owner's new probe stamps; the scope registered again with the same source never restores or
-    // drives it. The payer keeps its charge and hears Ended at the deadline. The re-registered owner then runs a new hold
-    // on the same body.
     [Fact]
     public void AnOwnerRestartInAPaidRunningHoldNeverDrivesTheOldOperationAgain()
     {
@@ -131,10 +117,6 @@ public partial class BodyHoldTests
         RecordsStayOnTheServer(s.Kit);
     }
 
-    // The server stops while a paid hold runs. The payer hears Ended once, charge kept. The restarted server, with a scope
-    // registered again under the same source, answers the old operation's late frames as gone and admits nothing for them;
-    // its own revisions stay above the old ones, and its first grant for the body waits for the old grant to lapse, so
-    // the owner never drives the body under two grants.
     [Fact]
     public void AServerRestartInAPaidRunningHoldEndsItOnceAndFencesTheBody()
     {
@@ -157,7 +139,6 @@ public partial class BodyHoldTests
         Assert.Equal(HoldOutcomeKind.Ended, s.Outcomes[1]);
         Assert.Equal((1, 0), (s.Debits, s.Refunds));
 
-        // The old operation's frames, arriving late at the new server: a request, a payment, a start receipt.
         var payer = s.Kit.Server.Protocol.Connection(s.Payer.Peer);
         var owner = s.Kit.Server.Protocol.Connection(s.Owner.Peer);
         var request = new HoldFrame { Op = HoldOp.Request, Id = ticket.Id, Receipt = Guid.NewGuid(), Target = s.Body.Key,
@@ -179,8 +160,6 @@ public partial class BodyHoldTests
         RecordsStayOnTheServer(s.Kit);
     }
 
-    // A server stop and restart while the body changes owner: the new server grants the body to its new owner only after
-    // the old owner's grant has lapsed. The kit's dual-drive monitor fails the step if both machines drive it.
     [Fact]
     public void AServerRestartNeverLetsTwoOwnersDriveOneBody()
     {
@@ -207,7 +186,6 @@ public partial class BodyHoldTests
         kit.Server.StartHolds();
         var restarted = new Rules();
         kit.Server.Holds.Register(Source, restarted);
-        // The first owner's grant is still live: the new server fences the body for it.
         var service = kit.Server.Holds.Service;
         Assert.True(service.Authority.Wait(body.Key, service.World.Now) > 0);
         if (body.Loaded(second) == null) kit.Load(second, body);
@@ -221,7 +199,6 @@ public partial class BodyHoldTests
         RecordsStayOnTheServer(kit);
     }
 
-    // BodyHolds.LongestConfirmSeconds carries across the restart: it never decreases, even before any new registration.
     [Fact]
     public void TheLongestConfirmationCarriesAcrossARestart()
     {
@@ -235,8 +212,6 @@ public partial class BodyHoldTests
         Assert.Equal(7, s.Owner.Holds.LongestConfirmSeconds);
     }
 
-    // A restarted payer continues the request numbering, so a server that did not stop admits its first request at once
-    // instead of discarding it as a repeat of a number it has seen.
     [Fact]
     public void ARestartedPayerIsAdmittedAtOnce()
     {
@@ -254,7 +229,6 @@ public partial class BodyHoldTests
         Assert.Equal(HoldOutcomeKind.Committed, outcomes[0].Kind);
     }
 
-    // The fence of IDs a stopped service leaves is bounded and lapses.
     [Fact]
     public void RetiredIdsAreBoundedAndLapse()
     {

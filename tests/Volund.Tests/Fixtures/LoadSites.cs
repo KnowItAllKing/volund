@@ -1,4 +1,3 @@
-// Compiled and inspected as IL. The tests never load this library or run its methods.
 using System;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -86,7 +85,6 @@ public static class LoadSites
     public static string QualifiedCulture() => "Fixture.Type, Fixture, Culture=neutral";
     public static Type[] AllTypes(Assembly a) => a.GetTypes();
 
-    // Both members are permitted only at specific callers in Volund.dll.
     public static Type OtherAssemblyLookup(Assembly a, string name) => a.GetType(name, false);
     public static Delegate OtherMethodBinding(Type type, MethodInfo method) => Delegate.CreateDelegate(type, null, method);
 }

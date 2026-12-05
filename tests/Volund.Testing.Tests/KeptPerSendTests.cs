@@ -5,8 +5,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// The per-send kept form (Channel.ToPeer with a keep time, replace key and tag), the per-channel share, the kept-sent
-// counter and OnSent, and kept frames across a service outage and unload. Each kit test runs in both refill modes.
 public class KeptPerSendTests
 {
     private static readonly Source Source = new("mod.example", "kept");
@@ -41,7 +39,6 @@ public class KeptPerSendTests
         Assert.Equal(0, kit.Server.Protocol.KeptCount);
         Assert.Equal(SendResult.Queued, kept.ToPeer(c, One, 5));
         Assert.Equal(SendResult.Queued, kept.ToPeer(c, One, 0.25));
-        // Only on a channel opened with a keep time, and only from the server.
         Assert.Throws<InvalidOperationException>(() => plain.ToPeer(c, One, 1));
         using var clientSide = client.Open(Source, 64, _ => { }, new ChannelOptions { KeepSeconds = 5 });
         Assert.Equal(SendResult.Unavailable, clientSide.ToPeer(client.Protocol.Connection(kit.Server.Peer), One, 1));
@@ -91,7 +88,6 @@ public class KeptPerSendTests
 
         Assert.Equal(SendResult.Queued, channel.ToPeer(ca, new byte[] { 1 }, 5, "health", "first"));
         Assert.Equal(SendResult.Queued, channel.ToPeer(ca, new byte[] { 2 }, 5, tag: "plain"));
-        // The same key on another channel or to another connection is a different frame.
         Assert.Equal(SendResult.Queued, other.ToPeer(ca, new byte[] { 3 }, 5, "health", "other channel"));
         Assert.Equal(SendResult.Queued, channel.ToPeer(cb, new byte[] { 4 }, 5, "health", "other connection"));
         long refusals = kit.Server.QueueRefusals;
@@ -101,7 +97,6 @@ public class KeptPerSendTests
         var replaced = Assert.Single(drops);
         Assert.Equal((KeptDropReason.Replaced, "first", (byte)1, ca), (replaced.Reason, (string)replaced.Tag, replaced.Payload[0], replaced.Connection));
         Assert.Empty(otherDrops);
-        // A replacement is the caller's choice, not a loss: not counted as a kept drop.
         Assert.Equal(0, kit.Server.KeptDrops);
         Assert.Equal(4, kit.Server.Protocol.KeptCount);
 
@@ -109,7 +104,6 @@ public class KeptPerSendTests
         kit.Link(kit.Server, b).QueuedBytes = 0;
         Assert.True(kit.RunUntil(() => seenA.Count == 3 && seenB.Count == 1, 2));
         for (int i = 0; i < 4; i++) kit.Step();
-        // The channel's order: the unkeyed frame, then the replacement at the back; the other channel on its own.
         Assert.Equal(new byte[] { 2, 5 }, seenA.Where(x => x != 3).ToArray());
         Assert.Contains((byte)3, seenA);
         Assert.Equal(new byte[] { 4 }, seenB);
@@ -129,7 +123,6 @@ public class KeptPerSendTests
         using var rx = client.Open(Source, 64, m => seen.Add(m.Payload[0]));
         var link = kit.Link(kit.Server, client);
         var c = Handle(kit, client);
-        // Sent at once, then kept and flushed: both are gone from the server before the next frame with the key.
         Assert.Equal(SendResult.Sent, channel.ToPeer(c, new byte[] { 1 }, 5, "k"));
         link.QueuedBytes = 10240;
         Assert.Equal(SendResult.Queued, channel.ToPeer(c, new byte[] { 2 }, 5, "k"));
@@ -143,8 +136,6 @@ public class KeptPerSendTests
         Assert.Equal(new byte[] { 1, 2, 3 }, seen);
         Assert.Empty(drops);
 
-        // Room again before the library's next update: the newer frame goes at once and the older, unsent one is
-        // replaced; it never arrives.
         link.QueuedBytes = 10240;
         Assert.Equal(SendResult.Queued, channel.ToPeer(c, new byte[] { 4 }, 5, "k", "older"));
         link.QueuedBytes = 0;
@@ -172,7 +163,6 @@ public class KeptPerSendTests
         Assert.Equal(SendResult.Queued, channel.ToPeer(c, new byte[] { 1 }, 1, "pos", 1));
         kit.Step(0.8f);
         Assert.Equal(SendResult.Queued, channel.ToPeer(c, new byte[] { 2 }, 1, "pos", 2));
-        // Past the first frame's deadline (1.0 s) but within the replacement's (1.8 s).
         kit.Step(0.5f);
         Assert.Equal(new[] { (KeptDropReason.Replaced, 1) }, drops.Select(d => (d.Reason, (int)d.Tag)).ToArray());
         Assert.Equal(1, kit.Server.Protocol.KeptCount);
@@ -195,16 +185,13 @@ public class KeptPerSendTests
         kit.Link(kit.Server, client).QueuedBytes = 10240;
         var c = Handle(kit, client);
 
-        // Frames: 32 on one channel, then the share refuses and counts like the connection's budget does.
         for (int i = 0; i < ChannelOptions.MaxKeptFramesPerChannel; i++)
             Assert.Equal(SendResult.Queued, full.ToPeer(c, new[] { (byte)i }, 5, "k" + i, i));
         long refusals = kit.Server.QueueRefusals;
         Assert.Equal(SendResult.RateLimited, full.ToPeer(c, One));
         Assert.Equal(SendResult.KeptFull, full.ToPeer(c, One, 5, tag: "over"));
         Assert.Equal(refusals + 2, kit.Server.QueueRefusals);
-        // A key already kept on the full channel still replaces: the share counts the older frame as gone.
         Assert.Equal(SendResult.Queued, full.ToPeer(c, One, 5, "k3", "replacement"));
-        // The other channel still keeps its own 32.
         for (int i = 0; i < ChannelOptions.MaxKeptFramesPerChannel; i++)
             Assert.Equal(SendResult.Queued, other.ToPeer(c, One, 5));
         Assert.Equal(SendResult.KeptFull, other.ToPeer(c, One, 5));
@@ -227,10 +214,9 @@ public class KeptPerSendTests
         var c = Handle(kit, client);
         int overhead = kit.Server.Protocol.FrameSize(channel, 0);
         for (int i = 0; i < 4; i++) Assert.Equal(SendResult.Queued, channel.ToPeer(c, new byte[8000 - overhead], 5, "k" + i, i));
-        Assert.Equal(SendResult.Queued, channel.ToPeer(c, new byte[768 - overhead], 5, "last", 4)); // 32,768 exactly
+        Assert.Equal(SendResult.Queued, channel.ToPeer(c, new byte[768 - overhead], 5, "last", 4));
         Assert.Equal(SendResult.KeptFull, channel.ToPeer(c, One, 5, tag: "over"));
         Assert.Equal(SendResult.KeptFull, channel.ToPeer(c, new byte[8001 - overhead], 5, "k0", "too big to replace"));
-        // Nothing was replaced by the refused frame.
         kit.Step();
         Assert.Empty(drops);
         Assert.Equal(SendResult.Queued, channel.ToPeer(c, new byte[8000 - overhead], 5, "k0", "replacement"));
@@ -257,12 +243,9 @@ public class KeptPerSendTests
             Assert.Equal(SendResult.Queued, b.ToPeer(c, One, 5));
         }
         long refusals = kit.Server.QueueRefusals;
-        // The third channel is well under its share; the connection is at 64 frames.
         Assert.Equal(SendResult.KeptFull, third.ToPeer(c, One, 5, tag: "budget"));
-        // The plain form keeps its 0.6.0 answer.
         Assert.Equal(SendResult.RateLimited, third.ToPeer(c, One));
         Assert.Equal(refusals + 2, kit.Server.QueueRefusals);
-        // The library's replies keep their own reserve.
         Assert.Equal(SendResult.Queued, third.ToPeerKept(c, One, 5));
     }
 
@@ -297,7 +280,6 @@ public class KeptPerSendTests
         Assert.Equal(("kept", c), ((string)sent[0].Tag, sent[0].Connection));
         Assert.Null(sent[1].Tag);
         Assert.InRange(sent[0].KeptSeconds, 0.5, 0.6);
-        // Once each, never again.
         for (int i = 0; i < 4; i++) kit.Step();
         Assert.Equal(2, sent.Count);
         Assert.Equal(new byte[] { 1, 2, 3, 4 }, seen);
@@ -357,7 +339,6 @@ public class KeptPerSendTests
         var link = kit.Link(kit.Server, client);
         var c = Handle(kit, client);
         var reply = new byte[12];
-        // 11-byte header + 18-byte key + 12-byte payload = 41 bytes, compared with 8,128 less what is queued.
         int frame = kit.Server.Protocol.FrameSize(channel, reply.Length);
         Assert.Equal(41, frame);
         link.QueuedBytes = PeerProtocol.QueueLimit - frame - 1;
@@ -366,12 +347,10 @@ public class KeptPerSendTests
         Assert.Equal(SendResult.Sent, channel.ToPeer(c, reply));
         link.QueuedBytes = PeerProtocol.QueueLimit - frame + 1;
         Assert.Equal(SendResult.Queued, channel.ToPeer(c, reply));
-        // The consumer's case: 8,128 bytes queued keeps a 12-byte reply.
         link.QueuedBytes = 0;
         kit.Step();
         link.QueuedBytes = PeerProtocol.QueueLimit;
         Assert.Equal(SendResult.Queued, channel.ToPeer(c, reply, 5));
-        // A kept frame goes when the same test passes: one byte over stays, the exact edge goes.
         link.QueuedBytes = PeerProtocol.QueueLimit - frame + 1;
         kit.Step();
         Assert.Equal(1, kit.Server.Protocol.KeptCount);
@@ -427,11 +406,9 @@ public class KeptPerSendTests
         kit.Step(0.6f);
         link.QueuedBytes = 0;
         kit.Step();
-        // Per channel: kept now, sent after keeping, dropped, replaced.
         Assert.Equal((0, 1L, 1L, 1L), (channel.Kept, channel.KeptSent, channel.KeptDrops, channel.KeptReplaced));
         Assert.Equal((0, 1L, 0L, 0L), (other.Kept, other.KeptSent, other.KeptDrops, other.KeptReplaced));
         Assert.Equal((0, 1L, 1L, 0L), (library.Kept, library.KeptSent, library.KeptDrops, library.KeptReplaced));
-        // Per server: the totals and the library's part of each.
         Assert.Equal((3L, 1L), (kit.Server.KeptSent, kit.Server.LibraryKeptSent));
         Assert.Equal((2L, 1L), (kit.Server.KeptDrops, kit.Server.LibraryKeptDrops));
     }
@@ -460,7 +437,6 @@ public class KeptPerSendTests
         Assert.Equal((kit.Server.KeptSent, kit.Server.KeptDrops, kit.Server.LibraryKeptSent, kit.Server.LibraryKeptDrops),
             (server.KeptSent, server.KeptDrops, server.LibraryKeptSent, server.LibraryKeptDrops));
         Assert.Equal((0L, 1L, 1L, 0L), (server.ChannelKeptSent, server.ChannelKeptDrops, server.LibraryKeptSent, server.LibraryKeptDrops));
-        // A client's snapshot is its own.
         Assert.Equal(default, client.Counters);
         long total = 0;
         long before = GC.GetAllocatedBytesForCurrentThread();
@@ -511,7 +487,6 @@ public class KeptPerSendTests
         Assert.Equal(SendResult.Queued, channel.ToPeer(c, new byte[] { 2 }));
         Assert.Equal(SendResult.Queued, channel.ToPeerKept(c, new byte[] { 3 }, 5));
 
-        // The peer channel faults (or a test outage starts): the plugin's update calls this instead of the tick.
         t.Available = false;
         p.DropKeptWhileUnavailable();
         Assert.Equal(0, p.KeptCount);
@@ -519,11 +494,9 @@ public class KeptPerSendTests
         Assert.Equal(Enumerable.Repeat(KeptDropReason.Unavailable, 3), drops.Select(d => d.Reason));
         Assert.Equal("a", drops[0].Tag);
         Assert.All(inside, Assert.True);
-        // Nothing to report twice.
         p.DropKeptWhileUnavailable();
         Assert.Equal(3, drops.Count);
 
-        // The consumer disposes and reopens on the status change; the service comes back with room.
         channel.Dispose();
         t.Available = true;
         p.Update();
@@ -547,7 +520,6 @@ public class KeptPerSendTests
         p.Shutdown(notifyDrops: true);
         Assert.Equal((KeptDropReason.SessionEnded, "held"), (Assert.Single(drops).Reason, (string)drops[0].Tag));
 
-        // Same source, same peer, room at once: nothing old goes out.
         p.Local = p.Server = 1;
         p.Connect(2);
         var hello = new byte[9];

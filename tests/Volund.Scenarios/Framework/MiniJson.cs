@@ -5,13 +5,8 @@ using System.Text;
 
 namespace Volund.Scenarios.Framework
 {
-    /// <summary>
-    /// A small JSON reader for files the scenarios observe (the game's runtime has no JSON library to rely on). Objects
-    /// read as <c>Dictionary&lt;string, object&gt;</c>, arrays as <c>List&lt;object&gt;</c>, numbers as double.
-    /// </summary>
     public static class MiniJson
     {
-        /// <summary>Parses <paramref name="text"/>; throws FormatException with the offset on malformed input.</summary>
         public static object Parse(string text)
         {
             int at = 0;

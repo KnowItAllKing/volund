@@ -5,7 +5,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Which connection an owner answer and an owner request carry, on a host and on a dedicated server.
 public class OwnerAnswerConnectionTests
 {
     private static readonly Source Key = new("fixture", "connection");
@@ -40,7 +39,6 @@ public class OwnerAnswerConnectionTests
         return (a, seen);
     }
 
-    // The host owns the body; the host itself and a client ask. The answering machine is the host.
     [Theory]
     [InlineData(Verdict.Admit)]
     [InlineData(Verdict.Refuse)]
@@ -56,14 +54,12 @@ public class OwnerAnswerConnectionTests
         Assert.Equal(client.Protocol.Connection(host.Peer), remote.Answer.Connection);
         Assert.NotEqual(default, remote.Answer.Connection);
         if (verdict == Verdict.Unloaded) return;
-        // The host owner knows the requester's live connection: its own, or the one the request arrived on.
         Assert.Equal(host.Protocol.Connection(host.Peer), local.Request.Connection);
         Assert.Equal(host.Protocol.Connection(client.Peer), remote.Request.Connection);
         Assert.NotEqual(default, remote.Request.Connection);
         Assert.Equal(client.Peer, remote.Request.From.Peer);
     }
 
-    // A client owns the body; the server (host or dedicated), another client and the owner itself ask.
     [Theory]
     [InlineData(false, Verdict.Admit)]
     [InlineData(false, Verdict.Refuse)]
@@ -80,12 +76,10 @@ public class OwnerAnswerConnectionTests
             var (answer, request) = Ask(k, owner, caller, verdict);
             Assert.Equal(caller.Protocol.Connection(owner.Peer), answer.Connection);
             Assert.NotEqual(default, answer.Connection);
-            // A client owner has no connection of its own to the requester.
             if (request != null) Assert.Equal(default, request.Connection);
         }
     }
 
-    // The server routes a request it starts itself to a client owner; a dedicated server's own request.
     [Fact]
     public void AServerOwnedRequestToAClientOwnerSeesNoServerConnectionOnTheOwner()
     {
@@ -100,7 +94,6 @@ public class OwnerAnswerConnectionTests
     private static OwnerWire Final(ObjectKey target) => new()
     { Id = Guid.NewGuid(), Remaining = 2, Target = target, Op = OwnerOp.Final, Key = Key, Kind = OwnerAnswerKind.Refused };
 
-    // Retained frames to one destination go out only as far as the socket room measured for that update allows.
     [Fact]
     public void RetainedFramesFillOnlyTheMeasuredRoom()
     {
@@ -116,7 +109,6 @@ public class OwnerAnswerConnectionTests
         for (int i = 0; i < 6; i++) Assert.True(router.Post(to, Final(body.Key), until));
         var sizes = router.Retained(to);
         Assert.Equal(6, sizes.Length);
-        // Room for exactly two frames with their socket overhead.
         socket.QueuedBytes = PeerProtocol.QueueLimit - 2 * (sizes[0] + PeerProtocol.SocketOverhead);
         int start = k.Trace.Count;
         router.Update();
@@ -124,7 +116,6 @@ public class OwnerAnswerConnectionTests
         Assert.Equal(4, router.Retained(to).Length);
     }
 
-    // A retained frame's size is the whole frame the channel sends: header, channel key and payload.
     [Fact]
     public void ARetainedFramesSizeIsTheWholeFrame()
     {

@@ -3,7 +3,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// TryConnection coverage for direct links, version mismatches, departures, and member relogs.
 public class PeerTryConnectionEdgeTests
 {
     private static readonly Source Probe = new("example.peers", "edge");
@@ -18,13 +17,11 @@ public class PeerTryConnectionEdgeTests
         var clientChannel = ready.Open(Probe, 64, _ => { });
         mismatched.Open(Probe, 64, _ => { });
 
-        // Before handshake completes, neither direct peer has announced a matching version.
         Assert.False(kit.Server.Protocol.TryConnection(ready.Peer, out var before));
         Assert.Equal(default, before);
         Assert.Equal(SendResult.NoPeerSupport, serverChannel.ToPeer(ready.Peer, new byte[] { 1 }));
         Assert.False(ready.Protocol.TryConnection(kit.Server.Peer, out _));
 
-        // The server can always address itself via loopback.
         Assert.True(kit.Server.Protocol.TryConnection(kit.Server.Peer, out var serverSelf));
         Assert.Equal(kit.Server.Peer, serverSelf.Peer);
         Assert.Equal(SendResult.Queued, serverChannel.ToPeer(serverSelf, new byte[] { 1 }));
@@ -32,7 +29,6 @@ public class PeerTryConnectionEdgeTests
         Assert.True(kit.RunUntil(() => kit.Server.Ready.Contains(ready.Peer) && ready.Ready.Contains(kit.Server.Peer), 4));
         for (int i = 0; i < 6; i++) kit.Step();
 
-        // A version-mismatched direct peer never becomes sendable.
         Assert.False(kit.Server.Protocol.TryConnection(mismatched.Peer, out var bad));
         Assert.Equal(default, bad);
         Assert.Equal(SendResult.NoPeerSupport, serverChannel.ToPeer(mismatched.Peer, new byte[] { 1 }));
@@ -40,7 +36,6 @@ public class PeerTryConnectionEdgeTests
         Assert.True(kit.Server.Protocol.TryConnection(ready.Peer, out var first));
         Assert.Equal(SendResult.Sent, serverChannel.ToPeer(first, new byte[] { 1 }));
 
-        // After a relog with the same peer ID, TryConnection yields a new generation and the old handle is stale.
         long samePeer = ready.Peer;
         kit.Relog(ready, samePeer);
         Assert.False(kit.Server.Protocol.TryConnection(samePeer, out _));

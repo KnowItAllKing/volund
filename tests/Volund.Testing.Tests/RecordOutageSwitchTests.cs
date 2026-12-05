@@ -3,7 +3,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// The kit's records outage switch does what the plugin does when an update runs during a records outage.
 public class RecordOutageSwitchTests
 {
     private static readonly Source Source = new("example", "progress");
@@ -33,7 +32,6 @@ public class RecordOutageSwitchTests
 
         kit.Server.StartRecords();
         client.StartRecords();
-        // A scope disposed by the stop stays disposed: it must be registered again.
         Assert.False(server.Ready);
         server.Dispose();
         clientScope.Dispose();

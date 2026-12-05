@@ -4,7 +4,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// The kit's storage model must never take a changed object for an unchanged one, whatever its field names and bytes.
 public class KitStorageKeyTests
 {
     private static readonly Vector3 Storage = new(16320, 0, 16320);

@@ -4,12 +4,10 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// The documented timing guarantees of body holds, with P = PrepareSeconds, C = ConfirmSeconds, S = requested seconds.
 public partial class BodyHoldTests
 {
     private const double Step = .02, Slack = 3 * Step;
 
-    // Every hold frame and renewal entry the server sent, with its time and the operation it grants.
     private static List<(double Time, long To, Guid Id, HoldOp Op)> ServerGrants(NetKit kit)
     {
         var grants = new List<(double, long, Guid, HoldOp)>();
@@ -27,7 +25,6 @@ public partial class BodyHoldTests
         return grants;
     }
 
-    // 1. Latest start: from admission the server accepts the start receipt or ends the operation by admission + 3P + W.
     [Theory]
     [InlineData("owner silent", 1)]
     [InlineData("payer silent", 1)]
@@ -56,7 +53,6 @@ public partial class BodyHoldTests
         AssertEnding(reports, t, "Deadline reached", started, started);
     }
 
-    // W is the time left on the previous grant for the same body, from any scope; the server waits for it before offering.
     [Fact]
     public void ThePreviousGrantsFenceAddsAtMostItsRemainingTimeAndAtMostTheLongestConfirmation()
     {
@@ -69,7 +65,6 @@ public partial class BodyHoldTests
         Assert.Equal(4, s.Kit.Server.Holds.LongestConfirmSeconds);
         var first = otherPayer.Request(s.Body.Key, new byte[] { 1 }, 10, () => true, _ => { }, _ => { });
         Assert.True(s.Kit.RunUntil(() => !first.Pending, 3));
-        // The owner never acknowledges the revocation, so the grant runs its full confirmation.
         s.Kit.Link(s.Owner, s.Kit.Server).Hold();
         Assert.True(otherPayer.Release(first.Id));
         s.Kit.RunUntil(() => false, .3f);
@@ -85,8 +80,6 @@ public partial class BodyHoldTests
         Assert.InRange(s.Kit.Elapsed - asked, wait, 3 * 1 + wait + Slack);
     }
 
-    // 2. Owner cap: an owner stops driving no later than min(C, the server's C) after the probe of the newest confirmation
-    // it accepted, which is no later than that confirmation's arrival.
     [Theory]
     [InlineData(2, 3)]
     [InlineData(3, 2)]
@@ -110,7 +103,6 @@ public partial class BodyHoldTests
         Assert.True(lastWrite >= lastGrant + Math.Min(ownerConfirm, serverConfirm) - .5);
     }
 
-    // 3. Requester outcome: never paid, the ticket decides by 3P + C after the request; paid, by S + 3P + C + 60 s.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -137,7 +129,6 @@ public partial class BodyHoldTests
         }
     }
 
-    // 4. No grant after an ending, and 6. none after the server's service stops; the owner then stops within C.
     [Theory]
     [InlineData("release")]
     [InlineData("deadline")]
@@ -176,9 +167,6 @@ public partial class BodyHoldTests
         Assert.True(s.Kit.Elapsed - 1 <= lastGrant + 2 + 4);
     }
 
-    // 5b. After an operation ends before payment, the owner's clear holds the body's fence until acknowledged: about a
-    // round trip, never more than C even when the acknowledgement is lost. No claim drives the body, and the pause ends
-    // when the clear arrives.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -195,7 +183,6 @@ public partial class BodyHoldTests
         }, _ => { }, o => s.Results.Add(o));
         Assert.True(s.Kit.RunUntil(() => !t.Pending, 3));
         Assert.Equal(HoldOutcomeKind.Aborted, Assert.Single(s.Results).Kind);
-        // The server still learns the payer declined over the payer's own link.
         double ended = s.Kit.Elapsed, longest = 0, opened = double.NaN;
         while (s.Kit.Elapsed < ended + 70)
         {
@@ -205,15 +192,12 @@ public partial class BodyHoldTests
             s.Kit.Step();
         }
         Assert.InRange(longest, 0, 2);
-        // Without a next hold, an unacknowledged clear keeps the fence until its lifetime, max(MaxSeconds, C), plus C.
         Assert.InRange(opened - ended, 0, ackLost ? 60 + 2 + Slack : .2);
         Assert.Equal(0, body.Writes);
         Assert.False(body.SuppressesAi);
         Assert.DoesNotContain(ServerGrants(s.Kit), g => g.Id == t.Id);
     }
 
-    // With the owner's acknowledgements lost, the next request on the body withdraws the clear: from that admission the
-    // fence wait only runs down, and is gone within C.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -246,7 +230,6 @@ public partial class BodyHoldTests
         }
     }
 
-    // 5. No drive grant before payment: an operation refused or abandoned before payment was never granted.
     [Theory]
     [InlineData("payment declined")]
     [InlineData("pause refused")]

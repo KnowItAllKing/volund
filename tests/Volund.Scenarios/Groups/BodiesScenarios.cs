@@ -10,14 +10,6 @@ using Volund.Scenarios.Framework;
 
 namespace Volund.Scenarios.Groups
 {
-    /// <summary>
-    /// <c>FixedSurface.Capture</c> on a still creature in single player. <c>capture-past-body</c>: a dropped item (a body
-    /// with a rigidbody) lying between the creature and the terrain, on the capture's ray within the gap, is looked past
-    /// and the capture takes the terrain behind it. A built floor in front of the terrain carries no rigidbody, stays the
-    /// hit, and the capture is refused as a piece. Each part runs on a spot with only terrain under it, waits for its
-    /// creature to stand on the expected ground, and fails as a fixture fault if the capture's rays meet anything other
-    /// than the creature, the fixture it placed, or terrain (a world-generated pickable once sat in the floor).
-    /// </summary>
     public sealed class BodiesScenarios : ScenarioGroup
     {
         private const string CapturePast = "volund.bodies.capture-past-body";
@@ -25,14 +17,10 @@ namespace Volund.Scenarios.Groups
         private const string Floor = "wood_floor";
         private const float Gap = .5f, Tolerance = .1f, Alignment = .5f;
         private const string Rejected = "capture rejected: ";
-        // Spot search: half-widths of the square checked for terrain (the floor is 2 m square), the probe spacing, the
-        // probes' start height above the ground, and the fixed order of tries (each distance, then each bearing step).
         private const float CreatureHalf = 1f, FloorHalf = 1.25f, Probe = .25f, Above = 5f, SpotStep = 30f;
         private static readonly float[] SpotDistances = { 8f, 11f, 14f };
         private const int SpotBearings = 6;
-        // A spawned boar starts this far above its ground, clear of anything on it, and falls into place.
         private const float Drop = .5f;
-        // Standing: physics steps before the first look, and the speed under which the creature counts as settled.
         private const int StandSteps = 15;
         private const float Still = .1f;
 
@@ -56,7 +44,6 @@ namespace Volund.Scenarios.Groups
                     e.Data?.ToString().Contains(Rejected) == true);
                 int terrain = LayerMask.GetMask("terrain");
 
-                // Part 1: a dropped item under the creature, terrain behind it.
                 var ground = ClearSpot(ctx, "creature", 60f, -SpotStep, CreatureHalf);
                 if (ground == null) yield break;
                 Character creature = null;
@@ -119,7 +106,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(capture.TryError(out _), "the capture's first recheck accepts it on the same frame");
                 }
 
-                // Part 2: a built floor in front of the terrain, on a spot where only terrain lies under its footprint.
                 var spot = ClearSpot(ctx, "floor", 150f, SpotStep, FloorHalf);
                 if (spot == null) yield break;
                 var floorAt = spot.Value + Vector3.up * .2f;
@@ -156,8 +142,6 @@ namespace Volund.Scenarios.Groups
                 var first = floorHits.FirstOrDefault(h => h.rigidbody == null);
                 ctx.Assert(first.collider != null && first.collider.GetComponentInParent<Piece>() != null,
                     "the first hit without a rigidbody under the second creature is the built floor");
-                // Without the floor the terrain would be a capture: it lies behind the floor on the ray and within the gap,
-                // measured as the capture measures it, from the closest point on the part.
                 var under = floorHits.FirstOrDefault(h => IsTerrain(h.collider));
                 float underGap = under.collider != null ? Vector3.Distance(secondPart.ClosestPoint(under.point), under.point) : float.NaN;
                 ctx.Log(F("floor distance={0:R} terrain distance={1:R} terrain gap={2:R}/{3:R}", first.distance, under.distance,
@@ -175,9 +159,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // A spot near home where, over a square of half-width `half`, the first hit straight down from Above metres up is
-        // terrain at every probe: nothing lies on the ground there and nothing hangs over it. The spot's height is the
-        // highest terrain under the square. Spots are tried in a fixed order; with none clear, the row fails.
         private static Vector3? ClearSpot(TestContext ctx, string what, float startDegrees, float stepDegrees, float half)
         {
             string last = null;
@@ -199,7 +180,6 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        // The first probe over the square whose first hit down is not terrain, described; null when every one is terrain.
         private static string Blocker(Vector3 centre, float half, out float height)
         {
             height = float.MinValue;
@@ -219,7 +199,6 @@ namespace Volund.Scenarios.Groups
 
         private static bool IsTerrain(Collider c) => c.GetComponentInParent<Heightmap>() != null;
 
-        // A collider as a failure names it: its name, layer and prefab root (its network object, else its transform root).
         private static string Named(Collider c)
         {
             var view = c.GetComponentInParent<ZNetView>();
@@ -227,9 +206,6 @@ namespace Volund.Scenarios.Groups
                 view ? view.name : c.transform.root.name);
         }
 
-        // A spawned creature stands once physics has run long enough for a touch to count, its last ground collider is the
-        // expected one, and it has settled. A fresh character reads as on the ground: IsOnGround is m_lastGroundTouch < .2 s,
-        // which starts at 0 and grows only in FixedUpdate (Character.cs:412, 1436, 2860-2866). So the steps come first.
         private static IEnumerator Stand(TestContext ctx, Character creature, System.Func<Collider, bool> expected, string what,
             System.Action<bool> stood)
         {
@@ -244,9 +220,6 @@ namespace Volund.Scenarios.Groups
             stood(ok);
         }
 
-        // Every hit on the capture's rays (one per solid part on the creature's rigidbody, cast as FixedSurface.Capture casts
-        // them) is the creature, the fixture this part placed, or terrain. Anything else fails the row, named: the world put
-        // it there, and the capture's result would no longer say anything about the case the row sets up.
         private static bool OnlyKnownHits(TestContext ctx, Character creature, Rigidbody body, Vector3 direction,
             GameObject placed, string placedName)
         {
@@ -265,8 +238,6 @@ namespace Volund.Scenarios.Groups
             return true;
         }
 
-        // The row compares the capture with one part's ray, so it holds only while one collider casts: the capture casts from
-        // every enabled, non-trigger collider on the creature's rigidbody and keeps the smallest gap across them.
         private static bool OneCaster(TestContext ctx, Character creature, Rigidbody body)
         {
             var casters = creature.GetComponentsInChildren<Collider>()
@@ -281,12 +252,10 @@ namespace Volund.Scenarios.Groups
             return false;
         }
 
-        // The creature's largest solid collider on its own rigidbody: the part whose ray decides the capture here.
         private static Collider MainPart(Character creature, Rigidbody body) => body == null ? null :
             creature.GetComponentsInChildren<Collider>().Where(c => c.enabled && !c.isTrigger && c.attachedRigidbody == body)
                 .OrderByDescending(c => c.bounds.size.sqrMagnitude).FirstOrDefault();
 
-        // The capture's own ray for one part: from its bounds centre, extents plus the gap long, every layer, no triggers.
         private static RaycastHit[] Ray(Collider part, Vector3 direction) =>
             Physics.RaycastAll(part.bounds.center, direction, part.bounds.extents.magnitude + Gap,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance).ToArray();
@@ -296,7 +265,6 @@ namespace Volund.Scenarios.Groups
             LayerMask.LayerToName(h.collider.gameObject.layer), h.distance, h.rigidbody ? h.rigidbody.name : "none",
             h.rigidbody == own ? " (own body)" : "", h.collider.GetComponentInParent<Piece>() != null, h.point);
 
-        // The item is at rest once it moved less than a millimetre over ten physics steps.
         private static IEnumerator Rest(TestContext ctx, Rigidbody body, System.Action<bool> rested)
         {
             yield return Waits.FixedSteps(10);

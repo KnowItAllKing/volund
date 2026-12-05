@@ -3,11 +3,6 @@ using Volund.Control;
 
 namespace Volund.Tests
 {
-    /// <summary>
-    /// The motion service's game-free core: who holds a player, payment ordering, pre-emption, and teardown. The game
-    /// adapter (Game/MotionDriver.cs) runs every consumer step through <see cref="MotionArbiter.Run"/> and every end
-    /// through <see cref="MotionArbiter.End"/>, so these rules are the ones the game applies.
-    /// </summary>
     public class MotionArbiterTests
     {
         private sealed class Log
@@ -35,8 +30,6 @@ namespace Volund.Tests
             return lease;
         }
 
-        // ------------------------------------------------------------------ ranking
-
         [Fact]
         public void HigherPriorityWinsWhicheverClaimsFirst()
         {
@@ -56,9 +49,9 @@ namespace Volund.Tests
         }
 
         [Theory]
-        [InlineData("a.mod", "x", "b.mod", "x")] // equal priority: ordinal GUID
-        [InlineData("same.mod", "alpha", "same.mod", "beta")] // same GUID: ordinal name
-        [InlineData("B.mod", "x", "a.mod", "x")] // ordinal, not culture: upper case sorts first
+        [InlineData("a.mod", "x", "b.mod", "x")]
+        [InlineData("same.mod", "alpha", "same.mod", "beta")]
+        [InlineData("B.mod", "x", "a.mod", "x")]
         public void TiesBreakByGuidThenNameRegardlessOfOrder(string winGuid, string winName, string loseGuid, string loseName)
         {
             Source win = S(winGuid, winName), lose = S(loseGuid, loseName);
@@ -94,8 +87,6 @@ namespace Volund.Tests
             Assert.Equal(0, paid);
             Assert.Same(first, a.Active);
         }
-
-        // ------------------------------------------------------------------ payment
 
         [Fact]
         public void LowerRankedClaimNeverPays()
@@ -150,8 +141,6 @@ namespace Volund.Tests
             Assert.Same(outer, a.Active);
         }
 
-        // ------------------------------------------------------------------ pre-emption
-
         [Fact]
         public void PreemptionCommitsTheNewLeaseBeforeNotifyingTheOld()
         {
@@ -179,8 +168,6 @@ namespace Volund.Tests
             Assert.Null(log.Teardowns.Single().successor);
         }
 
-        // ------------------------------------------------------------------ admission order
-
         [Fact]
         public void APreemptedHoldersEndCallbackCannotClaimAgainAndTheWinnerStaysInstalled()
         {
@@ -205,7 +192,6 @@ namespace Volund.Tests
             Assert.Equal(MotionEnd.Preempted, holderA.EndReason);
             Assert.DoesNotContain("B ended", log.Lines);
 
-            // The successor releases at once: its own teardown, with no successor, hands the body back.
             a.End(b, MotionEnd.Released);
             Assert.Equal((MotionEnd.Released, (LeaseCore)null), (log.Teardowns.Last().reason, log.Teardowns.Last().successor));
             Assert.Null(a.Active);
@@ -237,7 +223,6 @@ namespace Volund.Tests
             Assert.Equal(MotionEnd.Faulted, x.EndReason);
             Assert.Equal(MotionEnd.Preempted, holder.EndReason);
             Assert.Null(a.Active);
-            // The pre-empted holder is told after the failed successor ended, so the body goes back to the game.
             Assert.Null(log.Teardowns.Single(t => t.lease == holder).successor);
         }
 
@@ -254,8 +239,6 @@ namespace Volund.Tests
             Assert.Equal(1, ends);
             Assert.Null(a.Active);
         }
-
-        // ------------------------------------------------------------------ ending
 
         public static IEnumerable<object[]> EndReasons() =>
             Enum.GetValues(typeof(MotionEnd)).Cast<MotionEnd>().Where(r => r != MotionEnd.Preempted).Select(r => new object[] { r });
@@ -285,7 +268,7 @@ namespace Volund.Tests
             a.TryStart(Player, S("m", "x"), r =>
             {
                 ends++;
-                a.End(lease, MotionEnd.Released); // re-entrant release
+                a.End(lease, MotionEnd.Released);
             }, null, out lease);
             a.End(lease, MotionEnd.Released);
             Assert.Equal(1, ends);
@@ -314,7 +297,6 @@ namespace Volund.Tests
             a.End(first, MotionEnd.Released);
             Assert.Equal(Admission.Busy, again);
             Assert.Null(a.Active);
-            // After the callback has returned, claims work again.
             Assert.Equal(Admission.Admitted, a.TryStart(Player, S("m", "x"), _ => { }, null, out _));
         }
 
@@ -329,8 +311,6 @@ namespace Volund.Tests
             Assert.Null(a.Active);
             Assert.Equal(2, warnings.Count);
         }
-
-        // ------------------------------------------------------------------ ranked registrations
 
         [Fact]
         public void RankedSetOrdersByRankWhateverTheRegistrationOrder()

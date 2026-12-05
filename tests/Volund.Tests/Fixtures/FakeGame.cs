@@ -1,10 +1,3 @@
-// A stand-in for the game, compiled by the tests with different symbols:
-//   (none)               matches FixtureDependencies
-//   METHOD_REMOVED       Character.UpdateWalking is gone
-//   PARAMS_CHANGED       Character.ApplyGroundForce gained a parameter
-//   FIELD_TYPE_CHANGED   Character.m_speed is a double
-//   BODY_CHANGED         Character.UpdateWalking has a different body, same signature
-//   LANDMARK_REMOVED     the animator parameter name is no longer in Character's code
 namespace UnityEngine
 {
     public struct Vector3 { public float x, y, z; }

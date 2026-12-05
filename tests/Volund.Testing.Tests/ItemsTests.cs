@@ -29,8 +29,6 @@ namespace Volund.Testing.Tests
             Assert.Equal(ItemResult.AlreadyCommitted, Whetstone.Sharpen(kit.Session,id,weapon,source));
             Assert.Equal(1, stones.Count);
             Assert.Equal(1, bag.Notifications);
-            // Drops, stands and saved bags carry a serialized record. Graves and handoffs can
-            // transfer the complete item instead. The game scenarios exercise the actual routes.
             var drop = kit.Bag(2);
             drop.Load(bag.Save());
             var chest = kit.Bag(2);

@@ -256,7 +256,6 @@ public class KillAdmissionTests
             for (int i = 0; i < 11; i++) Stage(server,peer,Report());
         for (int i = 0; i < 7; i++) Stage(server,kit.Clients[8],Report());
 
-        // 32 + 7 × 31 + 7 gives one unambiguous largest backlog in a full queue.
         var delivery = server.Kills.Delivery;
         Assert.Equal(256,delivery.Staged);
         Stage(server,kit.Clients[9],Report());
@@ -265,7 +264,7 @@ public class KillAdmissionTests
         Assert.Equal(reports.Take(delivered.Count).Select(r => r.KillId),delivered);
 
         kit.StepTransport(1.01f);
-        int freeSlots = delivered.Count + 1; // granted reports plus the displaced report
+        int freeSlots = delivered.Count + 1;
         var replacements = Enumerable.Range(0,freeSlots).Select(_ => Report()).ToArray();
         int waiting = delivery.Staged;
         foreach (var r in replacements) Stage(server,largest,r);
@@ -279,7 +278,6 @@ public class KillAdmissionTests
         Assert.Equal(reports.Take(31).Concat(replacements).Select(r => r.KillId),delivered);
     }
 
-    // A newcomer displaces only a strictly larger backlog than its own would become: a tie keeps the queue as it is.
     [Fact]
     public void ABacklogOnlyAsLargeAsTheNewcomersWouldBeIsNotDisplaced()
     {
@@ -301,7 +299,6 @@ public class KillAdmissionTests
                 }
             kit.StepTransport(1.01f);
         }
-        // Four backlogs of 29, four of 28 and the newcomer's 28 fill the queue; its next report would make 29.
         Assert.Equal(256,delivery.Staged);
         var extra = Report();
         Stage(server,newcomer,extra);

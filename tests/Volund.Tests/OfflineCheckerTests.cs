@@ -4,7 +4,6 @@ using Volund.Checking;
 
 namespace Volund.Tests
 {
-    /// <summary>The offline checker against the fixture game variants: classification, JSON and exit code.</summary>
     [Collection(SerialState.Name)]
     public class OfflineCheckerTests
     {
@@ -24,7 +23,6 @@ namespace Volund.Tests
             public string[] Strings(JsonElement e, string name) => e.GetProperty(name).EnumerateArray().Select(x => x.GetString()).ToArray();
         }
 
-        /// <summary>A baseline blessed from the matching fixture, shared by all variant runs.</summary>
         private static readonly Lazy<string> s_baseline = new Lazy<string>(() =>
         {
             string path = Path.Combine(Path.GetTempPath(), "volund-tests", Guid.NewGuid().ToString("N"), "baseline.json");
@@ -103,7 +101,7 @@ namespace Volund.Tests
             {
                 client.Methods.Remove(id);
                 client.Save(Path.Combine(dir, "baseline.json"));
-                reviewedClient = "no-body"; // The value a missing record would otherwise compare as.
+                reviewedClient = "no-body";
             }
             var row = new { id = scenario == "obsolete" ? "removed-entry" : id,
                 client = scenario == "stale-client-hash" ? new string('0', 64) : reviewedClient,
@@ -117,7 +115,7 @@ namespace Volund.Tests
             if (scenario.StartsWith("update-"))
             {
                 args.Add("--update-baseline");
-                File.AppendAllText(server, " "); // A rewrite changes the bytes even if the fingerprints match.
+                File.AppendAllText(server, " ");
             }
             byte[] before = File.ReadAllBytes(server);
             Assert.Equal(expected, Program.Run(args.ToArray(), output, new StringWriter(), catalog));
@@ -183,7 +181,6 @@ namespace Volund.Tests
 
         private static string ServerManaged => Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(RegistryTests.Managed)), "server");
 
-        /// <summary>A copy of the committed registry files in a fresh folder, for runs that may write a baseline.</summary>
         private static string CopyRegistry()
         {
             string dir = Directory.CreateTempSubdirectory("volund-role-").FullName;
@@ -210,8 +207,6 @@ namespace Volund.Tests
             Assert.Contains("server MVID", Program.OtherRolesBuild("client", Build("11111111-1111-1111-1111-111111111111"), other));
         }
 
-        // A server-role update from the genuine server build, with the committed client baseline beside it (another
-        // assembly_valheim MVID), is accepted and leaves the recorded server identity as it was.
         [Fact]
         public void AcceptsTheServerBuildForAServerUpdate()
         {
@@ -225,8 +220,6 @@ namespace Volund.Tests
                 Baseline.Load(path).Game.Assemblies.Select(a => a.Mvid));
         }
 
-        // The mirror of the server-role refusal: a client-role update against the dedicated server's DLLs would write the
-        // server's identity into baseline.json.
         [Fact]
         public void RefusesServerModulesForClientUpdate()
         {
@@ -240,8 +233,6 @@ namespace Volund.Tests
             Assert.Equal(before, File.ReadAllBytes(path));
         }
 
-        // After a client baseline was blessed from the server build, every reviewed divergence vanishes; the server check
-        // must then ask for review instead of passing.
         [Fact]
         public void AServerCheckWithVanishedDivergencesNeedsReview()
         {
@@ -344,7 +335,6 @@ namespace Volund.Tests
             Assert.Equal("instance void ApplyGroundForce(ref UnityEngine.Vector3, UnityEngine.Vector3)", e.GetProperty("expected").GetString());
             Assert.Equal("instance void ApplyGroundForce(ref UnityEngine.Vector3, UnityEngine.Vector3, float)", e.GetProperty("found").GetString());
             Assert.Single(o.Strings(e, "candidates"));
-            // Required by both walk and push: both disabled; extra untouched.
             Assert.Equal("disabled", o.ServiceState("walk"));
             Assert.Equal("disabled", o.ServiceState("push"));
             Assert.Equal("available", o.ServiceState("extra"));

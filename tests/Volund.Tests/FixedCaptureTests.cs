@@ -38,8 +38,6 @@ namespace Volund.Tests
             Assert.Equal(-1, FixedCapture.First(System.Array.Empty<FixedCapture.Hit>()));
         }
 
-        // The game returns ray hits in no set order; the nearest hit without a rigidbody is taken either way, also when a
-        // farther one comes first.
         [Fact]
         public void HitOrderDoesNotChangeTheCandidate()
         {
@@ -47,7 +45,6 @@ namespace Volund.Tests
             Assert.Equal(2, FixedCapture.First(new[] { Free(.9f), Body(.613f), Free(.752f), Body(.672f) }));
         }
 
-        // A gap that is not a finite number never wins, not even the first one under an infinite limit.
         [Theory]
         [InlineData(float.PositiveInfinity, float.PositiveInfinity)]
         [InlineData(float.NaN, float.PositiveInfinity)]
@@ -62,10 +59,6 @@ namespace Volund.Tests
             Assert.Equal(.25f, choice.Gap);
         }
 
-        // Capture and Trace need the game's physics, so this reads the built Volund.dll. The picker looks past bodies on a
-        // ray of any length, while Trace refuses a full hit buffer before it filters them; Capture must therefore run the
-        // contact through TryError, which runs Trace, after building it and before the clearance check, and must branch
-        // on the answer rather than discard it.
         [Fact]
         public void CaptureRunsTheFirstRecheckBeforeReturningAContact()
         {
@@ -86,8 +79,6 @@ namespace Volund.Tests
                 $"Capture follows TryError with {code[recheck + 1]}, not a branch on its answer.");
         }
 
-        // Per part the first hit without a rigidbody, across parts the smallest gap within the limit; a part whose hits
-        // all have a rigidbody gives nothing, and a tie keeps the earlier part.
         [Theory]
         [InlineData(new[] { .4f, float.NaN, .25f, .3f }, .5f, 2)]
         [InlineData(new[] { .25f, .25f }, .5f, 0)]
@@ -101,7 +92,6 @@ namespace Volund.Tests
             int chosen = -1;
             for (int part = 0; part < gaps.Length; part++)
             {
-                // NaN marks a part whose ray met only bodies: a ragdoll limb near the subject and nothing fixed.
                 var hits = float.IsNaN(gaps[part]) ? new[] { Body(.05f) } : new[] { Body(.05f), Free(gaps[part]) };
                 int index = FixedCapture.First(hits);
                 if (index < 0) continue;

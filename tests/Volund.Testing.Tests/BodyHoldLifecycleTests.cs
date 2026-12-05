@@ -89,7 +89,6 @@ public partial class BodyHoldTests
     {
         var s = new Setup();
         s.Kit.Link(s.Payer, s.Kit.Server).Reorder = .1;
-        // Handle the two normal messages in the order a resumed link can deliver them.
         var t = s.Request();
         Assert.True(s.PayerScope.Release(t.Id));
         var sender = s.Kit.Server.Protocol.Connection(s.Payer.Peer);

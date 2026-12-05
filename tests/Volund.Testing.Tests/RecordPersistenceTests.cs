@@ -54,7 +54,6 @@ public class RecordPersistenceTests
         var other = new Source("other", "rows");
         Grant(kit.Server.Records(other), 9);
         kit.SaveWorld();
-        // A historical snapshot from a session without record protection can contain bad rows.
         kit.RecordProtectionAvailable = false;
         kit.CrashServer();
         var template = kit.RecordVehicle(0);
@@ -66,7 +65,6 @@ public class RecordPersistenceTests
         var scope = kit.Server.Records(Source);
         Assert.True(scope.Ready);
         Assert.Equal(9, Read(kit.Server.Records(other)));
-        // An identical copy is a duplicate of the same revision. Either way the sound record is kept.
         Assert.Equal(6, Read(scope));
         Assert.Single(kit.Trace, e => e.Data.Contains("set aside"));
         Assert.Single(kit.Trace, e => e.Data.Contains(corrupt ? "(undecodable)" : "(duplicate)"));
@@ -143,7 +141,6 @@ public class RecordPersistenceTests
         Assert.Equal(new byte[] { 4 }, item.DataSeenBy(kit.Server, "v"));
         kit.RestoreBackup(before);
         Assert.Null(item.PositionSeenBy(kit.Server));
-        // Loaded objects take fresh keys, so the store's keeper can hold this key now; the item itself is not there.
         Assert.NotSame(item, kit.Find(item.Key));
     }
 

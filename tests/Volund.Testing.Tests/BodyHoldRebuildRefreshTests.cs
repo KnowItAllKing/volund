@@ -4,15 +4,12 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// A renewal the owner ignores only because the body is not loaded is remembered until its validity ends. The rebuilt
-// body asks for its full terms on the first update it is loaded, once, instead of waiting for the next renewal.
 public partial class BodyHoldTests
 {
     private static bool RenewalArrived(KitTrace e, KitMachine at) => e.Kind == "receive" && e.To == at.Peer && IsRenewal(e);
     private static bool RefreshSent(KitTrace e, KitMachine by) =>
         e.Kind == "send" && e.From == by.Peer && !IsRenewal(e) && Message(e)?.Op == HoldOp.Refresh;
 
-    // Unloads the owner's body and runs until the given number of renewals reached the owner while it was unloaded.
     private static void UnloadThroughRenewals(Setup s, int renewals)
     {
         s.Kit.Unload(s.Owner, s.Body);
@@ -34,7 +31,6 @@ public partial class BodyHoldTests
         Assert.Same(rebuilt, s.O.Restored);
         var since = s.Kit.Trace.Skip(cut).ToList();
         Assert.DoesNotContain(since, e => RenewalArrived(e, s.Owner));
-        // About one round trip, not one resend interval (0.5 s here).
         Assert.InRange(s.Kit.Elapsed - loaded, 0, .15);
         Assert.Single(since, e => RefreshSent(e, s.Owner));
         Assert.True(s.Kit.RunUntil(() => rebuilt.Motion.Writes > 0, .2f));
@@ -46,7 +42,6 @@ public partial class BodyHoldTests
     {
         var s = new Setup(stationary: true); s.Start();
         UnloadThroughRenewals(s, 1);
-        // No later renewal reaches the owner, and the remembered one runs out (confirmation 2 s).
         var down = s.Kit.Link(s.Kit.Server, s.Owner);
         down.Loss = 1;
         s.Kit.RunUntil(() => false, 2.2f);
@@ -57,7 +52,6 @@ public partial class BodyHoldTests
         Assert.Equal(0, s.O.Restorations);
     }
 
-    // The rebuilt body loads before this scope's note is readable: the reminder waits for the note, within its expiry.
     [Fact]
     public void ARebuiltBodyWhoseNoteArrivesLaterStillAsksOnce()
     {
@@ -65,7 +59,6 @@ public partial class BodyHoldTests
         var note = s.Body.DataSeenBy(s.Owner, HoldNote.Name);
         Assert.NotNull(note);
         UnloadThroughRenewals(s, 1);
-        // No later renewal reaches the owner, so only the remembered one can draw the terms.
         s.Kit.Link(s.Kit.Server, s.Owner).Loss = 1;
         s.Kit.Load(s.Owner, s.Body);
         s.Kit.RemoveData(s.Body, s.Owner, HoldNote.Name);

@@ -6,7 +6,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Fails on d48cab9 and passes once the end reply is kept like Committed and Aborted (the planned change).
 public class BodyHoldEndedReplyTests
 {
     private static readonly Source HoldSource = new("example.replies", "ended");
@@ -19,8 +18,6 @@ public class BodyHoldEndedReplyTests
         public override Vector3 Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds) => Vector3.Zero;
     }
 
-    // A hold that reaches its deadline while its Committed still waits for queue room: the payer hears Committed, then
-    // Ended with the server's reason, not the generic answer to a query for an operation that is gone.
     [Fact]
     public void AnEndBehindAKeptCommittedKeepsItsReason()
     {

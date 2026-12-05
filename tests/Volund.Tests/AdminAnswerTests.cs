@@ -16,7 +16,6 @@ namespace Volund.Tests
             Assert.False(AdminAnswers.Decide(false, true, false));
         }
 
-        // The game adapter behind Peers.IsAdmin and the server's AskAdmin reply asks the rule with the guard's live status.
         [Fact]
         public void TheGameAdapterPassesTheGuardsStatusToTheRule()
         {
@@ -31,8 +30,6 @@ namespace Volund.Tests
             Assert.Contains("<Admin>", decide.FullName);
         }
 
-        // The machine's own number is an admin only with a local player: a host that has one says yes, a dedicated server
-        // (no player) says no. The answer is the inequality itself, not its inverse.
         [Fact]
         public void TheOwnNumberIsAnAdminOnlyWithALocalPlayer()
         {

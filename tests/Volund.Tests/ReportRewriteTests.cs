@@ -10,7 +10,6 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Tests
 {
-    /// <summary>When the self-check report is rewritten at runtime, and the peer channel's counters in it.</summary>
     [Collection(SerialState.Name)]
     public class ReportRewriteTests
     {
@@ -46,14 +45,12 @@ namespace Volund.Tests
             Expect(1, 1);
             check.PeerCounters(Refusals(3), SelfCheck.CounterWriteSeconds, final: false);
             Expect(2, 3);
-            // Nothing new: no write, however late.
             check.PeerCounters(Refusals(3), 500, final: false);
             Expect(2, 3);
             check.PeerCounters(Refusals(4), 500, final: false);
             Expect(3, 4);
             check.PeerCounters(Refusals(5), 501, final: false);
             Expect(3, 4);
-            // Shutdown writes what is not yet written, once.
             check.PeerCounters(Refusals(5), 502, final: true);
             Expect(4, 5);
             check.PeerCounters(Refusals(5), 503, final: true);
@@ -77,7 +74,6 @@ namespace Volund.Tests
             Assert.Equal(2, root.GetProperty("peerQueueRefusals").GetInt64());
             var walk = root.GetProperty("services").EnumerateArray().Single(s => s.GetProperty("id").GetString() == FixtureServices.Walk.Id);
             Assert.Equal("disabled", walk.GetProperty("state").GetString());
-            // Written once; the counters' minute is not reset by it either way.
             check.WriteStatusChanges();
             Assert.Equal(writes + 1, check.Writes);
         }
@@ -169,7 +165,6 @@ namespace Volund.Tests
             Assert.Equal(snapshot.ChannelKeptSent, Field("peerKeptSentChannels"));
             Assert.Equal(snapshot.LibraryKeptDrops, Field("peerKeptDropsLibrary"));
             Assert.Equal(snapshot.ChannelKeptDrops, Field("peerKeptDropsChannels"));
-            // Unchanged counters write nothing more, also at shutdown.
             int writes = check.Writes;
             check.PeerCounters(protocol.Counters, 1, final: true);
             Assert.Equal(writes, check.Writes);
@@ -187,7 +182,6 @@ namespace Volund.Tests
                 using var channel = protocol.Open(new Source("mod.example", "kept"), 64, _ => { }, new ChannelOptions { KeepSeconds = 5 });
                 Assert.Equal(SendResult.Queued, channel.ToPeer(protocol.Connection(2), new byte[] { 1 }));
 
-                // The reporter the game's hook uses (PeerNetwork.SyncFlush).
                 var flush = new ObjectSyncFlush(ServiceGate.Degrader(ServiceNames.PeerChannel, NetDependencies.ObjectSync.Id));
                 int faults = ServiceStates.FaultCount;
                 flush.Before<object>(protocol, _ => throw new InvalidOperationException("peer field moved"), null);
@@ -199,7 +193,6 @@ namespace Volund.Tests
                 DependencyFailure failure = Assert.Single(channelStatus.Failures);
                 Assert.Equal(("net.object-sync", false, "faulted"), (failure.EntryId, failure.Required, failure.Outcome));
                 Assert.Contains(ObjectSyncFlush.What, failure.Detail);
-                // Every service is still usable; the per-frame flush still sends the frame when room returns.
                 Assert.All(ServiceCatalog.All, s => Assert.True(Api.IsUsable(s.Id), s.Id));
                 Assert.Equal(1, protocol.KeptCount);
             }

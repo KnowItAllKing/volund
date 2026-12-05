@@ -3,10 +3,6 @@ using Volund.Registry;
 
 namespace Volund.Tests
 {
-    /// <summary>
-    /// Each service's requirement list holds what its code reaches in the built Volund.dll (the same check as
-    /// <c>volund-check coverage</c>), and the check catches the breaks a merge or an edit can make.
-    /// </summary>
     public class RegistryReachTests
     {
         private static string Dll => Path.Combine(RegistryTests.RepoRoot(), "src", "Volund", "bin", RegistryTests.Configuration, "Volund.dll");
@@ -22,13 +18,11 @@ namespace Volund.Tests
             Assert.True(File.Exists(Dll), "Build Volund first: " + Dll);
             Reach.Result result = s_actual.Value;
             Assert.Empty(result.Findings.Select(f => f.ToString()));
-            // The analysis found each service's code: an empty root set would make the check vacuous.
             Assert.All(Catalog.Main.Services, s => Assert.True(result.Roots[s.Id] > 0, s.Id + " has no roots"));
             Assert.All(Reach.Strict, s => Assert.NotEmpty(result.Reached[s]));
         }
 
         [Theory]
-        // The merges of this release that dropped a service from a shared entry, and the gaps the review found.
         [InlineData("net.key-user", ServiceNames.PeerChannel, ServiceNames.BodyHolds)]
         [InlineData("net.package-create", ServiceNames.PeerChannel, ServiceNames.PeerChannel)]
         [InlineData("net.package-create", ServiceNames.DamageCredit, ServiceNames.DamageCredit)]

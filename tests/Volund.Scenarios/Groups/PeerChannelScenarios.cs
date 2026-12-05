@@ -17,33 +17,17 @@ using Volund.Scenarios.Framework;
 
 namespace Volund.Scenarios.Groups
 {
-    /// <summary>
-    /// The peer channel, identity and admin checks and the admin-list guard: the single-player and one-client rows of
-    /// docs/peer-channel-gates.md (the two-client rows are not written). Every game fact a check rests on names its
-    /// decompiled file and line: client build unless "server" is said (the dedicated server's build, decompiled
-    /// separately); "harness" names the test tool's own source.
-    /// </summary>
-    /// <remarks>
-    /// Timing: the harness drives a scenario from a Unity coroutine (harness TestRunner.cs:49, 265, 616-700), which Unity
-    /// resumes after every MonoBehaviour Update of the frame. Volund's Update of the frame in which a scenario calls it
-    /// has therefore already run, and a callback delivered "from a later Volund update" arrives on a later frame. A nested
-    /// iterator is stepped in the same frame as the yield that returns it (harness TestRunner.cs:670-677).
-    /// </remarks>
     public sealed class PeerChannelScenarios : ScenarioGroup
     {
-        // ---------------------------------------------------------------- names and constants
 
-        /// <summary>The gate document's test channel (peer-channel-gates.md, rules for every run).</summary>
         private static readonly Source TestSource = new Source("volund.test", "peer");
         private const int Limit = 8192;
-        /// <summary>The gate's line: a frame passes only while the socket queue plus the frame stays at most 8,128 bytes.</summary>
         private const int QueueLine = 8128;
-        /// <summary>A frame is the payload plus the channel key plus 11 bytes, and 8 more for a relay (the loopback row).</summary>
         private const int Header = 11, Stamp = 8;
         private const string ThrowMarker = "volund-peer scenario handler throw";
         private const string FaultPeer = "Volund: peer-channel disabled after a fault";
         private const string FaultGuard = "Volund: admin-list-guard disabled after a fault";
-        private const string VolundSource = "Volund"; // Volund's BepInEx log source, as LogCapture.VolundProblems reads it
+        private const string VolundSource = "Volund";
 
         private static ServerQuery s_peer;
 
@@ -56,9 +40,6 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck("volund.server.channel.hello", Hello, 90f);
             r.ServerCheck("volund.server.channel.loopback", Loopback, 420f);
             r.ServerCheck("volund.server.channel.admin", Admin, 100f);
-            // The gate's two halves, apart. Both need a Volund server, which bench.toml's server without Volund is not.
-            // Both skip at once, however selected: neither can pass on the bench's one standard client, and a
-            // "volund.server.channel" group run starts explicit rows (harness TestRegistry.cs:144-152).
             r.Explicit("volund.server.channel.vanilla-peer",
                 "a client without Volund on the Volund server, beside this one: the bench's test client always runs this " +
                 "plugin (which needs Volund) and the plugin under test, and a run has one client", VanillaPeer, 150f);
@@ -70,9 +51,6 @@ namespace Volund.Scenarios.Groups
                 "a second machine moving a creature near the client, and a dense area the client can run into", QueueYield, 300f);
             r.Explicit("volund.server.channel.join-queue", "send_queue query", JoinQueue, 300f);
             r.ServerCheck("volund.server.peers.identity-changed", IdentityChanged, 180f);
-            // release-gates.md, server.all.peer-fault. The client's run could inject its outage with Volund.TestOutages, but
-            // an injected outage logs "disabled by an injected test outage", not the row's "disabled after a fault in" line;
-            // the server's run and the health floor run have no way in at all.
             const string peerFault = "a fault forced in peer-channel on the dedicated server (Volund.TestOutages refuses a " +
                 "dedicated server) and in health floor selection; on the client, an outage that logs the row's fault line";
             r.Explicit("volund.server.all.peer-fault", peerFault, ctx => Missing(ctx, peerFault), 60f);
@@ -86,18 +64,11 @@ namespace Volund.Scenarios.Groups
             yield break;
         }
 
-        // ---------------------------------------------------------------- payloads, frames, handles
-
-        /// <summary>
-        /// The channel key as Volund encodes it: the GUID's length, a slash, the GUID and the name (PeerProtocol.cs, Open).
-        /// The gate counts its UTF-8 bytes in a frame; 18 bytes for the test channel, under the loopback row's 100.
-        /// </summary>
         private static int KeyBytes => System.Text.Encoding.UTF8.GetByteCount(
             TestSource.PluginGuid.Length.ToString(CultureInfo.InvariantCulture) + "/" + TestSource.PluginGuid + TestSource.Name);
 
         private static int Frame(int payload, bool relay) => Header + KeyBytes + payload + (relay ? Stamp : 0);
 
-        /// <summary>A payload both ends can check byte for byte: a pattern from the tag, the tag in its first four bytes.</summary>
         private static byte[] Payload(int tag, int length)
         {
             var bytes = new byte[length];
@@ -106,7 +77,6 @@ namespace Volund.Scenarios.Groups
             return bytes;
         }
 
-        /// <summary>The tag of an intact payload of four bytes or more; -1 otherwise.</summary>
         private static int TagOf(byte[] payload)
         {
             if (payload == null || payload.Length < 4) return -1;
@@ -114,7 +84,6 @@ namespace Volund.Scenarios.Groups
             return Payload(tag, payload.Length).SequenceEqual(payload) ? tag : -1;
         }
 
-        /// <summary>Connection handles seen by this process, numbered so the client can name the server's.</summary>
         private static readonly List<PeerConnection> s_handles = new List<PeerConnection>();
 
         private static int HandleId(PeerConnection c)
@@ -125,7 +94,6 @@ namespace Volund.Scenarios.Groups
             return s_handles.Count - 1;
         }
 
-        /// <summary>One order for messages and join or leave events in this process.</summary>
         private static long s_seq;
 
         private sealed class Got
@@ -143,7 +111,6 @@ namespace Volund.Scenarios.Groups
             public bool DuringCall;
         }
 
-        /// <summary>One end's test channel and what its handler saw.</summary>
         private sealed class Endpoint : IDisposable
         {
             internal readonly List<Got> Received = new List<Got>();
@@ -205,8 +172,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- watchers (every role, from the plugin's load)
-
         private sealed class PeerEvent
         {
             public long Seq;
@@ -225,8 +190,6 @@ namespace Volund.Scenarios.Groups
             if (!s_listening)
             {
                 s_listening = true;
-                // Peers.Joined and Left add to the protocol of Volund's network object, which is replaced only when Volund
-                // itself unloads (PeerNetwork.Stop, from VolundPlugin's teardown): one subscription serves the session.
                 try
                 {
                     Peers.Joined += OnJoined;
@@ -249,10 +212,8 @@ namespace Volund.Scenarios.Groups
             if (s_events.Count > 2000) s_events.RemoveRange(0, 1000);
         }
 
-        /// <summary>The events of this process's current session (the ZNet object of this connection or server world).</summary>
         private static List<PeerEvent> SessionEvents() => s_events.Where(e => ReferenceEquals(e.Net, ZNet.instance) && ZNet.instance != null).ToList();
 
-        // The dedicated server's reading before its first client joined, refreshed each second until then.
         private sealed class BeforeJoin
         {
             public string Role, Problem;
@@ -265,11 +226,6 @@ namespace Volund.Scenarios.Groups
         private static float s_nextReading;
         private static int s_zoneFrame = -1;
 
-        /// <summary>
-        /// On a dedicated server, once its world has started (a frame after ZoneSystem exists, as the self-check group
-        /// waits) and while no peer is connected (ZNet.GetPeers, ZNet.cs:2898): the services' states, the self-check
-        /// report's role and the number of peer-channel lines in the log, once a second; the first peer freezes it.
-        /// </summary>
         private static void WatchBeforeJoin()
         {
             if (s_joined || !Observe.IsDedicated) return;
@@ -295,22 +251,12 @@ namespace Volund.Scenarios.Groups
             };
         }
 
-        // ---------------------------------------------------------------- server side: fixtures
-
         private static Endpoint s_server;
         private static AdminRestore s_adminRestore;
         private static Lines s_lines;
         private static Flood s_flood;
         private static readonly System.Diagnostics.Stopwatch s_clock = System.Diagnostics.Stopwatch.StartNew();
 
-        /// <summary>
-        /// The server's admin list, put back from a copy. On the server ZNet.GetAdminList returns m_adminListForRpc, which
-        /// Awake set to the live list object of the admin SyncedList (server ZNet.cs:370, 2678-2681; SyncedList.GetList
-        /// returns its m_list, assembly_utils SyncedList.cs:33-37), and ZNet.IsAdmin reads that SyncedList (server
-        /// ZNet.cs:2993-2996, 1326-1340). Changing the list object changes the game's check in memory; the file is
-        /// written only by SyncedList.Add and Remove, which this does not call. Restored when released, and by itself
-        /// after two minutes if no recovery runs (the last scenario of a run).
-        /// </summary>
         private sealed class AdminRestore : IDisposable
         {
             private readonly List<string> saved;
@@ -346,7 +292,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>Volund's log lines on this process while held, with their real time; ends by itself after three minutes.</summary>
         private sealed class Lines : ILogListener
         {
             internal readonly List<(double At, LogLevel Level, string Text)> All = new List<(double, LogLevel, string)>();
@@ -386,13 +331,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// The queue-yield flood on the server: ten seconds of world-sync bytes to the client without the flood, then
-        /// ToPeer with one payload every frame for the given seconds, the socket queue read before each call. World-sync
-        /// bytes are the game's ZDOData packages to that client (sent from ZDOMan.SendZDOs, server ZDOMan.cs:1043-1106),
-        /// counted by an observation patch on ZRpc.Invoke that exists only while the flood measures. Stops and removes the
-        /// patch by itself when its time is up, released or not.
-        /// </summary>
         private sealed class Flood : IDisposable
         {
             private const float Baseline = 10f;
@@ -450,7 +388,6 @@ namespace Volund.Scenarios.Groups
                     Others += "peer gone; ";
                     return;
                 }
-                // The library reads ISocket.GetSendQueueSize for the same socket inside the call (PeerNetwork.QueuedBytes).
                 int queue = zp.m_socket.GetSendQueueSize();
                 var result = s_server.Channel.ToPeer(Peer, payload);
                 bool over = queue + FrameBytes > QueueLine;
@@ -491,14 +428,11 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>Observation only: counts the bytes of the game's world-sync packages to the flooded client.</summary>
         private static void SeeInvoke(ZRpc __instance, string method, object[] parameters)
         {
             if (s_flood == null || method != "ZDOData" || parameters == null || parameters.Length == 0) return;
             if (parameters[0] is ZPackage pkg) s_flood.Count(__instance, pkg.Size());
         }
-
-        // ---------------------------------------------------------------- server side: the query
 
         private static string Answer(long sender, string[] args, ServerAnswer a)
         {
@@ -654,7 +588,6 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        /// <summary>The game's send queue to a peer (ISocket.GetSendQueueSize; ZSteamSocket.cs:342-360), or -1.</summary>
         private static long QueueOf(long peer) => ZNet.instance?.GetPeer(peer)?.m_socket?.GetSendQueueSize() ?? -1;
 
         private static string ToAll(int length, int tag, ServerAnswer a)
@@ -673,7 +606,6 @@ namespace Volund.Scenarios.Groups
                 .Put("ready", string.Join(",", Peers.Ready.Select(p => Observe.Text(p))))
                 .Put("peerUsable", Api.IsUsable(ServiceNames.PeerChannel)).Put("guardUsable", Api.IsUsable(ServiceNames.AdminListGuard))
                 .Put("listening", s_listenError ?? (s_listening ? "yes" : "no"))
-                // The game's ready connections: a peer is ready once its peer info set m_uid (ZNetPeer.IsReady; ZNet.cs:1122).
                 .Put("gamePeers", string.Join(",", ZNet.instance.GetPeers().Where(p => p.IsReady()).Select(p => Observe.Text(p.m_uid))))
                 .Put("events", string.Join(";", events.Skip(Math.Max(0, events.Count - 80)).Select(e => $"{e.Seq}|{(e.Join ? "J" : "L")}|{e.Peer}|{e.Handle}")))
                 .Put("seq", s_seq);
@@ -700,7 +632,6 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        /// <summary>Peers.IdentityChanged on the server, held as a fixture: each event's connection, identity and times.</summary>
         private sealed class IdentityLog : IDisposable
         {
             internal readonly List<(long Peer, PeerIdentity Who, double At, double World)> Events = new List<(long, PeerIdentity, double, double)>();
@@ -725,10 +656,6 @@ namespace Volund.Scenarios.Groups
             a.Put("player" + suffix, who.ReportedPlayerId).Put("charUser" + suffix, who.ReportedCharacter.User)
                 .Put("charId" + suffix, (long)who.ReportedCharacter.Id);
 
-        /// <summary>
-        /// Subscribes to Peers.IdentityChanged, then reads TryIdentify once for each ready connection, as the event's XML
-        /// asks of a subscriber; answers the asking connection's reading and the server's real time.
-        /// </summary>
         private static string IdentityWatch(long sender, ServerAnswer a)
         {
             if (!Peers.IsServer) return "not the server";
@@ -753,7 +680,6 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        /// <summary>The asking connection's identity now, with the server's real time.</summary>
         private static string IdentityNow(long sender, ServerAnswer a)
         {
             bool known = Peers.TryIdentify(sender, out var who) && who.Peer == sender;
@@ -762,7 +688,6 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        /// <summary>Every event the held listener recorded, in order; "mine" marks the asking connection's.</summary>
         private static string IdentityEvents(long sender, ServerAnswer a)
         {
             var log = s_identities;
@@ -797,7 +722,6 @@ namespace Volund.Scenarios.Groups
                 s_adminRestore = new AdminRestore(list.ToList());
                 a.Put("id", ServerFixtures.Hold("admin list (put back from a copy)", s_adminRestore));
             }
-            // ListContainsId accepts a Steam user as "Steam_<id>" or as the bare number (server ZNet.cs:1333).
             if (listed)
             {
                 if (!list.Contains(steamId)) list.Add(steamId);
@@ -807,10 +731,6 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        // ---------------------------------------------------------------- this process's peer-channel counters
-
-        /// <summary>The rate drops, relay drops and suppressed warnings, read live from <c>Peers.Counters</c> (the values the
-        /// self-check report records; the file itself is rewritten at most once a minute when only they change).</summary>
         private static long[] ReadCounters(out string problem)
         {
             problem = null;
@@ -834,10 +754,6 @@ namespace Volund.Scenarios.Groups
             got(rate.HasValue && relay.HasValue && warn.HasValue ? new[] { rate.Value, relay.Value, warn.Value } : null);
         }
 
-        /// <summary>
-        /// The counters once they have stopped changing for 3 real seconds. They are read live (<c>Peers.Counters</c>), so
-        /// the wait only covers frames still on the way to the machine that counts them.
-        /// </summary>
         private static IEnumerator Settled(TestContext ctx, bool onServer, Action<long[]> got)
         {
             const float Quiet = 3f, Most = 60f;
@@ -870,11 +786,8 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- client side: helpers
-
         private static IEnumerator Ask(TestContext ctx, Action<ServerReply> got, params string[] args) => s_peer.Ask(ctx, args, got);
 
-        /// <summary>Opens the server's test channel (a held fixture) and notes its id and the server's sequence at that moment.</summary>
         private static IEnumerator OpenServer(TestContext ctx, string mode, List<string> held, Action<long?> seq)
         {
             ServerReply reply = null;
@@ -897,7 +810,6 @@ namespace Volund.Scenarios.Groups
             if (reply != null) held.Add(reply.Text("id"));
         }
 
-        /// <summary>The gate's rule for every run, on the server while this scenario held its capture: no fault line, no Volund error.</summary>
         private static IEnumerator CheckServerLines(TestContext ctx)
         {
             ServerReply reply = null;
@@ -907,7 +819,6 @@ namespace Volund.Scenarios.Groups
             ctx.AssertEqual(reply.Text("errors"), "", "no Volund error in the server's log");
         }
 
-        /// <summary>The gate's rule for every run, on this process: no fault line and no Volund error among the captured lines.</summary>
         private static void CheckLocalLines(TestContext ctx, LogCapture lines)
         {
             var all = lines.Lines;
@@ -950,7 +861,6 @@ namespace Volund.Scenarios.Groups
             return answer;
         }
 
-        /// <summary>AskAdmin answers <paramref name="expected"/>, from a later Volund update than the call (see the class remarks), within 5 s.</summary>
         private static IEnumerator ExpectAdmin(TestContext ctx, bool expected, string state)
         {
             var answer = AskAdmin();
@@ -998,7 +908,6 @@ namespace Volund.Scenarios.Groups
             return list;
         }
 
-        /// <summary>Polls the server's received messages after <paramref name="seq"/> until their number stops changing for <paramref name="quiet"/> s.</summary>
         private static IEnumerator ServerQuiet(TestContext ctx, long seq, float quiet, float most, Action<ServerReply> got)
         {
             float start = Time.realtimeSinceStartup, since = start;
@@ -1024,7 +933,6 @@ namespace Volund.Scenarios.Groups
             got(reply);
         }
 
-        /// <summary>Waits until no new message reaches the client's handler for <paramref name="quiet"/> s.</summary>
         private static IEnumerator ClientQuiet(TestContext ctx, Endpoint ep, float quiet, float most)
         {
             float start = Time.realtimeSinceStartup, since = start;
@@ -1042,11 +950,8 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator ServerState(TestContext ctx, Action<ServerReply> got) => Ask(ctx, got, "state");
 
-        /// <summary>The client's facts as the game holds them: its own peer ID and the server's.</summary>
         private static bool ClientIds(TestContext ctx, out long me, out long server)
         {
-            // The ID this client sent in its peer info is its ZDOMan session ID (ZNet.SendPeerInfo, ZNet.cs:945; GetUID, 2075-2078);
-            // the server's is the m_uid its peer info set on the server peer (ZNet.cs:1122; GetServerPeer, 2870-2891).
             me = ZNet.GetUID();
             server = ZNet.instance?.GetServerPeer()?.m_uid ?? 0;
             if (!HarnessMode.ClientOfServer) { ctx.Fail("runs on a client of the dedicated test server"); return false; }
@@ -1054,11 +959,6 @@ namespace Volund.Scenarios.Groups
             return true;
         }
 
-        /// <summary>
-        /// This client's 17-digit Steam ID, read from the game: UserInfo.GetLocalUser().UserId is the platform's local user
-        /// (UserInfo.cs:9-16), printed "Steam_" plus the number (Splatform PlatformUserID.ToString and GetPlatformPrefix).
-        /// Read through reflection only because its type lives in an assembly this plugin does not reference.
-        /// </summary>
         private static string LocalSteamId(out string problem)
         {
             problem = null;
@@ -1085,7 +985,6 @@ namespace Volund.Scenarios.Groups
         private static long L(string s) => long.Parse(s, NumberStyles.Integer, CultureInfo.InvariantCulture);
         private static string R(double v) => v.ToString("R", CultureInfo.InvariantCulture);
 
-        /// <summary>The largest number of times within any window shorter than <paramref name="window"/> seconds.</summary>
         private static int MaxInWindow(IEnumerable<double> times, double window)
         {
             var t = times.OrderBy(x => x).ToList();
@@ -1099,8 +998,6 @@ namespace Volund.Scenarios.Groups
         }
 
         private static int Count(IReadOnlyList<long> list, long id) => list.Count(x => x == id);
-
-        // ---------------------------------------------------------------- 1. channel.local (single player)
 
         private static IEnumerator Local(TestContext ctx)
         {
@@ -1116,7 +1013,6 @@ namespace Volund.Scenarios.Groups
                 long local = Peers.Local;
                 var ep = OpenClient(scope);
 
-                // ToServer and ToPeer(Local): Queued, the handler not run inside either call, each delivered once later.
                 byte[] p1 = Payload(1, 16), p2 = Payload(2, 16);
                 ep.InCall = true;
                 var r1 = ep.Channel.ToServer(p1);
@@ -1141,7 +1037,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(g.Payload != null && g.Payload.SequenceEqual(sent), $"message {tag}: payload equal byte for byte");
                 }
 
-                // A message sent from inside the handler arrives on a later frame than that handler call.
                 ep.EchoTag = 3;
                 ep.EchoReply = 4;
                 ctx.AssertEqual(ep.Channel.ToPeer(local, Payload(3, 16)), SendResult.Queued, "ToPeer(Local) of the message whose handler sends");
@@ -1152,7 +1047,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(ep.EchoFrame >= 0 && reply.Frame > ep.EchoFrame, $"it arrives on a later frame ({reply.Frame}) than the handler call ({ep.EchoFrame})");
                 ep.EchoTag = int.MinValue;
 
-                // One byte over the limit; a channel opened over 8,192.
                 ctx.AssertEqual(ep.Channel.ToServer(new byte[Limit + 1]), SendResult.TooLarge, "a payload one byte over the channel's limit");
                 Exception opened = null;
                 Channel over = null;
@@ -1161,8 +1055,6 @@ namespace Volund.Scenarios.Groups
                 over?.Dispose();
                 ctx.Assert(opened is ArgumentOutOfRangeException, $"Channels.Open with a limit of 8193 throws ArgumentOutOfRangeException ({opened?.GetType().Name ?? "no exception"})");
 
-                // 250 one-byte sends in one frame: 200 Queued, 50 RateLimited, peerRateDrops +50. The settle also empties
-                // the loopback's trailing second of the sends above.
                 long[] before = null, after = null;
                 yield return Settled(ctx, onServer: false, c => before = c);
                 if (before == null) yield break;
@@ -1173,7 +1065,6 @@ namespace Volund.Scenarios.Groups
                 yield return Settled(ctx, onServer: false, c => after = c);
                 if (after != null) ctx.AssertEqual(after[0] - before[0], 50L, "peerRateDrops rises by 50");
 
-                // A handler that throws on one message: one peer-channel warning; later messages still arrive.
                 ep.ThrowTag = 5;
                 long mark = s_seq;
                 foreach (int tag in new[] { 5, 6, 7 }) ep.Channel.ToPeer(local, Payload(tag, 16));
@@ -1187,14 +1078,11 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(warnings.All(l => l.StartsWith("Warning", StringComparison.Ordinal)), "as a warning");
                 ep.ThrowTag = int.MinValue;
 
-                // AskAdmin on the host: true, from a later Volund update.
                 yield return ExpectAdmin(ctx, true, "the host");
 
                 CheckLocalLines(ctx, lines);
             }
         }
-
-        // ---------------------------------------------------------------- 2. server.channel.hello
 
         private static IEnumerator Hello(TestContext ctx)
         {
@@ -1216,7 +1104,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(before.Bool("guardUsable"), (bool?)true, "admin-list-guard usable on the headless server");
                 ctx.AssertEqual(before.Long("peerLines"), 0L, "the server's log had no peer-channel: line before anyone joined");
 
-                // The server: the client's ID listed once in Ready; one Joined for this connection, its handle's Peer that ID.
                 ServerReply state = null;
                 yield return Waits.Until(ctx, () => Peers.Ready.Contains(server), 15f, "the client's Peers.Ready lists the server");
                 float end = Time.realtimeSinceStartup + 15f;
@@ -1236,14 +1123,12 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(joins.Count, 1, $"the server's Peers.Joined fired once for this connection ({state.Text("events")})");
                 int handle = joins.Count == 1 ? joins[0].Handle : -1;
 
-                // The client: Ready lists the server's ID; Joined fired once for this connection.
                 var mine = SessionEvents();
                 ctx.AssertEqual(Count(Peers.Ready, server), 1, $"the client's Peers.Ready lists the server's peer ID {server}");
                 ctx.AssertEqual(mine.Count(e => e.Join), 1, "the client's Peers.Joined fired once for this connection");
                 ctx.AssertEqual(mine.Count(e => e.Join && e.Peer == server), 1, "for the server's peer ID");
                 ctx.AssertEqual(mine.Count(e => !e.Join), 0, "and no Left");
 
-                // Neither log has an 'announced protocol' line.
                 var clientLog = LogFile.ReadLines();
                 ctx.Assert(clientLog != null, $"the client's {LogFile.RelativePath} is readable");
                 if (clientLog != null) ctx.AssertEqual(clientLog.Count(l => l.Contains("announced protocol")), 0, "the client's log has no 'announced protocol' line");
@@ -1251,15 +1136,11 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => serverLog = r, "logfile", "announced protocol");
                 if (serverLog != null) ctx.AssertEqual(serverLog.Long("n"), 0L, "the server's log has no 'announced protocol' line");
 
-                // Identity on the server, compared with what the client itself holds.
                 string steam = LocalSteamId(out string problem);
                 ServerReply who = null;
                 var player = Player.m_localPlayer;
                 long playerId = player != null ? player.GetPlayerID() : 0;
                 ObjectKey key = player != null ? Peers.KeyOf(player) : default;
-                // The client reports its character by RPC (ZNet.SetCharacterID, ZNet.cs:2099-2105) and writes its player ID on that
-                // character (Player.SetPlayerID, Player.cs:745-751); no client sends RPC_PlayerID. The server reads the ID once the
-                // character reaches it in world sync: wait for the latest.
                 end = Time.realtimeSinceStartup + 10f;
                 while (true)
                 {
@@ -1281,7 +1162,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(who.Long("player"), (long?)playerId, "who.ReportedPlayerId is the client's Player.m_localPlayer.GetPlayerID()");
                     ctx.AssertEqual(who.Long("charUser"), (long?)key.User, "who.ReportedCharacter is the client's Peers.KeyOf(Player.m_localPlayer) (user)");
                     ctx.AssertEqual(who.Long("charId"), (long?)key.Id, "who.ReportedCharacter is the client's Peers.KeyOf(Player.m_localPlayer) (id)");
-                    // The character's creator is the connection's own peer ID (both are the client's session ID).
                     ctx.Log($"creator check: server peer ID {who.Text("peer")}, character creator {who.Text("charUser")}");
                     ctx.AssertEqual(who.Long("charUser"), who.Long("peer"), "the character's creator is the server's peer ID for this connection");
                     ctx.Assert(key.IsValid && playerId != 0, "the client's own player ID and key are set");
@@ -1290,7 +1170,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(who.Bool("hfound"), (bool?)true, "the server's Peers.TryIdentify(handle from Joined)");
                 ctx.AssertEqual(who.Bool("hsame"), (bool?)true, "returns the same identity");
 
-                // On the client, TryIdentify and IsAdmin return false.
                 var clientJoin = mine.FirstOrDefault(e => e.Join && e.Peer == server);
                 ctx.Assert(!Peers.TryIdentify(server, out _), "the client's Peers.TryIdentify(server) is false");
                 ctx.Assert(!Peers.TryIdentify(me, out _), "the client's Peers.TryIdentify(itself) is false");
@@ -1304,8 +1183,6 @@ namespace Volund.Scenarios.Groups
                 CheckLocalLines(ctx, lines);
             }
         }
-
-        // ---------------------------------------------------------------- 3. server.channel.loopback
 
         private static IEnumerator Loopback(TestContext ctx)
         {
@@ -1328,7 +1205,6 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(joined >= 0, "the server saw Joined for this client");
                 ctx.Log($"channel key {KeyBytes} bytes (under 100)");
 
-                // Self-relay of 0, 1 and 2048 bytes: Sent, back through the server, not from the server.
                 long local = Peers.Local;
                 foreach (int length in new[] { 0, 1, 2048 })
                 {
@@ -1346,7 +1222,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(g.Payload != null && g.Payload.SequenceEqual(bytes), $"{length} bytes: payload equal byte for byte");
                 }
 
-                // ToServer: the server sees this client's ID, the handle from its Joined, not from the server.
                 ctx.AssertEqual(ep.Channel.ToServer(Payload(20, 32)), SendResult.Sent, "the client's ToServer");
                 ServerReply got = null;
                 float end = Time.realtimeSinceStartup + 5f;
@@ -1366,7 +1241,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(!atServer[0].FromServer, "at the server, FromServer is false");
                 }
 
-                // The server's ToPeer(client): Sent; the client sees the server's ID and FromServer.
                 long before = s_seq;
                 ServerReply sent = null;
                 yield return Ask(ctx, r => sent = r, "send", Observe.Text(me), "32", "21");
@@ -1379,7 +1253,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(fromServer.FromServer, "at the client, FromServer is true");
                 }
 
-                // ToAll: Sent with one entry on the server; Unavailable on the client.
                 ServerReply all = null;
                 yield return Ask(ctx, r => all = r, "toall", "32", "22");
                 if (all != null)
@@ -1389,11 +1262,6 @@ namespace Volund.Scenarios.Groups
                 }
                 ctx.AssertEqual(ep.Channel.ToAll(Payload(23, 8), out _), SendResult.Unavailable, "the client's ToAll");
 
-                // A frame larger than 8,128 bytes cannot pass the server. 8,100 bytes make a relay frame of 8,137 and a direct
-                // frame of 8,129. The gate row says the client's self-relay returns Sent, never arrives and adds one to
-                // peerRelayDrops; the library refuses it on the client instead (PeerProtocol.Send: a relay frame over the queue
-                // limit returns TooLarge) and the guide says so (volund-guide.md, "What Sent means on a relay"). This asserts the
-                // library's documented answer; the contradiction is reported.
                 const int Oversize = 8100;
                 long[] c0 = null, c1 = null;
                 yield return Settled(ctx, onServer: true, c => c0 = c);
@@ -1408,7 +1276,6 @@ namespace Volund.Scenarios.Groups
                 if (c1 == null) yield break;
                 ctx.AssertEqual(c1[1] - c0[1], 0L, "peerRelayDrops: the refused self-relay never reached the server (gate row: +1)");
 
-                // 250 one-byte frames to the server in one frame: at most 200 in any trailing second; the rest counted.
                 var burst = new SendResult[250];
                 for (int i = 0; i < burst.Length; i++) burst[i] = ep.Channel.ToServer(Payload(300 + i, 1));
                 ctx.AssertEqual(burst.Count(x => x == SendResult.Sent), 250, "the client's 250 ToServer calls return Sent");
@@ -1424,7 +1291,6 @@ namespace Volund.Scenarios.Groups
                 if (c2 == null) yield break;
                 ctx.AssertEqual(c2[0] - c1[0], 250 - delivered, $"peerRateDrops rises by the number not delivered (250 - {delivered})");
 
-                // Ten 8,000-byte payloads in one frame: 65,536 bytes a second admit eight (8 x 8,029 = 64,232).
                 long mark10 = quiet.Long("seq") ?? mark250;
                 var big = Enumerable.Range(0, 10).Select(i => ep.Channel.ToServer(Payload(600 + i, 8000))).ToList();
                 ctx.AssertEqual(big.Count(x => x == SendResult.Sent), 10, "the client's ten 8,000-byte ToServer calls return Sent");
@@ -1436,7 +1302,6 @@ namespace Volund.Scenarios.Groups
                 if (c3 == null) yield break;
                 ctx.AssertEqual(c3[0] - c2[0], 2L, "peerRateDrops rises by two");
 
-                // Later than two seconds after: 150 one-byte self-relays; at most 100 come back in any trailing second.
                 before = s_seq;
                 var relays = Enumerable.Range(0, 150).Select(i => ep.Channel.ToPeer(local, Payload(700 + i, 1))).ToList();
                 ctx.AssertEqual(relays.Count(x => x == SendResult.Sent), 150, "the client's 150 self-relays return Sent");
@@ -1454,8 +1319,6 @@ namespace Volund.Scenarios.Groups
                 yield return ReleaseAll(ctx, held);
             }
         }
-
-        // ---------------------------------------------------------------- 4. server.channel.admin
 
         private static IEnumerator Admin(TestContext ctx)
         {
@@ -1485,14 +1348,11 @@ namespace Volund.Scenarios.Groups
                     yield return ExpectAdmin(ctx, listed, what);
                 }
 
-                // Not listed: a client-sent AdminList that lists the client changes nothing on the server.
                 ServerReply snapshot = null;
                 yield return Ask(ctx, r => snapshot = r, "admin", Observe.Text(me));
                 if (snapshot == null) yield break;
                 var rpc = ZNet.instance?.GetServerRPC();
                 if (rpc == null) { ctx.Fail("no server RPC (ZNet.GetServerRPC)"); yield break; }
-                // The game's AdminList receiver is registered on the server's connection too (ZNet.RPC_PeerInfo, ZNet.cs:1128;
-                // server 1079) and replaces the list it reads (RPC_AdminList, server ZNet.cs:2561-2570).
                 var list = new ZPackage();
                 list.Write(1);
                 list.Write(steam);
@@ -1515,17 +1375,12 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- 5. server.channel.vanilla-peer (two halves)
-
-        // Half 1: a client without Volund on the Volund server. It cannot be this client (the scenario plugin depends on
-        // Volund), so it is another client of the same server; the server's side of the half is checked for each such peer.
         private static IEnumerator VanillaPeer(TestContext ctx)
         {
             ctx.Skip("needs a client without the library (not run for 0.7.1)");
             yield break;
         }
 
-        // The half's checks, kept for a run with that second client; not registered.
         private static IEnumerator VanillaPeerChecks(TestContext ctx)
         {
             if (!ClientIds(ctx, out long me, out long server)) yield break;
@@ -1548,14 +1403,12 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // Half 2, not run in 0.7.1: this client on a test-only build whose Volund announces another protocol version.
         private static IEnumerator ProtocolMismatch(TestContext ctx)
         {
             ctx.Skip("needs a second protocol build (not run for 0.7.1)");
             yield break;
         }
 
-        // The half's checks, kept for a run on that build; not registered.
         private static IEnumerator ProtocolMismatchChecks(TestContext ctx)
         {
             if (!ClientIds(ctx, out long me, out long server)) yield break;
@@ -1581,7 +1434,6 @@ namespace Volund.Scenarios.Groups
         private static IEnumerator OtherProtocol(TestContext ctx, Endpoint ep, long me, long server)
         {
             var peerAtStart = ZNet.instance.GetServerPeer();
-            // BepInEx flushes the log every two seconds: wait for the line.
             List<string> mine = null;
             yield return Waits.Until(ctx, () => (mine = LogFile.ReadLines()?.Where(l => l.Contains("announced protocol")).ToList())?.Count > 0, 10f,
                 "this client's log has an 'announced protocol' line");
@@ -1596,7 +1448,6 @@ namespace Volund.Scenarios.Groups
             yield return Ask(ctx, r => n = r, "logfile", expectedLine);
             if (n != null) ctx.AssertEqual(n.Long("n"), 1L, $"the server logs exactly one '{expectedLine}'");
 
-            // The connection stays open; sends return NoPeerSupport; Joined fires on neither side.
             yield return ctx.WaitRealtime(10f);
             ctx.Assert(ReferenceEquals(ZNet.instance?.GetServerPeer(), peerAtStart) && peerAtStart != null && peerAtStart.IsReady(),
                 "the client's connection to the server stays open (the same ready server peer)");
@@ -1609,8 +1460,6 @@ namespace Volund.Scenarios.Groups
             ServerReply sent = null;
             yield return Ask(ctx, r => sent = r, "send", Observe.Text(me), "8", "3");
             if (sent != null) ctx.AssertEqual(sent.Text("result"), nameof(SendResult.NoPeerSupport), "the server's ToPeer(client)");
-            // The row's "ToServer on both sides": the server's ToServer addresses the server itself (a host loopback), so only
-            // the client's is checked; reported.
             ctx.AssertEqual(SessionEvents().Count(e => e.Join), 0, "the client's Peers.Joined never fired");
             ctx.AssertEqual(Events(state.Text("events")).Count(e => e.Join && e.Peer == me), 0, "the server's Peers.Joined never fired for this client");
         }
@@ -1639,13 +1488,10 @@ namespace Volund.Scenarios.Groups
             yield return Ask(ctx, r => lines = r, "lines", "peer-channel:");
             if (lines != null)
             {
-                // Twenty seconds at any frame rate: a line logged every frame repeats far more than once a second.
                 ctx.Assert((lines.Long("repeats") ?? 0) <= 20, $"no Volund line repeats per frame on the server (most repeated: {lines.Text("repeats")} x '{lines.Text("repeatText")}')");
                 ctx.AssertEqual(lines.Long("faults"), 0L, "no fault line on the server");
             }
         }
-
-        // ---------------------------------------------------------------- 6. server.channel.relog
 
         private static IEnumerator Relog(TestContext ctx)
         {
@@ -1667,8 +1513,6 @@ namespace Volund.Scenarios.Groups
                 if (oldJoin.Seq == 0) { ctx.Fail("the server saw no Joined for this client"); yield break; }
                 int kept = oldJoin.Handle;
 
-                // Fifty messages, then out to the menu in the same frame (Rejoin logs out in its first step, harness
-                // AutoLoader.cs:98-105, stepped in this frame), and back.
                 for (int i = 0; i < 50; i++) ep.Channel.ToServer(Payload(100 + i, 16));
                 string error = null;
                 Run.ExpectDisconnect();
@@ -1710,7 +1554,6 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => newSend = r, "send", "h" + fresh, "16", "201");
                 if (newSend != null) ctx.AssertEqual(newSend.Text("result"), nameof(SendResult.Sent), "the server's ToPeer(new handle)");
 
-                // Messages after the rejoin carry the new handle; none with the old handle after Left.
                 for (int i = 0; i < 5; i++) ep.Channel.ToServer(Payload(400 + i, 16));
                 ServerReply got = null;
                 end = Time.realtimeSinceStartup + 10f;
@@ -1738,8 +1581,6 @@ namespace Volund.Scenarios.Groups
                     yield return Waits.Until(ctx, () => ep.Since(mark).Any(g => g.Tag == 202), 5f, "it reaches the new connection");
                 }
                 else
-                    // The game draws a new session ID for each join (ZDOMan.m_sessionID, ZDOMan.cs:77), so a rejoin through the
-                    // menu keeps the clause's condition false; the gate allows a fixture that reports a chosen ID, not written.
                     ctx.Log("the client rejoined under a new peer ID: the same-ID clause does not apply to this run");
 
                 CheckLocalLines(ctx, lines);
@@ -1747,8 +1588,6 @@ namespace Volund.Scenarios.Groups
                 yield return ReleaseAll(ctx, held);
             }
         }
-
-        // ---------------------------------------------------------------- 7. server.channel.queue-yield (explicit)
 
         private static IEnumerator QueueYield(TestContext ctx)
         {
@@ -1765,7 +1604,6 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, () => Peers.Ready.Contains(server), 15f, "the client's Peers.Ready lists the server");
                 if (ctx.Failed) yield break;
 
-                // 4,096-byte ToPeer every frame for 30 s, the queue read before each call.
                 ServerReply flood = null;
                 yield return Ask(ctx, r => flood = r, "flood", Observe.Text(me), "30", "4096");
                 if (flood == null) yield break;
@@ -1793,7 +1631,6 @@ namespace Volund.Scenarios.Groups
                          "dropped and counted). Needs a dense area the harness can take the client to");
                 yield return ReleaseAll(ctx, held);
 
-                // A server handler that throws on every message while the client sends 20 a second for 10 s.
                 yield return StartServerLines(ctx, held);
                 yield return OpenServer(ctx, "throw", held, s => opened = s);
                 if (opened == null) yield break;
@@ -1822,20 +1659,12 @@ namespace Volund.Scenarios.Groups
                 var times = (warned.Text("times") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
                     .Select(t => double.Parse(t, CultureInfo.InvariantCulture)).ToList();
                 ctx.Assert(logged >= 1 && logged <= 11, $"the server logs at most 11 handler warnings for the channel ({logged})");
-                // Volund's warning clock and this capture's are both wall clocks: 20 ms of slack for when each is read.
                 ctx.Assert(MaxInWindow(times, 0.98) <= 1, $"at most one per second ({warned.Text("times")})");
                 ctx.AssertEqual(c1[2] - c0[2], 200L - logged, $"peerWarningsSuppressed rises by 200 minus the warnings logged ({logged})");
                 yield return ReleaseAll(ctx, held);
             }
         }
 
-        // ---------------------------------------------------------------- server.channel.join-queue
-
-        /// <summary>
-        /// The test tool's read-only server query <c>send_queue THRESHOLD PEER</c>: that peer's send queue
-        /// (<c>GetSendQueueSize</c>), sampled once per server frame since the server first saw it, summarized against
-        /// THRESHOLD bytes (a sample at or over it counts as over). Fails the row on a refused or incomplete reply.
-        /// </summary>
         private static IEnumerator SendQueue(TestContext ctx, long peer, int threshold, Action<ServerLink.Reply> done)
         {
             ServerLink.Reply reply = null;
@@ -1848,13 +1677,6 @@ namespace Volund.Scenarios.Groups
 
         private static double Seconds(ServerLink.Reply r, string field) => r.GetDouble(field);
 
-        /// <summary>
-        /// The client rejoins, so world sync fills its queue on the server. From its spawn the client asks the server for a
-        /// direct 64-byte frame every 0.1 s until one returns <c>Sent</c>. After 45 s it reads the server's per-frame trace of
-        /// that client's send queue: when the join sync held it above 8,192 bytes, and how often and for how long it was at
-        /// or over 8,128 bytes (runs, samples under between the first and last over); then the server's two queue counters.
-        /// Measures, asserts only that the data came: the kit's model predicts dips between the sync's checks.
-        /// </summary>
         private static IEnumerator JoinQueue(TestContext ctx)
         {
             if (!ClientIds(ctx, out long oldId, out long server)) yield break;
@@ -1873,12 +1695,10 @@ namespace Volund.Scenarios.Groups
                 Run.ExpectDisconnect();
                 yield return AutoLoader.Rejoin(e => error = e);
                 if (error != null) { ctx.Fail("rejoin: " + error); yield break; }
-                // The harness's rejoin returns once the player has spawned (harness AutoLoader.cs:119).
                 float spawned = Time.realtimeSinceStartup;
                 long me = ZNet.GetUID();
                 ctx.Log($"rejoined as {me} (was {oldId}); spawned");
 
-                // The first direct server-to-client frame the cap lets through after the spawn.
                 int attempts = 0, refused = 0;
                 float firstSent = float.NaN;
                 const int Tag = 7100;
@@ -1915,7 +1735,6 @@ namespace Volund.Scenarios.Groups
                 ctx.Log(FormattableString.Invariant(
                     $"at or over {QueueLine} B: {line.GetLong("over")} frames in {line.GetLong("runs")} runs, {line.GetLong("underBetween")} frames under between the first and last over, longest run {Seconds(line, "longestOverSeconds"):0.###} s ({line.GetLong("longestOverFrames")} frames, open {line.Get("longestOverOpen")})"));
 
-                // The counters are read live (Peers.Counters); wait for the refusals the join causes.
                 ServerReply after = null;
                 float limit = Time.realtimeSinceStartup + 70f;
                 do
@@ -1929,9 +1748,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- server.peers.identity-changed
-
-        /// <summary>One Peers.IdentityChanged event as the server recorded it; times are the server's real time.</summary>
         private struct IdentityEvent
         {
             internal long Peer;
@@ -1969,11 +1785,6 @@ namespace Volund.Scenarios.Groups
             got(ctx.Failed ? null : events);
         }
 
-        /// <summary>
-        /// Asks the server for this connection's identity every quarter second until <paramref name="done"/> holds or the time
-        /// is up; gives the server's real time of the first reading that held, or null. A reading the server cannot make
-        /// fails the row: it is not read as player 0.
-        /// </summary>
         private static IEnumerator IdentityUntil(TestContext ctx, Func<long, ObjectKey, bool> done, float seconds, string what,
             Action<double?, string> got)
         {
@@ -2011,17 +1822,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// Peers.IdentityChanged on a dedicated server across this client's death and respawn. The server subscribes and reads
-        /// TryIdentify once at that moment, as the event's XML asks of a subscriber. The player dies with the respawn held
-        /// (HeldDeath), the server is asked until it reads ID 0 for this connection, then the respawn is let through. For this
-        /// connection, strictly in order: nothing before the death when the subscription read already showed the player's ID
-        /// (nothing was due), else events with that ID, all before the death; then only events with ID 0, one or more (the
-        /// character's key can arrive before its ID, so the 0 can be raised more than once), the first within 12 s of the
-        /// death (the dead character's 10 s, Player.cs:3448, plus 2 s for the once-a-second sample), and no real ID among
-        /// them; then exactly one event with the player's ID on the new character, and nothing after it. No event for any
-        /// other connection.
-        /// </summary>
         private static IEnumerator IdentityChanged(TestContext ctx)
         {
             const double ZeroBound = 12;
@@ -2060,7 +1860,6 @@ namespace Volund.Scenarios.Groups
                 }
                 else
                 {
-                    // Not identified yet: the first event is due once the server reads the ID.
                     float end = Time.realtimeSinceStartup + 10f;
                     List<IdentityEvent> early = null;
                     while (true)
@@ -2076,7 +1875,6 @@ namespace Volund.Scenarios.Groups
                         yield break;
                     }
                 }
-                // At least one sample before the death, so "nothing was due" covers one.
                 yield return ctx.WaitRealtime(2f);
                 if (ctx.Failed) yield break;
 
@@ -2091,7 +1889,6 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, () => Player.m_localPlayer == null, 20f, "the dead character's removal");
                 if (ctx.Failed) yield break;
 
-                // The respawn is held, so the window lasts until the row releases it: a run that never reads 0 fails here.
                 double? zeroAt = null;
                 string lastRead = null;
                 yield return IdentityUntil(ctx, (p, _) => p == 0, 10f, "while the respawn is held", (at, last) => { zeroAt = at; lastRead = last; });
@@ -2101,7 +1898,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Fail($"not observable: the server never read ID 0 for this connection with the respawn held (last read {lastRead})");
                     yield break;
                 }
-                // Past the next once-a-second sample: the 0 event is raised while the respawn is still held.
                 yield return ctx.WaitRealtime(2.5f);
                 List<IdentityEvent> held = null;
                 yield return ReadIdentityEvents(ctx, e => held = e);
@@ -2137,8 +1933,6 @@ namespace Volund.Scenarios.Groups
                 }
 
                 ctx.AssertEqual(events.Count(e => !e.Mine), 0, "no event for any other connection");
-                // The strict order for this connection: the real ID (or the subscription read showing it), then only events
-                // with ID 0, one or more, then exactly one event with the returned real ID, and nothing after it.
                 var mine = events.Where(e => e.Mine).ToList();
                 int firstZero = mine.FindIndex(e => e.Player == 0);
                 ctx.Assert(firstZero >= 0, "at least one event with ReportedPlayerId 0 after the death");

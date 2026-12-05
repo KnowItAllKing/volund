@@ -5,8 +5,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Peers.IdentityChanged as the kit raises it: on the server, each ready connection read once a second, raised when the
-// identity differs from the last one raised for that connection.
 public class IdentityChangedTests
 {
     private static (NetKit Kit, List<(PeerConnection Connection, PeerIdentity Who, double At)> Seen) Joined(double characterDelay)
@@ -36,9 +34,6 @@ public class IdentityChangedTests
     [Fact]
     public void AChangeBeforeTheFirstIdRaisesNothingUntilTheId()
     {
-        // In a game the character key (ZNetPeer.m_characterID) can reach the server before the character's player ID.
-        // The kit fixes ReportedCharacter per login, so another identity field changing while the ID is still 0 stands
-        // in for the key arriving first.
         var (kit, seen) = Joined(6);
         var client = kit.Clients[0];
         kit.RunUntil(() => false, 1.5f);
@@ -98,7 +93,6 @@ public class IdentityChangedTests
         kit.Respawn(client);
         Assert.True(kit.RunUntil(() => seen.Count == 2, 2));
         Assert.Equal(0, seen[1].Who.ReportedPlayerId);
-        // The client reports a new character key before that character reaches the server.
         var oldKey = client.ReportedCharacter;
         client.Login++;
         Assert.NotEqual(oldKey, client.ReportedCharacter);
@@ -106,7 +100,6 @@ public class IdentityChangedTests
         Assert.Equal(0, seen[2].Who.ReportedPlayerId);
         Assert.Equal(client.ReportedCharacter, seen[2].Who.ReportedCharacter);
         Assert.NotEqual(seen[1].Who.ReportedCharacter, seen[2].Who.ReportedCharacter);
-        // Another sample while the ID is still 0 raises nothing.
         double third = seen[2].At;
         Assert.True(kit.RunUntil(() => kit.Elapsed >= third + 1.5, 2));
         Assert.True(kit.Server.TryIdentify(seen[2].Connection, out var still));
@@ -123,7 +116,6 @@ public class IdentityChangedTests
     [Fact]
     public void ASubscriberAddedBeforeTheFirstSampleGetsTheReadIdentityAgain()
     {
-        // The character reaches the server before the channel is ready, so the connection is ready with a non-zero ID.
         var kit = new NetKit(1);
         kit.CharacterDelay = 0;
         var client = kit.Clients[0];
@@ -131,7 +123,6 @@ public class IdentityChangedTests
         PeerConnection readConnection = default;
         PeerIdentity read = default;
         bool subscribed = false, identified = false;
-        // Joined runs in the same server update as, and before, that connection's first identity sample.
         kit.Server.Joined += c =>
         {
             if (subscribed) return;
@@ -157,7 +148,6 @@ public class IdentityChangedTests
         var (kit, seen) = Joined(.1);
         var client = kit.Clients[0];
         Assert.True(kit.RunUntil(() => seen.Count == 1, 3));
-        // Readings fall a second apart from the one that raised; the gap opens and closes between two of them.
         double read = seen[0].At;
         Assert.True(kit.RunUntil(() => kit.Elapsed >= read + 2.2, 3));
         kit.CharacterDelay = .4;
@@ -196,7 +186,6 @@ public class IdentityChangedTests
         kit.RunUntil(() => false, 3);
         Assert.Single(seen);
         Assert.Equal(0, kit.Server.Protocol.IdentityEntries);
-        // The same peer ID returns as a new connection: its own first reading, then its own change.
         kit.CharacterDelay = 1.5;
         kit.Connect(client);
         kit.RunUntil(() => false, 4);
@@ -216,7 +205,6 @@ public class IdentityChangedTests
         kit.RunUntil(() => false, 2);
         var seen = new List<PeerIdentity>();
         kit.Server.IdentityChanged += (_, who) => seen.Add(who);
-        // What the guide says to do at subscription: read each ready connection once.
         Assert.True(kit.Server.TryIdentify(kit.Server.Protocol.Connection(client.Peer), out var now));
         Assert.Equal(client.ReportedPlayerId, now.ReportedPlayerId);
         kit.RunUntil(() => false, 3);

@@ -4,14 +4,8 @@ using UnityEngine;
 
 namespace Volund.Scenarios.Framework
 {
-    /// <summary>Hits applied the way the game applies them, for scenarios that need one exact hit.</summary>
     public static class Hits
     {
-        /// <summary>
-        /// A melee hit from <paramref name="attacker"/> on <paramref name="victim"/>, filled like a creature's or player's
-        /// melee attack fills it (Attack.cs:1118-1139): attacker, hit type by attacker kind, point and direction. Damage
-        /// is the caller's; no weapon, skill, push or status effect.
-        /// </summary>
         public static HitData Melee(Character attacker, Character victim, HitData.DamageTypes damage)
         {
             var hit = new HitData();
@@ -24,18 +18,9 @@ namespace Volund.Scenarios.Framework
             return hit;
         }
 
-        /// <summary>
-        /// Lands <paramref name="hit"/> on <paramref name="victim"/> through the game's own entry point, as an attack does
-        /// (Attack.cs:1186): Character.Damage, which sends the hit to the victim's owner (Character.cs:2244-2250).
-        /// </summary>
         public static void Land(Character victim, HitData hit) => victim.Damage(hit);
     }
 
-    /// <summary>
-    /// The damage a character's owner applies, as the game reports it: Character.m_onDamaged fires once per applied hit,
-    /// after the health write, with the damage and the attacker (Character.cs:2479, 2495-2497). Only the owner applies
-    /// damage, so watch a character this process owns. Dispose it, or add it to a <see cref="Scope"/>.
-    /// </summary>
     public sealed class DamageLog : IDisposable
     {
         public struct Entry

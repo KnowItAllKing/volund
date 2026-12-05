@@ -15,24 +15,16 @@ using ValheimGame = global::Game;
 
 namespace Volund.Scenarios.Groups
 {
-    /// <summary>
-    /// Kill credit, kill delivery, requested hits and the health floor: the scenario rows of docs/health-credit-gate.md.
-    /// Every game fact a check rests on names its decompiled file and line (client build unless "server" is said).
-    /// </summary>
     public sealed class CreditScenarios : ScenarioGroup
     {
-        // ---------------------------------------------------------------- names and fixtures
 
         private const string Me = ScenarioPlugin.Guid;
-        /// <summary>A second plugin GUID: a gate registered under it must never see this plugin's requests.</summary>
         private const string PeerGuid = ScenarioPlugin.Guid + ".peer";
-        // The three byte fields the gate document names on a victim or corpse.
         private const string DeathKey = "volund.health.death.v1";
         private const string SummaryKey = "volund.health.summary.v1";
         private const string CreditKey = "volund.health.credit.v1";
-        // Synthetic credited players: tagged credit names whom the caller says (volund-guide.md, damage credit).
         private const long PlayerB = 7100000000001L, PlayerC = 7100000000002L, PlayerD = 7100000000003L;
-        private const string Peer = "Volund.PeerChannel"; // the library's frame RPC name, counted to show a local path sends none
+        private const string Peer = "Volund.PeerChannel";
         private const string Boar = Creatures.Boar;
 
         private static ServerQuery s_server;
@@ -68,22 +60,15 @@ namespace Volund.Scenarios.Groups
             r.Explicit("volund.server.credit.request-from-server",
                 "a server-side RequestHit target: the dedicated server loads no Character (server Game.cs:667-675, ZNetScene.cs:360-367)",
                 RequestFromServer, 120f);
-            // Against the server flavour without Volund only (VolundFreeServer); skipped in single player and on any other server.
             r.Scenario("volund.credit.vanilla-server", VanillaServer, 300f);
             r.RestartsServer("volund.credit.vanilla-server");
             s_server = r.Query("volund-credit", Answer);
-            // Every creature these rows spawn: the Boar, the boss in health.floor.callbacks, FindPrefab's preferred lists, and
-            // its fallback for the floor rows on 1.0.32 (the first non-boss creature by name that fits). The harness removes
-            // only declared fixture prefabs, and aborts the batch on one it may not remove. A prefab chosen at run time and
-            // not listed here (the explicit weak-spot row's) fails its row at spawn instead (Creatures.Spawn).
             foreach (string prefab in new[] { Boar, "Eikthyr", "Skeleton", "Ghost", "Draugr", "Deer", "Neck", "Greyling", "Aspect_Eikthyr" })
                 r.FixturePrefab(prefab);
         }
 
         private static Source Src(string name, int priority = 0) => new Source(Me, "credit-" + name, priority);
-        private static string KeyOf(Source s) => s.PluginGuid + "/" + s.Name; // volund-guide.md: GUID and name joined by a slash
-
-        // ---------------------------------------------------------------- shared helpers
+        private static string KeyOf(Source s) => s.PluginGuid + "/" + s.Name;
 
         private static bool Ready(TestContext ctx)
         {
@@ -92,7 +77,6 @@ namespace Volund.Scenarios.Groups
             return !ctx.Failed;
         }
 
-        /// <summary>A still test creature beside home with no loot: CharacterDrop.m_drops is what both the drop and the ragdoll's loot read (CharacterDrop.cs:31, 62-69; Ragdoll.cs:132-140).</summary>
         private static IEnumerator Spawn(TestContext ctx, string prefab, float degrees, Action<Character> got, float distance = 6f)
         {
             Character c = null;
@@ -101,7 +85,6 @@ namespace Volund.Scenarios.Groups
             got(c);
         }
 
-        /// <summary>Owner-side health set-up: Character.SetMaxHealth and SetHealth write the owner's record (Character.cs:3020, 3070).</summary>
         private static void SetHp(Character c, float max, float hp)
         {
             c.SetMaxHealth(max);
@@ -123,7 +106,6 @@ namespace Volund.Scenarios.Groups
 
         private static string Text(IEnumerable<Contribution> rows) => rows.Any() ? string.Join(" ", rows.Select(Text)) : "(no rows)";
 
-        /// <summary>Exactly one row matching; a failure otherwise.</summary>
         private static Contribution? One(TestContext ctx, IEnumerable<Contribution> rows, Func<Contribution, bool> match, string what)
         {
             var list = rows.ToList();
@@ -135,7 +117,6 @@ namespace Volund.Scenarios.Groups
 
         private static float Sum(IEnumerable<Contribution> rows) => rows.Aggregate(0f, (s, r) => s + r.Damage);
 
-        /// <summary>A hit with no attacker, filled like the game's own attackerless hits (SE_Poison.cs:34-37, CharacterTimedDestruction.cs).</summary>
         private static HitData Plain(Character victim, HitData.DamageTypes damage, HitData.HitType type = HitData.HitType.Undefined)
         {
             var hit = new HitData { m_damage = damage, m_hitType = type };
@@ -146,7 +127,6 @@ namespace Volund.Scenarios.Groups
 
         private static HitData.DamageTypes Blunt(float v) => new HitData.DamageTypes { m_blunt = v };
 
-        /// <summary>A player's weapon hit, filled as Attack fills one (Attack.cs:1118-1139): tier, skill, damage, attacker.</summary>
         private static HitData Weapon(Player attacker, Character victim, ItemDrop.ItemData weapon)
         {
             var hit = Hits.Melee(attacker, victim, weapon.GetDamage());
@@ -163,21 +143,17 @@ namespace Volund.Scenarios.Groups
         private static float Stat(PlayerStatType type) =>
             ValheimGame.instance.GetPlayerProfile().m_playerStats[0].m_stats.TryGetValue(type, out float v) ? v : 0f;
 
-        /// <summary>m_lastHit is protected (Character.cs:468); read for observation only.</summary>
         private static readonly FieldInfo LastHit = typeof(Character).GetField("m_lastHit", BindingFlags.Instance | BindingFlags.NonPublic);
         private static HitData Last(Character c) => (HitData)LastHit.GetValue(c);
 
-        /// <summary>SE_Poison's remaining dose (SE_Poison.cs:51-63): read to give an exactly equal dose.</summary>
         private static readonly FieldInfo PoisonLeft = typeof(SE_Poison).GetField("m_damageLeft", BindingFlags.Instance | BindingFlags.NonPublic);
 
-        /// <summary>The attacker flag RPC_Damage writes on the victim: s_attackers plus the player's name (Character.cs:2296-2305).</summary>
         private static bool Flagged(Character victim, Player p) => Zdo(victim).GetBool(ZDOVars.s_attackers + p.GetPlayerName());
 
         private static int Attackers(Character victim) => Zdo(victim).GetInt(ZDOVars.s_attackers);
 
         private static int Modifiers(Character victim) => Zdo(victim).GetInt(ZDOVars.s_modifiers, 5);
 
-        /// <summary>The damage the game applies, with world time and HP after (m_onDamaged fires after the write, Character.cs:2495-2497).</summary>
         private sealed class Applied : IDisposable
         {
             internal readonly List<(float Damage, Character Attacker, float After, double At)> Hits = new List<(float, Character, float, double)>();
@@ -195,10 +171,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// The owner's reading at death: Character.m_onDeath fires inside OnDeath before ZNetScene.Destroy (Character.cs:3002-3011),
-        /// which runs from CheckDeath on the owner's update after the lethal write (Character.cs:2878-2891).
-        /// </summary>
         private sealed class DeathWatch : IDisposable
         {
             private readonly Character victim;
@@ -229,14 +201,12 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>Ragdolls present now, to tell a death's new ragdoll apart.</summary>
         private static HashSet<Ragdoll> Ragdolls() => new HashSet<Ragdoll>(UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None));
 
         private static Ragdoll NewRagdoll(HashSet<Ragdoll> before, Vector3 near) => UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None)
             .Where(r => r && !before.Contains(r) && (r.transform.position - near).magnitude < 8f)
             .OrderBy(r => (r.transform.position - near).sqrMagnitude).FirstOrDefault();
 
-        /// <summary>Removes the ragdolls that appeared after <paramref name="before"/> (owned ones only), on every path.</summary>
         private static void ClearRagdolls(Scope scope, HashSet<Ragdoll> before) => scope.Undo("new ragdolls", () =>
         {
             foreach (var r in UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None))
@@ -247,7 +217,6 @@ namespace Volund.Scenarios.Groups
             }
         });
 
-        /// <summary>A report written canonically, every field but the server-side reporting connection.</summary>
         private static string Canon(KillReport k, bool marker = true) => k == null ? "(none)" : string.Join("|", new[]
         {
             k.KillId.ToString("N"), k.Victim.ToString(), k.VictimPrefab.ToString(CultureInfo.InvariantCulture),
@@ -268,7 +237,6 @@ namespace Volund.Scenarios.Groups
             ctx.AssertEqual(Canon(actual), Canon(expected), what + ", field for field");
         }
 
-        /// <summary>A Harmony instance for one scenario's observation patches, removed when the scope closes.</summary>
         private static Harmony Probes(Scope scope, string what)
         {
             var harmony = new Harmony(Me + ".credit." + what);
@@ -279,16 +247,10 @@ namespace Volund.Scenarios.Groups
         private static HarmonyMethod Method(string name) =>
             new HarmonyMethod(typeof(CreditScenarios).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic));
 
-        /// <summary>Looks up a game method or fails loudly.</summary>
         private static MethodInfo GameMethod(Type type, string name, params Type[] args) =>
             (args.Length == 0 ? AccessTools.DeclaredMethod(type, name) : AccessTools.DeclaredMethod(type, name, args))
             ?? throw new MissingMethodException(type.Name, name);
 
-        /// <summary>
-        /// A fixture status effect for explicit-hash hits and negative-health ticks: an SE_Stats ticking through
-        /// Character.Damage (SE_Stats.cs:208-232), registered in ObjectDB so RPC_Damage can add it by hash
-        /// (Character.cs:2368-2376, SEMan.cs:163-182, ObjectDB.cs:70) and removed on every path.
-        /// </summary>
         private static SE_Stats FixtureEffect(Scope scope, string name, float healthPerTick)
         {
             var se = ScriptableObject.CreateInstance<SE_Stats>();
@@ -308,7 +270,6 @@ namespace Volund.Scenarios.Groups
             return se;
         }
 
-        /// <summary>Waits until <paramref name="applied"/> records one more hit than it had.</summary>
         private static IEnumerator NextTick(TestContext ctx, Applied applied, float seconds, string what)
         {
             int had = applied.Hits.Count;
@@ -317,7 +278,6 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator Ask(TestContext ctx, string[] args, Action<ServerReply> got) => s_server.Ask(ctx, args, got, 15f);
 
-        /// <summary>Asks the server every half second until <paramref name="done"/> holds or the time is up; gives the last reply.</summary>
         private static IEnumerator Poll(TestContext ctx, string[] args, Func<ServerReply, bool> done, float seconds, Action<ServerReply> got)
         {
             float end = Time.realtimeSinceStartup + seconds;
@@ -344,12 +304,6 @@ namespace Volund.Scenarios.Groups
         private static string[] Args(params object[] values) =>
             values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture)).ToArray();
 
-        // ---------------------------------------------------------------- credit.direct
-
-        /// <summary>
-        /// One weapon hit gives one exact Hit row; overkill credits the remaining HP; a blocked hit adds nothing; tagged direct
-        /// and routed hits change only the credit; a 65-byte marker is refused before HP or stats change.
-        /// </summary>
         private static IEnumerator Direct(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -370,12 +324,11 @@ namespace Volund.Scenarios.Groups
                 var sword = ctx.GiveItem("SwordBronze");
                 if (sword == null) { ctx.Fail("no SwordBronze to hit with"); yield break; }
 
-                // One weapon hit.
                 SetHp(a, 1000f, 1000f);
                 var applied = scope.Add("damage log", new Applied(a));
                 ctx.Assert(Rows(a).Count == 0, "an untouched victim has no rows");
                 float before = a.GetHealth();
-                Hits.Land(a, Weapon(player, a, sword)); // the owner applies a local hit synchronously (ZRoutedRpc.cs:130-133)
+                Hits.Land(a, Weapon(player, a, sword));
                 float after = a.GetHealth();
                 ctx.AssertEqual(applied.Hits.Count, 1, "the weapon hit is applied once");
                 ctx.Assert(after < before, $"the weapon hit removed HP ({R(before)} -> {R(after)})");
@@ -396,7 +349,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(!hit.SummaryOnly, "an owner-witnessed row");
                 }
 
-                // Overkill credits only the remaining HP: read on the owner right after the lethal write.
                 SetHp(over, 1000f, 7f);
                 var overHit = Weapon(player, over, sword);
                 ctx.Assert(overHit.GetTotalDamage() > 7f, "the overkill hit is larger than the HP left");
@@ -405,8 +357,6 @@ namespace Volund.Scenarios.Groups
                 var overRow = One(ctx, Rows(over), x => x.Kind == ContributionKind.Hit, "the overkill row");
                 if (overRow is Contribution o) ctx.AssertEqual(o.Damage, 7f, "overkill credits only the remaining 7 HP");
 
-                // A blocked hit adds nothing. Humanoid.BlockAttack blocks a hit from the front while blocking with a shield
-                // (Humanoid.cs:1751-1800); a hit left at 0.1 or less is not applied (Character.cs:2448-2455).
                 var shield = ctx.GiveItem("ShieldWood");
                 if (shield == null) { ctx.Fail("no ShieldWood to block with"); yield break; }
                 player.EquipItem(shield);
@@ -431,14 +381,12 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(player.GetHealth(), bBefore, "the blocked hit removes no HP");
                 ctx.AssertEqual(Text(Rows(player)), rowsBefore, "the blocked hit adds nothing to the ledger");
 
-                // Tagged direct and routed hits on behalf of another player: only the credit changes.
                 var tag = new CreditTag(PlayerB, Src("direct"), "tagged");
                 foreach (var c in new[] { plainDirect, tagDirect, plainRouted, tagRouted }) SetHp(c, 1000f, 1000f);
                 yield return ctx.WaitFrames(1);
                 CompareTagged(ctx, player, plainDirect, tagDirect, sword, tag, routed: false);
                 CompareTagged(ctx, player, plainRouted, tagRouted, sword, tag, routed: true);
 
-                // A 65-byte marker is refused before HP or stats change.
                 var big = new CreditTag(PlayerB, Src("direct"), new string('m', 65));
                 foreach (bool routed in new[] { true, false })
                 {
@@ -461,10 +409,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// Raises or drops the player's block as its controls do: Player.SetControls writes m_blocking from blockHold, or toggles it
-        /// on block in toggle mode (Player.cs:6705-6723).
-        /// </summary>
         private static void Block(Player player, bool on)
         {
             player.SetControls(Vector3.zero, false, false, false, false, false, on, false, false, false, false);
@@ -472,7 +416,6 @@ namespace Volund.Scenarios.Groups
                 player.SetControls(Vector3.zero, false, false, false, false, true, on, false, false, false, false);
         }
 
-        /// <summary>The same weapon hit untagged on one victim and tagged on its twin: the same HP, flags and last hit; only the row's credit differs.</summary>
         private static void CompareTagged(TestContext ctx, Player player, Character plain, Character tagged, ItemDrop.ItemData sword, CreditTag tag, bool routed)
         {
             string how = routed ? "routed" : "direct";
@@ -504,17 +447,11 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- credit.status.*
-
         private static int Ticks(Character c, long player) =>
             Rows(c).Where(x => x.Kind == ContributionKind.StatusTick && x.PlayerId == player).Sum(x => x.Count);
 
         private static bool Has(Character c, int hash) => c && c.GetSEMan().HaveStatusEffect(hash);
 
-        /// <summary>
-        /// A declared fixture prefab whose own resistances satisfy <paramref name="fits"/>: the first of <paramref name="preferred"/>,
-        /// else the first declared non-boss creature by name. Undeclared prefabs are never chosen (Registrar.IsDeclaredFixture).
-        /// </summary>
         private static string FindPrefab(Func<Character, bool> fits, params string[] preferred)
         {
             var scene = ZNetScene.instance;
@@ -531,10 +468,6 @@ namespace Volund.Scenarios.Groups
 
         private static readonly FieldInfo SmokeCheckTimer = AccessTools.Field(typeof(Character), "m_smokeCheckTimer");
 
-        /// <summary>
-        /// Adds Smoked so its first tick lands. Character.UpdateSmoke removes Smoked every 2 s when no smoke is overhead
-        /// (Character.cs:934-953) and the effect first ticks after 1 s (SE_Smoke.cs:26), so the check's timer restarts first.
-        /// </summary>
         private static void AddSmoke(Character v)
         {
             if (SmokeCheckTimer == null)
@@ -543,10 +476,6 @@ namespace Volund.Scenarios.Groups
             v.GetSEMan().AddStatusEffect(SEMan.s_statusEffectSmoked, resetTime: true);
         }
 
-        /// <summary>
-        /// A's poison credits A; B's weaker dose keeps A; B's equal and stronger accepted doses move credit to B; a lethal tick
-        /// is Poisoned with B's StatusTick row; an immune target takes no applier.
-        /// </summary>
         private static IEnumerator Poison(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -560,7 +489,6 @@ namespace Volund.Scenarios.Groups
                 Character v = null, immune = null;
                 yield return Spawn(ctx, Boar, 60f, x => v = x);
                 if (ctx.Failed) yield break;
-                // RPC_Damage applies resistances and, on a world level above zero, armor to the split poison (Character.cs:2390-2401).
                 if (!Normal(v.m_damageModifiers.m_poison) || ValheimGame.m_worldLevel > 0)
                 {
                     ctx.Fail($"the fixture needs a Normal poison modifier and world level 0 (found {v.m_damageModifiers.m_poison}, level {ValheimGame.m_worldLevel})");
@@ -570,14 +498,12 @@ namespace Volund.Scenarios.Groups
                 var applied = scope.Add("damage log", new Applied(v));
                 var tagB = new CreditTag(PlayerB, Src("poison"));
 
-                // A's initial dose: the game creates the effect and its first tick follows (Character.cs:2545-2556, SE_Poison.cs:25-39).
                 Hits.Land(v, Hits.Melee(player, v, new HitData.DamageTypes { m_poison = 200f }));
                 ctx.Assert(Has(v, poison), "A's dose installs poison");
                 yield return Waits.Until(ctx, () => Ticks(v, a) >= 1, 5f, "A's first poison tick is credited to A");
                 SE_Poison Effect() => v.GetSEMan().GetStatusEffect(poison) as SE_Poison;
                 float Left() => (float)PoisonLeft.GetValue(Effect());
 
-                // B's weaker dose is ignored by the game (damage < m_damageLeft, SE_Poison.cs:53) and keeps A.
                 float left = Left();
                 Submit(ctx, v, Plain(v, new HitData.DamageTypes { m_poison = left / 4f }), tagB, "B's weaker dose");
                 ctx.AssertEqual(Left(), left, "the game kept the stronger remaining dose");
@@ -586,7 +512,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(Ticks(v, a), aTicks + 1, "after B's weaker dose the next tick credits A");
                 ctx.AssertEqual(Ticks(v, PlayerB), 0, "B has no tick after a weaker dose");
 
-                // B's equal dose: accepted (damage >= m_damageLeft) and its timer reset.
                 left = Left();
                 Submit(ctx, v, Plain(v, new HitData.DamageTypes { m_poison = left }), tagB, "B's equal dose");
                 ctx.AssertEqual(Left(), left, "the equal dose is the remaining dose");
@@ -595,7 +520,6 @@ namespace Volund.Scenarios.Groups
                 yield return NextTick(ctx, applied, 5f, "a later poison tick");
                 ctx.AssertEqual(Ticks(v, a), aTicks, "A has no tick after B's equal dose");
 
-                // A takes it back with a stronger dose, then B's stronger dose moves it to B again.
                 Hits.Land(v, Hits.Melee(player, v, new HitData.DamageTypes { m_poison = Left() * 2f }));
                 aTicks = Ticks(v, a);
                 yield return Waits.Until(ctx, () => Ticks(v, a) > aTicks, 5f, "A's stronger dose is credited to A");
@@ -606,7 +530,6 @@ namespace Volund.Scenarios.Groups
                 yield return NextTick(ctx, applied, 5f, "a later poison tick");
                 ctx.AssertEqual(Ticks(v, a), aTicks, "A has no tick after B's stronger dose");
 
-                // The lethal tick.
                 var death = scope.Add("death watch", new DeathWatch(v));
                 v.SetHealth(0.5f);
                 yield return Waits.Until(ctx, () => death.Died, 10f, "the poison tick kills the victim");
@@ -623,7 +546,6 @@ namespace Volund.Scenarios.Groups
                     }
                 }
 
-                // An immune target: RPC_Damage's resistance zeroes the poison, so the game never adds the effect.
                 string immunePrefab = FindPrefab(c => c.m_damageModifiers.m_poison == HitData.DamageModifier.Immune, "Skeleton", "Ghost", "Draugr");
                 if (immunePrefab == null) { ctx.Fail("no creature immune to poison"); yield break; }
                 yield return Spawn(ctx, immunePrefab, 150f, x => immune = x);
@@ -633,7 +555,6 @@ namespace Volund.Scenarios.Groups
                 Hits.Land(immune, Hits.Melee(player, immune, new HitData.DamageTypes { m_poison = 200f }));
                 ctx.Assert(!Has(immune, poison), $"{immunePrefab}: A's dose installs no poison");
                 yield return Waits.Never(ctx, () => Rows(immune).Count != 0, 3f, $"{immunePrefab}: no row after A's dose");
-                // The same effect installed without a hit (SEMan.AddStatusEffect, SEMan.cs:137-153) ticks anonymously: no applier.
                 var bare = immune.GetSEMan().AddStatusEffect(poison) as SE_Poison;
                 if (bare == null) { ctx.Fail("could not install poison directly"); yield break; }
                 bare.AddDamage(200f);
@@ -649,10 +570,6 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what} submitted ({status})");
         }
 
-        /// <summary>
-        /// Fire follows its hitter; a first dose below 0.2 a tick with no fuel leaves nothing; an accepted addition moves the
-        /// applier; the same for spirit, under its own effect hash.
-        /// </summary>
         private static IEnumerator Fire(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -676,17 +593,14 @@ namespace Volund.Scenarios.Groups
                     var tagB = new CreditTag(PlayerB, Src(channel));
                     HitData.DamageTypes Dose(float d) => channel == "fire" ? new HitData.DamageTypes { m_fire = d } : new HitData.DamageTypes { m_spirit = d };
 
-                    // A's dose: the effect survives its first application and ticks (Character.cs:2513-2543, SE_Burning.cs:28-58).
                     Hits.Land(v, Hits.Melee(player, v, Dose(100f)));
                     ctx.Assert(Has(v, hash), $"{channel}: A's dose installs the effect");
                     yield return Waits.Until(ctx, () => Ticks(v, a) >= 1, 5f, $"{channel}: A's tick is credited to A");
 
-                    // B's first dose below 0.2 a tick with no fuel: the game removes the effect again (SE_Burning.cs:60-66, 73-79).
                     Submit(ctx, cold, Plain(cold, Dose(0.01f)), tagB, $"{channel}: B's tiny first dose");
                     ctx.Assert(!Has(cold, hash), $"{channel}: the tiny first dose leaves no effect");
                     yield return Waits.Never(ctx, () => Rows(cold).Count != 0, 2.5f, $"{channel}: no credited tick after the tiny dose");
 
-                    // B's accepted addition to A's active effect moves the applier.
                     Submit(ctx, v, Plain(v, Dose(100f)), tagB, $"{channel}: B's addition");
                     yield return Waits.Until(ctx, () => Ticks(v, PlayerB) >= 1, 5f, $"{channel}: after B's addition a tick credits B");
                     int aTicks = Ticks(v, a);
@@ -694,7 +608,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(Ticks(v, a), aTicks, $"{channel}: A has no tick after B's addition");
                 }
 
-                // Both effects at once, each with its own applier: burning credited to A, spirit to B.
                 Character both = null;
                 yield return Spawn(ctx, prefab, 300f, x => both = x);
                 if (!both) yield break;
@@ -708,10 +621,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// Environmental smoke and wet ticks are anonymous; lava's fresh burn after A's expired starts anonymous; lava's refresh of
-        /// A's burn keeps A; explicit stats and wet resets by B move tick credit to B.
-        /// </summary>
         private static IEnumerator Environment(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -728,15 +637,12 @@ namespace Volund.Scenarios.Groups
                 var applied = scope.Add("damage log", new Applied(v));
                 var tagB = new CreditTag(PlayerB, Src("environment"));
 
-                // Smoke as Character.UpdateSmoke adds it (Character.cs:944-947); SE_Smoke ticks through ApplyDamage (SE_Smoke.cs:22-35).
                 var smokeAsset = ObjectDB.instance.GetStatusEffect(SEMan.s_statusEffectSmoked) as SE_Smoke;
                 if (smokeAsset == null || !(smokeAsset.m_damage.GetTotalDamage() > 0.1f)) { ctx.Fail("the game's Smoked effect deals no damage"); yield break; }
                 AddSmoke(v);
                 yield return Waits.Until(ctx, () => Ticks(v, 0) >= 1, 6f, "an environmental smoke tick is an anonymous StatusTick row");
                 seman.RemoveStatusEffect(SEMan.s_statusEffectSmoked, quiet: true);
 
-                // Wet as Character.UpdateWater adds it (Character.cs:3517-3523); SE_Wet ticks through Character.Damage unless the
-                // character tolerates water (SE_Wet.cs:17-31). The fixture is made intolerant.
                 var wetAsset = ObjectDB.instance.GetStatusEffect(SEMan.s_statusEffectWet) as SE_Wet;
                 if (wetAsset == null || !(wetAsset.m_waterDamage > 0.1f)) { ctx.Fail("the game's Wet effect deals no water damage"); yield break; }
                 v.m_tolerateWater = false;
@@ -744,7 +650,6 @@ namespace Volund.Scenarios.Groups
                 seman.AddStatusEffect(SEMan.s_statusEffectWet, resetTime: true);
                 yield return Waits.Until(ctx, () => Ticks(v, 0) > anon, 6f, "an environmental wet tick is an anonymous StatusTick row");
 
-                // B's explicit wet reset (RPC_Damage resets an active effect by hash, Character.cs:2368-2384) moves wet ticks to B.
                 Submit(ctx, v, new HitData { m_statusEffectHash = SEMan.s_statusEffectWet, m_point = v.GetCenterPoint() }, tagB, "B's wet reset");
                 yield return Waits.Until(ctx, () => Ticks(v, PlayerB) >= 1, 6f, "after B's wet reset a wet tick credits B");
                 anon = Ticks(v, 0);
@@ -752,7 +657,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(Ticks(v, 0), anon, "no anonymous wet tick after B's reset");
                 seman.RemoveStatusEffect(SEMan.s_statusEffectWet, quiet: true);
 
-                // Explicit stats: A applies a negative-health SE_Stats by hash, then B's reset moves its ticks to B.
                 var drain = FixtureEffect(scope, "VolundCreditDrain", -2f);
                 Hits.Land(v, new HitData { m_statusEffectHash = drain.NameHash(), m_point = v.GetCenterPoint() }.Also(h => h.SetAttacker(player)));
                 ctx.Assert(Has(v, drain.NameHash()), "A's explicit stats effect is installed");
@@ -765,9 +669,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(Ticks(v, a), aTicks, "A has no stats tick after B's reset");
                 seman.RemoveStatusEffect(drain.NameHash(), quiet: true);
 
-                // Lava's fresh burn after A's burn expired: Character.UpdateHeatDamage adds burning by hash (Character.cs:1120-1123),
-                // which creates a new instance once the old one is gone. Fuel added straight to the effect (SE_Burning.AddFireDamage,
-                // SE_Burning.cs:60-71) carries no hit, so its ticks show the instance's applier.
                 Hits.Land(v, Hits.Melee(player, v, new HitData.DamageTypes { m_fire = 30f }));
                 yield return Waits.Until(ctx, () => Ticks(v, a) > aTicks, 5f, "A's burn ticks for A");
                 yield return Waits.Until(ctx, () => !Has(v, SEMan.s_statusEffectBurning), 60f, "A's burn expires");
@@ -781,7 +682,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(Ticks(v, a), aTicks, "lava's fresh burn does not credit A");
                 seman.RemoveStatusEffect(SEMan.s_statusEffectBurning, quiet: true);
 
-                // Lava refreshing A's existing burn keeps A.
                 Hits.Land(v, Hits.Melee(player, v, new HitData.DamageTypes { m_fire = 100f }));
                 yield return Waits.Until(ctx, () => Ticks(v, a) > aTicks, 5f, "A's new burn ticks for A");
                 seman.AddStatusEffect(SEMan.s_statusEffectBurning, resetTime: true);
@@ -795,12 +695,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- credit.displacement
-
-        /// <summary>
-        /// A tagged push and a later mod-submitted fatal fall give two rows; the lethal hit keeps its native attacker;
-        /// displacement recorded inside a callback or with another kind changes nothing.
-        /// </summary>
         private static IEnumerator Displacement(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -835,7 +729,6 @@ namespace Volund.Scenarios.Groups
                 }
                 yield return Waits.WorldSeconds(ctx, 1.0, 10f);
 
-                // A mod-submitted fall with a native attacker, tagged for B. HitType.Fall is the game's own landing kind (Character.cs:2814-2822).
                 var death = scope.Add("death watch", new DeathWatch(v));
                 var fall = Plain(v, new HitData.DamageTypes { m_damage = 5000f }, HitData.HitType.Fall);
                 fall.SetAttacker(pusher);
@@ -859,7 +752,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(death.Lethal.AttackerId, pusher.GetZDOID().ToString(), "the lethal hit keeps its native attacker");
                 }
 
-                // Inside a consumer callback (a Final rule on another victim) and with another kind: refused, ledger unchanged.
                 string ledger = Text(Rows(x));
                 bool? inside = null;
                 scope.Add("final rule", Health.Intercept(Src("inside"), DamageStage.Final, (cause, amount) =>
@@ -876,13 +768,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- credit.corpse
-
-        /// <summary>
-        /// Gives the victim's record to another owner and lets the game's sweep hand it back: ZDOMan.ReleaseNearbyZDOS gives a
-        /// record whose owner is not in its own active area to the nearest peer whose area holds it (server ZDOMan.cs:936-962;
-        /// an unknown owner has no area, server ZDOMan.cs:922-935). The owner revision rises on each change (ZDO.cs:1396-1403).
-        /// </summary>
         private static IEnumerator HandBack(TestContext ctx, Character c, string what)
         {
             var view = c.GetComponent<ZNetView>();
@@ -892,10 +777,6 @@ namespace Volund.Scenarios.Groups
             yield return Waits.Until(ctx, () => c && view.IsValid() && view.IsOwner(), 10f, what + ": the game's sweep gives the record back");
         }
 
-        /// <summary>
-        /// The owner's synchronous report at death and a reader's report from the loaded ragdoll match field for field, exact
-        /// and inherited rows included; the creature's record disappears with it.
-        /// </summary>
         private static IEnumerator Corpse(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -945,8 +826,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- credit.victim-facts
-
         private sealed class Facts
         {
             internal int Level;
@@ -957,7 +836,6 @@ namespace Volund.Scenarios.Groups
 
         private static readonly Dictionary<Character, Facts> s_facts = new Dictionary<Character, Facts>();
 
-        /// <summary>Observation prefix on Character.SetHealth (Character.cs:3020): the owner's positive-to-zero write.</summary>
         private static void SeeZeroWrite(Character __instance, float health)
         {
             if (!s_facts.TryGetValue(__instance, out var facts) || facts.Seen) return;
@@ -970,10 +848,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// Level, maximum health and tamed state read at the lethal write match the owner's report, the ragdoll's, the server's
-        /// Reported and the contributor's Credited; the living summary's bytes do not depend on them.
-        /// </summary>
         private static IEnumerator VictimFacts(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -998,9 +872,9 @@ namespace Volund.Scenarios.Groups
                 yield return Spawn(ctx, Boar, 120f, c => tamed = c);
                 if (ctx.Failed) yield break;
                 float baseMax = untamed.GetMaxHealth();
-                untamed.SetLevel(2); // Character.SetLevel writes the owner's level (Character.cs:777-790)
+                untamed.SetLevel(2);
                 SetHp(untamed, baseMax + 77f, baseMax + 77f);
-                tamed.SetTamed(true); // routed to the local owner (Character.cs:4335-4350)
+                tamed.SetTamed(true);
                 yield return ctx.WaitFrames(2);
                 ctx.AssertEqual(untamed.GetLevel(), 2, "the untamed victim is level 2");
                 ctx.Assert(untamed.GetMaxHealth() != baseMax, "the untamed victim's maximum differs from its prefab's");
@@ -1011,7 +885,6 @@ namespace Volund.Scenarios.Groups
                     string what = wantTamed ? "tamed" : "untamed";
                     s_facts[victim] = new Facts();
                     var death = scope.Add(what + " death watch", new DeathWatch(victim));
-                    // Credit names the local player, so its connection is the contributor that receives Credited.
                     Submit(ctx, victim, Plain(victim, Blunt(100000f)), new CreditTag(player.GetPlayerID(), Src("facts")), what + " lethal hit");
                     yield return Waits.Until(ctx, () => death.Died, 5f, what + ": dies");
                     var facts = s_facts[victim];
@@ -1037,7 +910,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(canon, Canon(r), what + ": the server's Reported matches the owner's report");
                 }
 
-                // The living summary's bytes do not depend on level, maximum health or tamed state.
                 Character high = null, low = null;
                 yield return Spawn(ctx, Boar, 180f, c => high = c);
                 yield return Spawn(ctx, Boar, 240f, c => low = c);
@@ -1063,10 +935,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// Holds a Kills.Reported listener on the server (or the host) and gives its fixture ID. The scenario releases it at the
-        /// end of its normal path; on any other path the framework's recovery releases it (ServerFixtures).
-        /// </summary>
         private static IEnumerator ListenReports(TestContext ctx, Action<string> got)
         {
             ServerReply reply = null;
@@ -1074,7 +942,6 @@ namespace Volund.Scenarios.Groups
             got(reply?.Text("id"));
         }
 
-        /// <summary>The server's canonical text of the report with this kill ID, waiting for it.</summary>
         private static IEnumerator ServerReport(TestContext ctx, Guid kill, Action<string> got)
         {
             string found = null;
@@ -1091,13 +958,6 @@ namespace Volund.Scenarios.Groups
             got(found);
         }
 
-        // ---------------------------------------------------------------- credit.player-victim
-
-        /// <summary>
-        /// A creature kills the local player carrying items: during the respawn delay the owner reads the player's ID and frozen
-        /// report, the tombstone carries the same report, the new life has no rows or kill; dying with an empty inventory can
-        /// leave no tombstone. The test character's skills and death pins are put back.
-        /// </summary>
         private static IEnumerator PlayerVictim(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -1105,10 +965,9 @@ namespace Volund.Scenarios.Groups
             using (var scope = Scope.Open(ctx))
             {
                 var problems = LogCapture.VolundProblems(scope);
-                ClearRagdolls(scope, Ragdolls()); // the player's own ragdoll (Player.CreateDeathEffects, Player.cs:3436)
+                ClearRagdolls(scope, Ragdolls());
                 var tombsBefore = new HashSet<TombStone>(UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None));
                 var deathPoints = new List<Vector3>();
-                // Player.OnDeath lowers skills, pins the death on the map and leaves a tombstone (Player.cs:3327-3459: dead flag 3335, tombstone 3437, respawn 3448).
                 var skills = player.GetSkills().GetSkillList().Select(s => (s.m_info.m_skill, s.m_level, s.m_accumulator)).ToList();
                 scope.Undo("skills, death pins and tombstones", () =>
                 {
@@ -1141,7 +1000,6 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(death.Report.Contributions.Any(r => r.Kind == ContributionKind.Hit && r.Contributor == Peers.KeyOf(killer)),
                     "the report keeps the creature's hit: " + Text(death.Report.Contributions));
 
-                // During the respawn delay (Game.RequestRespawn(10), Player.cs:3448) the dead player's own view still answers.
                 KillReport during = null;
                 ctx.Assert(player && Health.TryReadKill(player.GetComponent<ZNetView>(), out during), "the owner reads the frozen report during the respawn delay");
                 SameReport(ctx, death.Report, during, "the report read during the respawn delay");
@@ -1162,7 +1020,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(Rows(next).Count, 0, "the new life has no rows");
                 ctx.Assert(!Health.TryReadKill(next.GetComponent<ZNetView>(), out _), "the new life has no previous kill");
 
-                // Dying again with an empty inventory leaves no tombstone (Player.CreateTombStone returns on an empty inventory).
                 ctx.ClearInventory();
                 var second = scope.Add("second death watch", new DeathWatch(next));
                 Hits.Land(next, Hits.Melee(killer, next, Blunt(100000f)));
@@ -1177,12 +1034,9 @@ namespace Volund.Scenarios.Groups
         private static TombStone NewTomb(HashSet<TombStone> before) =>
             UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None).FirstOrDefault(t => t && !before.Contains(t));
 
-        // ---------------------------------------------------------------- credit.write-limit
-
         private static ZDO s_watched;
         private static readonly List<(double At, byte[] Bytes)> s_writes = new List<(double, byte[])>();
 
-        /// <summary>Observation prefix on ZDO.Set(string, byte[]) (ZDO.cs:457-460): the summary writes on one record.</summary>
         private static void SeeWrite(ZDO __instance, string name, byte[] bytes)
         {
             if (ReferenceEquals(__instance, s_watched) && name == SummaryKey)
@@ -1199,12 +1053,6 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        /// <summary>
-        /// Moves world time forward: in single player through the harness's SetWorldTime (which throws, failing the scenario,
-        /// on a time the game's clock refuses), on a client through the server's own settime query; the server sends NetTime
-        /// every two seconds (ZNet.cs:1553-1563, 1606-1609). Never moved back:
-        /// a backward step would be a correction the world clock reports as a jump (see the gate document's note on world time).
-        /// </summary>
         private static IEnumerator Advance(TestContext ctx, double seconds)
         {
             double target = (Observe.WorldTime ?? 0) + seconds;
@@ -1214,14 +1062,10 @@ namespace Volund.Scenarios.Groups
                 yield return ServerLink.Query("settime", new[] { target.ToString("R", CultureInfo.InvariantCulture) }, r => reply = r);
                 if (reply == null || !reply.Ok) { ctx.Fail("settime: " + (reply?.Error ?? "no reply")); yield break; }
             }
-            else ctx.SetWorldTime(target); // the host is the server: ZNet.SetNetTime (ZNet.cs:2798-2801)
+            else ctx.SetWorldTime(target);
             yield return Waits.Until(ctx, () => Observe.WorldTime >= target, 10f, $"world time reaches {R(target)}");
         }
 
-        /// <summary>
-        /// No key on an untouched victim; a new row or a changed applier publishes at once; 50 hits on one row in a second write
-        /// at most once a second with the last value within 1.2 s; identical values write nothing; expiry removes the key.
-        /// </summary>
         private static IEnumerator WriteLimit(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -1240,11 +1084,10 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(s_writes.Count, 1, "a new (player, kind) row publishes immediately");
                 Submit(ctx, v, Plain(v, new HitData.DamageTypes { m_fire = 50f }), new CreditTag(PlayerC, Src("limit")), "C's burn");
                 ctx.AssertEqual(s_writes.Count, 2, "a changed applier publishes immediately");
-                v.GetSEMan().RemoveStatusEffect(SEMan.s_statusEffectBurning, quiet: true); // no burn ticks during the window
+                v.GetSEMan().RemoveStatusEffect(SEMan.s_statusEffectBurning, quiet: true);
                 yield return ctx.WaitRealtime(1.5f);
                 s_writes.Clear();
 
-                // 50 hits on the established row within one second: five a frame over ten frames.
                 double first = Time.realtimeSinceStartupAsDouble, last = first;
                 for (int i = 0; i < 50; i++)
                 {
@@ -1266,7 +1109,6 @@ namespace Volund.Scenarios.Groups
                 var lastBytes = Summary(v);
                 int count = s_writes.Count;
 
-                // Identical encoded values: nothing new to say, nothing written.
                 yield return Waits.Never(ctx, () => s_writes.Count != count, 2.5f, "no write while the value is unchanged");
                 ctx.AssertEqual(Convert.ToBase64String(Summary(v) ?? new byte[0]), Convert.ToBase64String(lastBytes ?? new byte[0]), "the key keeps the last written value");
 
@@ -1276,13 +1118,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- credit.sync-cost
-
-        /// <summary>
-        /// Summary payload sizes of 52, 10 and 122 bytes for the gate's three cases, owner and receivers dropping the key after 60
-        /// quiet world seconds, and no live summary after a Volund server's save and reload. Credit on and off, framing, cadence
-        /// and frame time are marked missing.
-        /// </summary>
         private static IEnumerator SyncCost(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -1299,7 +1134,6 @@ namespace Volund.Scenarios.Groups
                 SetHp(swords, 100000f, 100000f);
                 SetHp(nine, 100000f, 100000f);
 
-                // Three player sword rows, one burn tick and its applier: 6 + 3x8 + 4x4 + 6 = 52 bytes.
                 foreach (long p in new[] { PlayerB, PlayerC, PlayerD })
                 {
                     var hit = Plain(swords, new HitData.DamageTypes { m_slash = 5f });
@@ -1310,7 +1144,6 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, () => Ticks(swords, PlayerB) >= 1, 5f, "the burn ticks");
                 ctx.AssertEqual(Summary(swords)?.Length ?? 0, 52, "three sword rows, a burn tick and its applier: 52 bytes");
 
-                // Nine disjoint players at the declared caps, read in the frame of the last hit, before any tick: 122 bytes.
                 for (int i = 0; i < 5; i++)
                     Submit(ctx, nine, Plain(nine, Blunt(1f)), new CreditTag(PlayerB + 10 + i, Src("cost")), "a capped row");
                 Submit(ctx, nine, Plain(nine, new HitData.DamageTypes { m_fire = 100f }), new CreditTag(PlayerB + 20, Src("cost")), "fire applier");
@@ -1320,7 +1153,6 @@ namespace Volund.Scenarios.Groups
                     new CreditTag(PlayerB + 23, Src("cost")), "smoke applier");
                 ctx.AssertEqual(Summary(nine)?.Length ?? 0, 122, "nine disjoint IDs at the caps: 122 bytes");
 
-                // A player struck by 16 creatures: one anonymous Hit total, 6 + 4 = 10 bytes.
                 if (Summary(player) != null)
                 {
                     yield return Advance(ctx, 61.0);
@@ -1337,9 +1169,7 @@ namespace Volund.Scenarios.Groups
                 foreach (var b in biters) Hits.Land(player, Hits.Melee(b, player, Blunt(0.5f)));
                 ctx.AssertEqual(Summary(player)?.Length ?? 0, 10, "a player struck by 16 creatures: 10 bytes");
 
-                // 60 quiet world seconds and the next sweep: the owner drops the key, and so does a receiving server.
                 var keys = new[] { Peers.KeyOf(swords), Peers.KeyOf(nine) };
-                // No effect may tick after the jump: a tick would add a fresh row (SEMan.RemoveAllStatusEffects, SEMan.cs:243).
                 swords.GetSEMan().RemoveAllStatusEffects(quiet: true);
                 nine.GetSEMan().RemoveAllStatusEffects(quiet: true);
                 yield return Advance(ctx, 61.0);
@@ -1353,11 +1183,10 @@ namespace Volund.Scenarios.Groups
                         ctx.AssertEqual(reply?.Text("summary"), "0", $"the server dropped the key on {key}");
                     }
 
-                    // Save and reload on a Volund server: a creature with a live summary has none after the reload.
                     Submit(ctx, nine, Plain(nine, Blunt(1f)), new CreditTag(PlayerB, Src("cost")), "a live summary before the save");
                     ctx.Assert(Summary(nine) != null, "a live summary before the save");
                     Vector3 at = nine.transform.position;
-                    yield return ctx.WaitRealtime(3f); // two NetTime/ZDO rounds reach the server
+                    yield return ctx.WaitRealtime(3f);
                     Run.ExpectDisconnect();
                     ServerLink.Reply restart = null;
                     yield return ServerLink.Query("restart", new string[0], r => restart = r);
@@ -1378,8 +1207,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- health.floor.paths and server.health.floor
-
         private static readonly string[] FloorPathNames =
         {
             "weapon", "routed", "direct", "poison", "burning", "spirit", "smoke", "stats", "wet", "fall", "edge", "timed",
@@ -1387,35 +1214,23 @@ namespace Volund.Scenarios.Groups
 
         private static bool TickPath(string path) => path == "poison" || path == "burning" || path == "spirit" || path == "smoke" || path == "stats" || path == "wet";
 
-        /// <summary>
-        /// Starts one damage path on <paramref name="v"/>, the way the game or a mod starts it. Status paths install their effect;
-        /// their damage comes from the effect's own tick.
-        /// </summary>
         private static void StartPath(string path, Character v, Player player, ItemDrop.ItemData sword, SE_Stats drain)
         {
             var seman = v.GetSEMan();
-            // No stagger: a staggering creature takes double damage on routed hits (Character.cs:2354-2358), and stagger builds
-            // from blunt, slash, pierce and lightning times the hit's multiplier (HitData.cs:308-311, Character.cs:2480-2481).
             HitData Calm(HitData hit) { hit.m_staggerMultiplier = 0f; return hit; }
             switch (path)
             {
                 case "weapon": Hits.Land(v, Calm(Weapon(player, v, sword))); break;
                 case "routed": Health.TryHit(v, Calm(Plain(v, Blunt(40f)))); break;
                 case "direct": Health.TryDamage(v, Calm(Plain(v, Blunt(40f)))); break;
-                // Split status damage (Character.cs:2402-2412, 2513-2556) and its ticks (SE_Poison.cs:25-39, SE_Burning.cs:28-58).
                 case "poison": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_poison = 1000f })); break;
                 case "burning": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_fire = 1000f })); break;
                 case "spirit": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_spirit = 1000f })); break;
-                // Character.UpdateSmoke removes Smoked every 2 s when no smoke is overhead (Character.cs:934-953); restart its
-                // timer so the effect's first tick after 1 s (SE_Smoke.cs:26) always lands before that check.
                 case "smoke": AddSmoke(v); break;
-                case "stats": seman.AddStatusEffect(drain, resetTime: true); break; // SE_Stats.cs:208-232
-                case "wet": v.m_tolerateWater = false; seman.AddStatusEffect(SEMan.s_statusEffectWet, resetTime: true); break; // Character.cs:3517-3523, SE_Wet.cs:17-31
-                // A mod-submitted fall: the game's landing hit kind (Character.cs:2814-2822).
+                case "stats": seman.AddStatusEffect(drain, resetTime: true); break;
+                case "wet": v.m_tolerateWater = false; seman.AddStatusEffect(SEMan.s_statusEffectWet, resetTime: true); break;
                 case "fall": Health.TryHit(v, Plain(v, new HitData.DamageTypes { m_damage = 40f }, HitData.HitType.Fall)); break;
-                // Player.EdgeOfWorldKill's hit, through Character.Damage (Player.cs:1736-1741).
                 case "edge": v.Damage(new HitData { m_damage = { m_damage = 99999f }, m_hitType = HitData.HitType.EdgeOfWorld }); break;
-                // CharacterTimedDestruction.DestroyNow applies 99999 through ApplyDamage on the owner (CharacterTimedDestruction.cs).
                 case "timed": v.gameObject.AddComponent<CharacterTimedDestruction>().Trigger(0.05f); break;
             }
         }
@@ -1427,7 +1242,6 @@ namespace Volund.Scenarios.Groups
             if (path == "timed") foreach (var t in v.GetComponents<CharacterTimedDestruction>()) UnityEngine.Object.Destroy(t);
         }
 
-        /// <summary>Runs a path on <paramref name="v"/> until its first applied damage; gives the HP lost (zero if none came within the window).</summary>
         private static IEnumerator RunPath(TestContext ctx, string path, Character v, Applied log, Player player, ItemDrop.ItemData sword, SE_Stats drain,
             bool expectDamage, Action<float> lost)
         {
@@ -1444,11 +1258,6 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator ServerFloor(TestContext ctx) => FloorRun(ctx, true);
 
-        /// <summary>
-        /// health.floor.paths: with floor 10 on A every path leaves A at or above 10, also under a later Final rule replacing the
-        /// damage with 1e10; unselected B loses what an unfloored control loses; A's rows sum to its HP loss; hits at the floor
-        /// add nothing. server.health.floor adds: only the owner changes HP, and the server sees the published coarse damage.
-        /// </summary>
         private static IEnumerator FloorRun(TestContext ctx, bool server)
         {
             if (!Ready(ctx)) yield break;
@@ -1478,7 +1287,6 @@ namespace Volund.Scenarios.Groups
                 var logC = scope.Add("control damage", new Applied(control));
                 var logP = scope.Add("player damage", new Applied(player));
 
-                // The unfloored control first, with no floor registered.
                 var expected = new Dictionary<string, float>();
                 foreach (string path in FloorPathNames)
                 {
@@ -1511,7 +1319,6 @@ namespace Volund.Scenarios.Groups
                         ctx.Assert(hp <= 10f + 0.001f, $"{path}{mode}: the floor took A down to 10, not short of it (HP {R(hp)})");
                         if (victim == a) aLoss += lost;
                         float rowsAt = Sum(Rows(a));
-                        // Hits at the floor add nothing.
                         yield return RunPath(ctx, path, victim, log, player, sword, drain, false, l => lost = l);
                         ctx.AssertEqual(victim.GetHealth(), hp, $"{path}{mode}: a hit at the floor removes nothing");
                         ctx.AssertEqual(Sum(Rows(a)), rowsAt, $"{path}{mode}: a hit at the floor adds nothing to A's rows");
@@ -1530,9 +1337,6 @@ namespace Volund.Scenarios.Groups
 
                 if (server)
                 {
-                    // Only the owner writes HP: the server's copy is the owner's (Character.SetHealth writes the record,
-                    // Character.cs:3020-3043). The server reads the published coarse row: one fresh floored hit on a new victim,
-                    // so the server's row is that hit's HP loss rounded to whole HP (volund-guide.md, the living summary).
                     Character fresh = null;
                     yield return Spawn(ctx, prefab, 240f, c => fresh = c);
                     if (!fresh) yield break;
@@ -1559,19 +1363,11 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- health.floor.callbacks
-
-        /// <summary>A lethal hit issued from inside a callback, through the game's own entry point (Character.Damage, Character.cs:2244-2251).</summary>
         private static void Nested(Character v)
         {
             if (v) v.Damage(new HitData { m_damage = { m_damage = 1000000f }, m_point = v.GetCenterPoint() });
         }
 
-        /// <summary>
-        /// Nested lethal hits from a Final rule and from a channel handler: a selected creature keeps 10, an unselected one takes
-        /// full damage, one created inside the callback keeps 10 until ordinary contact; a 20 floor on an observed boss holds;
-        /// predicate exceptions protect, retry and settle; a replica given to this client honours its floor on the first nested hit.
-        /// </summary>
         private static IEnumerator FloorCallbacks(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -1601,7 +1397,6 @@ namespace Volund.Scenarios.Groups
                     return ReferenceEquals(o, s1) || ReferenceEquals(o, s2);
                 }
 
-                // A Final rule on the trigger runs whatever nested work the step sets.
                 Action nested = null;
                 scope.Add("final rule on the trigger", Health.Intercept(Src("floor-cb-rule"), DamageStage.Final, (cause, amount) =>
                 {
@@ -1617,29 +1412,23 @@ namespace Volund.Scenarios.Groups
                 }
 
                 scope.Add("floor 10", Health.Floor(Src("floor-cb"), Applies, 10f));
-                // X's whole check runs before any other floor is registered: a registration refreshes selections still due a
-                // retry (HealthFloors.cs:59-88, docs/volund-guide.md:544), which would ask X again and spend its update retry.
-                // One exception protects X: a nested hit at once (before any update could retry) keeps it at 10.
                 nested = () => Nested(x);
                 Health.TryHit(trigger, Plain(trigger, Blunt(1f)));
                 ctx.AssertEqual(x.GetHealth(), 10f, "X, whose selection threw, is protected at 10");
                 int xAfterHit = xCalls;
                 ctx.AssertEqual(xAfterHit, 1, "X's selection was asked once, and failed");
 
-                // X: a successful retry on the next update replaces the protective answer, without another hit.
                 yield return Waits.Until(ctx, () => xCalls > xAfterHit, 5f, "X's selection is retried on an update with no hit");
                 if (!x) { ctx.Fail("X is gone before its full-damage hit"); yield break; }
                 Health.TryHit(x, Plain(x, Blunt(1000000f)));
                 ctx.Assert(x.GetHealth() <= 0f, "after the successful retry X takes full damage");
                 ctx.AssertEqual(warnings.Lines.Count(l => l.Contains("first selection of X")), 1, "X's exception is logged once");
 
-                // A floor registered while a replica is loaded: give the record away first (see HandBack), register, then let the sweep return it.
                 var view = replica.GetComponent<ZNetView>();
                 view.GetZDO().SetOwner(HarnessMode.ClientOfServer && ZNet.instance.GetServerPeer() != null ? ZNet.instance.GetServerPeer().m_uid : 1L);
                 ctx.Assert(!view.IsOwner(), "the replica is not owned here when its floor is registered");
                 scope.Add("replica floor", Health.Floor(Src("floor-cb-replica"), o => ReferenceEquals(o, replica), 10f));
 
-                // Selected and unselected loaded creatures, and one created and hit inside the callback.
                 yield return Fire(() =>
                 {
                     Nested(s1);
@@ -1662,7 +1451,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(inside.GetHealth() <= 0f, "on ordinary contact it uses its actual (unselected) answer");
                 }
 
-                // The same from a channel handler: on a host it loops back on the next update; a client's goes through the server.
                 byte[] ping = { 1 };
                 bool handled = false;
                 var channel = scope.Add("channel", Channels.Open(Src("floor-cb-channel"), 16, message =>
@@ -1682,7 +1470,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(s2 ? s2.GetHealth() : -1f, 10f, "channel callback: the selected creature survives at 10");
                 ctx.Assert(!u2 || u2.GetHealth() <= 0f, "channel callback: the unselected creature takes full damage");
 
-                // A 20 floor on a boss observed before the floor existed.
                 ctx.Assert(boss.IsBoss(), "the boss fixture is a boss");
                 SetHp(boss, 5000f, 5000f);
                 scope.Add("floor 20", Health.Floor(Src("floor-cb-boss"), o => ReferenceEquals(o, boss), 20f));
@@ -1690,7 +1477,6 @@ namespace Volund.Scenarios.Groups
                 yield return Fire(() => Nested(boss));
                 ctx.AssertEqual(boss.GetHealth(), 20f, "the next nested hit on the boss preserves 20");
 
-                // Y: three failures, then it stays selected.
                 yield return Waits.Until(ctx, () => yCalls >= 3, 5f, "Y's selection is tried three times");
                 yield return ctx.WaitFrames(5);
                 ctx.AssertEqual(yCalls, 3, "no fourth try for Y");
@@ -1699,12 +1485,10 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(yCalls, 3, "the hit asked Y's selection no more");
                 ctx.AssertEqual(warnings.Lines.Count(l => l.Contains("always fails")), 1, "Y's exception is logged once");
 
-                // The replica, now owned here: its first nested hit honours the floor before any ordinary contact.
                 yield return Waits.Until(ctx, () => replica && view.IsValid() && view.IsOwner(), 10f, "the game gives the replica's record to this client");
                 yield return Fire(() => Nested(replica));
                 ctx.AssertEqual(replica ? replica.GetHealth() : -1f, 10f, "the replica's first nested hit honours its floor");
 
-                // Health made unavailable as a genuine fault would (Volund.TestOutages, client or host only).
                 var heard = new List<ServiceStatus>();
                 Action<ServiceStatus> hear = status => { if (status.Service == ServiceNames.Health) heard.Add(status); };
                 scope.Subscribe("health status changes", () => Api.StatusChanged += hear, () => Api.StatusChanged -= hear);
@@ -1734,20 +1518,14 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- credit.outage-unchanged
-
-        /// <summary>The row's name, in one place so a rename is one edit.</summary>
         private const string OutageUnchanged = "volund.credit.outage-unchanged";
 
-        /// <summary>The harness's fixture mark (FixtureScenery.Track): its run token, a slash and the object's own ZDO ID.</summary>
         private const string FixtureMark = "bench.test.fixture";
 
-        /// <summary>Volund's own fields on a victim: the only keys left out of the compared set.</summary>
         private static readonly int[] VolundKeys = { DeathKey.GetStableHashCode(), SummaryKey.GetStableHashCode(), CreditKey.GetStableHashCode() };
 
         private static Dictionary<int, string> s_keyNames;
 
-        /// <summary>A field's name by hash: a ZDOVars field, the local player's attacker flag (Character.cs:2297-2301), else the hash.</summary>
         private static string KeyName(int hash)
         {
             if (s_keyNames == null)
@@ -1766,34 +1544,14 @@ namespace Volund.Scenarios.Groups
             return "#" + hash.ToString(CultureInfo.InvariantCulture);
         }
 
-        /// <summary>
-        /// The one field compared within a bound: BaseAI's spawn time. Every write of it in the client's decompiled code holds
-        /// ZNet.GetTime() ticks: BaseAI.Awake when it is zero (BaseAI.cs:229-231), BaseAI.GetTimeSinceSpawned when it is zero
-        /// (BaseAI.cs:407-411), ItemDrop (ItemDrop.cs:1308-1310) and the load-time conversion of the old spawn-time fields
-        /// (ZDO.cs:1154-1160). The creature's write happens inside its own spawn, so its bound is that spawn's window.
-        /// </summary>
         private static string SpawnTimeKey => "long " + KeyName(ZDOVars.s_spawnTime);
 
-        /// <summary>
-        /// Humanoid.Awake writes s_seed as the object's own ZDO ID hash when it is zero (Humanoid.cs:159-163); its other writers
-        /// are Plant (Plant.cs:98-102), LocationProxy (LocationProxy.cs:40) and a load-time conversion (ZDOMan.cs:2067). Two
-        /// passes have two creatures with two IDs, so that value is written as this text and every other value stays raw.
-        /// </summary>
         private const string OwnIdHash = "(own ZDO ID hash)";
 
-        /// <summary>CharacterAnimEvent's head-look target (CharacterAnimEvent.cs:455-483), written only in its late update.</summary>
         private static string LookTargetKey => "vec3 " + KeyName(ZDOVars.s_lookTarget);
 
-        /// <summary>The kinds of the keys a still body samples each step, which two separate bodies cannot hold equal.</summary>
         private enum Sampled { None, Velocity, Tilt, Look }
 
-        /// <summary>
-        /// Velocity: s_bodyVelocity is the rigidbody's velocity, written each owner fixed step (Character.cs:842, 3987-3994);
-        /// s_velHash (ZSyncTransform.cs:186-189, 101-106) and s_bodyVelHash (ZSyncTransform.cs:241-245) are the same velocity,
-        /// written each late update (ZSyncTransform.cs:486-491). Tilt: s_tiltrot is the visual's ground tilt, written each fixed
-        /// step (Character.cs:824, 2027-2108). Look: the local player's s_lookTarget is its eyes' position plus 100 m along its
-        /// look direction, written every 0.2 s (CharacterAnimEvent.cs:466-483, 501-513); a creature's is held exact.
-        /// </summary>
         private static Sampled SampledKind(string key, string victim)
         {
             if (key == "vec3 " + KeyName(ZDOVars.s_bodyVelocity) || key == "vec3 " + KeyName(ZDOVars.s_velHash) || key == "vec3 " + KeyName(ZDOVars.s_bodyVelHash))
@@ -1803,13 +1561,10 @@ namespace Volund.Scenarios.Groups
             return Sampled.None;
         }
 
-        /// <summary>A still body's speed bound in each pass, m/s. The first runs read under 1e-4 m/s on every body.</summary>
         private const double StillBound = 0.01;
 
-        /// <summary>The bound between the passes on the local player's look target, metres (0.03 degrees at 100 m).</summary>
         private const double LookBound = 0.05;
 
-        /// <summary>Tolerance, degrees, on the two tilts lying on one arc from upright toward the same ground normal.</summary>
         private const double TiltArcTolerance = 0.01;
 
         private static double[] Parts(string value) =>
@@ -1817,17 +1572,6 @@ namespace Volund.Scenarios.Groups
 
         private static string Held(SortedDictionary<string, string> keys, string key) => keys.TryGetValue(key, out var v) ? v : "(absent)";
 
-        /// <summary>
-        /// A sampled key on one step, visited when either pass holds it before or after the hit. Same frame: on a step read in
-        /// its hit's frame, the hit's own call does not write or remove it, in each pass; a poison tick has no read in its own
-        /// frame before it, so it gets no such check. Value, when both passes hold it after the hit (the complete key set is
-        /// compared apart): velocity under <see cref="StillBound"/> in each pass. Tilt (<see cref="TiltArc.Check"/>): the ground
-        /// tilt eases from upright toward the normal of the ground under the body, 5 percent per step (Character.cs:2048-2050,
-        /// 2079-2087); both passes stand at the same point with the same yaw, so both tilts lie on one arc and the angle between
-        /// them equals the difference of their angles from upright, within <see cref="TiltArcTolerance"/>; and they are at most
-        /// one fixed step of the visual's turn apart (<see cref="OutageStep.TiltStep"/>). The ground normal itself is not read.
-        /// Look: within <see cref="LookBound"/>.
-        /// </summary>
         private static List<string> CheckSampled(Sampled kind, string key, OutageStep a, OutageStep b, out string reading)
         {
             var problems = new List<string>();
@@ -1864,11 +1608,6 @@ namespace Volund.Scenarios.Groups
             return problems;
         }
 
-        /// <summary>
-        /// The victim's stored fields, every type, read from the game's own store (ZDOExtraData.GetData, ZDOExtraData.cs:377-387),
-        /// less Volund's three. The harness's fixture mark is kept with the object's own ZDO ID written as "(own ZDO ID)", and an
-        /// s_seed equal to the object's own ZDO ID hash is written as <see cref="OwnIdHash"/>.
-        /// </summary>
         private static SortedDictionary<string, string> GameKeys(Character c)
         {
             var keys = new SortedDictionary<string, string>(StringComparer.Ordinal);
@@ -1898,7 +1637,6 @@ namespace Volund.Scenarios.Groups
         private static Dictionary<PlayerStatType, float> Stats() =>
             ValheimGame.instance.GetPlayerProfile().m_playerStats[0].m_stats.ToDictionary(p => p.Key, p => p.Value);
 
-        /// <summary>Every statistic of the local player's profile that changed since <paramref name="before"/>, by name.</summary>
         private static string StatDelta(Dictionary<PlayerStatType, float> before)
         {
             var now = Stats();
@@ -1907,26 +1645,14 @@ namespace Volund.Scenarios.Groups
                 .Where(x => x.Delta != 0f).Select(x => $"{x.Type}{(x.Delta > 0f ? "+" : "")}{R(x.Delta)}"));
         }
 
-        /// <summary>One applied hit as one pass saw it, read on the owner in the frame the hit was applied.</summary>
         private sealed class OutageStep
         {
             internal string What, Victim, Hp, LastType, LastAttacker, Stats;
             internal bool Flagged;
-            /// <summary>Before was read in the hit's own frame, just before it; false for a poison tick, whose Before is the previous step's.</summary>
             internal bool SameFrame;
             internal int Attackers, Modifiers;
             internal SortedDictionary<string, string> Before, After;
-            /// <summary>
-            /// The bound on the two passes' tilts apart, degrees: the most the victim's visual turns in one fixed step, which
-            /// Character.UpdateGroundTilt does by at most dt * m_groundTiltSpeed (Character.cs:183, 824, 2062; 1 degree at the
-            /// default 50 degrees a second and 0.02 s steps). The last runs read the two tilts 0 degrees apart.
-            /// </summary>
             internal double TiltStep;
-            /// <summary>
-            /// MonsterAI's target after the hit, by role: OnDamaged sets the attacker as the target when it has none
-            /// (MonsterAI.cs:184-200), read through GetTargetCreature and GetStaticTarget (MonsterAI.cs:807-815). Its last-known
-            /// position is not read. "(no MonsterAI)" for the player.
-            /// </summary>
             internal string Target;
 
             internal bool Changed(string key) => !Before.TryGetValue(key, out var was) || !After.TryGetValue(key, out var now) || was != now;
@@ -1937,14 +1663,11 @@ namespace Volund.Scenarios.Groups
             internal readonly bool Credit;
             internal readonly List<OutageStep> Steps = new List<OutageStep>();
             internal readonly Dictionary<string, Character> Fixtures = new Dictionary<string, Character>(StringComparer.Ordinal);
-            /// <summary>ZNet.GetTime() ticks read just before and just after each fixture's spawn.</summary>
             internal readonly Dictionary<string, (long From, long To)> Spawned = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
             internal string Kill;
-            /// <summary>The local player's EnemyKills from the killing hit to the death: the kill registration itself.</summary>
             internal float Kills = float.NaN;
             internal OutagePass(bool credit) => Credit = credit;
 
-            /// <summary>An attacker by role, the same in both passes though each pass has its own creatures.</summary>
             internal string Label(Character c)
             {
                 if (!c) return "(none)";
@@ -1970,36 +1693,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// The same player weapon hit, creature hit on the player, poison sequence, fall and kill, run twice in this one Volund
-        /// build: first with damage credit available, then with it in a test outage (Volund.TestOutages), with no floor. After
-        /// each hit the exact HP, the last hit's type and attacker, the local player's attacker flag, the attacker count, the
-        /// kill modifiers, the local player's statistic delta and the victim's complete non-Volund key set are equal, and the
-        /// local player's profile registers the same kill. Every key's value is compared exactly except these:
-        /// s_spawnTime, within each victim's own spawn window (two creatures spawn at two times);
-        /// s_seed, exact once its value is checked to be the victim's own ZDO ID hash (Humanoid.cs:159-163; two creatures
-        /// have two IDs);
-        /// the sampled keys s_bodyVelocity, s_velHash, s_bodyVelHash (velocity), s_tiltrot (ground tilt) and the local
-        /// player's s_lookTarget (eyes plus 100 m along its look): each written by the game every fixed step, late update or
-        /// 0.2 s, never in a hit's own call, so two separate bodies, or one body at two times, cannot hold them equal. A sampled
-        /// key is visited when either pass holds it before or after the hit. Same frame: on every hit read in its own frame,
-        /// neither pass may write or remove it; poison ticks get no such check. Values, where both passes hold the key after
-        /// the hit: velocity under 0.01 m/s in each pass; the two tilts on one arc from upright (arc residual 0.01 degree) and
-        /// at most one fixed step of the visual's turn apart (1 degree at the defaults), with the ground normal itself not
-        /// read; the player's look targets within 0.05 m.
-        /// Made alike: each pass hits only after every creature's first s_lookTarget write (CharacterAnimEvent.cs:116,
-        /// 475-483), so a creature's look target is exact; this leaves out a hit in a creature's first 0.2 s, before that write.
-        /// The creatures' BaseAI is off in both passes (Creatures.Spawn): the row covers what MonsterAI.OnDamaged sets on a hit
-        /// (MonsterAI.cs:184-200), the alert through its ZDO key and the target by role (the weapon hit's checked to be the
-        /// player; the last-known position not read), but not what BaseAI's update then does: finding enemies, moving,
-        /// attacking, fleeing.
-        /// What the sampled keys leave unproven: a credit-caused change to a body's motion, tilt or the player's look that
-        /// appears only in later steps and stays under those bounds, and, on poison ticks (no read in the tick's own frame
-        /// before it), whether the tick's own call writes them. Not covered: a flagged remote player's routed registrations
-        /// and statistic delta (waits for a second account). What this row does not prove: it compares credit on with credit
-        /// off inside one build, not against a game without Volund, so it cannot see a change Volund's patches make that an
-        /// outage leaves in place.
-        /// </summary>
         private static IEnumerator OutageUnchangedRun(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -2044,14 +1737,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// One pass. Both passes spawn the same prefab at the same points beside home in the same order, set the same HP, let
-        /// the bodies settle for the same ten fixed steps, wait for the player's adrenaline to be spent before each hit on the
-        /// player (Player.cs:2120-2133 writes it every update, Character.cs:2365 adds to it on a hit), and remove their
-        /// creatures and ragdolls at the end, so the second pass starts on the same ground. Each hit is read in the frame it
-        /// was applied: an owner applies a local hit synchronously, and m_onDamaged fires after the health write
-        /// (Character.cs:2244-2250, 2495-2497).
-        /// </summary>
         private static IEnumerator OutagePassRun(TestContext ctx, OutagePass pass, ItemDrop.ItemData sword)
         {
             var player = Player.m_localPlayer;
@@ -2069,7 +1754,6 @@ namespace Volund.Scenarios.Groups
                 pass.Spawned[label] = (from, to);
             }
             Character w = pass.Fixtures["weapon victim"], p = pass.Fixtures["poison victim"], k = pass.Fixtures["kill victim"], biter = pass.Fixtures["biter"];
-            // RPC_Damage applies resistances and, on a world level above zero, armor to the split poison (Character.cs:2390-2401).
             if (!Normal(p.m_damageModifiers.m_poison) || ValheimGame.m_worldLevel > 0)
             {
                 ctx.Fail($"the fixture needs a Normal poison modifier and world level 0 (found {p.m_damageModifiers.m_poison}, level {ValheimGame.m_worldLevel})");
@@ -2080,15 +1764,11 @@ namespace Volund.Scenarios.Groups
             SetHp(k, 1000f, 5f);
             player.SetHealth(player.GetMaxHealth());
             yield return Waits.FixedSteps(10);
-            // Made alike: a creature's first s_lookTarget write comes once 0.2 s of frames have passed, whatever it holds, since
-            // the cached value starts at negative infinity (CharacterAnimEvent.cs:116, 475-483). With no target it writes
-            // Vector3.zero. Hitting only after every creature's first write keeps frame timing out of the key set.
             bool looked = false;
             yield return Waits.Until(ctx, () => pass.Fixtures.Values.All(f => f && GameKeys(f).ContainsKey(LookTargetKey)), 5f,
                 $"{mode}: every creature's first head-look write before the first hit", ok => looked = ok);
             if (!looked) yield break;
 
-            // The player's weapon hit on a creature.
             var stats = Stats();
             var before = GameKeys(w);
             Hits.Land(w, Weapon(player, w, sword));
@@ -2097,7 +1777,6 @@ namespace Volund.Scenarios.Groups
             if (pass.Credit) ctx.AssertEqual(Rows(w).Count, 1, $"{mode}: credit records the weapon hit: {Text(Rows(w))}");
             else ctx.Assert(Summary(w) == null, $"{mode}: no credit summary is published for the weapon hit");
 
-            // A creature's hit on the player: 5 blunt, so this and the fall stay under a food-less player's health.
             yield return Waits.Until(ctx, () => player.GetAdrenaline() == 0f, 60f, $"{mode}: the player's adrenaline is spent before the creature's hit");
             yield return ctx.WaitFrames(2);
             stats = Stats();
@@ -2105,7 +1784,6 @@ namespace Volund.Scenarios.Groups
             Hits.Land(player, Hits.Melee(biter, player, Blunt(5f)));
             pass.Take("creature hit on the player", "local player", player, before, stats);
 
-            // A poison dose and every tick until the effect ends (Character.cs:2545-2556 creates it).
             int poison = SEMan.s_statusEffectPoison;
             var prev = GameKeys(p);
             var tickStats = Stats();
@@ -2135,7 +1813,6 @@ namespace Volund.Scenarios.Groups
                 if (p) p.m_onDamaged -= onTick;
             }
 
-            // A fall: the hit the game's landing builds for a player (Character.cs:2810-2822), 10 HP as from a 5.6 m drop.
             yield return Waits.Until(ctx, () => player.GetAdrenaline() == 0f, 60f, $"{mode}: the player's adrenaline is spent before the fall");
             yield return ctx.WaitFrames(2);
             stats = Stats();
@@ -2145,8 +1822,6 @@ namespace Volund.Scenarios.Groups
             Hits.Land(player, fall);
             pass.Take("fall", "local player", player, before, stats);
 
-            // The kill: the player's weapon hit on a creature at 5 HP. Its owner's death registers the local player's kill
-            // directly (Character.OnDeath, Character.cs:2919-2960).
             bool died = false;
             Action onDeath = () => died = true;
             k.m_onDeath += onDeath;
@@ -2167,7 +1842,6 @@ namespace Volund.Scenarios.Groups
             }
             ctx.Log($"{OutageUnchanged}: pass with {mode}: {pass.Steps.Count} hits, {ticks} poison ticks, kill statistics {pass.Kill}");
 
-            // Leave the same ground for the next pass: this pass's creatures and new ragdolls go.
             foreach (var c in pass.Fixtures.Values)
             {
                 var view = c ? c.GetComponent<ZNetView>() : null;
@@ -2202,7 +1876,6 @@ namespace Volund.Scenarios.Groups
                 var differ = new List<string>();
                 var sampled = new List<string>();
                 var outside = new List<string>();
-                // Every key either pass held before or after the hit: a sampled key the hit removed in both passes is visited too.
                 foreach (var key in a.Before.Keys.Union(a.After.Keys).Union(b.Before.Keys).Union(b.After.Keys).OrderBy(k => k, StringComparer.Ordinal))
                 {
                     var kind = SampledKind(key, a.Victim);
@@ -2213,7 +1886,7 @@ namespace Volund.Scenarios.Groups
                         outside.AddRange(problems.Select(p => $"{key}: {p}"));
                         continue;
                     }
-                    if (!a.After.TryGetValue(key, out var va) || !b.After.TryGetValue(key, out var vb)) continue; // the key set is compared above
+                    if (!a.After.TryGetValue(key, out var va) || !b.After.TryGetValue(key, out var vb)) continue;
                     if (key == SpawnTimeKey && !a.Changed(key) && !b.Changed(key)
                         && on.Spawned.TryGetValue(a.Victim, out var wa) && off.Spawned.TryGetValue(b.Victim, out var wb)
                         && long.TryParse(va, NumberStyles.Integer, CultureInfo.InvariantCulture, out long ta)
@@ -2243,12 +1916,6 @@ namespace Volund.Scenarios.Groups
             ctx.AssertEqual(off.Kills, 1f, "credit unavailable: the local player's EnemyKills rises by exactly one from the killing hit to the death");
         }
 
-        // ---------------------------------------------------------------- credit.mass-kill
-
-        /// <summary>
-        /// 70 kills on one owner before its next update: all 70 die, 64 distinct Reported IDs arrive, at most 20 in any sliding
-        /// second. Ragdoll sends and bytes are marked missing.
-        /// </summary>
         private static IEnumerator MassKill(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -2293,13 +1960,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- server.credit.report
-
-        /// <summary>
-        /// One Reported on the server and one Credited for the connected contributor, with one kill ID; the reporter handle is
-        /// this client's connection; a vanished victim still yields the event; 256-byte markers arrive exact, 257-byte ones empty
-        /// and incomplete, while the corpse keeps both. Parts that need a second client or the server's timing are marked missing.
-        /// </summary>
         private static IEnumerator ServerReport(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -2324,7 +1984,6 @@ namespace Volund.Scenarios.Groups
                     if (!v) yield break;
                     SetHp(v, 1000f, 1000f);
                     var id = v.GetZDOID();
-                    // The local player is a connected contributor; PlayerC is credited but connected nowhere.
                     Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(player.GetPlayerID(), Src("report")), what + ": the player's hit");
                     Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(PlayerC, Src("report")), what + ": an absent player's hit");
                     var death = scope.Add(what + " death watch", new DeathWatch(v));
@@ -2370,13 +2029,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- server.credit.credited
-
-        /// <summary>
-        /// Nothing forged: a kill this client reports on a dedicated server, crediting this client's player, comes back once as
-        /// Kills.Credited. The server finds the contributor's connection by the player ID it reads from that client's own
-        /// character (Player.SetPlayerID, Player.cs:745-751).
-        /// </summary>
         private static IEnumerator ServerCredited(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -2422,16 +2074,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- server.credit.held-notice
-
-        /// <summary>
-        /// A kill notice the server holds while its contributor is between characters, built so the kill lands in the 0 window.
-        /// This client credits its player on a creature as server.credit.credited does, then dies with the respawn held
-        /// (HeldDeath). Once the server reads ID 0 for this connection, the client, which still owns the creature because its
-        /// reference position stays where it died, lands the lethal hit. The server records the reporter's TryIdentify reading
-        /// when Kills.Reported fires; a reading other than 0 means the window was missed, and the row fails. No notice arrives
-        /// while the respawn is held. After the respawn, Kills.Credited fires exactly once for the kill, within 60 s of it.
-        /// </summary>
         private static IEnumerator HeldNotice(TestContext ctx)
         {
             const double NoticeBound = 60;
@@ -2476,7 +2118,6 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, () => Player.m_localPlayer == null, 20f, "the dead character's removal");
                 if (ctx.Failed) yield break;
 
-                // The respawn is held, so the window lasts until the row releases it: a run that never reads 0 fails here.
                 ServerReply who = null;
                 yield return Poll(ctx, new[] { "who" },
                     r => r.Values.TryGetValue("known", out var k) && k == "true" && r.Values.TryGetValue("player", out var p) && p == "0",
@@ -2536,7 +2177,6 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, () => credited.Any(k => k.Report.KillId == report.KillId), (float)left,
                     FormattableString.Invariant($"Kills.Credited for the kill within {NoticeBound:0} s of it"));
                 if (ctx.Failed) yield break;
-                // Past a 5 s retry, so a second notice would show.
                 yield return ctx.WaitRealtime(6f);
                 var notices = credited.Where(k => k.Report.KillId == report.KillId).ToList();
                 ctx.AssertEqual(notices.Count, 1, "one Credited for the kill ID");
@@ -2552,11 +2192,8 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- server.credit.request-own
-
         private static int s_frames;
 
-        /// <summary>Observation prefix on ZRpc.Invoke(string, object[]) (ZRpc.cs:274): the library's frames leaving this machine.</summary>
         private static void SeeFrame(string method)
         {
             if (method == Peer) s_frames++;
@@ -2576,11 +2213,6 @@ namespace Volund.Scenarios.Groups
             return asked;
         }
 
-        /// <summary>
-        /// On its own creature one admitted local request enters the damage rules once with no frame sent; without a gate, with a
-        /// refusing gate or after the instance unloads nothing is applied; the admission names the owner's connection, keeps the
-        /// native attacker and credits the third player; ten at once give two RateLimited; a gate decides a fixture status hash.
-        /// </summary>
         private static IEnumerator RequestOwn(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -2621,7 +2253,6 @@ namespace Volund.Scenarios.Groups
                     return hit;
                 }
 
-                // No gate of this plugin's GUID: refused, nothing applied.
                 float hp = v.GetHealth();
                 var none = Request(v, Hit(), tag);
                 yield return Waits.Until(ctx, () => none.Answers.Count > 0, 6f, "an answer without a gate");
@@ -2629,7 +2260,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(none.Final.Reason, "No credit gate", "no gate of this GUID: reason");
                 ctx.AssertEqual(v.GetHealth(), hp, "no gate: no damage");
 
-                // A refusing gate: refused with its reason, nothing applied.
                 var refusing = Health.AcceptCredit(Src("gate-refuse"), request => "scenario refuses");
                 var refused = Request(v, Hit(), tag);
                 yield return Waits.Until(ctx, () => refused.Answers.Count > 0, 6f, "an answer with a refusing gate");
@@ -2639,7 +2269,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(v.GetHealth(), hp, "refusing gate: no damage");
                 yield return ctx.WaitFrames(2);
 
-                // An admitting gate that refuses the fixture status hash until told otherwise.
                 bool refuseMark = true;
                 PeerIdentity from = default;
                 int gateCalls = 0;
@@ -2683,7 +2312,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(admitted.Answers.Count, 1, "exactly one final answer");
                 ctx.AssertEqual(otherCalls, 0, "a gate under another plugin's GUID never saw a request");
 
-                // The gate decides a fixture status hash: refused, then admitted.
                 var withMark = Hit();
                 withMark.m_statusEffectHash = mark.NameHash();
                 var markRefused = Request(v, withMark, tag);
@@ -2696,20 +2324,17 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(markAdmitted.Final.Kind, OwnerAnswerKind.Admitted, "the gate admitted the fixture status hash");
                 ctx.Assert(Has(v, mark.NameHash()), "only the admitted hit applied the effect (Character.cs:2368-2384)");
 
-                // Ten at once: eight pending, two RateLimited.
                 yield return ctx.WaitRealtime(1.2f);
                 var ten = Enumerable.Range(0, 10).Select(_ => Request(v, Hit(), tag)).ToList();
                 yield return Waits.Until(ctx, () => ten.All(t => t.Answers.Count > 0), 8f, "ten answers");
                 ctx.AssertEqual(ten.Count(t => t.Final.Kind == OwnerAnswerKind.RateLimited), 2, "two of ten simultaneous requests are RateLimited");
                 ctx.AssertEqual(ten.Count(t => t.Final.Kind == OwnerAnswerKind.Admitted), 8, "eight are admitted");
 
-                // After the instance unloads: the player moves out of the active area (ZNetScene.RemoveObjects, ZNetScene.cs:288-319).
                 var id = v.GetZDOID();
                 float stored = Zdo(v).GetFloat(ZDOVars.s_health);
                 var stale = Hit();
                 yield return ctx.TeleportTo(ctx.HomePosition + new Vector3(600f, 0f, 0f));
                 yield return Waits.Until(ctx, () => !v, 30f, "the creature's instance unloads");
-                // RequestHit takes the instance; once it is gone the request can only name it through the stale reference.
                 var unloaded = Request(v, stale, tag);
                 yield return Waits.Until(ctx, () => unloaded.Answers.Count > 0, 8f, "an answer for the unloaded creature");
                 ctx.Assert(unloaded.Final.Kind != OwnerAnswerKind.Admitted, $"an unloaded creature is not hit ({unloaded.Final.Kind})");
@@ -2722,24 +2347,19 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- server.credit.request-from-server
-
         private static readonly Dictionary<Character, short> s_weakSpots = new Dictionary<Character, short>();
 
-        /// <summary>Observation prefix on Character.RPC_Damage (Character.cs:2253): the weak spot the owner lands a hit on.</summary>
         private static void SeeWeakSpot(Character __instance, HitData hit)
         {
             if (s_weakSpots.ContainsKey(__instance) && hit != null) s_weakSpots[__instance] = hit.m_weakSpot;
         }
 
-        /// <summary>A non-boss creature with a weak spot whose blunt modifier differs from its body's, and that spot's index.</summary>
         private static (string Prefab, short Index) WeakSpotPrefab()
         {
             foreach (var go in ZNetScene.instance.m_prefabs.Where(p => p).OrderBy(p => p.name, StringComparer.Ordinal))
             {
                 var c = go.GetComponent<Character>();
                 if (!c || c is Player || c.IsBoss()) continue;
-                // Character.Awake fills m_weakSpots from its children (Character.cs:289); a prefab is read the same way.
                 var spots = go.GetComponentsInChildren<WeakSpot>(true);
                 for (short i = 0; i < spots.Length; i++)
                     if (spots[i].m_damageModifiers.m_blunt != c.m_damageModifiers.m_blunt) return (go.name, i);
@@ -2747,11 +2367,6 @@ namespace Volund.Scenarios.Groups
             return (null, -1);
         }
 
-        /// <summary>
-        /// A server-side requester asks for a hit on a creature this client owns: one final answer on the server, the damage once
-        /// on the owner, the ledger crediting the requested player, no other plugin's gate seeing it, "No credit gate" with no gate
-        /// of the requester's GUID, and a weak-spot hit on the same weak spot. Explicit only: the dedicated server loads no Character.
-        /// </summary>
         private static IEnumerator RequestFromServer(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -2775,17 +2390,15 @@ namespace Volund.Scenarios.Groups
                 scope.Add("other plugin's gate", Health.AcceptCredit(new Source(PeerGuid, "gate"), request => { otherCalls++; return null; }));
                 var key = Peers.KeyOf(v);
 
-                // No gate of the requester's GUID on this owner.
                 float hp = v.GetHealth();
                 ServerReply reply = null;
                 yield return Ask(ctx, Args("server-hit", key.User, key.Id, PlayerC, -1, "none"), r => reply = r);
-                if (reply == null) yield break; // the server could not name the target: see the registration's missing part
+                if (reply == null) yield break;
                 yield return Poll(ctx, new[] { "answers", "none" }, r => r.Values.TryGetValue("n", out var n) && n != "0", 8f, r => reply = r);
                 ctx.AssertEqual(reply?.Text("kind0"), OwnerAnswerKind.Refused.ToString(), "no gate of the requester's GUID: refused");
                 ctx.AssertEqual(reply?.Text("reason0"), "No credit gate", "no gate of the requester's GUID: reason");
                 ctx.AssertEqual(v.GetHealth(), hp, "no gate: no damage");
 
-                // A gate of the requester's GUID admits.
                 PeerIdentity from = default;
                 scope.Add("gate", Health.AcceptCredit(Src("gate"), request => { from = request.Request.From; return null; }));
                 yield return ctx.WaitFrames(1);
@@ -2809,7 +2422,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(from.Backend, PeerBackend.Other, "a server-originated request has backend Other");
                 ctx.AssertEqual(from.PlatformUser, "", "a server-originated request has no platform user");
 
-                // A weak-spot hit lands on the same weak spot as the same hit submitted on the owner.
                 s_weakSpots[weak] = -2;
                 s_weakSpots[weakTwin] = -2;
                 var ownSpot = weakTwin.GetComponentsInChildren<WeakSpot>(true)[weakIndex];
@@ -2830,15 +2442,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- credit.vanilla-server
-
-        /// <summary>
-        /// A Volund client on a server without Volund (BepInEx and the bench harness, which patches game code): Volund readiness is
-        /// not seen for the server in 5 s, RequestHit gets one Unavailable answer, a kill dies locally with no Volund warning or
-        /// error here; a creature saved with a live summary is found after the reload by its fixture mark, the server holds its
-        /// saved bytes, and 60 world seconds later it reads empty on this client and a later snapshot of it reaches the server.
-        /// Uses only the harness's own server queries (the server runs neither Volund nor this plugin).
-        /// </summary>
         private static IEnumerator VanillaServer(TestContext ctx)
         {
             bool free = false;
@@ -2870,15 +2473,12 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, () => death.Died, 5f, "the kill happens");
                 yield return ctx.WaitRealtime(3f);
 
-                // A live summary saved with the creature, then the save and reload.
                 Submit(ctx, kept, Plain(kept, Blunt(5f)), new CreditTag(PlayerB, Src("vanilla")), "a hit that publishes a summary");
                 ctx.Assert(Summary(kept) != null, "the creature has a live summary");
                 string sent = Sha256(Summary(kept));
                 ZDOID keptId = Zdo(kept)?.m_uid ?? ZDOID.None;
-                // The reload gives the creature a new object ID; the harness's fixture mark is saved with it and names it.
                 string mark = Zdo(kept)?.GetString(SavedFixtureMark);
                 ctx.Assert(!string.IsNullOrEmpty(mark), "the creature carries the harness's fixture mark: " + mark);
-                // The vanilla server's own copy (the harness's zdo_value reads a byte array as presence, length and SHA-256).
                 ServerLink.Reply stored = null;
                 float until = Time.realtimeSinceStartup + 10f;
                 do
@@ -2903,8 +2503,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(WithMark(mark).Count, 1, "exactly one creature carries the fixture mark");
                 ZDOID reloadedId = Zdo(reloaded).m_uid;
                 ctx.Log($"the fixture {mark} was {keptId} before the restart and is {reloadedId} after it");
-                // Before any removal is tested: the server's object of that ID is the same fixture, holding the saved bytes, the
-                // value a reader receives with it. The server runs no Volund, so nothing there removes them.
                 ServerLink.Reply same = null, stale = null;
                 yield return ServerLink.Query("zdo", new[]
                 {
@@ -2914,7 +2512,6 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(same != null && same.Ok && same.Get("fixture") == mark, "the server's object " + reloadedId + " carries the same fixture mark: " + same);
                 ctx.Assert(stale != null && stale.Ok && stale.Get("present") == "true" && stale.Get("sha256") == sent,
                     "after the reload the server holds that fixture's saved summary bytes, as sent before the restart: " + stale);
-                // This client's own copy may already be gone: Volund removes a received summary that has expired on arrival.
                 byte[] arrived = Summary(reloaded);
                 ctx.Log("this client's copy on arrival: " + (arrived == null ? "none" : Sha256(arrived)));
                 if (arrived != null) ctx.AssertEqual(Sha256(arrived), sent, "a copy this client still holds is the saved summary");
@@ -2923,15 +2520,12 @@ namespace Volund.Scenarios.Groups
                 yield return ctx.WaitRealtime(1f);
                 ctx.AssertEqual(Rows(reloaded).Count, 0, "a Volund reader returns no contribution from the expired summary");
                 ctx.Assert(Summary(reloaded) == null, "a Volund reader removes the expired bytes");
-                // A snapshot omitting the key, observed on arrival: this owner writes a probe value after the removal, and the
-                // server's copy of the probe shows a snapshot sent after it reached the server. The owner held no summary bytes
-                // from the probe write until then, so every snapshot carrying the probe omitted the key.
                 var reloadedView = reloaded.GetComponent<ZNetView>();
                 yield return Waits.Until(ctx, () => reloaded && reloadedView.IsValid() && reloadedView.IsOwner(), 10f, "this client owns the reloaded creature");
                 if (ctx.Failed) yield break;
                 ctx.Assert(Summary(reloaded) == null, "the owner holds no summary bytes before the probe");
                 int probe = UnityEngine.Random.Range(1, int.MaxValue);
-                Zdo(reloaded).Set(SnapshotProbe, probe); // ZDO.Set(string, int) raises the data revision (ZDO.cs:397-408)
+                Zdo(reloaded).Set(SnapshotProbe, probe);
                 ZDOMan.instance.ForceSendZDO(reloadedId);
                 ServerLink.Reply seen = null;
                 float probeUntil = Time.realtimeSinceStartup + 10f;
@@ -2957,20 +2551,13 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// The harness's fixture mark: a string FixtureScenery.Track writes on the object (run token and original object ID,
-        /// harness FixtureScenery.cs:17, 38-46), saved with it; the server's zdo query answers it as "fixture".
-        /// </summary>
         private const string SavedFixtureMark = "bench.test.fixture";
 
-        /// <summary>An int this row writes on its reloaded fixture to see a later snapshot of it arrive on the server.</summary>
         private const string SnapshotProbe = "volund.test.snapshot-probe";
 
-        /// <summary>The loaded creatures carrying <paramref name="mark"/>.</summary>
         private static List<Character> WithMark(string mark) => UnityEngine.Object.FindObjectsByType<Character>(FindObjectsSortMode.None)
             .Where(c => c && !(c is Player) && Zdo(c)?.GetString(SavedFixtureMark) == mark).ToList();
 
-        /// <summary>The server's stored summary of <paramref name="id"/>: zdo_value's present, length and sha256.</summary>
         private static IEnumerator StoredSummary(ZDOID id, Action<ServerLink.Reply> got) =>
             ServerLink.Query("zdo_value", new[]
             {
@@ -2984,12 +2571,6 @@ namespace Volund.Scenarios.Groups
                 return string.Concat(sha.ComputeHash(data).Select(b => b.ToString("x2", CultureInfo.InvariantCulture)));
         }
 
-        // ---------------------------------------------------------------- the server's side (volund-credit)
-
-        /// <summary>
-        /// Kills.Reported on the server, held as a fixture: the reports, their arrival times, and the reporting connection's
-        /// identity as the server read it on receipt (whether it could identify it, and its ReportedPlayerId).
-        /// </summary>
         private sealed class ReportLog : IDisposable
         {
             internal readonly List<(KillReport Report, double At, bool Known, long Player)> Reports =
@@ -3047,7 +2628,6 @@ namespace Volund.Scenarios.Groups
                     if (matches.Count == 0) return null;
                     var r = matches[0];
                     var connection = r.ReportingConnection;
-                    // The reporting connection is the asking client's, and the server can still identify it on that connection.
                     bool reporter = connection.Peer == sender && Peers.TryIdentify(connection, out var who) && who.Peer == sender;
                     answer.Put("canon", Canon(r, r.LethalMarkerComplete)).Put("marker", r.Lethal.Marker ?? "")
                         .Put("complete", r.LethalMarkerComplete).Put("reporter", reporter);
@@ -3055,7 +2635,6 @@ namespace Volund.Scenarios.Groups
                 }
                 case "receipt":
                 {
-                    // The reporter's identity as the server read it when Kills.Reported fired for this kill.
                     if (args.Length != 2 || !Guid.TryParseExact(args[1], "N", out var kill)) break;
                     if (s_reports == null) return "no report listener held";
                     var matches = s_reports.Reports.Where(x => x.Report.KillId == kill).ToList();
@@ -3066,7 +2645,6 @@ namespace Volund.Scenarios.Groups
                 }
                 case "who":
                 {
-                    // The asking connection's identity now.
                     if (args.Length != 1) break;
                     bool known = Peers.TryIdentify(sender, out var who) && who.Peer == sender;
                     answer.Put("known", known).Put("player", known ? who.ReportedPlayerId : 0L).Put("at", Time.realtimeSinceStartupAsDouble);
@@ -3113,8 +2691,6 @@ namespace Volund.Scenarios.Groups
                         || !short.TryParse(args[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out short weak)) break;
                     var zdo = ZDOMan.instance.GetZDO(new ZDOID(user, id));
                     if (zdo == null) return $"no record {user}:{id} on the server";
-                    // The dedicated server pins its reference position far outside the world (server Game.cs:667-675) and creates
-                    // instances only near it (server ZNetScene.cs:360-367), so this is null on a dedicated server.
                     var view = ZNetScene.instance.FindInstance(zdo);
                     var target = view ? view.GetComponent<Character>() : null;
                     if (!target) return $"the dedicated server holds no Character for {user}:{id}, and Health.RequestHit takes one";
@@ -3154,7 +2730,6 @@ namespace Volund.Scenarios.Groups
 
     internal static class CreditScenarioExtensions
     {
-        /// <summary>Applies <paramref name="change"/> and gives the same object, for one-line set-up.</summary>
         internal static T Also<T>(this T value, Action<T> change)
         {
             change(value);

@@ -5,9 +5,6 @@ using Xunit.Abstractions;
 
 namespace Volund.Tests;
 
-// Owner requests under link delay, jitter, duplication and reordering, with stale owner views written on either side,
-// relogs, held links and rebuilds: one final answer per ticket, and a handler runs once, only on a machine that owns the
-// loaded body.
 public class OwnerRequestFuzzTests
 {
     private readonly ITestOutputHelper output;

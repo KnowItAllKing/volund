@@ -7,25 +7,10 @@ using ValheimGame = global::Game;
 
 namespace Volund.Scenarios.Framework
 {
-    /// <summary>
-    /// The local player's death with its respawn held, held the way holds.payer-death holds it (BodyHoldScenarios). A death
-    /// leaves the dead character, with the player's ID, for 10 s (Player.cs:3448); Game._RequestRespawn then destroys it and
-    /// clears the connection's character (Game.cs:623-634), so the server reads player ID 0 for this connection. While the
-    /// respawn is held, a prefix on Game.FindSpawnPoint finds no spawn point (Game.UpdateRespawn, Game.cs:728-733), so the 0
-    /// lasts until <see cref="Release"/>. FindSpawnPoint is also what moves the reference position to the spawn point
-    /// (Game.cs:533-595), so while the respawn is held it stays where the player died.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="Open"/> registers on the scope, undone on every path: the hold and its patch; the ragdolls and tombstones
-    /// that appeared after it (owned ones); the death's map pin; and the skills the death took, restored on the character
-    /// present then (none while the respawn is still held). <see cref="Kill"/> clears the inventory first, so the death
-    /// leaves no tombstone holding items.
-    /// </remarks>
     public sealed class HeldDeath
     {
         private static bool s_held;
 
-        // Prefix on Game.FindSpawnPoint: no spawn point while a row holds the respawn screen (Game.cs:728-733).
         private static bool HoldSpawnPoint(ref bool __result)
         {
             if (!s_held) return true;
@@ -37,13 +22,8 @@ namespace Volund.Scenarios.Framework
 
         private HeldDeath(Player player) => Character = player;
 
-        /// <summary>The character that dies.</summary>
         public Player Character { get; }
 
-        /// <summary>
-        /// Holds the respawn and registers the clean-up of the death to come; nothing dies yet. Null after a failure when
-        /// there is no local player.
-        /// </summary>
         public static HeldDeath Open(TestContext ctx, Scope scope, string label)
         {
             var player = Player.m_localPlayer;
@@ -89,10 +69,6 @@ namespace Volund.Scenarios.Framework
             return death;
         }
 
-        /// <summary>
-        /// Clears the inventory and lands one lethal hit with no attacker through Character.Damage (Character.cs:2244-2250),
-        /// which this client applies to its own character.
-        /// </summary>
         public void Kill(TestContext ctx)
         {
             ctx.ClearInventory();
@@ -100,7 +76,6 @@ namespace Volund.Scenarios.Framework
             Hits.Land(Character, Hits.Melee(null, Character, new HitData.DamageTypes { m_blunt = 100000f }));
         }
 
-        /// <summary>Lets the respawn through; the patch stays until the scope closes.</summary>
         public void Release() => s_held = false;
     }
 }

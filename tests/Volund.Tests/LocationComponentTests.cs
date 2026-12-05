@@ -64,7 +64,6 @@ public class LocationComponentTests
             }
             else loaded[missing] = Build(missing, $"namespace Moved {{ public class {missingType.Split('.').Last()} {{}} }}");
 
-            // The asset assembly can arrive at world load even if the type inside it has been renamed.
             check.Run(new ReflectionView(new[] { loaded[LocationComponents.LodFade] }), new GameIdentity());
             Assert.Equal(EntryOutcome.Deferred, check.ResultFor(LocationComponents.AssetHolder).Outcome);
             info.Clear();
@@ -135,7 +134,6 @@ public class LocationComponentTests
             ServiceStates.Deliver();
             Assert.Equal(services.Length, seen.Count);
 
-            // A later probe failure in the same services must not repeat the earlier entry in their warnings.
             warnings.Clear();
             check.ApplyProbe(new[] { new EntryResult(LocationComponents.LodFade, EntryOutcome.Missing) });
             check.Log();

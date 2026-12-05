@@ -5,14 +5,8 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-/// <summary>
-/// With every network service installed, one registration of each on every machine and nothing in use, an update
-/// allocates (almost) nothing. Measured on the test runtime; docs/release-gates.md asks for the same in the game.
-/// </summary>
 public class IdleCostTests
 {
-    // Bytes allocated by 1,000 idle updates of one service on one machine (a frame runs each once): under one byte per
-    // update on average, so nothing per frame. The measured value is zero; the margin absorbs a one-off runtime allocation.
     internal const int BoundPerThousandUpdates = 1000;
 
     private static readonly Source Source = new("example.idle", "idle");
@@ -37,7 +31,6 @@ public class IdleCostTests
             m.Kills.Reported += _ => { };
             m.Kills.Credited += _ => { };
         }
-        // Past the handshake, identity publication and every first-time path.
         for (int i = 0; i < 500; i++) kit.Step();
         return kit;
     }
@@ -45,7 +38,6 @@ public class IdleCostTests
     private static long Measure(Action update)
     {
         for (int i = 0; i < 50; i++) update();
-        // A collection can charge a whole allocation block to this thread. Sample three full windows.
         long best = long.MaxValue;
         for (int window = 0; window < 3; window++)
         {

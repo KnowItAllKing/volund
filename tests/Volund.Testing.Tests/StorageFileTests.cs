@@ -7,7 +7,6 @@ public class StorageFileTests
 {
     private static readonly Vector3 Storage = new(16320, 0, 16320);
 
-    // With the record service absent, nothing recreates the keeper during a save.
     private static NetKit WithoutStore() => new(0, options: new NetKitOptions { ServerVersion = 0 });
 
     [Fact]

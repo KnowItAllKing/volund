@@ -123,7 +123,6 @@ public class CreditCodecReviewTests
         var ledger = new CreditLedger();
         ledger.Freeze(Id, Victim, 5, 0, 10, new Vector3(1, 2, 3), (2, 100f, true));
         byte[] bytes = ledger.Encode();
-        // Version, kill ID, victim key, prefab, player, time and position take 61 bytes; then level, maximum, tamed.
         if (fault == "tamed") bytes[69] = 2;
         if (fault == "maximum") BitConverter.GetBytes(float.NaN).CopyTo(bytes, 65);
         var read = CreditLedger.Decode(bytes);

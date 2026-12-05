@@ -5,7 +5,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Edge cases of body-hold service restart across sessions, repeated outages, renewals, expiry and retirement.
 public partial class BodyHoldTests
 {
     [Fact]
@@ -19,7 +18,6 @@ public partial class BodyHoldTests
     public void RestartAfterPriorSessionChangeDoesNotResetNewServiceOnFirstUpdate()
     {
         var s = new Setup();
-        // Advance the owner's session counter via a reconnect so Peers.Session is non-zero.
         s.Kit.Disconnect(s.Owner);
         s.Kit.Step();
         s.Kit.Connect(s.Owner);
@@ -32,7 +30,6 @@ public partial class BodyHoldTests
         s.Owner.StartHolds();
         var fresh = new Rules();
         var scope = s.Owner.Holds.Register(Source, fresh);
-        // Record a revocation fence on the fresh scope before its first update.
         var serverConn = s.Owner.Protocol.Connection(s.Owner.Protocol.Server);
         var revoke = new HoldFrame
         {
@@ -40,7 +37,6 @@ public partial class BodyHoldTests
             Session = s.Owner.Protocol.Server, WorldUid = s.Kit.WorldUid, Revision = 50
         };
         scope.Receive(serverConn, true, revoke);
-        // First update must NOT call ResetSession (which would wipe the revocation fence).
         s.Kit.Step();
         var staleOffer = new HoldFrame
         {
@@ -91,7 +87,6 @@ public partial class BodyHoldTests
         s.Owner.StartHolds();
         var ownerRules = new Rules();
         s.Owner.Holds.Register(Source, ownerRules);
-        // Wait for the restarted owner to send a fresh probe and for the server to send renewals stamped with it.
         int mark = s.Kit.Trace.Count;
         s.Kit.RunUntil(() => false, 2.5f);
         Assert.DoesNotContain(s.Kit.Trace.Skip(mark).Select(Message),
@@ -108,7 +103,6 @@ public partial class BodyHoldTests
         service.Know(longLived, 300);
         for (int i = 0; i < HoldIds.Limit - 1; i++) service.Know(Guid.NewGuid(), 0.25);
 
-        // Advance past the short entries' expiry so HoldService.Update runs Forget.
         s.Kit.RunUntil(() => false, 1.5f);
         service.Know(Guid.NewGuid(), 300);
 
@@ -122,7 +116,6 @@ public partial class BodyHoldTests
     {
         var ids = new HoldIds();
         double now = 0;
-        // Warm up dictionary and queue to ~1024 entries.
         for (int round = 0; round < 3; round++)
         {
             for (int i = 0; i < 1000; i++) ids.Remember(Guid.NewGuid(), now + 1);
@@ -137,7 +130,6 @@ public partial class BodyHoldTests
             ids.Forget(now);
         }
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        // Without order-queue compaction, the queue grows past 40,000 Guids (>1 MB).
         Assert.True(allocated < 200_000, $"expected bounded queue allocations, got {allocated} bytes");
     }
 

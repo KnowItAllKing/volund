@@ -11,8 +11,6 @@ public class FittedRetreatTests(ITestOutputHelper output)
         MaxResidual = .06f, RayDegrees = 50, Reach = 2.5f, Skin = .03f,
         DisplayDegreesPerSecond = 10, DisplayDegreesPerMetre = 15 };
 
-    // The motion owner's independent two-facet probe. Its capsule has a 0.92 m lever.
-    // Both fixtures use the actual intersections of the cast rays with the two planes.
     private static SurfaceFootprintKit Bend(float degrees, float start)
     {
         var face = N.Normalize(new N(0, MathF.Tan(degrees * MathF.PI / 180), 1));
@@ -73,7 +71,7 @@ public class FittedRetreatTests(ITestOutputHelper output)
                     }
                     edges++;
                     var raw = -Tangent(normal);
-                    if (!Forecast(raw)) refusedAtEdge++; // The unadjusted input at an edge.
+                    if (!Forecast(raw)) refusedAtEdge++;
                     if (bend == 35 && step == .06f) defaultSharpEdges++;
                     if (!Forecast(p.Retrace(BackInput(raw, normal), settings))) refusedBackInput++;
                     break;
@@ -97,7 +95,7 @@ public class FittedRetreatTests(ITestOutputHelper output)
                 }
                 steps++;
                 if (!Forecast(p.Retrace(BackInput(-forward, normal), settings))) refusedAfterStep++;
-                if (!Forecast(-forward)) refusedReverse++; // Exact, unsnapped reverse of every clear forward step.
+                if (!Forecast(-forward)) refusedReverse++;
             }
         }
         output.WriteLine($"Exact reverses refused {refusedReverse}/{steps}; edge retreats refused {refusedAtEdge}/{edges}; " +

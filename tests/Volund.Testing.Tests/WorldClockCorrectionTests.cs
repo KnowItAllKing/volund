@@ -28,7 +28,6 @@ public class WorldClockCorrectionTests
         kit.Link(kit.Server, client).Jitter = 12;
         var received = new List<double>();
         client.Clock.Jumped += sample => received.Add(sample.New);
-        // Each two-second sample carries a distinct large advance. Jitter spans six send intervals.
         for (int sample = 0; sample < 40; sample++)
         {
             kit.JumpWorldTime(1000);
@@ -37,7 +36,6 @@ public class WorldClockCorrectionTests
         for (int frame = 0; frame < 48; frame++) kit.Step(.25f);
         var stamps = received.Select(time => (int)(time / 1000)).Distinct().ToArray();
         Assert.Equal(Enumerable.Range(1, 40), stamps);
-        // Distinct alone would hide a late repeat of an already received stamp.
         Assert.True(received.Zip(received.Skip(1), (a, b) => b >= a).All(inOrder => inOrder));
     }
 
@@ -215,7 +213,6 @@ public class WorldClockCorrectionTests
         kit.Step();
         Assert.Equal(new[] { "enter","exit","limit","enter","exit","limit" }, calls);
         Assert.Equal(150, clock.LastSkipTarget);
-        // An independent preview cannot change the target of the active skip.
         clock.SkipTarget(120);
         Assert.True(kit.RunUntil(() => clock.Active == false, 12));
         Assert.Equal(150, kit.WorldTime);

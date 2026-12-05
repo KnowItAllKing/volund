@@ -45,7 +45,6 @@ public class RequestedCreditTests
         else { Assert.NotSame(first,second); Assert.Equal(1,second[0]); }
     }
 
-    // A requested hit is judged only by the gates registered under its credit source's plugin GUID.
     [Fact]
     public void OnlyTheGatesOfTheCreditSourcesPluginJudgeAHit()
     {
@@ -63,7 +62,6 @@ public class RequestedCreditTests
         Assert.True(gates.Apply(Request(Payload("test"))).Accepted);
         Assert.Equal(new[] { "test:test" },seen);
         Assert.Equal(1,hits.Applies);
-        // GUIDs compare exactly, as plugin GUIDs do.
         var cased = gates.Apply(Request(Payload("Test")));
         Assert.Equal((false,"No credit gate"),(cased.Accepted,cased.Reason));
         seen.Clear();
@@ -103,11 +101,11 @@ public class RequestedCreditTests
     public void InvalidNativeFieldsAreRefusedIncludingOnTheSubmittingEndpoint()
     {
         var data = KitKills.HitBytes(5);
-        data[10] = 16; // native boolean mask
+        data[10] = 16;
         Assert.False(CreditRequests.InspectHit(data,out _));
         Assert.Null(CreditRequests.Encode(Tag,data));
         data[10] = 0;
-        BitConverter.GetBytes(float.NaN).CopyTo(data,11); // vector coordinate, outside the damage sum
+        BitConverter.GetBytes(float.NaN).CopyTo(data,11);
         Assert.False(CreditRequests.InspectHit(data,out _));
         Assert.Null(CreditRequests.Encode(Tag,data));
     }

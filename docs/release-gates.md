@@ -57,7 +57,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 - `server.channel.vanilla-peer`. The bench cannot yet declare a server without Volund. The protocol mismatch check also needs a second protocol build. No in-game coverage. Due in 0.7.1.
 - `credit.receive-parity`. Needs a second client and a mixed installation with credit off. No in-game coverage. Runs when a second account is available.
 - `server.credit.report`. Needs a second client as spectator and control over lookup, forwarding and restart timing. No in-game coverage. Runs when a second account is available.
-- `credit.vanilla-unchanged`. No row is registered and there is no in-game coverage. Write the row with the Volund-free setup in 0.7.1.
+- `credit.outage-unchanged`. Called `credit.vanilla-unchanged` in the 0.7.0 gate text; renamed because it compares credit on and off inside one Volund build, not against a game without Volund. The row is written for 0.7.1 (single player and one client on dedicated, `lib` flavour) and has not run in a game yet. It compares credit on with credit off inside one build. It does not compare against a game with no Volund at all, so it cannot see a change Volund's patches make that an outage leaves in place. The flagged remote player's part is not covered; it runs when a second account is available.
 - `server.all.idle-cost`. Needs a Volund-free baseline and a Unity profiler capture. `IdleCostTests` and `KeyEqualityTests` cover the logic off-game. Follows.
 - `credit.sync-cost`. Needs a switch to turn credit off in the same build and capture of individual sends. No in-game coverage. Due in 0.8.
 - `server.all.busy`. Needs public per-service rate-limit counters and a server-side workload fixture. No in-game coverage. Due in 0.8.

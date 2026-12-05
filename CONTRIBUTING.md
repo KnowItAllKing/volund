@@ -151,7 +151,21 @@ A Linux container on Proxmox, running the Windows build of Valheim through Proto
 - a headless compositor session on a virtual 1280 by 720 output, so the game renders with nobody at a display;
 - the full Steam client, signed in;
 - the Windows build of the game forced to Proton;
-- the Windows build of BepInEx (the pack in the README's compatibility table), loaded through the `winhttp` override. Under Proton the game otherwise loads Wine's own `winhttp.dll` instead of BepInEx's proxy. BepInEx's documentation gives the override as the Steam launch option `WINEDLLOVERRIDES="winhttp.dll=n,b" %command%`. The loader reported its platform as Windows.
+- the Windows build of BepInEx (the pack in the README's compatibility table), loaded through the `winhttp` override. Under Proton the game otherwise loads Wine's own `winhttp.dll` instead of BepInEx's proxy. The pilot set the override once in the Steam client's environment (below). BepInEx's documentation gives it as a per-game Steam launch option instead, `WINEDLLOVERRIDES="winhttp.dll=n,b" %command%`. The loader reported its platform as Windows.
+
+**How the pilot was set up:**
+- The container has nesting enabled, because Steam's runtime uses user namespaces.
+- Only the DRM render node is shared into the container. The user that runs the game is in the container's `render` group, and `vulkaninfo --summary`, run as that user, is the check.
+- The compositor is sway on the wlroots headless backend; gamescope is not packaged for Debian 13. The session sets `WLR_BACKENDS=headless`, `WLR_LIBINPUT_NO_DEVICES=1`, `WLR_RENDERER=gles2`, `WLR_RENDER_DRM_DEVICE` (the render node) and `WLR_HEADLESS_OUTPUTS=1`, and sway's config gives that one output 1280 by 720. Lingering (`loginctl enable-linger`) gives the user a session without a login.
+- Steam installs the Windows build on Linux after two of its files are edited, with Steam stopped:
+  - `config/config.vdf` maps the game (app 892970) to a Proton tool under `CompatToolMapping`;
+  - the app manifest, `steamapps/appmanifest_892970.acf`, carries a platform override with `platform_override_source` set to `windows` and `platform_override_dest` set to `linux`.
+
+  On its next start, Steam fetched Proton, the Steam Linux Runtime and the Windows build with no dialogs.
+- The `winhttp=n,b` override was set once, as `WINEDLLOVERRIDES` in the Steam client's environment, and every game the client starts inherits it. No per-game launch option was set; the launch option above is the alternative.
+- The game is started with `steam -applaunch 892970`. The menu is up when BepInEx's log prints `Starting music menu`.
+- The game's reference assemblies came from that install. The server's came from the Windows dedicated server (app 896660), fetched anonymously with `steamcmd` with the platform forced to Windows.
+- Versions that worked: Debian 13, Mesa 25.0.7, sway 1.10.1, Proton Experimental 11.0-20261123b, Steam Linux Runtime 4.0, BepInExPack_Valheim 5.4.2360, .NET SDK 10.
 
 **What it showed:**
 - The game reached its main menu.

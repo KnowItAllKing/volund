@@ -66,7 +66,8 @@ namespace Volund.Scenarios.Groups
             r.Explicit("volund.server.credit.request-from-server",
                 "a server-side RequestHit target: the dedicated server loads no Character (server Game.cs:667-675, ZNetScene.cs:360-367)",
                 RequestFromServer, 120f);
-            r.Explicit("volund.credit.vanilla-server", "mixed flavours", VanillaServer, 300f);
+            // Against the server flavour without Volund only (VolundFreeServer); skipped in single player and on any other server.
+            r.Scenario("volund.credit.vanilla-server", VanillaServer, 300f);
             r.RestartsServer("volund.credit.vanilla-server");
             s_server = r.Query("volund-credit", Answer);
             // Every creature these rows spawn: the Boar, the boss in health.floor.callbacks, FindPrefab's preferred lists, and
@@ -2197,8 +2198,10 @@ namespace Volund.Scenarios.Groups
         /// </summary>
         private static IEnumerator VanillaServer(TestContext ctx)
         {
+            bool free = false;
+            yield return VolundFreeServer.Require(ctx, "volund.credit.vanilla-server", f => free = f);
+            if (!free) yield break;
             if (!Ready(ctx)) yield break;
-            if (!HarnessMode.ClientOfServer) { ctx.Fail("needs a client of an unmodified dedicated server"); yield break; }
             using (var scope = Scope.Open(ctx))
             {
                 var problems = LogCapture.VolundProblems(scope);

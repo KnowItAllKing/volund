@@ -1938,6 +1938,8 @@ namespace Volund.Scenarios.Groups
             /// <summary>ZNet.GetTime() ticks read just before and just after each fixture's spawn.</summary>
             internal readonly Dictionary<string, (long From, long To)> Spawned = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
             internal string Kill;
+            /// <summary>The local player's EnemyKills from the killing hit to the death: the kill registration itself.</summary>
+            internal float Kills = float.NaN;
             internal OutagePass(bool credit) => Credit = credit;
 
             /// <summary>An attacker by role, the same in both passes though each pass has its own creatures.</summary>
@@ -2155,6 +2157,7 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, () => died, 10f, $"{mode}: the killing hit's victim dies");
                 yield return ctx.WaitFrames(2);
                 pass.Kill = StatDelta(stats);
+                pass.Kills = Stat(PlayerStatType.EnemyKills) - (stats.TryGetValue(PlayerStatType.EnemyKills, out float killsBefore) ? killsBefore : 0f);
             }
             finally
             {
@@ -2234,8 +2237,8 @@ namespace Volund.Scenarios.Groups
                 }
             }
             ctx.AssertEqual(off.Kill, on.Kill, "the kill: the local player's statistic delta from the killing hit to the death");
-            ctx.Assert(!string.IsNullOrEmpty(on.Kill), "credit available: the local player's profile registers the kill");
-            ctx.Assert(!string.IsNullOrEmpty(off.Kill), "credit unavailable: the local player's profile registers the kill");
+            ctx.AssertEqual(on.Kills, 1f, "credit available: the local player's EnemyKills rises by exactly one from the killing hit to the death");
+            ctx.AssertEqual(off.Kills, 1f, "credit unavailable: the local player's EnemyKills rises by exactly one from the killing hit to the death");
         }
 
         // ---------------------------------------------------------------- credit.mass-kill

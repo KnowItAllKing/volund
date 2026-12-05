@@ -55,7 +55,7 @@ namespace RopeSwingExample
             s_anchor = anchor;
             s_length = Mathf.Max(1f, length);
             if (!PlayerMotion.TryStart(player, RopeSource, StepFn, OnEnded, out MotionLease lease)) return false;
-            if (!lease.IsActive) return false; // ended during admission (see the class comment)
+            if (!lease.IsActive) return false;
             s_lease = lease;
             return true;
         }
@@ -63,13 +63,10 @@ namespace RopeSwingExample
         /// <summary>Lets go; the game keeps the player's momentum.</summary>
         public static void Detach() => s_lease?.Dispose();
 
-        /// <summary>Unloading this plugin lets go, so Volund does not keep calling a step from an unloaded plugin.</summary>
         private void OnDestroy() => Detach();
 
         private static void OnEnded(MotionEnd reason)
         {
-            // Called once. Do not reach for the body here; Volund has already handed it back (or left it alone if this
-            // machine no longer owns the player).
             s_lease = null;
         }
 
@@ -79,15 +76,13 @@ namespace RopeSwingExample
             Vector3 fromAnchor = f.Center - s_anchor;
             float distance = fromAnchor.magnitude;
             if (distance < s_length || distance < 1e-3f)
-                return MotionCommand.Walk(Vector3.zero); // slack: walking, jumping and falling are the game's
-            // Taut: remove the outward part of the velocity (the rope cannot stretch) and let engine gravity swing it.
+                return MotionCommand.Walk(Vector3.zero);
             Vector3 radial = fromAnchor / distance;
             Vector3 v = f.Velocity;
             float outward = Vector3.Dot(v, radial);
             if (outward > 0f) v -= radial * outward;
-            // Pull back what the last step overshot, gently.
             v -= radial * ((distance - s_length) / f.Dt * 0.5f);
-            v += new Vector3(f.Wind.x, 0f, f.Wind.z) * f.Dt; // the wind once, as the game's walking would not run
+            v += new Vector3(f.Wind.x, 0f, f.Wind.z) * f.Dt;
             return MotionCommand.Drive(v, BodyMode.EngineGravity, MotionCommand.GameFriction, FallMode.Vanilla, MotionPose.Airborne);
         }
     }

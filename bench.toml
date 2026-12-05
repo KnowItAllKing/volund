@@ -1,5 +1,5 @@
 # In-game test manifest, read by an external test harness that is not part of this repository (see
-# tests/Volund.Scenarios/README.md). Library only: two flavours, no Jotunn, no pack, no playtest.
+# tests/Volund.Scenarios/README.md). Library only: three flavours (one without Volund), no Jotunn, no pack, no playtest.
 schema = 1
 project = "volund"
 
@@ -26,6 +26,10 @@ test_args = ["--volund-test-outages"]   # test runs only: lets scenarios fault a
 thirdparty = []
 plugins = ["Volund"]
 harness = "boot"
+[flavour.peer]                             # BepInEx, preloader, harness in boot mode: a peer without Volund
+thirdparty = []                            # a server without Volund for the lib client (the vanilla rows)
+plugins = []
+harness = "boot"
 
 [slots]
 home = "vllib"
@@ -38,7 +42,8 @@ flavour = "boot"
 
 [server]
 instances = [1, 2, 3]
-flavours = ["lib", "boot"]
+flavours = ["lib", "boot", "peer"]
+pairs = [["lib", "lib"], ["lib", "peer"]]  # [client, server]; listing pairs replaces the default lib-with-lib
 world = "vl_serverworld"
 version_check = "none"                     # no Jotunn: no version refusal client
 

@@ -78,8 +78,9 @@ namespace Volund
 
         /// <summary>Read server memory. Each successful read owns its bytes. False means the record is absent only while
         /// <see cref="Ready"/> is true at the same moment; a scope that is not ready returns false for every subject.
-        /// This read finds a character's record by player ID alone and does not check the account it is bound to; to decide
-        /// whether a connection may act on a record, use <see cref="TryRead(PeerConnection, out RecordView)"/>.</summary>
+        /// This read finds a character's record by player ID alone and does not check the account it is bound to; to check
+        /// a connection against that account, the account check the connection write makes, use
+        /// <see cref="TryRead(PeerConnection, out RecordView)"/>.</summary>
         public bool TryRead(RecordSubject subject, out RecordView view)
         {
             var ledger = Ledger;
@@ -152,16 +153,26 @@ namespace Volund
         /// when <see cref="Ready"/> is true, the connection is current and identified, it reports a character, that character
         /// has a record in this scope, and the record's account is this connection's platform identity: the account check
         /// <see cref="TryApply(PeerConnection, Guid, Func{RecordView, byte[]})"/> makes. Otherwise false, with a default
-        /// view. It writes nothing and warns nothing.</para>
+        /// view.</para>
+        /// <para>It writes nothing and emits no warning of its own; in particular, not the account-binding warning a refused
+        /// write emits. A fault in the game's identity lookup is handled as it is for
+        /// <see cref="TryApply(PeerConnection, Guid, Func{RecordView, byte[]})"/>: for a remote connection, as for any
+        /// peer-channel call, which disables the peer channel and reports the fault once.</para>
         /// <para>No record is false. Such a character is unbound, and the next write to it binds whichever account writes
         /// first.</para>
         /// <para>The account is the socket-bound <see cref="PeerIdentity.PlatformUser"/> where the backend has one, and
         /// otherwise the <see cref="PeerIdentity.ReportedPlatformUser"/> the client sent, so this answer is exactly as strong
-        /// as the write's check. A caller that needs a confirmed account checks <see cref="PeerIdentity.PlatformUser"/> or
-        /// <see cref="PeerIdentity.Backend"/> through <c>Peers.TryIdentify(connection, out who)</c>.</para>
+        /// as the write's account check. For a remote connection, <c>Peers.TryIdentify(connection, out who)</c> gives the
+        /// identity this read checks; a caller that needs a socket-bound account checks that its
+        /// <see cref="PeerIdentity.PlatformUser"/> is not empty. <see cref="PeerIdentity.Backend"/> alone does not establish
+        /// that Steam completed its ticket validation: the game can admit a Steam connection before Steam confirms the
+        /// ticket. <c>Peers.TryIdentify</c> resolves remote connections only and returns false for a listen host's own
+        /// connection. That connection reads a record bound to the host's local platform account, as the server resolves
+        /// it from the local user.</para>
         /// <para>Two connections of different accounts may report the same character at once. Each is answered on its own:
-        /// the one whose account the record is bound to reads true, the other false, and the connection write agrees for
-        /// each.</para>
+        /// the one whose account the record is bound to reads true, the other false. The connection write applies the same
+        /// account check to each, but a true read does not promise the write's outcome: the write can still refuse, for
+        /// example on a record already at the highest revision.</para>
         /// <para>The answer is a snapshot. A <see cref="Rebind"/>, <see cref="Remove"/> or a first write can change it, so
         /// make the read in the same update as the write it guards; making it inside that write's change callback is
         /// allowed.</para></summary>

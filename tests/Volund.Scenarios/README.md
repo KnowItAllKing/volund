@@ -1,5 +1,7 @@
 # Volund in-game scenarios
 
+The bench this README names is the maintainers' own and is not published; "Running the in-game scenarios" in [CONTRIBUTING.md](../../CONTRIBUTING.md) says what a setup of your own must do.
+
 A test-only BepInEx plugin that checks Volund inside a running game and on a dedicated server. It registers scenarios
 with an external test harness, **which is not part of this repository**: without it this project does not build and
 the scenarios cannot run. Everything else in the repository builds and tests without it.

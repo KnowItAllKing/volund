@@ -92,6 +92,8 @@ dotnet test Volund.slnx -c Release --no-build
 scripts/volund-check.sh coverage
 ```
 
+To run the in-game scenarios, see "Running the in-game scenarios" in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Projects that vendor the registry also need both role baselines (including explicit `no-body` records) for coverage and the divergence list for server checks.
 
 Alternatively, copy `Environment.props.example` to `Environment.props` and set the reference path there. To build just the Volund provider without the examples or tests, run:

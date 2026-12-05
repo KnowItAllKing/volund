@@ -61,8 +61,13 @@ Rules the registrar enforces:
 
 - A scenario's name is `volund.` followed by its name in the gate document. A name starting `volund.server.` is a
   server check (it runs only on a client joined to the dedicated test server), and a server check's name starts so.
-- A row that needs something the harness does not offer is registered with `Explicit(name, missing, body)`: it runs
-  only when named, and logs what it needs.
+- A row that needs something the harness does not offer is registered with `Explicit(name, missing, body)`, and logs
+  what it needs. `all` leaves it out, but the bench runs it when a selector part is its exact name or a prefix of its
+  name at least as long as its group (harness `TestRegistry.cs:144-152`): `volund.server.channel` starts every explicit
+  `volund.server.channel.*` row. A row that must run only when named exactly starts with `NamedOnly.Require`, which
+  reads the `--bench-test` selector from the game's command line (the harness gives a scenario no other way to see it)
+  and skips the row unless a part is its exact name, so it also skips in a console `bench_test` run. Only
+  `server.channel.vanilla-peer` and `server.channel.protocol-mismatch` use it.
 - A row that joins a server without Volund (`server.clock.vanilla`, `credit.vanilla-server`) runs against
   `bench.toml`'s server flavour `peer`: BepInEx, the bench's preloader and its harness, no plugin of this project. The
   manifest pairs it with the `lib` client (`[server] pairs`), and the run is
@@ -74,7 +79,8 @@ Rules the registrar enforces:
 - A row that needs a client without Volund (`server.channel.vanilla-peer`, half 1) stays `Explicit`: the bench's test
   client always runs this plugin, which needs Volund, and the plugin under test, and a run has one client. The row's
   other half, a client announcing another protocol version, is its own explicit row,
-  `server.channel.protocol-mismatch`, which needs a second protocol build and is not run.
+  `server.channel.protocol-mismatch`, which needs a second protocol build and is not run. Both skip unless named
+  exactly, so a `volund.server.channel` group run on one standard client does not reach their failures.
 - A row that puts a Volund service into an outage (`Volund.TestOutages`, client or host only) is registered with
   `WithTestOutages(name, body)`: an ordinary scenario in a game started with `--volund-test-outages`, explicit-only
   (naming the argument) otherwise. The bench passes the argument when the flavour's `test_args` name it; `bench.toml`

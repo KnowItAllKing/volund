@@ -1,12 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 (Valheim 1.0.32)
+
+The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven in a game. 0.7.1 adds one public member. It changes no message format, channel, record or hello.
+
+- **Declare the version you need.** A mod that uses `Peers.IdentityChanged` must declare `[BepInDependency(Volund.Api.PluginGuid, "0.7.1")]` (or its manifest's equivalent). Other mods need no change.
+- **Upgrading from 0.7.0:** recompile nothing. Install this release on the server and every client together. The changes a 0.7.0 consumer can notice are listed below.
+
+### Added
+
+- `Peers.IdentityChanged` reports, on the server, a ready connection's changed identity, including `ReportedPlayerId` going to 0 and back. A mod using it declares `[BepInDependency(Volund.Api.PluginGuid, "0.7.1")]`; a 0.7.0 server refuses to load such a mod.
+
+### Changed for existing consumers
 
 - `PeerIdentity.ReportedPlayerId` reads only a character the connection both created and owns. Taking ownership of another client's character no longer makes the server read that character's player ID for the new owner; the connection reads 0 instead. The ID itself is still the client's report: a modified client can still write any ID on its own character. In that takeover case only, clients on either version now read 0 in the identity the server publishes, where a 0.7.0 server published the other character's ID. Honest clients see no change: the game creates each client's character under that client's own session ID.
 - A held body rebuilt on its owner asks the server for its full terms once, without waiting for the next renewal, when a renewal arrived while it was unloaded and is still valid, and the body is owned locally and carries this scope's unexpired note. A round trip is typical instead of up to one resend interval. It sends the same `Refresh` frame as `BodyHoldScope.Refresh`, which a 0.7.0 server already accepts.
 - `FixedSurface.Capture` and `CaptureAt` skip hits with a rigidbody: a corpse, dropped item or limb in front of fixed ground within the gap no longer refuses the capture. Rays come from the enabled, non-trigger colliders attached to the subject's own rigidbody; a trigger, or a collider on a separate child rigidbody, casts none. A built piece without a rigidbody is still refused when it is the winning hit; a piece that carries a rigidbody, such as a modded kinematic one, is skipped like any rigidbody hit. A part whose gap measures as NaN is now refused, where 0.7.0 accepted it. No wire change, but a capture can now succeed where 0.7.0 refused, so a preview on one version and a commit on the other can disagree (a refusal, never a wrong success); update server and clients together.
-- `Peers.IdentityChanged` reports, on the server, a ready connection's changed identity, including `ReportedPlayerId` going to 0 and back. A mod using it declares `[BepInDependency(Volund.Api.PluginGuid, "0.7.1")]`; a 0.7.0 server refuses to load such a mod.
 - A kill notice whose contributor no single ready connection reports when the server forwards the kill is no longer dropped. This covers a player between characters, after a join or a death. The server holds it, and a held notice goes to its contributor once they are identified again within 60 s of the server forwarding the kill; one still unmatched then is dropped. `Kills.Credited` can therefore fire later than before. Held notices are capped at 256, oldest first. Neither of two connections reporting the same ID receives it while both do, and a connection receives at most one notice per kill. The notice frame is unchanged, and a 0.7.0 client accepts a late notice.
+
+### Documentation
+
+- The guide and XML now say what a server hold-service stop sends a payer: one attempted reply that is not kept, and none on a session reset. The 0.7.0 text said no reply was sent. Statements on payment, claims, creature handback, owner requests and channel outages were also checked against the code and corrected.
+
+### Known limits
+
+- `credit.outage-unchanged` compares credit on with credit off inside one Volund build, not against a game without Volund. It runs with creature AI off, covers no hit in a creature's first 0.2 s, and compares motion, tilt and the player's look target within stated bounds. Its remote-player part waits for a second account.
+- `server.channel.vanilla-peer` is not run: the bench has no test client without the library. Its protocol-mismatch half needs a second protocol build.
+- The Volund-free server rows run against a server with no plugin of this project. That server is not an unmodified game: BepInEx, the bench's preloader and its harness run there.
 
 ## 0.7.0 (Valheim 1.0.32)
 

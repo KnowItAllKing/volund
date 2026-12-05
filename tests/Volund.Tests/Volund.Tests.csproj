@@ -29,6 +29,7 @@
   <ItemGroup>
     <Compile Include="../../src/Volund.Testing/ItemsKit.cs" Link="Kit/ItemsKit.cs" />
     <Compile Include="../../src/Volund.Testing/HealthKit.cs" Link="Kit/HealthKit.cs" />
+    <Compile Include="../Volund.Scenarios/Framework/TiltArc.cs" Link="Scenarios/TiltArc.cs" />
     <Compile Remove="Fixtures/**" />
     <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

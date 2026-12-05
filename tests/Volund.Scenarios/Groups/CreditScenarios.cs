@@ -57,6 +57,7 @@ namespace Volund.Scenarios.Groups
             r.RestartsServer("volund.credit.sync-cost");
             r.Scenario("volund.health.floor.paths", FloorPaths, 420f);
             r.WithTestOutages("volund.health.floor.callbacks", FloorCallbacks, 240f);
+            r.WithTestOutages(OutageUnchanged, OutageUnchangedRun, 420f);
             r.Explicit("volund.credit.mass-kill", "per-send ragdoll counts and bytes on the wire", MassKill, 240f);
             r.ServerCheck("volund.server.health.floor", ServerFloor, 480f);
             r.Explicit("volund.server.credit.report", "a second client (spectator) and control over the server's lookup, forwarding and restart timing",
@@ -1730,6 +1731,515 @@ namespace Volund.Scenarios.Groups
                 }
                 TestOutages.Deliver();
             }
+        }
+
+        // ---------------------------------------------------------------- credit.outage-unchanged
+
+        /// <summary>The row's name, in one place so a rename is one edit.</summary>
+        private const string OutageUnchanged = "volund.credit.outage-unchanged";
+
+        /// <summary>The harness's fixture mark (FixtureScenery.Track): its run token, a slash and the object's own ZDO ID.</summary>
+        private const string FixtureMark = "bench.test.fixture";
+
+        /// <summary>Volund's own fields on a victim: the only keys left out of the compared set.</summary>
+        private static readonly int[] VolundKeys = { DeathKey.GetStableHashCode(), SummaryKey.GetStableHashCode(), CreditKey.GetStableHashCode() };
+
+        private static Dictionary<int, string> s_keyNames;
+
+        /// <summary>A field's name by hash: a ZDOVars field, the local player's attacker flag (Character.cs:2297-2301), else the hash.</summary>
+        private static string KeyName(int hash)
+        {
+            if (s_keyNames == null)
+            {
+                s_keyNames = new Dictionary<int, string>();
+                foreach (var f in typeof(ZDOVars).GetFields(BindingFlags.Public | BindingFlags.Static).Where(f => f.FieldType == typeof(int)))
+                {
+                    int h = (int)f.GetValue(null);
+                    if (!s_keyNames.ContainsKey(h)) s_keyNames.Add(h, "ZDOVars." + f.Name);
+                }
+                s_keyNames[FixtureMark.GetStableHashCode()] = FixtureMark;
+            }
+            if (s_keyNames.TryGetValue(hash, out var name)) return name;
+            var player = Player.m_localPlayer;
+            if (player && hash == (ZDOVars.s_attackers + player.GetPlayerName()).GetStableHashCode()) return "attacker flag " + player.GetPlayerName();
+            return "#" + hash.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// The one field compared within a bound: BaseAI's spawn time. Every write of it in the client's decompiled code holds
+        /// ZNet.GetTime() ticks: BaseAI.Awake when it is zero (BaseAI.cs:229-231), BaseAI.GetTimeSinceSpawned when it is zero
+        /// (BaseAI.cs:407-411), ItemDrop (ItemDrop.cs:1308-1310) and the load-time conversion of the old spawn-time fields
+        /// (ZDO.cs:1154-1160). The creature's write happens inside its own spawn, so its bound is that spawn's window.
+        /// </summary>
+        private static string SpawnTimeKey => "long " + KeyName(ZDOVars.s_spawnTime);
+
+        /// <summary>
+        /// Humanoid.Awake writes s_seed as the object's own ZDO ID hash when it is zero (Humanoid.cs:159-163); its other writers
+        /// are Plant (Plant.cs:98-102), LocationProxy (LocationProxy.cs:40) and a load-time conversion (ZDOMan.cs:2067). Two
+        /// passes have two creatures with two IDs, so that value is written as this text and every other value stays raw.
+        /// </summary>
+        private const string OwnIdHash = "(own ZDO ID hash)";
+
+        /// <summary>CharacterAnimEvent's head-look target (CharacterAnimEvent.cs:455-483), written only in its late update.</summary>
+        private static string LookTargetKey => "vec3 " + KeyName(ZDOVars.s_lookTarget);
+
+        /// <summary>The kinds of the keys a still body samples each step, which two separate bodies cannot hold equal.</summary>
+        private enum Sampled { None, Velocity, Tilt, Look }
+
+        /// <summary>
+        /// Velocity: s_bodyVelocity is the rigidbody's velocity, written each owner fixed step (Character.cs:842, 3987-3994);
+        /// s_velHash (ZSyncTransform.cs:186-189, 101-106) and s_bodyVelHash (ZSyncTransform.cs:241-245) are the same velocity,
+        /// written each late update (ZSyncTransform.cs:486-491). Tilt: s_tiltrot is the visual's ground tilt, written each fixed
+        /// step (Character.cs:824, 2027-2108). Look: the local player's s_lookTarget is its eyes' position plus 100 m along its
+        /// look direction, written every 0.2 s (CharacterAnimEvent.cs:466-483, 501-513); a creature's is held exact.
+        /// </summary>
+        private static Sampled SampledKind(string key, string victim)
+        {
+            if (key == "vec3 " + KeyName(ZDOVars.s_bodyVelocity) || key == "vec3 " + KeyName(ZDOVars.s_velHash) || key == "vec3 " + KeyName(ZDOVars.s_bodyVelHash))
+                return Sampled.Velocity;
+            if (key == "quat " + KeyName(ZDOVars.s_tiltrot)) return Sampled.Tilt;
+            if (key == LookTargetKey && victim == "local player") return Sampled.Look;
+            return Sampled.None;
+        }
+
+        /// <summary>A still body's speed bound in each pass, m/s. The first runs read under 1e-4 m/s on every body.</summary>
+        private const double StillBound = 0.01;
+
+        /// <summary>The bound between the passes on the local player's look target, metres (0.03 degrees at 100 m).</summary>
+        private const double LookBound = 0.05;
+
+        /// <summary>Tolerance, degrees, on the two tilts lying on one arc from upright toward the same ground normal.</summary>
+        private const double TiltArcTolerance = 0.01;
+
+        private static double[] Parts(string value) =>
+            value.Split(',').Select(p => double.Parse(p, NumberStyles.Float, CultureInfo.InvariantCulture)).ToArray();
+
+        private static string Held(SortedDictionary<string, string> keys, string key) => keys.TryGetValue(key, out var v) ? v : "(absent)";
+
+        /// <summary>
+        /// A sampled key on one step, visited when either pass holds it before or after the hit. Same frame: on a step read in
+        /// its hit's frame, the hit's own call does not write or remove it, in each pass; a poison tick has no read in its own
+        /// frame before it, so it gets no such check. Value, when both passes hold it after the hit (the complete key set is
+        /// compared apart): velocity under <see cref="StillBound"/> in each pass. Tilt (<see cref="TiltArc.Check"/>): the ground
+        /// tilt eases from upright toward the normal of the ground under the body, 5 percent per step (Character.cs:2048-2050,
+        /// 2079-2087); both passes stand at the same point with the same yaw, so both tilts lie on one arc and the angle between
+        /// them equals the difference of their angles from upright, within <see cref="TiltArcTolerance"/>; and they are at most
+        /// one fixed step of the visual's turn apart (<see cref="OutageStep.TiltStep"/>). The ground normal itself is not read.
+        /// Look: within <see cref="LookBound"/>.
+        /// </summary>
+        private static List<string> CheckSampled(Sampled kind, string key, OutageStep a, OutageStep b, out string reading)
+        {
+            var problems = new List<string>();
+            foreach (var (s, mode) in new[] { (a, "available"), (b, "unavailable") })
+                if (s.SameFrame && s.Changed(key))
+                    problems.Add($"{mode}: the hit's own call wrote it ({Held(s.Before, key)} to {Held(s.After, key)})");
+            if (!a.After.ContainsKey(key) || !b.After.ContainsKey(key))
+            {
+                reading = $"after the hit available {Held(a.After, key)}, unavailable {Held(b.After, key)}: no value bound read";
+                return problems;
+            }
+            double[] pa = Parts(a.After[key]), pb = Parts(b.After[key]);
+            switch (kind)
+            {
+                case Sampled.Velocity:
+                {
+                    double sa = Math.Sqrt(pa.Sum(v => v * v)), sb = Math.Sqrt(pb.Sum(v => v * v));
+                    reading = $"speed {R(sa)} and {R(sb)} m/s, bound {R(StillBound)} in each";
+                    if (!(sa <= StillBound)) problems.Add($"available: speed {R(sa)} m/s above {R(StillBound)}");
+                    if (!(sb <= StillBound)) problems.Add($"unavailable: speed {R(sb)} m/s above {R(StillBound)}");
+                    break;
+                }
+                case Sampled.Tilt:
+                    problems.AddRange(TiltArc.Check(pa, pb, TiltArcTolerance, Math.Min(a.TiltStep, b.TiltStep), out reading));
+                    break;
+                default:
+                {
+                    double d = Math.Sqrt(pa.Zip(pb, (x, y) => (x - y) * (x - y)).Sum());
+                    reading = $"{R(d)} m apart, bound {R(LookBound)}";
+                    if (!(d <= LookBound)) problems.Add($"{R(d)} m apart, above {R(LookBound)}");
+                    break;
+                }
+            }
+            return problems;
+        }
+
+        /// <summary>
+        /// The victim's stored fields, every type, read from the game's own store (ZDOExtraData.GetData, ZDOExtraData.cs:377-387),
+        /// less Volund's three. The harness's fixture mark is kept with the object's own ZDO ID written as "(own ZDO ID)", and an
+        /// s_seed equal to the object's own ZDO ID hash is written as <see cref="OwnIdHash"/>.
+        /// </summary>
+        private static SortedDictionary<string, string> GameKeys(Character c)
+        {
+            var keys = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            var zdo = Zdo(c);
+            if (zdo == null) return keys;
+            string own = zdo.m_uid.ToString();
+            int mark = FixtureMark.GetStableHashCode();
+            ZDOExtraData.GetData(zdo.m_uid, out var floats, out var vec3s, out var quats, out var ints, out var longs, out var strings, out var bytes, out var connection);
+            void Add(string type, int hash, string value)
+            {
+                if (Array.IndexOf(VolundKeys, hash) < 0) keys[type + " " + KeyName(hash)] = value;
+            }
+            for (int i = 0; i < floats.Count; i++) Add("float", floats[i].Key, R(floats[i].Value));
+            for (int i = 0; i < vec3s.Count; i++) { var v = vec3s[i].Value; Add("vec3", vec3s[i].Key, $"{R(v.x)},{R(v.y)},{R(v.z)}"); }
+            for (int i = 0; i < quats.Count; i++) { var q = quats[i].Value; Add("quat", quats[i].Key, $"{R(q.x)},{R(q.y)},{R(q.z)},{R(q.w)}"); }
+            int ownHash = zdo.m_uid.GetHashCode();
+            for (int i = 0; i < ints.Count; i++)
+                Add("int", ints[i].Key, ints[i].Key == ZDOVars.s_seed && ints[i].Value == ownHash ? OwnIdHash : ints[i].Value.ToString(CultureInfo.InvariantCulture));
+            for (int i = 0; i < longs.Count; i++) Add("long", longs[i].Key, longs[i].Value.ToString(CultureInfo.InvariantCulture));
+            for (int i = 0; i < strings.Count; i++)
+                Add("string", strings[i].Key, strings[i].Key == mark ? (strings[i].Value ?? "").Replace(own, "(own ZDO ID)") : strings[i].Value);
+            for (int i = 0; i < bytes.Count; i++) Add("bytes", bytes[i].Key, bytes[i].Value == null ? "(null)" : Convert.ToBase64String(bytes[i].Value));
+            if (connection != null && connection.m_type != ZDOExtraData.ConnectionType.None) keys["connection"] = connection.m_type + " " + connection.m_target;
+            return keys;
+        }
+
+        private static Dictionary<PlayerStatType, float> Stats() =>
+            ValheimGame.instance.GetPlayerProfile().m_playerStats[0].m_stats.ToDictionary(p => p.Key, p => p.Value);
+
+        /// <summary>Every statistic of the local player's profile that changed since <paramref name="before"/>, by name.</summary>
+        private static string StatDelta(Dictionary<PlayerStatType, float> before)
+        {
+            var now = Stats();
+            return string.Join(" ", now.Keys.Union(before.Keys).OrderBy(k => k.ToString(), StringComparer.Ordinal)
+                .Select(k => (Type: k, Delta: (now.TryGetValue(k, out float a) ? a : 0f) - (before.TryGetValue(k, out float b) ? b : 0f)))
+                .Where(x => x.Delta != 0f).Select(x => $"{x.Type}{(x.Delta > 0f ? "+" : "")}{R(x.Delta)}"));
+        }
+
+        /// <summary>One applied hit as one pass saw it, read on the owner in the frame the hit was applied.</summary>
+        private sealed class OutageStep
+        {
+            internal string What, Victim, Hp, LastType, LastAttacker, Stats;
+            internal bool Flagged;
+            /// <summary>Before was read in the hit's own frame, just before it; false for a poison tick, whose Before is the previous step's.</summary>
+            internal bool SameFrame;
+            internal int Attackers, Modifiers;
+            internal SortedDictionary<string, string> Before, After;
+            /// <summary>
+            /// The bound on the two passes' tilts apart, degrees: the most the victim's visual turns in one fixed step, which
+            /// Character.UpdateGroundTilt does by at most dt * m_groundTiltSpeed (Character.cs:183, 824, 2062; 1 degree at the
+            /// default 50 degrees a second and 0.02 s steps). The last runs read the two tilts 0 degrees apart.
+            /// </summary>
+            internal double TiltStep;
+            /// <summary>
+            /// MonsterAI's target after the hit, by role: OnDamaged sets the attacker as the target when it has none
+            /// (MonsterAI.cs:184-200), read through GetTargetCreature and GetStaticTarget (MonsterAI.cs:807-815). Its last-known
+            /// position is not read. "(no MonsterAI)" for the player.
+            /// </summary>
+            internal string Target;
+
+            internal bool Changed(string key) => !Before.TryGetValue(key, out var was) || !After.TryGetValue(key, out var now) || was != now;
+        }
+
+        private sealed class OutagePass
+        {
+            internal readonly bool Credit;
+            internal readonly List<OutageStep> Steps = new List<OutageStep>();
+            internal readonly Dictionary<string, Character> Fixtures = new Dictionary<string, Character>(StringComparer.Ordinal);
+            /// <summary>ZNet.GetTime() ticks read just before and just after each fixture's spawn.</summary>
+            internal readonly Dictionary<string, (long From, long To)> Spawned = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
+            internal string Kill;
+            /// <summary>The local player's EnemyKills from the killing hit to the death: the kill registration itself.</summary>
+            internal float Kills = float.NaN;
+            internal OutagePass(bool credit) => Credit = credit;
+
+            /// <summary>An attacker by role, the same in both passes though each pass has its own creatures.</summary>
+            internal string Label(Character c)
+            {
+                if (!c) return "(none)";
+                if (c == Player.m_localPlayer) return "local player";
+                foreach (var pair in Fixtures) if (pair.Value == c) return pair.Key;
+                return "other " + c.name;
+            }
+
+            internal void Take(string what, string victim, Character v, SortedDictionary<string, string> before, Dictionary<PlayerStatType, float> stats, bool sameFrame = true)
+            {
+                var last = Last(v);
+                var ai = v.GetComponent<MonsterAI>();
+                Steps.Add(new OutageStep
+                {
+                    What = what, Victim = victim, Hp = R(v.GetHealth()), SameFrame = sameFrame,
+                    TiltStep = Time.fixedDeltaTime * v.m_groundTiltSpeed,
+                    Target = ai == null ? "(no MonsterAI)" : Label(ai.GetTargetCreature()) + (ai.GetStaticTarget() != null ? ", a static target" : ""),
+                    LastType = last == null ? "(none)" : last.m_hitType.ToString(),
+                    LastAttacker = last == null ? "(none)" : Label(last.GetAttacker()),
+                    Flagged = Flagged(v, Player.m_localPlayer), Attackers = Attackers(v), Modifiers = Modifiers(v),
+                    Stats = StatDelta(stats), Before = before, After = GameKeys(v),
+                });
+            }
+        }
+
+        /// <summary>
+        /// The same player weapon hit, creature hit on the player, poison sequence, fall and kill, run twice in this one Volund
+        /// build: first with damage credit available, then with it in a test outage (Volund.TestOutages), with no floor. After
+        /// each hit the exact HP, the last hit's type and attacker, the local player's attacker flag, the attacker count, the
+        /// kill modifiers, the local player's statistic delta and the victim's complete non-Volund key set are equal, and the
+        /// local player's profile registers the same kill. Every key's value is compared exactly except these:
+        /// s_spawnTime, within each victim's own spawn window (two creatures spawn at two times);
+        /// s_seed, exact once its value is checked to be the victim's own ZDO ID hash (Humanoid.cs:159-163; two creatures
+        /// have two IDs);
+        /// the sampled keys s_bodyVelocity, s_velHash, s_bodyVelHash (velocity), s_tiltrot (ground tilt) and the local
+        /// player's s_lookTarget (eyes plus 100 m along its look): each written by the game every fixed step, late update or
+        /// 0.2 s, never in a hit's own call, so two separate bodies, or one body at two times, cannot hold them equal. A sampled
+        /// key is visited when either pass holds it before or after the hit. Same frame: on every hit read in its own frame,
+        /// neither pass may write or remove it; poison ticks get no such check. Values, where both passes hold the key after
+        /// the hit: velocity under 0.01 m/s in each pass; the two tilts on one arc from upright (arc residual 0.01 degree) and
+        /// at most one fixed step of the visual's turn apart (1 degree at the defaults), with the ground normal itself not
+        /// read; the player's look targets within 0.05 m.
+        /// Made alike: each pass hits only after every creature's first s_lookTarget write (CharacterAnimEvent.cs:116,
+        /// 475-483), so a creature's look target is exact; this leaves out a hit in a creature's first 0.2 s, before that write.
+        /// The creatures' BaseAI is off in both passes (Creatures.Spawn): the row covers what MonsterAI.OnDamaged sets on a hit
+        /// (MonsterAI.cs:184-200), the alert through its ZDO key and the target by role (the weapon hit's checked to be the
+        /// player; the last-known position not read), but not what BaseAI's update then does: finding enemies, moving,
+        /// attacking, fleeing.
+        /// What the sampled keys leave unproven: a credit-caused change to a body's motion, tilt or the player's look that
+        /// appears only in later steps and stays under those bounds, and, on poison ticks (no read in the tick's own frame
+        /// before it), whether the tick's own call writes them. Not covered: a flagged remote player's routed registrations
+        /// and statistic delta (waits for a second account). What this row does not prove: it compares credit on with credit
+        /// off inside one build, not against a game without Volund, so it cannot see a change Volund's patches make that an
+        /// outage leaves in place.
+        /// </summary>
+        private static IEnumerator OutageUnchangedRun(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            ctx.Log($"{OutageUnchanged}: not covered: a flagged remote player's routed registrations and statistic delta (waits for a second account)");
+            ctx.Log($"{OutageUnchanged}: compares credit on with credit off inside this one Volund build; it does not compare against a game without " +
+                "Volund, so a change Volund's patches make that an outage leaves in place is not seen");
+            ctx.Log($"{OutageUnchanged}: loose keys: {SpawnTimeKey} (time ticks; bound: each pass's value inside the ZNet.GetTime() window read " +
+                "just before and after that victim's own spawn); int ZDOVars.s_seed (exact once its value is checked to be the victim's own ZDO ID " +
+                "hash); sampled keys vec3 ZDOVars.s_bodyVelocity, vec3 ZDOVars.s_velHash, vec3 ZDOVars.s_bodyVelHash (not changed by a hit's own " +
+                "call; under 0.01 m/s in each pass), quat ZDOVars.s_tiltrot (not changed by a hit's own call; both tilts on one arc from upright, " +
+                "arc residual 0.01 degree, and at most one fixed step of the visual's turn apart; the ground normal is not read) and the local " +
+                "player's vec3 ZDOVars.s_lookTarget (not changed by a hit's own call; within 0.05 m). Sampled keys are visited when either pass " +
+                "holds them before or after a hit; \"not changed by a hit's own call\" is checked on hits read in their own frame, not on poison " +
+                "ticks. Every other key is compared exactly");
+            ctx.Log($"{OutageUnchanged}: made alike: each pass hits only after every creature's first head-look write, so a hit in a creature's " +
+                "first 0.2 s is not covered; creature AI is off in both passes, so BaseAI's update after a hit (finding enemies, moving, " +
+                "attacking, fleeing) is not covered");
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ClearRagdolls(scope, Ragdolls());
+                var sword = ctx.GiveItem("SwordBronze");
+                if (sword == null) { ctx.Fail("no SwordBronze to hit with"); yield break; }
+
+                var on = new OutagePass(credit: true);
+                yield return OutagePassRun(ctx, on, sword);
+                if (ctx.Failed) yield break;
+                ctx.AssertEqual(problems.Lines.Count, 0, "credit available: no Volund warning or error: " + string.Join(" / ", problems.Lines));
+
+                var off = new OutagePass(credit: false);
+                using (TestOutages.Inject(Src("outage-unchanged"), ServiceNames.DamageCredit, "credit.outage-unchanged runs its second pass with credit unavailable"))
+                {
+                    TestOutages.Deliver();
+                    ctx.Assert(!Api.IsUsable(ServiceNames.DamageCredit), "damage-credit is unavailable for the second pass");
+                    ctx.Assert(Api.IsUsable(ServiceNames.Health) && Health.Installed, "health stays usable while credit is out");
+                    if (!ctx.Failed) yield return OutagePassRun(ctx, off, sword);
+                }
+                TestOutages.Deliver();
+                yield return ctx.WaitFrames(2);
+                ctx.Assert(Api.IsUsable(ServiceNames.DamageCredit), "damage-credit is usable again after its test outage: " + Api.GetStatus(ServiceNames.DamageCredit).Summary);
+                if (on.Steps.Count > 0 && off.Steps.Count > 0) CompareOutagePasses(ctx, on, off);
+            }
+        }
+
+        /// <summary>
+        /// One pass. Both passes spawn the same prefab at the same points beside home in the same order, set the same HP, let
+        /// the bodies settle for the same ten fixed steps, wait for the player's adrenaline to be spent before each hit on the
+        /// player (Player.cs:2120-2133 writes it every update, Character.cs:2365 adds to it on a hit), and remove their
+        /// creatures and ragdolls at the end, so the second pass starts on the same ground. Each hit is read in the frame it
+        /// was applied: an owner applies a local hit synchronously, and m_onDamaged fires after the health write
+        /// (Character.cs:2244-2250, 2495-2497).
+        /// </summary>
+        private static IEnumerator OutagePassRun(TestContext ctx, OutagePass pass, ItemDrop.ItemData sword)
+        {
+            var player = Player.m_localPlayer;
+            string mode = pass.Credit ? "credit available" : "credit unavailable";
+            ctx.Log($"{OutageUnchanged}: pass with {mode} starts at world time {R(Observe.WorldTime ?? double.NaN)}");
+            var ragdolls = Ragdolls();
+            foreach (var (label, degrees, distance) in new[] { ("weapon victim", 60f, 6f), ("poison victim", 120f, 6f), ("kill victim", 180f, 6f), ("biter", 240f, 4f) })
+            {
+                long from = ZNet.instance.GetTime().Ticks;
+                Character spawned = null;
+                yield return Spawn(ctx, Boar, degrees, x => spawned = x, distance);
+                long to = ZNet.instance.GetTime().Ticks;
+                if (!spawned) yield break;
+                pass.Fixtures[label] = spawned;
+                pass.Spawned[label] = (from, to);
+            }
+            Character w = pass.Fixtures["weapon victim"], p = pass.Fixtures["poison victim"], k = pass.Fixtures["kill victim"], biter = pass.Fixtures["biter"];
+            // RPC_Damage applies resistances and, on a world level above zero, armor to the split poison (Character.cs:2390-2401).
+            if (!Normal(p.m_damageModifiers.m_poison) || ValheimGame.m_worldLevel > 0)
+            {
+                ctx.Fail($"the fixture needs a Normal poison modifier and world level 0 (found {p.m_damageModifiers.m_poison}, level {ValheimGame.m_worldLevel})");
+                yield break;
+            }
+            SetHp(w, 1000f, 1000f);
+            SetHp(p, 1000f, 1000f);
+            SetHp(k, 1000f, 5f);
+            player.SetHealth(player.GetMaxHealth());
+            yield return Waits.FixedSteps(10);
+            // Made alike: a creature's first s_lookTarget write comes once 0.2 s of frames have passed, whatever it holds, since
+            // the cached value starts at negative infinity (CharacterAnimEvent.cs:116, 475-483). With no target it writes
+            // Vector3.zero. Hitting only after every creature's first write keeps frame timing out of the key set.
+            bool looked = false;
+            yield return Waits.Until(ctx, () => pass.Fixtures.Values.All(f => f && GameKeys(f).ContainsKey(LookTargetKey)), 5f,
+                $"{mode}: every creature's first head-look write before the first hit", ok => looked = ok);
+            if (!looked) yield break;
+
+            // The player's weapon hit on a creature.
+            var stats = Stats();
+            var before = GameKeys(w);
+            Hits.Land(w, Weapon(player, w, sword));
+            pass.Take("player weapon hit", "weapon victim", w, before, stats);
+            ctx.AssertEqual(pass.Steps[pass.Steps.Count - 1].Target, "local player", $"{mode}: the weapon hit makes the player its victim's MonsterAI target");
+            if (pass.Credit) ctx.AssertEqual(Rows(w).Count, 1, $"{mode}: credit records the weapon hit: {Text(Rows(w))}");
+            else ctx.Assert(Summary(w) == null, $"{mode}: no credit summary is published for the weapon hit");
+
+            // A creature's hit on the player: 5 blunt, so this and the fall stay under a food-less player's health.
+            yield return Waits.Until(ctx, () => player.GetAdrenaline() == 0f, 60f, $"{mode}: the player's adrenaline is spent before the creature's hit");
+            yield return ctx.WaitFrames(2);
+            stats = Stats();
+            before = GameKeys(player);
+            Hits.Land(player, Hits.Melee(biter, player, Blunt(5f)));
+            pass.Take("creature hit on the player", "local player", player, before, stats);
+
+            // A poison dose and every tick until the effect ends (Character.cs:2545-2556 creates it).
+            int poison = SEMan.s_statusEffectPoison;
+            var prev = GameKeys(p);
+            var tickStats = Stats();
+            int ticks = 0;
+            Action<float, Character> onTick = (damage, attacker) =>
+            {
+                ticks++;
+                pass.Take($"poison tick {ticks}", "poison victim", p, prev, tickStats, sameFrame: false);
+                prev = pass.Steps[pass.Steps.Count - 1].After;
+                tickStats = Stats();
+            };
+            p.m_onDamaged += onTick;
+            try
+            {
+                var doseBefore = prev;
+                var doseStats = tickStats;
+                Hits.Land(p, Hits.Melee(player, p, new HitData.DamageTypes { m_poison = 200f }));
+                pass.Take("poison dose", "poison victim", p, doseBefore, doseStats);
+                prev = pass.Steps[pass.Steps.Count - 1].After;
+                tickStats = Stats();
+                ctx.Assert(Has(p, poison), $"{mode}: the dose installs poison");
+                yield return Waits.Until(ctx, () => !Has(p, poison), 120f, $"{mode}: the poison runs out");
+                ctx.Assert(ticks > 0, $"{mode}: the poison ticked ({ticks} ticks)");
+            }
+            finally
+            {
+                if (p) p.m_onDamaged -= onTick;
+            }
+
+            // A fall: the hit the game's landing builds for a player (Character.cs:2810-2822), 10 HP as from a 5.6 m drop.
+            yield return Waits.Until(ctx, () => player.GetAdrenaline() == 0f, 60f, $"{mode}: the player's adrenaline is spent before the fall");
+            yield return ctx.WaitFrames(2);
+            stats = Stats();
+            before = GameKeys(player);
+            var fall = new HitData { m_hitType = HitData.HitType.Fall, m_point = player.transform.position, m_dir = Vector3.up };
+            fall.m_damage.m_damage = 10f;
+            Hits.Land(player, fall);
+            pass.Take("fall", "local player", player, before, stats);
+
+            // The kill: the player's weapon hit on a creature at 5 HP. Its owner's death registers the local player's kill
+            // directly (Character.OnDeath, Character.cs:2919-2960).
+            bool died = false;
+            Action onDeath = () => died = true;
+            k.m_onDeath += onDeath;
+            try
+            {
+                stats = Stats();
+                before = GameKeys(k);
+                Hits.Land(k, Weapon(player, k, sword));
+                pass.Take("killing hit", "kill victim", k, before, stats);
+                yield return Waits.Until(ctx, () => died, 10f, $"{mode}: the killing hit's victim dies");
+                yield return ctx.WaitFrames(2);
+                pass.Kill = StatDelta(stats);
+                pass.Kills = Stat(PlayerStatType.EnemyKills) - (stats.TryGetValue(PlayerStatType.EnemyKills, out float killsBefore) ? killsBefore : 0f);
+            }
+            finally
+            {
+                if (k) k.m_onDeath -= onDeath;
+            }
+            ctx.Log($"{OutageUnchanged}: pass with {mode}: {pass.Steps.Count} hits, {ticks} poison ticks, kill statistics {pass.Kill}");
+
+            // Leave the same ground for the next pass: this pass's creatures and new ragdolls go.
+            foreach (var c in pass.Fixtures.Values)
+            {
+                var view = c ? c.GetComponent<ZNetView>() : null;
+                if (view && view.IsValid() && view.IsOwner()) ZNetScene.instance.Destroy(c.gameObject);
+            }
+            foreach (var r in UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None))
+            {
+                var view = r ? r.GetComponent<ZNetView>() : null;
+                if (r && !ragdolls.Contains(r) && view && view.IsValid() && view.IsOwner()) ZNetScene.instance.Destroy(r.gameObject);
+            }
+            yield return ctx.WaitFrames(5);
+        }
+
+        private static void CompareOutagePasses(TestContext ctx, OutagePass on, OutagePass off)
+        {
+            ctx.AssertEqual(string.Join(" / ", off.Steps.Select(s => s.What)), string.Join(" / ", on.Steps.Select(s => s.What)),
+                "the same hits in the same order with credit unavailable");
+            int n = Math.Min(on.Steps.Count, off.Steps.Count);
+            for (int i = 0; i < n; i++)
+            {
+                OutageStep a = on.Steps[i], b = off.Steps[i];
+                string at = $"{a.What} on the {a.Victim}";
+                ctx.AssertEqual(b.Hp, a.Hp, at + ": exact HP");
+                ctx.AssertEqual(b.LastType, a.LastType, at + ": last hit's type");
+                ctx.AssertEqual(b.LastAttacker, a.LastAttacker, at + ": last hit's attacker");
+                ctx.AssertEqual(b.Target, a.Target, at + ": MonsterAI's target, by role");
+                ctx.AssertEqual(b.Flagged, a.Flagged, at + ": the local player's attacker flag");
+                ctx.AssertEqual(b.Attackers, a.Attackers, at + ": attacker count");
+                ctx.AssertEqual(b.Modifiers, a.Modifiers, at + ": kill modifiers");
+                ctx.AssertEqual(b.Stats, a.Stats, at + ": the local player's statistic delta");
+                ctx.AssertEqual(string.Join(", ", b.After.Keys), string.Join(", ", a.After.Keys), at + ": the complete non-Volund key set");
+                var differ = new List<string>();
+                var sampled = new List<string>();
+                var outside = new List<string>();
+                // Every key either pass held before or after the hit: a sampled key the hit removed in both passes is visited too.
+                foreach (var key in a.Before.Keys.Union(a.After.Keys).Union(b.Before.Keys).Union(b.After.Keys).OrderBy(k => k, StringComparer.Ordinal))
+                {
+                    var kind = SampledKind(key, a.Victim);
+                    if (kind != Sampled.None)
+                    {
+                        var problems = CheckSampled(kind, key, a, b, out string reading);
+                        sampled.Add($"{key} {reading}");
+                        outside.AddRange(problems.Select(p => $"{key}: {p}"));
+                        continue;
+                    }
+                    if (!a.After.TryGetValue(key, out var va) || !b.After.TryGetValue(key, out var vb)) continue; // the key set is compared above
+                    if (key == SpawnTimeKey && !a.Changed(key) && !b.Changed(key)
+                        && on.Spawned.TryGetValue(a.Victim, out var wa) && off.Spawned.TryGetValue(b.Victim, out var wb)
+                        && long.TryParse(va, NumberStyles.Integer, CultureInfo.InvariantCulture, out long ta)
+                        && long.TryParse(vb, NumberStyles.Integer, CultureInfo.InvariantCulture, out long tb))
+                    {
+                        bool inside = wa.From <= ta && ta <= wa.To && wb.From <= tb && tb <= wb.To;
+                        ctx.Log($"{OutageUnchanged}: loose key {key}, {at}: available {va} in [{wa.From}, {wa.To}], unavailable {vb} in [{wb.From}, {wb.To}]: " +
+                            (inside ? "inside" : "outside") + " the bound");
+                        ctx.Assert(inside, $"{at}: {key} lies inside each pass's own spawn window");
+                        continue;
+                    }
+                    if (va != vb) differ.Add($"{key}: available {va}, unavailable {vb}");
+                }
+                ctx.Assert(differ.Count == 0, $"{at}: every key's value is equal" + (differ.Count == 0 ? "" : ": " + string.Join("; ", differ)));
+                if (sampled.Count > 0)
+                {
+                    bool sameFrame = a.SameFrame && b.SameFrame;
+                    ctx.Log($"{OutageUnchanged}: sampled keys, {at}" + (sameFrame ? "" : " (a tick: no same-frame read before it)") + ": " + string.Join("; ", sampled));
+                    ctx.Assert(outside.Count == 0, $"{at}: " + (sameFrame
+                            ? "sampled keys are not written by the hit's own call and hold their bounds"
+                            : "sampled keys hold their bounds (a tick: whether its own call writes them is not checked)") +
+                        (outside.Count == 0 ? "" : ": " + string.Join("; ", outside)));
+                }
+            }
+            ctx.AssertEqual(off.Kill, on.Kill, "the kill: the local player's statistic delta from the killing hit to the death");
+            ctx.AssertEqual(on.Kills, 1f, "credit available: the local player's EnemyKills rises by exactly one from the killing hit to the death");
+            ctx.AssertEqual(off.Kills, 1f, "credit unavailable: the local player's EnemyKills rises by exactly one from the killing hit to the death");
         }
 
         // ---------------------------------------------------------------- credit.mass-kill

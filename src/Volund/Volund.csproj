@@ -1,14 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!--
-    Volund: a mechanics library for Valheim mods (BepInEx plugin). Owns game patching behind a small API.
-    Rules for this project:
-    - Nothing from any consumer mod: no project references to consumers, no consumer vocabulary.
-    - Only Game/ may use BepInEx, Harmony, Unity or game types. Everything else is game-free and is also compiled
-      into tools/Volund.Check and tests/Volund.Tests, which have no game references, so a violation fails the build.
-    - The game assembly is NOT publicized: non-public game members are reachable only through registry bindings
-      (Game/Bind.cs, Game/Hooks.cs). The coverage check (scripts/volund-check.sh coverage) holds public ones to the
-      same rule.
-  -->
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>Volund</AssemblyName>
@@ -23,7 +13,6 @@
     <InternalsVisibleTo Include="Volund.Tests" />
   </ItemGroup>
 
-  <!-- Compile against the original Managed assemblies and BepInEx core. -->
   <ItemGroup>
     <Reference Include="$(LibDir)bepinex/BepInEx.dll" Private="false" />
     <Reference Include="$(LibDir)bepinex/0Harmony.dll" Private="false" />

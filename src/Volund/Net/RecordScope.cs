@@ -168,7 +168,7 @@ namespace Volund
         public bool TryRead(PeerConnection connection, out RecordView view)
         {
             view = default;
-            var ledger = Ledger;
+            var ledger = Book?.Find(scope);
             if (ledger == null || !Reporting(connection, out var who) || !ledger.Rows.TryGetValue(who.ReportedPlayerId, out var row) ||
                 row.Platform == "" || !Admits(row.Platform, Platform(who)))
                 return false;

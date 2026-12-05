@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `PeerIdentity.ReportedPlayerId` reads only a character the connection both created and owns. Taking ownership of another client's character no longer makes the server read that character's player ID for the new owner; the connection reads 0 instead. The ID itself is still the client's report: a modified client can still write any ID on its own character. In that takeover case only, clients on either version now read 0 in the identity the server publishes, where a 0.7.0 server published the other character's ID. Honest clients see no change: the game creates each client's character under that client's own session ID.
+
 ## 0.7.0 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the required game runs and the cases still unproven in a game for 0.7.0. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run.

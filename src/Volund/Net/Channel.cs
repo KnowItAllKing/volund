@@ -57,12 +57,12 @@ namespace Volund
         public string ReportedPlatformUser { get; }
         /// <summary>Transport backend. A refused Steam ticket-check request sends game error 8 before readiness; PlayFab authentication can still be pending.</summary>
         public PeerBackend Backend { get; }
-        /// <summary>Player ID reported on a character the server sees this connection as owning, or 0 if the server
-        /// has no such reported character. With a stock Valheim 1.0.32 client, the ID starts at 0 until the server
-        /// receives the character. After death the old ID can remain for about 10 seconds. The ID returns to 0 when
-        /// the server loses the old character or the client clears its reported key, and stays 0 until the server
-        /// receives the replacement. Modified clients can change those timings. The client supplies the player ID, so
-        /// treat it as a report.</summary>
+        /// <summary>Player ID reported on a character this connection created and that the server sees it as owning,
+        /// or 0 if the server has no such reported character. With a stock Valheim 1.0.32 client, the ID starts at 0
+        /// until the server receives the character. After death the old ID can remain for about 10 seconds. The ID
+        /// returns to 0 when the server loses the old character or the client clears its reported key, and stays 0
+        /// until the server receives the replacement. Modified clients can change those timings. The client supplies
+        /// the player ID, so treat it as a report.</summary>
         public long ReportedPlayerId { get; }
         /// <summary>Last character key reported by this client.</summary>
         public ObjectKey ReportedCharacter { get; }

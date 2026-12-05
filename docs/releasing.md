@@ -2,10 +2,19 @@
 
 These are manual steps for the maintainer. For a newly verified game build that needs no new Volund version, follow the “also verified” rule in [the compatibility history](compatibility.md).
 
+## Branches
+
+Each planned release has its own branch, `release/<version>`.
+- **Where it starts:** cut it from `main`. While the previous release's branch is still unmerged, cut it from that branch instead.
+- **What lands on it:** work ruled into that release lands on its branch, never on `main` directly. Candidate work stays on its own branch until it is ruled into a release.
+- **When the previous release merges:** once the previous release branch is merged into `main`, rebase the next release branch onto `main`. Rebasing rewrites only that branch's unpublished commits. Their subjects stay as they are, nothing is squashed, and the branch's suites run again on the rebased tip.
+- **What never changes:** `main` and published tags are never rewritten.
+- **The old branch:** `next`, the single integration branch used up to 0.7.1, is retired after 0.7.1 and takes no further commits.
+
 1. Set `VolundRefs` to the target build's reference directory. Run `scripts/volund-check.sh` and `scripts/volund-check.sh --role server`. If dependencies or fingerprints moved, follow the [game update runbook](volund-update-runbook.md) to review the changes and update the baseline.
 2. Bump the release version in `Directory.Build.props`, `src/Volund/PluginIdentity.cs` and `thunderstore/manifest.json`. Keep the contract major separate. Write a changelog entry headed `## <version> (Valheim <game version>)`.
 3. Add the release row to both compatibility tables before tagging. Record Unity and the BepInEx pack from the verified environment. Mark superseded rows as kept for older game versions.
-4. Check that the plugin has not moved since the gated drop, then build from an export of the release commit, never inside a checkout: in a checkout the build stamps the commit into the version, and the bytes differ. The version bump lands on `next`, and the release-candidate drop (step 5) is built this way with the bump commit checked out. The release itself is built the same way with the merge commit on `main` checked out (step 6). An export carries no commit ID, so both builds give the same bytes when their trees are equal. `gated` is the commit of the drop the in-game gates ran on, `bump` the commit that changes the version.
+4. Check that the plugin has not moved since the gated drop, then build from an export of the release commit, never inside a checkout: in a checkout the build stamps the commit into the version, and the bytes differ. The version bump lands on the release branch, and the release-candidate drop (step 5) is built this way with the bump commit checked out. The release itself is built the same way with the merge commit on `main` checked out (step 6). An export carries no commit ID, so both builds give the same bytes when their trees are equal. `gated` is the commit of the drop the in-game gates ran on, `bump` the commit that changes the version.
 
    ```sh
    gated=<gated drop commit>; bump=<version bump commit>
@@ -33,16 +42,16 @@ These are manual steps for the maintainer. For a newly verified game build that 
 
    The gates run on the gated drop, which carries the previous version. The version bump then changes the plugin's bytes, so the proof has two parts. The gate proves the code. A release-candidate run proves the bytes that ship.
    - **Reference build:** from an export of the gated commit with only the bump commit's `Directory.Build.props` and `src/Volund/PluginIdentity.cs` applied, plus its `thunderstore/manifest.json` and `CHANGELOG.md`, which `scripts/package.sh` checks against the version but which are not built into the DLLs. The release build from step 4 must have exactly its `Volund.dll` and `Volund.Contracts.dll`.
-   - **Candidate drop:** cut the build of the bump commit on `next` as a release-candidate drop. The reference build's equality already proves that the candidate is the gated code; only the version strings differ. So the candidate runs check only what a version string can change, not the whole gate again. Through the test bench:
+   - **Candidate drop:** cut the build of the bump commit on the release branch as a release-candidate drop. The reference build's equality already proves that the candidate is the gated code; only the version strings differ. So the candidate runs check only what a version string can change, not the whole gate again. Through the test bench:
      - the dedicated boot and the single-player boot, each with `compare-live` on its report (server, client);
      - `boot.host` with `compare-live` (role host), as step 4 of the self-check gate below asks;
      - the self-check pair (`selfcheck.report`, `selfcheck.creature-hit`), `server.channel.hello` with its group, `server.records.connection-grant` and `server.holds.rebuild-alive`.
 
      The version is read at run time only by the `BepInPlugin` attribute, `Api.PluginVersion` (a constant, compiled into each consumer), `Api.Version` (the assembly version) and the self-check line and JSON. No save or wire frame carries it: the hello compares the peer protocol version, a separate constant. These runs touch each of those reads. Each consumer then re-pins to the candidate drop and runs a small suite on it; an unreleased consumer checks its kit tests against the candidate's kit instead.
    - Publish nothing until both parts pass.
-6. Merge `next` into `main` through a pull request, then tag the merge commit. Only the maintainer pushes, opens the pull request and merges it, and writes its title and description. If a draft is wanted, it is the release notes in plain words, with no credit or attribution lines.
-   - Before merging, check that `main` has no commit that `next` lacks: `git rev-list --count next..origin/main` prints `0`.
-   - Merge with a merge commit. Never squash or rebase: commits are never squashed or rewritten.
+6. Merge the release branch `release/<version>` into `main` through a pull request, then tag the merge commit. Only the maintainer pushes, opens the pull request and merges it, and writes its title and description. If a draft is wanted, it is the release notes in plain words, with no credit or attribution lines.
+   - Before merging, check that `main` has no commit that the release branch lacks: `git rev-list --count release/<version>..origin/main` prints `0`.
+   - Merge with a merge commit. Never squash or rebase the pull request: the release branch's commits reach `main` as they are.
    - After merging, fetch and check that the merge commit's tree is the candidate's: `git rev-parse origin/main^{tree}` equals `git rev-parse <bump commit>^{tree}`.
    - With the merge commit checked out, run step 4's checks and build from an export. Its `Volund.dll` and `Volund.Contracts.dll` must be byte-identical to the candidate drop's and to the reference build.
 

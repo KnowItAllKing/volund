@@ -13,6 +13,8 @@ Each planned release has its own branch, `release/<version>`.
 
 1. Set `VolundRefs` to the target build's reference directory. Run `scripts/volund-check.sh` and `scripts/volund-check.sh --role server`. If dependencies or fingerprints moved, follow the [game update runbook](volund-update-runbook.md) to review the changes and update the baseline.
 2. Bump the release version in `Directory.Build.props`, `src/Volund/PluginIdentity.cs` and `thunderstore/manifest.json`. Keep the contract major separate. Write a changelog entry headed `## <version> (Valheim <game version>)`.
+
+   Before 1.0, a release that only adds public members raises the patch number; a removal or a change of meaning raises the minor. A mod that uses an added member declares that release as its minimum version.
 3. Add the release row to both compatibility tables before tagging. Record Unity and the BepInEx pack from the verified environment. Mark superseded rows as kept for older game versions.
 4. Check that the plugin has not moved since the gated drop, then build from an export of the release commit, never inside a checkout: in a checkout the build stamps the commit into the version, and the bytes differ. The version bump lands on the release branch, and the release-candidate drop (step 5) is built this way with the bump commit checked out. The release itself is built the same way with the merge commit on `main` checked out (step 6). An export carries no commit ID, so both builds give the same bytes when their trees are equal. `gated` is the commit of the drop the in-game gates ran on, `bump` the commit that changes the version.
 

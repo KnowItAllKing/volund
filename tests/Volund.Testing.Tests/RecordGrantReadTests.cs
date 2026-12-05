@@ -8,7 +8,6 @@ public class RecordGrantReadTests
     private static readonly Source Bond = new("example", "bond");
     private static readonly Source Lance = new("example", "lance");
 
-    // The server's current connection to each client, by peer ID, across server restarts.
     private sealed class World
     {
         internal readonly NetKit Kit;
@@ -31,7 +30,6 @@ public class RecordGrantReadTests
     private static RecordSubject Subject(KitMachine c) => RecordSubject.Character(c.ReportedPlayerId);
     private static RecordWrite Write(RecordScope s, PeerConnection c, Guid grant, byte value = 1) => s.TryApply(c, grant, _ => new[] { value });
 
-    // The read, checked against the account read: the same answer and view, and a default view on false.
     private static (bool Read, bool Applied) Ask(RecordScope s, PeerConnection c, Guid grant)
     {
         bool read = s.TryRead(c, grant, out var view, out bool applied);
@@ -49,7 +47,7 @@ public class RecordGrantReadTests
         return (read, applied);
     }
 
-    // The write's answer in the same update, with a change that declines so the record is left as it was.
+    // The change declines, so the write answers without changing the record.
     private static RecordWrite Probe(RecordScope s, PeerConnection c, Guid grant, out bool ran)
     {
         bool called = false;
@@ -70,7 +68,6 @@ public class RecordGrantReadTests
         Assert.Equal(read && !applied, ran);
     }
 
-    // A record bound to A's account, and B's connection reporting the same character.
     private static (World W, RecordScope Scope, KitMachine A, KitMachine B, Guid Grant) TwoAccountsOnOneCharacter()
     {
         var w = new World(2);

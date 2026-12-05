@@ -52,7 +52,8 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck("volund.server.clock.validity", Validity, 240f);
             r.ServerCheck("volund.server.clock.corrections", Corrections, 180f);
             r.ServerCheck("volund.server.clock.headless", Headless);
-            r.Explicit("volund.server.clock.vanilla", "mixed flavours", Vanilla, 120f);
+            // Against the server flavour without Volund only (VolundFreeServer); skipped on any other server.
+            r.ServerCheck("volund.server.clock.vanilla", Vanilla, 120f);
             s_server = r.Query("volund-clock", Answer);
             // No patch is installed here: each scenario (and each server fixture) installs the probes it reads and removes
             // them when it ends. What happens before any scenario (the dedicated server's empty boot) is read through the
@@ -610,6 +611,9 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator Vanilla(TestContext ctx)
         {
+            bool free = false;
+            yield return VolundFreeServer.Require(ctx, "volund.server.clock.vanilla", f => free = f);
+            if (!free) yield break;
             using var scope = Scope.Open(ctx);
             Session session = null;
             yield return AdmittedSession(ctx, scope, s => session = s);
@@ -625,7 +629,7 @@ namespace Volund.Scenarios.Groups
             LogTiming(ctx, ZNet.instance);
             yield return Waits.Until(ctx, () => session.FirstCorrection != null, 10f, "vanilla native time correction");
             AssertCorrection(ctx, session.FirstCorrection);
-            ctx.AssertEqual(Peers.Ready.Count, 0, "vanilla server has no matching peer channel");
+            ctx.AssertEqual(Peers.Ready.Count, 0, "the Volund-free server (BepInEx and the bench harness only) has no matching peer channel");
         }
 
         private static IEnumerator Headless(TestContext ctx)

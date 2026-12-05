@@ -68,7 +68,8 @@ namespace Volund.Scenarios.Groups
             r.Explicit("volund.server.credit.request-from-server",
                 "a server-side RequestHit target: the dedicated server loads no Character (server Game.cs:667-675, ZNetScene.cs:360-367)",
                 RequestFromServer, 120f);
-            r.Explicit("volund.credit.vanilla-server", "mixed flavours", VanillaServer, 300f);
+            // Against the server flavour without Volund only (VolundFreeServer); skipped in single player and on any other server.
+            r.Scenario("volund.credit.vanilla-server", VanillaServer, 300f);
             r.RestartsServer("volund.credit.vanilla-server");
             s_server = r.Query("volund-credit", Answer);
             // Every creature these rows spawn: the Boar, the boss in health.floor.callbacks, FindPrefab's preferred lists, and
@@ -2832,14 +2833,18 @@ namespace Volund.Scenarios.Groups
         // ---------------------------------------------------------------- credit.vanilla-server
 
         /// <summary>
-        /// A Volund client on an unmodified server: the server never advertises Volund, a kill raises no error, RequestHit gets one
-        /// Unavailable answer; a creature saved with a live summary and reloaded 60 world seconds later reads empty on this client.
+        /// A Volund client on a server without Volund (BepInEx and the bench harness, which patches game code): Volund readiness is
+        /// not seen for the server in 5 s, RequestHit gets one Unavailable answer, a kill dies locally with no Volund warning or
+        /// error here; a creature saved with a live summary is found after the reload by its fixture mark, the server holds its
+        /// saved bytes, and 60 world seconds later it reads empty on this client and a later snapshot of it reaches the server.
         /// Uses only the harness's own server queries (the server runs neither Volund nor this plugin).
         /// </summary>
         private static IEnumerator VanillaServer(TestContext ctx)
         {
+            bool free = false;
+            yield return VolundFreeServer.Require(ctx, "volund.credit.vanilla-server", f => free = f);
+            if (!free) yield break;
             if (!Ready(ctx)) yield break;
-            if (!HarnessMode.ClientOfServer) { ctx.Fail("needs a client of an unmodified dedicated server"); yield break; }
             using (var scope = Scope.Open(ctx))
             {
                 var problems = LogCapture.VolundProblems(scope);
@@ -2868,9 +2873,11 @@ namespace Volund.Scenarios.Groups
                 // A live summary saved with the creature, then the save and reload.
                 Submit(ctx, kept, Plain(kept, Blunt(5f)), new CreditTag(PlayerB, Src("vanilla")), "a hit that publishes a summary");
                 ctx.Assert(Summary(kept) != null, "the creature has a live summary");
-                Vector3 at = kept.transform.position;
                 string sent = Sha256(Summary(kept));
                 ZDOID keptId = Zdo(kept)?.m_uid ?? ZDOID.None;
+                // The reload gives the creature a new object ID; the harness's fixture mark is saved with it and names it.
+                string mark = Zdo(kept)?.GetString(SavedFixtureMark);
+                ctx.Assert(!string.IsNullOrEmpty(mark), "the creature carries the harness's fixture mark: " + mark);
                 // The vanilla server's own copy (the harness's zdo_value reads a byte array as presence, length and SHA-256).
                 ServerLink.Reply stored = null;
                 float until = Time.realtimeSinceStartup + 10f;
@@ -2880,7 +2887,7 @@ namespace Volund.Scenarios.Groups
                     yield return StoredSummary(keptId, r => stored = r);
                 } while ((stored == null || !stored.Ok || stored.Get("sha256") != sent) && Time.realtimeSinceStartup < until);
                 ctx.Assert(stored != null && stored.Ok && stored.Get("present") == "true" && stored.Get("sha256") == sent,
-                    "the vanilla server stores the summary bytes the owner sent: " + stored);
+                    "the Volund-free server (BepInEx and the bench harness only) stores the summary bytes the owner sent: " + stored);
                 yield return ctx.WaitRealtime(3f);
                 Run.ExpectDisconnect();
                 ServerLink.Reply restart = null;
@@ -2889,27 +2896,79 @@ namespace Volund.Scenarios.Groups
                 string lost = null;
                 yield return AutoLoader.RejoinAfterLoss(e => lost = e, 180f);
                 if (lost != null) { ctx.Fail("rejoin after the restart: " + lost); yield break; }
-                yield return Advance(ctx, 61.0);
                 Character reloaded = null;
-                yield return Waits.Until(ctx, () => (reloaded = UnityEngine.Object.FindObjectsByType<Character>(FindObjectsSortMode.None)
-                    .Where(c => c && !(c is Player) && (c.transform.position - at).magnitude < 3f).FirstOrDefault()) != null, 30f, "the saved creature reloads");
+                yield return Waits.Until(ctx, () => (reloaded = WithMark(mark).FirstOrDefault()) != null, 30f,
+                    "the saved creature reloads (found by its fixture mark)");
                 if (reloaded == null) yield break;
+                ctx.AssertEqual(WithMark(mark).Count, 1, "exactly one creature carries the fixture mark");
+                ZDOID reloadedId = Zdo(reloaded).m_uid;
+                ctx.Log($"the fixture {mark} was {keptId} before the restart and is {reloadedId} after it");
+                // Before any removal is tested: the server's object of that ID is the same fixture, holding the saved bytes, the
+                // value a reader receives with it. The server runs no Volund, so nothing there removes them.
+                ServerLink.Reply same = null, stale = null;
+                yield return ServerLink.Query("zdo", new[]
+                {
+                    reloadedId.UserID.ToString(CultureInfo.InvariantCulture), reloadedId.ID.ToString(CultureInfo.InvariantCulture), "fixture",
+                }, r => same = r);
+                yield return StoredSummary(reloadedId, r => stale = r);
+                ctx.Assert(same != null && same.Ok && same.Get("fixture") == mark, "the server's object " + reloadedId + " carries the same fixture mark: " + same);
+                ctx.Assert(stale != null && stale.Ok && stale.Get("present") == "true" && stale.Get("sha256") == sent,
+                    "after the reload the server holds that fixture's saved summary bytes, as sent before the restart: " + stale);
+                // This client's own copy may already be gone: Volund removes a received summary that has expired on arrival.
+                byte[] arrived = Summary(reloaded);
+                ctx.Log("this client's copy on arrival: " + (arrived == null ? "none" : Sha256(arrived)));
+                if (arrived != null) ctx.AssertEqual(Sha256(arrived), sent, "a copy this client still holds is the saved summary");
+                if (ctx.Failed) yield break;
+                yield return Advance(ctx, 61.0);
                 yield return ctx.WaitRealtime(1f);
                 ctx.AssertEqual(Rows(reloaded).Count, 0, "a Volund reader returns no contribution from the expired summary");
                 ctx.Assert(Summary(reloaded) == null, "a Volund reader removes the expired bytes");
-                // The owner has now sent a snapshot omitting the key: the server may keep the stale value, and holds nothing else.
+                // A snapshot omitting the key, observed on arrival: this owner writes a probe value after the removal, and the
+                // server's copy of the probe shows a snapshot sent after it reached the server. The owner held no summary bytes
+                // from the probe write until then, so every snapshot carrying the probe omitted the key.
                 var reloadedView = reloaded.GetComponent<ZNetView>();
                 yield return Waits.Until(ctx, () => reloaded && reloadedView.IsValid() && reloadedView.IsOwner(), 10f, "this client owns the reloaded creature");
-                yield return ctx.WaitRealtime(4f);
+                if (ctx.Failed) yield break;
+                ctx.Assert(Summary(reloaded) == null, "the owner holds no summary bytes before the probe");
+                int probe = UnityEngine.Random.Range(1, int.MaxValue);
+                Zdo(reloaded).Set(SnapshotProbe, probe); // ZDO.Set(string, int) raises the data revision (ZDO.cs:397-408)
+                ZDOMan.instance.ForceSendZDO(reloadedId);
+                ServerLink.Reply seen = null;
+                float probeUntil = Time.realtimeSinceStartup + 10f;
+                do
+                {
+                    yield return ctx.WaitRealtime(0.5f);
+                    yield return ServerLink.Query("zdo_value", new[]
+                    {
+                        reloadedId.UserID.ToString(CultureInfo.InvariantCulture), reloadedId.ID.ToString(CultureInfo.InvariantCulture), "int", SnapshotProbe,
+                    }, r => seen = r);
+                } while ((seen == null || !seen.Ok || seen.Get("value") != probe.ToString(CultureInfo.InvariantCulture))
+                    && Time.realtimeSinceStartup < probeUntil);
+                ctx.Assert(seen != null && seen.Ok && seen.Get("value") == probe.ToString(CultureInfo.InvariantCulture),
+                    "the server received a snapshot this owner sent after removing the bytes: " + seen);
+                ctx.Assert(Summary(reloaded) == null, "the owner held no summary bytes until the server had that snapshot");
                 ServerLink.Reply after = null;
-                yield return StoredSummary(Zdo(reloaded)?.m_uid ?? keptId, r => after = r);
-                ctx.Log("the vanilla server's summary after the omitting snapshot: " + after);
+                yield return StoredSummary(reloadedId, r => after = r);
+                ctx.Log("the Volund-free server's summary after the omitting snapshot: " + after);
                 ctx.Assert(after != null && after.Ok && after.Get("exists") == "true"
                         && (after.Get("present") == "false" || after.Get("sha256") == sent),
                     "after a snapshot omitting the key the server holds the stale summary or none");
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }
         }
+
+        /// <summary>
+        /// The harness's fixture mark: a string FixtureScenery.Track writes on the object (run token and original object ID,
+        /// harness FixtureScenery.cs:17, 38-46), saved with it; the server's zdo query answers it as "fixture".
+        /// </summary>
+        private const string SavedFixtureMark = "bench.test.fixture";
+
+        /// <summary>An int this row writes on its reloaded fixture to see a later snapshot of it arrive on the server.</summary>
+        private const string SnapshotProbe = "volund.test.snapshot-probe";
+
+        /// <summary>The loaded creatures carrying <paramref name="mark"/>.</summary>
+        private static List<Character> WithMark(string mark) => UnityEngine.Object.FindObjectsByType<Character>(FindObjectsSortMode.None)
+            .Where(c => c && !(c is Player) && Zdo(c)?.GetString(SavedFixtureMark) == mark).ToList();
 
         /// <summary>The server's stored summary of <paramref name="id"/>: zdo_value's present, length and sha256.</summary>
         private static IEnumerator StoredSummary(ZDOID id, Action<ServerLink.Reply> got) =>

@@ -77,7 +77,9 @@ namespace Volund
         public IEnumerable<RecordSubject> Subjects => Ledger?.Rows.Keys.Select(RecordSubject.From).ToArray() ?? Array.Empty<RecordSubject>();
 
         /// <summary>Read server memory. Each successful read owns its bytes. False means the record is absent only while
-        /// <see cref="Ready"/> is true at the same moment; a scope that is not ready returns false for every subject.</summary>
+        /// <see cref="Ready"/> is true at the same moment; a scope that is not ready returns false for every subject.
+        /// This read finds a character's record by player ID alone and does not check the account it is bound to; to decide
+        /// whether a connection may act on a record, use <see cref="TryRead(PeerConnection, out RecordView)"/>.</summary>
         public bool TryRead(RecordSubject subject, out RecordView view)
         {
             var ledger = Ledger;
@@ -91,9 +93,10 @@ namespace Volund
             new RecordView(subject.PlayerId, row.Revision, row.Bytes, Book.World, Book.Session);
 
         private static string Platform(PeerIdentity who) => string.IsNullOrEmpty(who.PlatformUser) ? who.ReportedPlatformUser : who.PlatformUser;
+        private static bool Admits(string bound, string platform) => !string.IsNullOrEmpty(platform) && (bound == "" || platform == bound);
         private bool Bound(string bound, string platform)
         {
-            if (!string.IsNullOrEmpty(platform) && (bound == "" || platform == bound)) return true;
+            if (Admits(bound, platform)) return true;
             if (endpoint.Now >= nextBindingWarning)
             {
                 nextBindingWarning = endpoint.Now + 10;
@@ -129,12 +132,48 @@ namespace Volund
                 who.ReportedPlayerId == subject.PlayerId && Platform(who) == platform;
         }
 
+        // The identity of a live connection that reports a character, as both connection overloads take it.
+        private bool Reporting(PeerConnection connection, out PeerIdentity who)
+        {
+            who = default;
+            return endpoint.Peers.IsCurrent(connection) && endpoint.Identify(connection.Peer, out who) && who.ReportedPlayerId != 0;
+        }
+
         /// <summary>Apply to the character reported by this particular live connection.</summary>
         public RecordWrite TryApply(PeerConnection connection, Guid grantId, Func<RecordView, byte[]> change)
         {
-            if (!endpoint.Peers.IsCurrent(connection) || !endpoint.Identify(connection.Peer, out var who) || who.ReportedPlayerId == 0)
-                return RecordWrite.Refused;
+            if (!Reporting(connection, out var who)) return RecordWrite.Refused;
             return Apply(RecordSubject.Character(who.ReportedPlayerId), Platform(who), connection, grantId, change);
+        }
+
+        /// <summary>On the server, read the record of the character this live connection reports, only if that record is
+        /// bound to this connection's account.
+        /// <para>True, with the view <see cref="TryRead(RecordSubject, out RecordView)"/> gives for that character, exactly
+        /// when <see cref="Ready"/> is true, the connection is current and identified, it reports a character, that character
+        /// has a record in this scope, and the record's account is this connection's platform identity: the account check
+        /// <see cref="TryApply(PeerConnection, Guid, Func{RecordView, byte[]})"/> makes. Otherwise false, with a default
+        /// view. It writes nothing and warns nothing.</para>
+        /// <para>No record is false. Such a character is unbound, and the next write to it binds whichever account writes
+        /// first.</para>
+        /// <para>The account is the socket-bound <see cref="PeerIdentity.PlatformUser"/> where the backend has one, and
+        /// otherwise the <see cref="PeerIdentity.ReportedPlatformUser"/> the client sent, so this answer is exactly as strong
+        /// as the write's check. A caller that needs a confirmed account checks <see cref="PeerIdentity.PlatformUser"/> or
+        /// <see cref="PeerIdentity.Backend"/> through <c>Peers.TryIdentify(connection, out who)</c>.</para>
+        /// <para>Two connections of different accounts may report the same character at once. Each is answered on its own:
+        /// the one whose account the record is bound to reads true, the other false, and the connection write agrees for
+        /// each.</para>
+        /// <para>The answer is a snapshot. A <see cref="Rebind"/>, <see cref="Remove"/> or a first write can change it, so
+        /// make the read in the same update as the write it guards; making it inside that write's change callback is
+        /// allowed.</para></summary>
+        public bool TryRead(PeerConnection connection, out RecordView view)
+        {
+            view = default;
+            var ledger = Ledger;
+            if (ledger == null || !Reporting(connection, out var who) || !ledger.Rows.TryGetValue(who.ReportedPlayerId, out var row) ||
+                row.Platform == "" || !Admits(row.Platform, Platform(who)))
+                return false;
+            view = View(RecordSubject.Character(who.ReportedPlayerId), row);
+            return true;
         }
 
         private RecordWrite Apply(RecordSubject subject, string platform, PeerConnection? connection, Guid grantId, Func<RecordView, byte[]> change)

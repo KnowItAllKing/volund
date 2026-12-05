@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `PeerIdentity.ReportedPlayerId` reads only a character the connection both created and owns. Taking ownership of another client's character no longer makes the server read that character's player ID for the new owner; the connection reads 0 instead. The ID itself is still the client's report: a modified client can still write any ID on its own character. In that takeover case only, clients on either version now read 0 in the identity the server publishes, where a 0.7.0 server published the other character's ID. Honest clients see no change: the game creates each client's character under that client's own session ID.
+- A held body rebuilt on its owner asks the server for its full terms once, without waiting for the next renewal, when a renewal arrived while it was unloaded and is still valid, and the body is owned locally and carries this scope's unexpired note. A round trip is typical instead of up to one resend interval. It sends the same `Refresh` frame as `BodyHoldScope.Refresh`, which a 0.7.0 server already accepts.
 
 ## 0.7.0 (Valheim 1.0.32)
 

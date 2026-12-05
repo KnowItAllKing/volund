@@ -28,6 +28,10 @@ namespace Volund
             new Dictionary<ObjectKey, (long, Guid, double)>();
         private readonly Dictionary<ObjectKey, (long Revision, string Reason)> refused = new Dictionary<ObjectKey, (long, string)>();
         private readonly Dictionary<ObjectKey, long> revoked = new Dictionary<ObjectKey, long>();
+        // Targets renewed while their body was not loaded here, until that renewal's validity ends: the rebuilt
+        // body asks for its terms once it is loaded and carries this scope's live note, instead of waiting for the
+        // next renewal.
+        private readonly Dictionary<ObjectKey, double> unloaded = new Dictionary<ObjectKey, double>();
         private void Owner(HoldFrame f)
         {
             if (f.Op == HoldOp.Revoke)
@@ -142,13 +146,20 @@ namespace Volund
         }
         internal void Renew(HoldFrame f)
         {
-            if (disposed || closing || World.Owner(f.Target) != Peers.Local || World.Loaded(f.Target) == null ||
+            if (disposed || closing || World.Owner(f.Target) != Peers.Local ||
                 f.ProbeEpoch != service.ProbeEpoch || f.Probe < 0 || f.Probe > service.LastProbe ||
                 World.Now >= f.Probe + Math.Min(confirm, f.ConfirmFor)) return;
+            double until = f.Probe + Math.Min(confirm, f.ConfirmFor);
+            if (World.Loaded(f.Target) == null)
+            {
+                unloaded[f.Target] = unloaded.TryGetValue(f.Target, out var known) ? Math.Max(known, until) : until;
+                return;
+            }
+            unloaded.Remove(f.Target);
             if (drivers.TryGetValue(f.Target, out var d) && CurrentDriver(d) && d.Live?.Id == f.Id &&
                 d.Live.Revision == f.Revision && World.WorldTime < d.Live.Deadline && World.Now < d.Until)
             {
-                d.Until = Math.Max(d.Until, f.Probe + Math.Min(confirm, f.ConfirmFor));
+                d.Until = Math.Max(d.Until, until);
                 // A newer whole-object update can displace the owner's note.
                 PublishChangedNote(d);
                 return;
@@ -232,10 +243,23 @@ namespace Volund
                 {
                     Drop(pair.Key);
                     if (d.Live != null && World.Owner(pair.Key) == Peers.Local && World.Loaded(pair.Key) != null)
+                    {
+                        unloaded.Remove(pair.Key);
                         channel.ToServer(d.Live.Copy(HoldOp.Refresh).WithoutData().Encode());
+                    }
                     continue;
                 }
                 if (d.Live != null) ReportStart(d.Live, d);
+            }
+            if (unloaded.Count != 0) foreach (var pair in unloaded.ToArray())
+            {
+                if (World.Now >= pair.Value) { unloaded.Remove(pair.Key); continue; }
+                if (World.Loaded(pair.Key) == null || World.Owner(pair.Key) != Peers.Local) continue;
+                // A current live driver already has the terms.
+                if (drivers.TryGetValue(pair.Key, out var d) && d.Live != null && CurrentDriver(d)) { unloaded.Remove(pair.Key); continue; }
+                // Once only: the same frame a consumer's Refresh sends, from the rebuilt body's live note. Until this
+                // scope's note is readable and the frame goes out, keep the reminder to its expiry.
+                if (Refresh(pair.Key)) unloaded.Remove(pair.Key);
             }
         }
     }

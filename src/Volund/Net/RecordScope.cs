@@ -186,17 +186,17 @@ namespace Volund
         /// <para><paramref name="alreadyApplied"/> is true exactly when
         /// <see cref="TryApply(PeerConnection, Guid, Func{RecordView, byte[]})"/> with this connection, this grant ID and a
         /// change, made in the same update, would answer <see cref="RecordWrite.AlreadyApplied"/> without running the change.
-        /// The record remembers only its last 1,024 grants, so an older grant reads as not applied and a write with it would
-        /// apply again.</para>
+        /// The record remembers only its last 1,024 grants, so an evicted grant reads as not applied.</para>
         /// <para>It writes nothing and emits no warning of its own, as <see cref="TryRead(PeerConnection, out RecordView)"/>.
-        /// After <see cref="Remove"/>, the record's next first write starts an empty grant history, so a grant applied before
-        /// the removal reads as not applied. <see cref="Rebind"/> keeps the history: the new account reads the same answers,
+        /// <see cref="Remove"/> discards the record's grant history, and a record written again afterwards reports only the
+        /// grants applied to it since. <see cref="Rebind"/> keeps the history: the new account reads the same answers,
         /// and the old account reads false.</para>
         /// <para>The answer is a snapshot. A write that applies, a <see cref="Rebind"/>, a <see cref="Remove"/> or a first
         /// write can change it, so make the read in the same update as the write it decides. Inside a change callback of this
-        /// same scope every write to the scope is refused, so there <paramref name="alreadyApplied"/> still reports the
-        /// record's grant history but not the write's answer: make the read outside this scope's change callbacks when it
-        /// decides a write to this scope.</para></summary>
+        /// same scope <see cref="TryApply(PeerConnection, Guid, Func{RecordView, byte[]})"/> on this scope returns
+        /// <see cref="RecordWrite.Refused"/>, so there <paramref name="alreadyApplied"/> still reports the record's grant
+        /// history but not that write's answer: make the read outside this scope's change callbacks when it decides a grant
+        /// on this scope.</para></summary>
         public bool TryRead(PeerConnection connection, Guid grantId, out RecordView view, out bool alreadyApplied)
         {
             bool read = ReadBound(connection, out view, out var row);

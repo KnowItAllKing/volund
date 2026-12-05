@@ -276,7 +276,7 @@ public class RecordGrantReadTests
     }
 
     [Fact]
-    public void InsideTheSameScopesChangeCallbackTheReadStillAnswersButEveryWriteIsRefused()
+    public void InsideTheSameScopesChangeCallbackTheReadStillAnswersButTheGrantWriteIsRefused()
     {
         var w = new World(1);
         var a = w[0];

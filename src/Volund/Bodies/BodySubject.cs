@@ -202,8 +202,9 @@ namespace Volund.Bodies
         public long CommandsApplied { get; internal set; }
 
         /// <summary>Ends this lease once, deferred when called inside a callback. An end with no successor lease does not
-        /// write the body's velocity. On a living creature this machine owns and the lease drove, the walking velocity and
-        /// move direction are set to zero and the AI path is cleared, so its own movement starts again from rest.</summary>
+        /// write the body's rigidbody velocity. While the body adapter is still usable, on a living creature this machine owns
+        /// and the lease drove or paused, the walking velocity and move direction are set to zero and the AI path is cleared, so
+        /// its own movement starts again from rest.</summary>
         public void Dispose() => _claims.Guard.Defer(() => _claims.End(_core, MotionEnd.Released));
     }
 

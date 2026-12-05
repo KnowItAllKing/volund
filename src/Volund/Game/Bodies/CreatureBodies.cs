@@ -76,8 +76,10 @@ namespace Volund.Game
         }
 
         /// <summary>Checks ownership, dynamic state and source rank before a reservation. False while the creature is dead,
-        /// attacking, kinematic, in liquid, flying, attached or sleeping, or its AI is not a <c>MonsterAI</c>. A held claim
-        /// ends with <see cref="MotionEnd.Blocked"/> at its next check once one of these holds.</summary>
+        /// attacking, kinematic, in liquid, flying, attached or sleeping, or its AI is not a <c>MonsterAI</c>. At the next
+        /// authority check, a held claim ends with <see cref="MotionEnd.Blocked"/> if one of these conditions persists, the
+        /// creature is still owned here and the service is still usable. A true answer does not evaluate claim gates or rule
+        /// out a same-source duplicate.</summary>
         public static bool CanClaim(Character character, Source source) => Resolve(character)?.Subject.CanClaim(source) == true;
 
         /// <summary>Measures the owned body without reserving or mutating it.</summary>

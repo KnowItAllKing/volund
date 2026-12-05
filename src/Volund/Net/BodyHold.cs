@@ -186,9 +186,9 @@ namespace Volund
         /// start receipt, and the server's reply to the payer is <see cref="HoldOutcomeKind.Ended"/>. False when it ended
         /// before that point: the reply is <see cref="HoldOutcomeKind.Aborted"/>, and a payer that had paid is refunded.
         /// This is the server's decision, and the payer applies it when that reply arrives. When the server's own hold service
-        /// stops while the operation is live, the reply is sent only while the payer's connection is current and the peer
-        /// channel is usable, and only if it can be sent at once; when the server's session ends, no reply is sent. Without
-        /// the reply the payer settles by its own cutoff, and this flag is the server's view only.</summary>
+        /// closes while the operation is live, the server attempts one unkept reply to the payer's current connection while
+        /// the peer channel is usable, possibly after a short outage has cleared; a session reset sends none. Without the reply
+        /// the payer settles by its own cutoff at the latest, and this flag is the server's view only.</summary>
         public bool PayerCharged { get; }
     }
 

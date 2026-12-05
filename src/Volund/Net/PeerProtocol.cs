@@ -20,6 +20,12 @@ namespace Volund.Net
         void Warn(string error);
     }
 
+    // Optional on a transport: the server's view of a ready remote connection, as Peers.TryIdentify gives it.
+    internal interface IPeerIdentities
+    {
+        bool Identify(long peer, out PeerIdentity who);
+    }
+
     internal static class AdminAnswers
     {
         // A remote connection counts as an admin only while the admin-list guard is usable: an unguarded server may hold
@@ -270,6 +276,66 @@ namespace Volund.Net
                     break;
                 }
             }
+        }
+        private readonly List<ConsumerAction<PeerConnection, PeerIdentity>> identityListeners = new();
+        internal void ListenIdentity(Action<PeerConnection, PeerIdentity> callback, bool add)
+        {
+            if (callback == null) return;
+            if (add) identityListeners.Add(new ConsumerAction<PeerConnection, PeerIdentity>(callback));
+            else
+            {
+                for (int i = identityListeners.Count - 1; i >= 0; i--)
+                {
+                    if (!identityListeners[i].Wraps(callback)) continue;
+                    identityListeners.RemoveAt(i);
+                    break;
+                }
+            }
+        }
+        // Peers.IdentityChanged: the last identity raised per connection (Armed false until a reading's player ID has been
+        // non-zero), and when to sample it next. Once a second, the cadence OwnerRouter.PublishIdentities uses for the same
+        // reads.
+        private readonly Dictionary<PeerConnection, (PeerIdentity Who, bool Armed, double Next)> identities = new();
+        internal int IdentityEntries => identities.Count;
+        private readonly List<long> identityPeers = new();
+        private readonly List<PeerConnection> identityGone = new();
+        private bool SampleIdentities()
+        {
+            if (identities.Count != 0)
+            {
+                identityGone.Clear();
+                foreach (var c in identities.Keys) if (!IsServer || !IsCurrent(c)) identityGone.Add(c);
+                foreach (var c in identityGone) identities.Remove(c);
+            }
+            if (!IsServer || !(transport is IPeerIdentities source) || !transport.Available) return true;
+            FillReady(identityPeers);
+            foreach (long peer in identityPeers)
+            {
+                var c = Connection(peer);
+                if (!IsCurrent(c)) continue;
+                identities.TryGetValue(c, out var last);
+                double now = transport.Now;
+                if (now < last.Next) continue;
+                if (!source.Identify(peer, out var who) || who.Peer != peer)
+                {
+                    identities[c] = (last.Who, last.Armed, now + 1);
+                    continue;
+                }
+                // Nothing is raised until the player ID has been non-zero once, so a first event carries a real ID; from
+                // then on every change is raised, the ID going to 0 and back included. The character key can arrive
+                // before the player ID (ZNetPeer.m_characterID): a change before the first real ID raises nothing, and
+                // after it a key change while the ID is 0 raises another 0 event.
+                bool armed = last.Armed || who.ReportedPlayerId != 0;
+                bool raise = armed && (!last.Armed || !who.Equals(last.Who));
+                identities[c] = (armed ? who : default, armed, now + 1);
+                if (!raise) continue;
+                foreach (var listener in identityListeners.ToArray())
+                {
+                    if (!listener.Call(guard, c, who, out string error)) return false;
+                    if (error != null) Warn(error);
+                }
+            }
+            return true;
         }
         private double nextWarning;
         internal long SuppressedWarnings { get; private set; }
@@ -818,6 +884,7 @@ namespace Volund.Net
                     if (error != null) Warn(error);
                 }
             }
+            if (!SampleIdentities()) return;
             NotifyKept(shutdown: false);
             while (inbox.Count > 0 && inbox.Peek().Order <= through && !guard.ShutdownPending)
             {

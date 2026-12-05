@@ -61,6 +61,7 @@ namespace Volund.Scenarios.Groups
             r.Explicit("volund.server.channel.queue-yield",
                 "a second machine moving a creature near the client, and a dense area the client can run into", QueueYield, 300f);
             r.Explicit("volund.server.channel.join-queue", "send_queue query", JoinQueue, 300f);
+            r.ServerCheck("volund.server.peers.identity-changed", IdentityChanged, 180f);
             // release-gates.md, server.all.peer-fault. The client's run could inject its outage with Volund.TestOutages, but
             // an injected outage logs "disabled by an injected test outage", not the row's "disabled after a fault in" line;
             // the server's run and the health floor run have no way in at all.
@@ -504,6 +505,9 @@ namespace Volund.Scenarios.Groups
                     case "toall" when args.Length == 3: return ToAll((int)L(args[1]), (int)L(args[2]), a);
                     case "state" when args.Length == 1: return State(a);
                     case "identify" when args.Length == 2: return Identify(L(args[1]), a);
+                    case "identity-watch" when args.Length == 1: return IdentityWatch(sender, a);
+                    case "identity-now" when args.Length == 1: return IdentityNow(sender, a);
+                    case "identity-events" when args.Length == 1: return IdentityEvents(sender, a);
                     case "identify-handle" when args.Length == 2:
                     {
                         int hid = (int)L(args[1]);
@@ -586,7 +590,7 @@ namespace Volund.Scenarios.Groups
             }
             catch (Exception e) { return $"{verb} threw {e.GetType().Name}: {e.Message}"; }
             return "usage: volund-peer open record|throw | got <seq> | send <peer|h<handle>|server> <bytes> <tag> | toall <bytes> <tag> | state" +
-                   " | identify <peer> | identify-handle <handle> | admin <peer> | admin-set true|false <steam id> | counters | queue-counters | before" +
+                   " | identify <peer> | identify-handle <handle> | identity-watch | identity-now | identity-events | admin <peer> | admin-set true|false <steam id> | counters | queue-counters | before" +
                    " | logfile <text> | capture | lines <text> | flood <peer> <seconds> <bytes> | flood-result";
         }
 
@@ -684,6 +688,85 @@ namespace Volund.Scenarios.Groups
             {
                 bool viaHandle = Peers.TryIdentify(s_handles[joined.Handle], out var byHandle);
                 a.Put("hfound", viaHandle).Put("hsame", viaHandle && found && byHandle == who);
+            }
+            return null;
+        }
+
+        /// <summary>Peers.IdentityChanged on the server, held as a fixture: each event's connection, identity and times.</summary>
+        private sealed class IdentityLog : IDisposable
+        {
+            internal readonly List<(long Peer, PeerIdentity Who, double At, double World)> Events = new List<(long, PeerIdentity, double, double)>();
+            internal readonly double Since = Time.realtimeSinceStartupAsDouble;
+            private readonly Action<PeerConnection, PeerIdentity> handler;
+            internal IdentityLog()
+            {
+                handler = (connection, who) =>
+                    Events.Add((connection.Peer, who, Time.realtimeSinceStartupAsDouble, Observe.WorldTime ?? double.NaN));
+                Peers.IdentityChanged += handler;
+            }
+            public void Dispose()
+            {
+                Peers.IdentityChanged -= handler;
+                if (ReferenceEquals(s_identities, this)) s_identities = null;
+            }
+        }
+
+        private static IdentityLog s_identities;
+
+        private static ServerAnswer PutIdentity(ServerAnswer a, PeerIdentity who, string suffix = "") =>
+            a.Put("player" + suffix, who.ReportedPlayerId).Put("charUser" + suffix, who.ReportedCharacter.User)
+                .Put("charId" + suffix, (long)who.ReportedCharacter.Id);
+
+        /// <summary>
+        /// Subscribes to Peers.IdentityChanged, then reads TryIdentify once for each ready connection, as the event's XML
+        /// asks of a subscriber; answers the asking connection's reading and the server's real time.
+        /// </summary>
+        private static string IdentityWatch(long sender, ServerAnswer a)
+        {
+            if (!Peers.IsServer) return "not the server";
+            s_identities?.Dispose();
+            var log = new IdentityLog();
+            s_identities = log;
+            string id = ServerFixtures.Hold("Peers.IdentityChanged listener", log);
+            int ready = 0, identified = 0;
+            bool mine = false;
+            PeerIdentity me = default;
+            foreach (long peer in Peers.Ready)
+            {
+                ready++;
+                if (!Peers.TryConnection(peer, out var connection) || !Peers.TryIdentify(connection, out var who)) continue;
+                if (who.ReportedPlayerId != 0) identified++;
+                if (peer != sender) continue;
+                mine = true;
+                me = who;
+            }
+            a.Put("id", id).Put("at", log.Since).Put("ready", ready).Put("identified", identified).Put("known", mine);
+            if (mine) PutIdentity(a, me);
+            return null;
+        }
+
+        /// <summary>The asking connection's identity now, with the server's real time.</summary>
+        private static string IdentityNow(long sender, ServerAnswer a)
+        {
+            bool known = Peers.TryIdentify(sender, out var who) && who.Peer == sender;
+            a.Put("at", Time.realtimeSinceStartupAsDouble).Put("known", known);
+            if (known) PutIdentity(a, who);
+            return null;
+        }
+
+        /// <summary>Every event the held listener recorded, in order; "mine" marks the asking connection's.</summary>
+        private static string IdentityEvents(long sender, ServerAnswer a)
+        {
+            var log = s_identities;
+            if (log == null) return "no Peers.IdentityChanged listener held";
+            var events = log.Events.ToList();
+            a.Put("n", events.Count).Put("since", log.Since).Put("at", Time.realtimeSinceStartupAsDouble);
+            for (int i = 0; i < events.Count; i++)
+            {
+                var e = events[i];
+                string n = Observe.Text(i);
+                a.Put("peer" + n, e.Peer).Put("mine" + n, e.Peer == sender).Put("t" + n, e.At).Put("world" + n, e.World);
+                PutIdentity(a, e.Who, n);
             }
             return null;
         }
@@ -1808,6 +1891,245 @@ namespace Volund.Scenarios.Groups
                 } while (after.Long("refusals") == before.Long("refusals") && Time.realtimeSinceStartup < limit);
                 ctx.Log($"server peerQueueRefusals {before.Long("refusals")} -> {after.Long("refusals")}, peerKeptDrops {before.Long("keptDrops")} -> {after.Long("keptDrops")}, peerKeptSent {before.Long("keptSent")} -> {after.Long("keptSent")}");
                 yield return ReleaseAll(ctx, held);
+            }
+        }
+
+        // ---------------------------------------------------------------- server.peers.identity-changed
+
+        /// <summary>One Peers.IdentityChanged event as the server recorded it; times are the server's real time.</summary>
+        private struct IdentityEvent
+        {
+            internal long Peer;
+            internal bool Mine;
+            internal double At;
+            internal double World;
+            internal long Player;
+            internal ObjectKey Character;
+        }
+
+        private static IEnumerator ReadIdentityEvents(TestContext ctx, Action<List<IdentityEvent>> got)
+        {
+            ServerReply reply = null;
+            yield return Ask(ctx, r => reply = r, "identity-events");
+            if (reply == null)
+            {
+                got(null);
+                yield break;
+            }
+            var events = new List<IdentityEvent>();
+            long n = reply.Long("n") ?? 0;
+            for (int i = 0; i < n; i++)
+            {
+                string k = Observe.Text(i);
+                events.Add(new IdentityEvent
+                {
+                    Peer = reply.Long("peer" + k) ?? 0,
+                    Mine = reply.Bool("mine" + k) == true,
+                    At = reply.Double("t" + k) ?? double.NaN,
+                    World = reply.Double("world" + k) ?? double.NaN,
+                    Player = reply.Long("player" + k) ?? -1,
+                    Character = new ObjectKey(reply.Long("charUser" + k) ?? 0, (uint)(reply.Long("charId" + k) ?? 0)),
+                });
+            }
+            got(ctx.Failed ? null : events);
+        }
+
+        /// <summary>
+        /// Asks the server for this connection's identity every quarter second until <paramref name="done"/> holds or the time
+        /// is up; gives the server's real time of the first reading that held, or null. A reading the server cannot make
+        /// fails the row: it is not read as player 0.
+        /// </summary>
+        private static IEnumerator IdentityUntil(TestContext ctx, Func<long, ObjectKey, bool> done, float seconds, string what,
+            Action<double?, string> got)
+        {
+            float end = Time.realtimeSinceStartup + seconds;
+            string last = "no reading";
+            while (true)
+            {
+                ServerReply now = null;
+                yield return Ask(ctx, r => now = r, "identity-now");
+                if (now == null)
+                {
+                    got(null, last);
+                    yield break;
+                }
+                if (now.Bool("known") != true)
+                {
+                    ctx.Fail($"the server cannot identify this client's connection {what}");
+                    got(null, "unknown");
+                    yield break;
+                }
+                long player = now.Long("player") ?? -1;
+                var character = new ObjectKey(now.Long("charUser") ?? 0, (uint)(now.Long("charId") ?? 0));
+                last = $"player {player}, character {character.User}:{character.Id}";
+                if (done(player, character))
+                {
+                    got(now.Double("at"), last);
+                    yield break;
+                }
+                if (Time.realtimeSinceStartup >= end)
+                {
+                    got(null, last);
+                    yield break;
+                }
+                yield return ctx.WaitRealtime(0.25f);
+            }
+        }
+
+        /// <summary>
+        /// Peers.IdentityChanged on a dedicated server across this client's death and respawn. The server subscribes and reads
+        /// TryIdentify once at that moment, as the event's XML asks of a subscriber. The player dies with the respawn held
+        /// (HeldDeath), the server is asked until it reads ID 0 for this connection, then the respawn is let through. For this
+        /// connection, strictly in order: nothing before the death when the subscription read already showed the player's ID
+        /// (nothing was due), else events with that ID, all before the death; then only events with ID 0, one or more (the
+        /// character's key can arrive before its ID, so the 0 can be raised more than once), the first within 12 s of the
+        /// death (the dead character's 10 s, Player.cs:3448, plus 2 s for the once-a-second sample), and no real ID among
+        /// them; then exactly one event with the player's ID on the new character, and nothing after it. No event for any
+        /// other connection.
+        /// </summary>
+        private static IEnumerator IdentityChanged(TestContext ctx)
+        {
+            const double ZeroBound = 12;
+            var player = Player.m_localPlayer;
+            if (!player)
+            {
+                ctx.Fail("not observable: no local player");
+                yield break;
+            }
+            long playerId = player.GetPlayerID();
+            ObjectKey original = Peers.KeyOf(player);
+            if (playerId == 0 || !original.IsValid)
+            {
+                ctx.Fail($"not observable: the local player has ID {playerId} and character {original.User}:{original.Id}");
+                yield break;
+            }
+            string Key(ObjectKey k) => $"{k.User}:{k.Id}";
+            using (var scope = Scope.Open(ctx))
+            {
+                ServerReply sub = null;
+                yield return Ask(ctx, r => sub = r, "identity-watch");
+                if (sub == null) yield break;
+                string listener = sub.Text("id");
+                double since = sub.Double("at") ?? double.NaN;
+                bool known = sub.Bool("known") == true;
+                long subPlayer = known ? sub.Long("player") ?? -1 : 0;
+                var subCharacter = known ? new ObjectKey(sub.Long("charUser") ?? 0, (uint)(sub.Long("charId") ?? 0)) : default;
+                if (ctx.Failed) yield break;
+                bool identified = known && subPlayer != 0;
+                ctx.Log($"at subscription the server reads this connection: {(known ? $"player {subPlayer}, character {Key(subCharacter)}" : "not identified")}" +
+                        $" ({sub.Long("ready")} ready, {sub.Long("identified")} identified); this client: player {playerId}, character {Key(original)}");
+                if (identified)
+                {
+                    ctx.AssertEqual(subPlayer, playerId, "the subscription read gives this client's player ID");
+                    ctx.Assert(subCharacter == original, "the subscription read gives this client's character");
+                }
+                else
+                {
+                    // Not identified yet: the first event is due once the server reads the ID.
+                    float end = Time.realtimeSinceStartup + 10f;
+                    List<IdentityEvent> early = null;
+                    while (true)
+                    {
+                        yield return ReadIdentityEvents(ctx, e => early = e);
+                        if (early == null) yield break;
+                        if (early.Any(e => e.Mine) || Time.realtimeSinceStartup >= end) break;
+                        yield return ctx.WaitRealtime(0.5f);
+                    }
+                    if (!early.Any(e => e.Mine))
+                    {
+                        ctx.Fail("not observable: the server did not identify this connection at subscription and raised nothing within 10 s");
+                        yield break;
+                    }
+                }
+                // At least one sample before the death, so "nothing was due" covers one.
+                yield return ctx.WaitRealtime(2f);
+                if (ctx.Failed) yield break;
+
+                var death = HeldDeath.Open(ctx, scope, "identity-changed");
+                if (death == null) yield break;
+                death.Kill(ctx);
+                yield return Waits.Until(ctx, () => !player || player.IsDead(), 10f, "the player's death");
+                if (ctx.Failed) yield break;
+                double? deathMark = null;
+                yield return IdentityUntil(ctx, (_, __) => true, 0f, "at the death", (at, _) => deathMark = at);
+                if (ctx.Failed || deathMark == null) yield break;
+                yield return Waits.Until(ctx, () => Player.m_localPlayer == null, 20f, "the dead character's removal");
+                if (ctx.Failed) yield break;
+
+                // The respawn is held, so the window lasts until the row releases it: a run that never reads 0 fails here.
+                double? zeroAt = null;
+                string lastRead = null;
+                yield return IdentityUntil(ctx, (p, _) => p == 0, 10f, "while the respawn is held", (at, last) => { zeroAt = at; lastRead = last; });
+                if (ctx.Failed) yield break;
+                if (zeroAt == null)
+                {
+                    ctx.Fail($"not observable: the server never read ID 0 for this connection with the respawn held (last read {lastRead})");
+                    yield break;
+                }
+                // Past the next once-a-second sample: the 0 event is raised while the respawn is still held.
+                yield return ctx.WaitRealtime(2.5f);
+                List<IdentityEvent> held = null;
+                yield return ReadIdentityEvents(ctx, e => held = e);
+                if (held == null) yield break;
+                ctx.Assert(held.Any(e => e.Mine && e.Player == 0), "an event with ID 0 is raised while the respawn is held");
+
+                death.Release();
+                yield return Waits.Until(ctx, () => Player.m_localPlayer != null && !Player.m_localPlayer.IsDead(), 30f, "the respawn");
+                if (ctx.Failed) yield break;
+                ObjectKey respawned = Peers.KeyOf(Player.m_localPlayer);
+                double? backAt = null;
+                yield return IdentityUntil(ctx, (p, c) => p == playerId && c == respawned, 15f, "after the respawn",
+                    (at, last) => { backAt = at; lastRead = last; });
+                if (ctx.Failed) yield break;
+                if (backAt == null)
+                {
+                    ctx.Fail($"not observable: the server did not read this player's ID on the new character {Key(respawned)} within 15 s (last read {lastRead})");
+                    yield break;
+                }
+                yield return ctx.WaitRealtime(2.5f);
+                List<IdentityEvent> events = null;
+                yield return ReadIdentityEvents(ctx, e => events = e);
+                if (events == null) yield break;
+                yield return ServerFixtures.Release(ctx, listener);
+
+                ctx.Log(FormattableString.Invariant(
+                    $"server times after subscription: death seen {deathMark.Value - since:0.000} s, first ID 0 read {zeroAt.Value - since:0.000} s, ID back read {backAt.Value - since:0.000} s; respawned as {Key(respawned)}"));
+                for (int i = 0; i < events.Count; i++)
+                {
+                    var e = events[i];
+                    ctx.Log(FormattableString.Invariant(
+                        $"event {i}: {(e.Mine ? "this connection" : "connection " + e.Peer)}, {e.At - since:0.000} s after subscription (world {e.World:0.000}), player {e.Player}, character {Key(e.Character)}"));
+                }
+
+                ctx.AssertEqual(events.Count(e => !e.Mine), 0, "no event for any other connection");
+                // The strict order for this connection: the real ID (or the subscription read showing it), then only events
+                // with ID 0, one or more, then exactly one event with the returned real ID, and nothing after it.
+                var mine = events.Where(e => e.Mine).ToList();
+                int firstZero = mine.FindIndex(e => e.Player == 0);
+                ctx.Assert(firstZero >= 0, "at least one event with ReportedPlayerId 0 after the death");
+                if (firstZero < 0) yield break;
+                var before = mine.Take(firstZero).ToList();
+                if (identified)
+                    ctx.AssertEqual(before.Count, 0,
+                        "identified at subscription, so no event for this connection before the first event with ID 0");
+                else
+                    ctx.Assert(before.Count > 0, "not identified at subscription, so an event with this player's ID comes before the first event with ID 0");
+                ctx.Assert(before.All(e => e.Player == playerId),
+                    "every event for this connection before the first event with ID 0 carries this player's ID");
+                ctx.Assert(before.All(e => e.At < deathMark.Value), "no event with a real ID between the death and the first event with ID 0");
+                double after = mine[firstZero].At - deathMark.Value;
+                ctx.Assert(after > 0 && after <= ZeroBound,
+                    FormattableString.Invariant($"the first event with ID 0 comes {after:0.000} s after the death, within {ZeroBound:0} s"));
+                int back = mine.FindIndex(firstZero, e => e.Player != 0);
+                int zeros = (back < 0 ? mine.Count : back) - firstZero;
+                ctx.Log($"{zeros} event(s) with ID 0 for this connection between the death and the return");
+                ctx.Assert(back >= 0, "an event with a real ID follows the events with ID 0");
+                if (back < 0) yield break;
+                ctx.Assert(mine[back].Player == playerId && mine[back].Character == respawned,
+                    $"the event after the events with ID 0 carries this player's ID on the new character {Key(respawned)}");
+                ctx.AssertEqual(back, mine.Count - 1, "no event for this connection after the one with the returned ID");
+                ctx.AssertEqual(mine.Count(e => e.Player == playerId && e.Character == respawned), 1,
+                    "exactly one event carries the returned ID on the new character");
             }
         }
     }

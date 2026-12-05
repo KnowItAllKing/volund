@@ -331,8 +331,9 @@ namespace Volund.Testing
     /// <summary>One endpoint running the production peer protocol.</summary>
     public sealed partial class KitMachine
     {
-        private sealed class Adapter : IPeerTransport
+        private sealed class Adapter : IPeerTransport, IPeerIdentities
         {
+            public bool Identify(long peer, out PeerIdentity who) => machine.TryIdentify(peer, out who);
             private readonly KitMachine machine;
             internal Adapter(KitMachine machine) { this.machine = machine; }
             public double Now => machine.kit.Elapsed;
@@ -403,6 +404,15 @@ namespace Volund.Testing
         {
             add => Protocol.Listen(false, value, true);
             remove => Protocol.Listen(false, value, false);
+        }
+        /// <summary>On the server, as <c>Peers.IdentityChanged</c>: a ready client's <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/>
+        /// read once a second and raised on this machine's update when it differs from the last one raised, nothing for a
+        /// connection until its player ID has been non-zero once. Here the player ID changes as the client's character
+        /// arrives, respawns (<see cref="NetKit.Respawn"/>) or relogs.</summary>
+        public event Action<PeerConnection, PeerIdentity> IdentityChanged
+        {
+            add => Protocol.ListenIdentity(value, true);
+            remove => Protocol.ListenIdentity(value, false);
         }
         /// <summary>Excess relays dropped for their destinations.</summary>
         public long RelayDrops => Protocol.RelayDrops;

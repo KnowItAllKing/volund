@@ -36,7 +36,12 @@ namespace Volund
             add => RequireDelivery().Listen(true, value, true);
             remove => Delivery?.Listen(true, value, false);
         }
-        /// <summary>On a contributing player's machine, one server notice per recent kill ID.</summary>
+        /// <summary>On a contributing player's machine, one server notice per recent kill ID. When no single connection
+        /// reports the contributor's player ID as the server forwards the kill (a join or a death window, or two ready
+        /// connections reporting the ID), the server holds the notice. A held notice is delivered when its contributor is
+        /// identified again, up to 60 s after the server forwarded the kill; a notice older than that is dropped. Neither
+        /// of two connections reporting the same ID receives it while both do. It can still be lost, so grant nothing from
+        /// it.</summary>
         public static event Action<KillReport> Credited
         {
             add => RequireDelivery().Listen(false, value, true);

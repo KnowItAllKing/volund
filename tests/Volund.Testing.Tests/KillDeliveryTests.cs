@@ -69,7 +69,6 @@ public class KillDeliveryTests
     {
         var k = World(3);
         var owner = k.Clients[0]; var helper = k.Clients[1]; var spectator = k.Clients[2];
-        // Count no identity republication: the server sends a changed identity at most once a second.
         Assert.True(k.RunUntilServerHasCharacters());
         k.RunUntil(() => false, 1.1f);
         k.Link(owner, k.Server).Duplicate = 1;
@@ -92,7 +91,6 @@ public class KillDeliveryTests
         Assert.Equal(new[] {first.KillId}, local);
         Assert.Equal(new[] {first.KillId,second.KillId}.Order(), remote.Order());
         Assert.Equal(0, leaks);
-        // Count submissions before the link duplicates packets or either recipient deduplicates.
         var sends = k.Trace.Skip(before).Where(t => t.Kind == "send").ToArray();
         Assert.Equal(2,sends.Count(t => t.From == owner.Peer && t.To == k.Server.Peer));
         Assert.Equal(1,sends.Count(t => t.From == k.Server.Peer && t.To == owner.Peer));
@@ -150,7 +148,6 @@ public class KillDeliveryTests
         k.Server.Kills.Credited += _ => credits++;
         var report = Kill(k,k.Server,k.Server.ReportedPlayerId);
         for (int i = 0; i < 4; i++) k.Step();
-        // Replay through the same supported protocol registration, independent of the owner's submit guard.
         var wire = KillWire.Encode(report);
         k.Server.Kills.Delivery.Submission.ToServer(wire);
         k.Step(1799);
@@ -298,10 +295,8 @@ public class KillDeliveryTests
         Assert.All(credits,id => Assert.Equal(report.KillId,id));
     }
 
-    // Notices go to the connection whose character carries the contributor's player ID. A contributor whose character
-    // has not reached the server (dead, respawning) is player 0 then and is not sent that notice, now or later.
     [Fact]
-    public void AContributorWithoutACharacterGetsNoNotice()
+    public void AContributorWithoutACharacterGetsTheNoticeOnceItReturns()
     {
         var k = World(2); var owner = k.Clients[0]; var helper = k.Clients[1];
         Assert.True(k.RunUntilServerHasCharacters());
@@ -316,9 +311,9 @@ public class KillDeliveryTests
         k.Respawn(helper);
         Assert.True(k.RunUntilServerHasCharacter(helper));
         k.RunUntil(() => false, 6);
-        Assert.Equal(0, notices);
+        Assert.Equal(1, notices);
         Kill(k, owner, helper.ReportedPlayerId);
-        Assert.True(k.RunUntil(() => notices == 1, 2));
+        Assert.True(k.RunUntil(() => notices == 2, 2));
     }
 
     [Fact]

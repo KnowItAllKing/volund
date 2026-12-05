@@ -23,7 +23,6 @@ public class RecordProtocolBoundaryTests
             foreach (var c in Kit.Clients)
                 c.Open(new Source("volund.records", name), 8192, m => Answers.Add(m.Payload));
             for (int i = 0; i < 6; i++) Kit.Step();
-            // A whole number keeps the server clock's sums exact, so a deadline rebuilt from a remaining time is exact.
             Kit.Elapsed = 100;
         }
         internal double AskedAt;
@@ -48,7 +47,6 @@ public class RecordProtocolBoundaryTests
             AskedAt = Kit.Elapsed;
             Deliver(op, id, w => { w.Write(key); w.Write(token); w.Write(ttl); }, from);
         }
-        // The wire carries the time remaining when the server answered; Until rebuilds the server's deadline for the test.
         internal (LatchState State, long Holder, double Until) Answer()
         {
             var (state, holder, remaining) = Raw();
@@ -465,8 +463,6 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(LatchState.Latched, s.Answer().State);
     }
 
-    // Once the server's TryLatch met a claim, the key is reserved for the server until that claim ends plus 60 seconds:
-    // a new client claim gets Busy, never Claimed, and the server's next TryLatch wins. After that the reservation lapses.
     [Theory]
     [InlineData(0, true)]
     [InlineData(5, true)]
@@ -537,7 +533,6 @@ public class RecordProtocolBoundaryTests
         Assert.Equal((LatchState.Latched, 7L), (s.Server.TryLatch("a", 7).State, s.Server.TryLatch("a", 8).Holder));
     }
 
-    // The blocking claim itself can still commit during the server's wait.
     [Fact]
     public void TheClaimTheServerMetCanStillCommit()
     {
@@ -550,7 +545,6 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(LatchState.AlreadyLatched, s.Server.TryLatch("a", 7).State);
     }
 
-    // A client re-claiming at each expiry cannot hold the server off: after the first claim it gets Busy.
     [Fact]
     public void AClientReclaimingAtEachExpiryCannotHoldTheServerOff()
     {
@@ -568,8 +562,6 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(LatchState.Latched, s.Server.TryLatch("a", 7).State);
     }
 
-    // The release-candidate review's probe: client A claims and the server meets it; A releases early; client B asks
-    // after A's deadline. B is never told Claimed only to meet AlreadyLatched: it gets Busy and the server takes the key.
     [Fact]
     public void AClientIsNeverToldClaimedForAKeyTheServerIsWaitingToTake()
     {
@@ -594,7 +586,6 @@ public class RecordProtocolBoundaryTests
         Assert.Equal(LatchState.AlreadyLatched, Ask(r => b.RequestLatch("k", 30, r)).State);
     }
 
-    // When the server stops trying, the reservation lapses and leaves nothing behind.
     [Fact]
     public void TheReservationLapsesWhenTheServerStopsTrying()
     {

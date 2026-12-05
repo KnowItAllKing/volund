@@ -7,21 +7,12 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Checking
 {
-    /// <summary>
-    /// The start-up self-check, without any game or BepInEx code so it runs in unit tests: checks every entry against
-    /// the loaded assemblies, records the resolved members on the entries, computes and publishes service states, and
-    /// writes the report. Data-side entries stay <see cref="EntryOutcome.Deferred"/> until an in-game probe calls
-    /// <see cref="ApplyProbe"/>. Nothing here throws to its caller.
-    /// </summary>
     internal sealed class SelfCheck
     {
-        /// <summary>A change in the counters alone rewrites the report at most this often (seconds). A change of any
-        /// service's status, and shutdown, write it at once.</summary>
         internal const double CounterWriteSeconds = 60;
         private double _nextCounterWrite = double.NegativeInfinity;
         private bool _countersUnwritten;
         private int _seenFaults = -1;
-        /// <summary>Report file writes, for tests.</summary>
         internal int Writes { get; private set; }
 
         private readonly Catalog _catalog;
@@ -43,13 +34,8 @@ namespace Volund.Checking
 
         internal CheckReport Report { get; private set; }
 
-        /// <summary>Where the JSON report is written; null to skip writing.</summary>
         internal string ReportPath { get; set; }
 
-        /// <summary>
-        /// Runs the structural checks and publishes service states. On an unexpected exception every service is
-        /// disabled with that reason and the report says so.
-        /// </summary>
         internal CheckReport Run(IMetadataView view, GameIdentity game, bool dedicated = false)
         {
             try
@@ -83,15 +69,10 @@ namespace Volund.Checking
             return Report;
         }
 
-        /// <summary>
-        /// Records the outcome of an in-game probe for a deferred entry (an animator parameter seen on the live
-        /// player, a prefab found by name), then republishes states and rewrites the report.
-        /// </summary>
         internal void ApplyProbe(IEnumerable<EntryResult> probed, bool deferWrite = false)
         {
             try
             {
-                // Other probes run in Update. Finish a preceding inspection's report before applying their results.
                 if (!deferWrite) FlushPendingWrite();
                 bool any = false;
                 foreach (EntryResult r in probed)
@@ -108,7 +89,6 @@ namespace Volund.Checking
             }
         }
 
-        /// <summary>World geometry can now exist. An assembly still absent at this point is a missing dependency.</summary>
         internal void CompleteWorldTypes(IMetadataView view, bool inspectingLocation)
         {
             if (_pendingTypes.Count == 0) return;
@@ -124,7 +104,6 @@ namespace Volund.Checking
             Log(inspectingLocation ? "first location inspection" : "first world probe", results);
         }
 
-        /// <summary>Named keys of the given kind still waiting for their in-game probe.</summary>
         internal List<NamedKeyDependency> Deferred(DependencyKind kind) =>
             _results.Values.Where(r => r.Outcome == EntryOutcome.Deferred && r.Entry.Kind == kind)
                 .Select(r => r.Entry).OfType<NamedKeyDependency>().ToList();
@@ -138,7 +117,6 @@ namespace Volund.Checking
             Report.ServiceDefinitions = _catalog.Services.ToList();
             List<ServiceStatus> own = ServiceStatusRules.EvaluateAll(_catalog.Services, ordered);
             ServiceStates.Publish(own, queue: fromProbe);
-            // The report includes runtime faults, never a test outage, and follows this catalog's links.
             Report.Services = ServiceStatusRules.Follow(own.Select(s => ServiceStates.GetChecked(s.Service)).ToList(), _catalog.Links);
             if (deferWrite) _writePending = true;
             else Write();
@@ -167,17 +145,11 @@ namespace Volund.Checking
             Write();
         }
 
-        /// <summary>Flush once at the next Update, or at shutdown after the active callback returns.</summary>
         internal void FlushPendingWrite()
         {
             if (_writePending) Write();
         }
 
-        /// <summary>
-        /// Records the peer channel's counters. A change is written at once the first time, then at most once every
-        /// <see cref="CounterWriteSeconds"/>; <paramref name="final"/> (shutdown) writes any change not yet written. A
-        /// write for another reason (a status change) carries the latest counters with it.
-        /// </summary>
         internal void PeerCounters(PeerChannelCounters counters, double now, bool final)
         {
             if (Report == null) return;
@@ -200,10 +172,6 @@ namespace Volund.Checking
             _nextCounterWrite = now + CounterWriteSeconds;
         }
 
-        /// <summary>
-        /// Writes the report at once when a runtime fault changed any service's recorded status since the last call
-        /// (the plugin calls it every update; with no new fault it compares one number). Test outages are never recorded.
-        /// </summary>
         internal void WriteStatusChanges()
         {
             int faults = ServiceStates.FaultCount;
@@ -254,9 +222,6 @@ namespace Volund.Checking
             if (_warnedIds.Add(key)) _warn(message);
         }
 
-        /// <summary>
-        /// Log the summary and failures. At a type check, also log which types resolved at that point.
-        /// </summary>
         internal void Log(string typeCheckPoint = null, IEnumerable<EntryResult> checkedEntries = null)
         {
             try

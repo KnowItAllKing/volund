@@ -44,7 +44,6 @@ namespace Volund.Scenarios.Groups
 
         public override void Register(Registrar r)
         {
-            // Two holds of 4 s and 15 s, each with a rebuild watchdog of its length plus 5 s and an end wait as long.
             Host(r, "rebuild", ctx => Rebuild(ctx, false), 180f);
             Host(r, "expiry", Expiry);
             Host(r, "save-load", ctx => ReloadHost(ctx, false), 180f);
@@ -52,8 +51,6 @@ namespace Volund.Scenarios.Groups
             r.Explicit(Local + "pause-locomotion", PauseGaps, PauseLocomotion);
             r.HostOnly(Local + "pause-locomotion", "requires a local creature and follow target");
             Host(r, "loose-spin", LooseSpin);
-            // Destroying the Volund plugin ends Volund for every later scenario of the process, and the row's repeat (the
-            // plugin destroyed from inside the hold's Step) needs Volund again: two fresh processes, one per half.
             const string unload = "a fresh game process for each half: destroying the Volund plugin leaves no Volund for the " +
                 "repeat or any later scenario";
             r.Explicit(Local + "unload-ending", unload, ctx =>
@@ -91,8 +88,6 @@ namespace Volund.Scenarios.Groups
             r.RestartCheck(ArmShutdownProbe);
             r.RestartAborted(RemoveShutdownProbe);
             r.EveryFrame("hold reconnect samples", () => s_rejoin?.Sample());
-            // ZNet.OnWorldSaveLoaded emits this after both loaders and after prefixes (client ZNet.cs:1991, 2049, 2693;
-            // dedicated ZNet.cs:1945, 2007, 2645). Observe before outbound Serialize can also remove stale notes.
             ZNet.HistoricalPlayersLoaded += _ =>
             {
                 if (!HarnessMode.ServerSession && !HarnessMode.Boot && !Observe.IsServer) return;
@@ -243,8 +238,6 @@ namespace Volund.Scenarios.Groups
             private ObjectKey identity;
             internal readonly Vector3 Position;
 
-            // ZDOMan's constructor resets the user index backing ZDOID (client ZDOMan.cs:194-206,
-            // dedicated ZDOMan.cs:190-204; both ZDOID.cs:27-54). Keep the full ID across relog.
             internal ZDOID Id
             {
                 get => new ZDOID(identity.User, identity.Id);
@@ -258,7 +251,6 @@ namespace Volund.Scenarios.Groups
                 Position = body.transform.position;
             }
 
-            // ZNetScene.FindInstance (client ZNetScene.cs:321-346) reads the loaded incarnation of a retained ZDO.
             internal Character Body => ZNetScene.instance?.FindInstance(Id)?.GetComponent<Character>();
             internal ObjectKey Key => Peers.KeyOf(Body);
             internal ZDO Data => ZDOMan.instance?.GetZDO(Id);
@@ -268,18 +260,11 @@ namespace Volund.Scenarios.Groups
 
         private static int Size(ZDO zdo)
         {
-            // ZDO.Serialize writes the regular transport format on both builds (ZDO.cs:867-931).
             var package = new ZPackage();
             zdo.Serialize(package);
             return package.Size();
         }
 
-        /// <summary>
-        /// The object's byte-array fields other than the hold note, as sorted "hash:base64" pairs. The hold path's only
-        /// write to a held creature is its note, a byte array (BodyWorld.WriteRecord, ZDO.Set(string, byte[])); the
-        /// creature's own fields (velocity, tilt, noise, animator parameters) keep changing with its life and are not the
-        /// hold's. Other services write other fields (a lethal hit's string, growth credit), which these rows never cause.
-        /// </summary>
         private static string OtherByteArrays(ZDO zdo)
         {
             ZDOExtraData.GetData(zdo.m_uid, out _, out _, out _, out _, out _, out _, out var arrays, out _);
@@ -292,29 +277,22 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerable<ZDO> Records()
         {
-            // Both ZDOMan builds index all loaded records by ID, including unloaded scene objects (ZDOMan.cs:91,
-            // LoadChunks:537-546 and Load:641-650). Byte arrays are unsupported by GetAllZDOIDsWithHash.
             var all = Traverse.Create(ZDOMan.instance).Field("m_objectsByID").GetValue<Dictionary<ZDOID, ZDO>>();
             return all?.Values.AsEnumerable() ?? throw new InvalidOperationException("ZDOMan record index unavailable");
         }
 
         private static ZDO FindFixture(string marker)
         {
-            // The fixture marker is a string stored in the world save. Old loaders can reassign object IDs
-            // (ZDOMan.cs:605-647; ZDOID.cs:70-74). The marker remains the same.
             return ZDOExtraData.GetAllZDOIDsWithHash(ZDOExtraData.Type.String, FixtureKey.GetStableHashCode())
                 .Select(id => ZDOMan.instance.GetZDO(id))
                 .SingleOrDefault(zdo => zdo != null && zdo.GetString(FixtureKey) == marker);
         }
 
-        // The walking path excludes swimming, flying and sleeping (Character.cs:1416-1438).
         private static bool Ready(Character body) => body && body.IsOnGround() &&
             CreatureBodies.HandoffReady(body, out _) && CreatureBodies.CanClaim(body, Source);
 
         private static void Quiet(Character body)
         {
-            // BaseAI.OnDisable removes it from AI updates (BaseAI.cs:259-268). Character.UpdateMotion still
-            // runs walking for an awake, non-flying, non-swimming body (Character.cs:1416-1438).
             if (body.GetBaseAI() is BaseAI ai) ai.enabled = false;
         }
 
@@ -362,7 +340,6 @@ namespace Volund.Scenarios.Groups
             yield return Open(ctx, scope);
             if (ctx.Failed) yield break;
 
-            // BaseAI.Follow is the native move-to-target branch beyond 3 m (BaseAI.cs:425-436).
             var harmony = new Harmony(ScenarioPlugin.Guid + ".hold-follow");
             scope.Undo("follow observation", () =>
             {
@@ -387,8 +364,6 @@ namespace Volund.Scenarios.Groups
 
         private static bool FindFollowLane(TestContext ctx, out Vector3 start, out Vector3 goal)
         {
-            // The harness points use ZoneSystem.GetGroundHeight, which rays against terrain (ZoneSystem.cs:2747-2756).
-            // Sample the whole lane for grade. The fixture must also demonstrate native progress along it.
             for (int degrees = 0; degrees < 360; degrees += 30)
             {
                 start = Creatures.Beside(ctx, 16f, degrees);
@@ -425,16 +400,12 @@ namespace Volund.Scenarios.Groups
             Character creature = null;
             yield return Creatures.Spawn(ctx, Creatures.Boar, start, body => creature = body);
             if (!creature) yield break;
-            // Destroy this run's owned fixture before the next one uses the lane. ZNetView.Destroy
-            // delegates to ZNetScene.Destroy, which removes the owned record (ZNetView.cs:222-225;
-            // ZNetScene.cs:116-129). The harness still tracks it if the view is lost during the run.
             var view = creature.GetComponent<ZNetView>();
             scope.Undo("remove the follow creature", () =>
             {
                 if (view && ZNetScene.instance && view.IsValid() && view.IsOwner()) view.Destroy();
             });
 
-            // Character caches the Rigidbody in Awake and exposes its BaseAI (Character.cs:666, 4309-4312).
             var rigidbody = creature.GetComponent<Rigidbody>();
             if (!rigidbody || !(creature.GetBaseAI() is MonsterAI ai))
             {
@@ -448,11 +419,8 @@ namespace Volund.Scenarios.Groups
             var follow = new FollowProbe { Ai = ai, Target = target };
             s_followProbe = follow;
             scope.Undo("follow fixture observation", () => s_followProbe = null);
-            // MakeTame clears combat targets. SetFollowTarget stores the object's reference, and the
-            // no-combat-target branch calls Follow (MonsterAI.cs:225-231, 482-493, 945-953).
             ai.MakeTame();
             ai.SetFollowTarget(target);
-            // BaseAI.OnEnable puts the fixture back in the native AI update list (BaseAI.cs:259-268).
             ai.enabled = true;
 
             var source = new Source("volund.test", "hold-pause-" + end.ToString().ToLowerInvariant());
@@ -460,7 +428,6 @@ namespace Volund.Scenarios.Groups
             var key = Peers.KeyOf(creature);
             Vector3 direction = Horizontal(goal - start).normalized;
             Vector3 initial = rigidbody.position;
-            // IsOnGround uses recent ground contact or a sleeping Rigidbody (Character.cs:2860-2867).
             bool Following() => follow.Calls != 0 && creature && creature.IsOnGround() &&
                 CreatureBodies.HandoffReady(creature, out _) && ai.GetFollowTarget() == target &&
                 Vector3.Dot(rigidbody.linearVelocity, direction) > .2f &&
@@ -486,11 +453,9 @@ namespace Volund.Scenarios.Groups
                 return Velocity.Zero;
             });
             var holds = scope.Add("pause hold scope", BodyHolds.Register(source, rules));
-            // Mutation check: make BodyHoldScope.Pause return true without pausing. Payment sees native velocity.
             var ticket = holds.Request(key, Array.Empty<byte>(), 2, () =>
             {
                 paymentCalls++;
-                // An enabled zero-velocity command would also stop the fixture. Check payment before the first Step.
                 ctx.Assert(prepared && commands == 0 && Vector3.Distance(rigidbody.position, preparedAt) <= stillTolerance &&
                     Horizontal(rigidbody.linearVelocity).magnitude <= .02f,
                     "creature stopped after successful prepare and before payment completed");
@@ -511,7 +476,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Fail("Lost the locally owned pause fixture while sampling");
                     yield break;
                 }
-                // A lower-ranked source is refused while the hold's claim is reserved or driving.
                 bool claimed = !CreatureBodies.CanClaim(creature, lowerRank);
                 if (prepared && claimed)
                 {
@@ -570,11 +534,9 @@ namespace Volund.Scenarios.Groups
             yield return Open(ctx, scope);
             if (ctx.Failed) yield break;
 
-            // Start in open air to keep the physics solve free of ground contacts while the item rises.
             var go = ctx.SpawnPrefab(SpinPrefab, Creatures.Beside(ctx, 10f) + Vector3.up * 12f);
             if (!go) yield break;
             FixtureScenery.Track(ctx, go, SpinPrefab);
-            // ItemDrop caches the prefab's Rigidbody and ZNetView in Awake (ItemDrop.cs:1293-1306).
             var item = go.GetComponent<ItemDrop>();
             var rigidbody = go.GetComponent<Rigidbody>();
             if (!item || !rigidbody)
@@ -610,7 +572,6 @@ namespace Volund.Scenarios.Groups
                 return new Velocity(0, upSpeed, 0);
             }) { SuppressSpinWhileDriven = true };
             var holds = scope.Add("loose spin hold scope", BodyHolds.Register(source, rules));
-            // Mutation check: omit StopSpin from BodySubject.FixedStep. The first applied command leaves visible spin.
             rigidbody.angularVelocity = Vector3.up * 6f;
             holds.Request(key, Array.Empty<byte>(), 2, () => true, _ => { }, outcomes.Add);
 
@@ -680,8 +641,6 @@ namespace Volund.Scenarios.Groups
                 line.IndexOf("Volund", StringComparison.OrdinalIgnoreCase) >= 0 && HoldFault(line));
         }
 
-        // The harness's own lines carry each scenario's log, and a scenario logs the exceptions it expects (re-register).
-        // Only the BepInEx header names the source ("[Info   :Bench harness] ..."); a message quoting it does not count.
         internal static bool ScenarioLine(string line)
         {
             if (line == null || !line.StartsWith("[", StringComparison.Ordinal)) return false;
@@ -700,7 +659,6 @@ namespace Volund.Scenarios.Groups
                 ctx.Fail("spawn did not produce a locally owned creature record");
                 yield break;
             }
-            // Scene unload drops an owned nonpersistent ZDO (ZNetScene.cs:308-317). Keep this fixture until cleanup.
             ZDO data = view.GetZDO();
             data.Persistent = true;
             string marker = survivesSession ? Guid.NewGuid().ToString("N") : null;
@@ -712,8 +670,6 @@ namespace Volund.Scenarios.Groups
             var fixture = new Fixture(creature, marker);
             if (HarnessMode.ClientOfServer)
             {
-                // The client sends newly spawned records on a later object send (client ZDOMan.cs:882-913).
-                // Ask the server until it sees this exact record and owner.
                 double end = Time.realtimeSinceStartupAsDouble + 5;
                 bool known = false;
                 do
@@ -810,8 +766,6 @@ namespace Volund.Scenarios.Groups
             catch (Exception e) { return e.GetType().Name + ": " + e.Message; }
         }
 
-        // docs/body-holds-gates.md, holds.local.bodies-outage-faulted. A body lease ended by an outage of the bodies
-        // service reports Faulted, never OwnershipLost: no other owner took the body.
         private static IEnumerator BodiesOutageFaulted(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -835,16 +789,11 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // docs/body-holds-gates.md, holds.local.outage-restart. The outage stops body holds on this machine as a fault
-        // would; once it ends the service starts afresh, as at plugin start: the same source registers again and runs a
-        // hold, the scope from before stays closed, LongestConfirmSeconds keeps its value, and a call in the gap between an
-        // outage's end and the fresh start gets the documented unavailable exception, never a null reference.
         private static IEnumerator OutageRestart(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
             yield return Open(ctx, scope);
             if (ctx.Failed) yield break;
-            // Every scope from before the outage closes with it, the group's shared one too: later rows register it again.
             scope.Undo("register the shared hold scope again after the outage", () => s_holds = null);
             Fixture fixture = null;
             yield return Spawn(ctx, found => fixture = found);
@@ -866,7 +815,6 @@ namespace Volund.Scenarios.Groups
                     "Register during the outage throws ServiceUnavailableException: " + (during ?? "nothing thrown"));
                 old.Request(fixture.Key, Contact, 2, () => { debits++; return true; }, _ => refunds++, refused.Add);
                 ctx.Assert(refused.Count == 1 && refused[0].Kind == HoldOutcomeKind.Aborted, "a request during the outage is Aborted at once");
-                // A Volund update runs during the outage and closes the service.
                 yield return null;
                 yield return null;
             }
@@ -892,7 +840,6 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(after.Steps > 0, "the fresh scope drove the body");
             ctx.AssertEqual(before.Steps + before.Prepares + before.Restores, 0, "the scope from before never prepared, restored or drove");
 
-            // An outage that ends before any Volund update ran: until the next update the entry says unavailable.
             TestOutages.Inject(OutageSource, ServiceNames.BodyHolds, "holds.local.outage-restart, ended at once").Dispose();
             ctx.Assert(Api.IsUsable(ServiceNames.BodyHolds), "usable again");
             string gap = Thrown(() => BodyHolds.Register(GapSource, new OutageRules()).Dispose());
@@ -904,9 +851,6 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(next == null, "Register after the next update succeeds: " + (next ?? "ok"));
         }
 
-        // docs/body-holds-gates.md, server.holds.re-register. A scope disposed while its committed hold is still open stays
-        // closing until the server answers the release; meanwhile registering the same source is refused with a message
-        // that says so, and afterwards it succeeds.
         private static IEnumerator ReRegister(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -931,8 +875,6 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(refused != null && refused.StartsWith(nameof(ArgumentException)) &&
                 refused.Contains("A body hold scope for volund.test/hold was disposed and is still closing; " +
                     "register again once BodyHolds.IsClosing(source) is false."), "register while closing is refused with the closing message");
-            // A committed ticket closes when the server answers its release, and at the latest the seconds it had left at
-            // commit plus C (S + C), however the server answers.
             double bound = seconds + 2;
             yield return Waits.Until(ctx, () => !BodyHolds.IsClosing(Source), (float)bound, "the disposed scope finished closing");
             if (ctx.Failed) yield break;
@@ -967,8 +909,6 @@ namespace Volund.Scenarios.Groups
             var net = ZNet.instance;
             double before = net.GetTimeSeconds();
             double real = Time.realtimeSinceStartupAsDouble;
-            // The harness locks mid-morning. Sleep uses the smoothed fraction and actual net clock
-            // (EnvMan.cs:353-361, 955-1001; Game.cs:945-983). Restore time and the last-sleep cooldown.
             var game = Traverse.Create(ValheimGame.instance);
             var sleepCooldown = game.Field("m_lastSleepTime");
             var gameSleeping = game.Field("m_sleeping");
@@ -987,23 +927,18 @@ namespace Volund.Scenarios.Groups
                 gameSleeping.SetValue(savedSleeping);
                 skip.SetValue(savedSkip);
                 ctx.SetTimeOfDay(.375f);
-                // SetWorldTime throws with no hosted world: the world this scenario moved is gone, nothing to put back.
                 if (net && ZNet.instance == net) ctx.SetWorldTime(before + (Time.realtimeSinceStartupAsDouble - real));
             });
             var env = EnvMan.instance;
             double day = env.m_dayLengthSec;
             ctx.SetWorldTime((env.GetDay() + 1.9) * day);
             ctx.SetTimeOfDay(.9f);
-            // The harness's plans are a bounded buffer and their ids restart with each world: a new plan is one past the
-            // last record's cursor, in this world.
             long planned = SkipPlanCursor();
 
             var trace = Watch(scope, fixture);
             trace.Request(30);
             yield return Committed(ctx, trace);
             if (ctx.Failed) yield break;
-            // Bed.Interact ends in this same attachment after its shelter/spawn checks (Bed.cs:63-110).
-            // Attach directly so the fixture needs no edits to the player's saved spawn point.
             player.AttachStart(bed.m_spawnPoint, bedObject, false, true, false, "attach_bed", new Vector3(0, .5f, 0));
             TimeObservations.SkipPlan plan = default;
             yield return Waits.Until(ctx, () => NewSkipPlan(planned, out plan), 5, "the game began a sleep skip");
@@ -1027,7 +962,6 @@ namespace Volund.Scenarios.Groups
             return plans.Length == 0 ? 0 : plans[plans.Length - 1].Seq;
         }
 
-        /// <summary>The first skip plan of this world recorded after <paramref name="cursor"/>.</summary>
         private static bool NewSkipPlan(long cursor, out TimeObservations.SkipPlan plan)
         {
             int generation = TimeObservations.CurrentGeneration;
@@ -1061,14 +995,11 @@ namespace Volund.Scenarios.Groups
                 if (ctx.Failed) yield break;
                 if (Observe.WorldTime >= trace.Deadline)
                 {
-                    // The trip outlasted the hold: nothing is left to restore, which says nothing about restoring.
                     unobservable.Add($"{seconds} s hold: back at world {Observe.WorldTime:F3} after its deadline {trace.Deadline:F3}");
                     ctx.Log($"not observable: {unobservable[unobservable.Count - 1]}");
                     continue;
                 }
 
-                // ZSyncTransform.Awake seeds m_wasOwner from the ZDO, and OwnerSync updates it
-                // when acquiring the transform (ZSyncTransform.cs:73-89, 123-158).
                 if (Observe.WorldTime == null)
                 {
                     ctx.Fail("this machine has no world clock reading, so the hold's deadline cannot be compared");
@@ -1077,10 +1008,6 @@ namespace Volund.Scenarios.Groups
                 Character rebuilt = null;
                 bool ready = false;
                 double returned = Time.realtimeSinceStartupAsDouble, rebuiltAt = double.NaN;
-                // Ends on readiness or on the hold running out; only neither within the limit is a failure. The scene
-                // rebuilds the area's whole backlog in a bounded number per tick (ZNetScene.cs:197-239, 349-357), so the
-                // rebuild has no fixed bound of its own: the hold's world-time deadline ends the wait. The real-time limit
-                // is only a watchdog, kept above the hold's length since world time moves in fixed steps and corrections.
                 yield return Waits.Until(ctx, () =>
                 {
                     rebuilt = fixture.Body;
@@ -1098,9 +1025,6 @@ namespace Volund.Scenarios.Groups
                 }, seconds + 5, "the new incarnation is ready and locally owned, or the hold ran out");
                 if (double.IsNaN(rebuiltAt)) ctx.Log($"{seconds} s hold: no new incarnation before the wait ended");
                 double readyAt = Time.realtimeSinceStartupAsDouble;
-                // On a server the owner asks for the full terms only in reply to a renewal, sent every resend interval; one
-                // that lands before the rebuilt body exists is ignored. The guide sizes one rebuild at one resend interval
-                // plus ceil(N / 50) s plus transit and local updates; a fixed step covers the first write.
                 double roundTrip = dedicated ? RoundTripSeconds() : 0;
                 if (double.IsNaN(roundTrip))
                 {
@@ -1111,7 +1035,6 @@ namespace Volund.Scenarios.Groups
                     ? HoldRules.ResendSeconds + Math.Ceiling(1 / 50.0) + roundTrip + Time.fixedDeltaTime
                     : .5 + Time.unscaledDeltaTime;
                 if (ctx.Failed) yield break;
-                // A clock that vanished during the wait also ends it; that is neither readiness nor the hold running out.
                 if (Observe.WorldTime == null)
                 {
                     ctx.Fail("the world clock reading disappeared while waiting for the rebuilt creature");
@@ -1123,7 +1046,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Log($"not observable: {unobservable[unobservable.Count - 1]}");
                     continue;
                 }
-                // The restore is observable only if the hold still has the time the bound allows, plus a fixed step to write.
                 double now = Observe.WorldTime ?? double.NaN;
                 double left = trace.Deadline - now, needed = allowed + Time.fixedDeltaTime;
                 if (!(left >= needed))
@@ -1134,7 +1056,6 @@ namespace Volund.Scenarios.Groups
                     continue;
                 }
                 ctx.Log($"rebuilt {seconds} s hold ready with {left:F3} s left; first write allowed within {allowed:F3} s");
-                // Wait past the bound, so a late write is measured and reported against it rather than timing out.
                 yield return Waits.Until(ctx, () => trace.Writes.Any(w => ReferenceEquals(w.Body, rebuilt)), (float)Math.Max(2, allowed + 1),
                     "a write on the rebuilt incarnation");
                 if (ctx.Failed) yield break;
@@ -1168,7 +1089,6 @@ namespace Volund.Scenarios.Groups
                 if (ctx.Failed) yield break;
             }
             if (dedicated) yield return s_query.Ask(ctx, new[] { "diagnostics" }, _ => { });
-            // A variant the trip made unobservable is not a pass: report it as such, with its figures.
             if (!ctx.Failed && unobservable.Count > 0) ctx.Skip("not observable: " + string.Join("; ", unobservable));
         }
 
@@ -1182,9 +1102,6 @@ namespace Volund.Scenarios.Groups
             Vector3 velocity = body.linearVelocity;
             Vector3 spin = body.angularVelocity;
             bool gravity = body.useGravity;
-            // The load set follows the local player's reference position (Player.cs:1663,
-            // ZNetScene.cs:349-367). Move past the near and distant sets, then return as
-            // soon as the scene removes the instance. No need to wait for a distant landing.
             float distance = (net.GetSyncedSimulationDistance().TotalSimulationDistance + 2) * ZoneSystem.instance.m_zoneSize;
             try
             {
@@ -1207,7 +1124,6 @@ namespace Volund.Scenarios.Groups
                     body.angularVelocity = spin;
                     body.useGravity = gravity;
                     net.SetReferencePosition(reference);
-                    // Character.m_maxAirAltitude is protected (Character.cs:432); reset it so landing takes no fall damage.
                     MaxAirAltitude?.SetValue(player, position.y);
                     Physics.SyncTransforms();
                 }
@@ -1224,8 +1140,6 @@ namespace Volund.Scenarios.Groups
                 "wrote exactly once on each fixed step after rebuilding");
         }
 
-        // The connected client's ready peer is the server (client ZNet.cs:2870-2895,
-        // dedicated ZNet.cs:2784-2809). A host routes to its own local peer.
         private static long ServerPeer() => Observe.IsServer ? Peers.Local : ZNet.instance?.GetServerPeer()?.m_uid ?? 0;
 
         private static bool ServerReady()
@@ -1236,8 +1150,6 @@ namespace Volund.Scenarios.Groups
 
         private static double RoundTripSeconds()
         {
-            // ISocket.GetConnectionQuality reports the connection's ping in milliseconds
-            // (client ISocket.cs:27, ZSteamSocket.GetConnectionQuality).
             var socket = ZNet.instance.GetServerRPC()?.GetSocket();
             if (socket == null) return double.NaN;
             socket.GetConnectionQuality(out _, out _, out int ping, out _, out _);
@@ -1302,9 +1214,6 @@ namespace Volund.Scenarios.Groups
                 data.Serialize(package);
                 answer.Put("size", package.Size());
 
-                // ZDOExtraData.RemoveByteArray and Set edit only the field store, without
-                // marking the object dirty (both builds, ZDOExtraData.cs:214-217, 419-422).
-                // Restore synchronously so no outbound update can see this comparison edit.
                 byte[] note = Note(data);
                 if (note != null) ZDOExtraData.RemoveByteArray(data.m_uid, NoteKey);
                 try
@@ -1400,7 +1309,6 @@ namespace Volund.Scenarios.Groups
                 traces.Add(Watch(scope, fixture));
             }
 
-            // A dedicated server can address the owner's ZDO without a Character (dedicated Game.cs:667-675).
             var args = new[] { "start" }.Concat(traces.SelectMany(t => Args("", t.Key).Skip(1))).ToArray();
             ServerReply began = null;
             yield return RequestQuery(ctx, args, reply => began = reply);
@@ -1465,9 +1373,6 @@ namespace Volund.Scenarios.Groups
 
         private static void FreezeTransform(Scope scope, Character body)
         {
-            // Leave unrelated transform fields as they were at the readiness check. Disabling the sync
-            // component removes it from its update list (ZSyncTransform.cs:91-100), while Character still
-            // reaches its walking callback (Character.cs:1416-1438).
             var sync = body.GetComponent<ZSyncTransform>();
             bool enabled = sync.enabled;
             sync.enabled = false;
@@ -1487,9 +1392,6 @@ namespace Volund.Scenarios.Groups
 
             ServerReply sample = null;
             string[] args = Args("wire", fixture.Key);
-            // The creature keeps writing its own fields (velocity, noise, animator), so the server's copy trails the owner's
-            // revision by a few and rarely equals it at a sample. It has the settled fields once it reaches the revision
-            // the owner had when they were settled.
             long settled = fixture.Data.DataRevision;
             double until = Time.realtimeSinceStartupAsDouble + 5;
             do
@@ -1502,8 +1404,6 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(sample.Long("revision") >= settled,
                 $"server received the settled fixture fields (server revision {sample.Long("revision")}, settled at {settled})");
             if (ctx.Failed) yield break;
-            // The creature's own fields change with its life (velocity, noise, animator); the note's cost is measured
-            // against the same sample without it, and the library's other byte-array fields against the baseline.
             string baselineArrays = sample.Text("otherArrays");
             ctx.AssertEqual(sample.Bool("hasNote"), (bool?)false, "server baseline has no note");
 
@@ -1537,8 +1437,6 @@ namespace Volund.Scenarios.Groups
         private static string CleanFixtures(string marker, ServerAnswer answer)
         {
             if (marker != null && !Guid.TryParseExact(marker, "N", out _)) return "invalid hold fixture marker";
-            // Only remove the scenario's own persistent fixtures. DestroyZDO queues deletion on
-            // the owner (client ZDOMan.cs:981-1000, dedicated ZDOMan.cs:964-983).
             var fixtures = ZDOExtraData.GetAllZDOIDsWithHash(ZDOExtraData.Type.String, FixtureKey.GetStableHashCode())
                 .Select(id => ZDOMan.instance.GetZDO(id))
                 .Where(zdo => zdo != null && (marker == null || zdo.GetString(FixtureKey) == marker)).ToArray();
@@ -1621,12 +1519,6 @@ namespace Volund.Scenarios.Groups
             return probe;
         }
 
-        // A rejoining client's world sync can hold back the server's frames to it that are not kept: the answers to a
-        // payer's repeated queries, and a hold's grants and renewals to its owner. The kit's model of the game puts that
-        // wait at up to 1.7 s for 1 MB of join sync with 20 ms of acknowledgement jitter, and up to 17.8 s for the same
-        // 1 MB with perfectly regular acknowledgements (guide, "The library's own services handle queue congestion").
-        // The relog rows assume at most 1 MB of world sync to the rejoining client and allow the regular-acknowledgement
-        // figure.
         private const double JoinSyncWait = 17.8;
 
         private static IEnumerator RelogPayer(TestContext ctx)
@@ -1647,8 +1539,6 @@ namespace Volund.Scenarios.Groups
             {
                 paidFrame = Time.frameCount;
                 rejoin = AutoLoader.Rejoin(ctx.Fail);
-                // Rejoin calls Game.Logout before its first yield (AutoLoader.cs:98-111).
-                // Game.Logout normally closes this connection synchronously (Game.cs:355-420).
                 started = rejoin.MoveNext();
                 logoutFrame = Time.frameCount;
             });
@@ -1664,8 +1554,6 @@ namespace Volund.Scenarios.Groups
             {
                 ctx.Assert(paidFrame >= 0 && logoutFrame == paidFrame && probe.Disconnected,
                     "logout began in the paying frame and the original connection went away");
-                // The decision answers a query the payer repeats every 0.25 s; that answer is not kept, so it can wait
-                // out the join's world sync (JoinSyncWait, assuming at most 1 MB of sync).
                 double allowed = .25 + probe.RoundTrip + JoinSyncWait;
                 yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady) && trace.Finished, (float)(allowed + 5),
                     "peer became ready and original ticket ended");
@@ -1688,12 +1576,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // A payer's slots follow its player across a relog. The server reads the player ID from the client's character, so
-        // the four holds started before the relog, still live on the server, count when the same player asks from its new
-        // connection, and the fifth is refused (MaxPerPayer 4, BodyHold.cs:55; BodyHoldScope.Server.cs:187). The old
-        // tickets' queries are held back, so the four stay on the old connection: the server's own admission sample at the
-        // refusal shows them counted by the player-ID key alone, with the target free and the scope and service below their
-        // caps. Ask once the server has the new character: before then the new connection pays under its own peer ID.
         private static IEnumerator RelogSlots(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -1762,7 +1644,6 @@ namespace Volund.Scenarios.Groups
 
         private static bool s_holdRespawn;
 
-        // Prefix on Game.FindSpawnPoint: no spawn point while a row holds the respawn screen (Game.cs:728-733).
         private static bool HoldSpawnPoint(ref bool __result)
         {
             if (!s_holdRespawn) return true;
@@ -1770,13 +1651,6 @@ namespace Volund.Scenarios.Groups
             return false;
         }
 
-        // The payer's player ID is read once, at admission; later messages match the payer's connection and receipt. A
-        // death leaves the dead character, with the player's ID, for 10 s (Player.cs:3448), then takes the ID to 0 on the
-        // server once that character is gone (Game._RequestRespawn, Game.cs:626-634) and back after the respawn, all on
-        // one connection. The four live holds run to their deadlines and their slots stay on the connection: a fifth hold
-        // is refused in the 0 window, counted by the connection, and again after the respawn, counted by both. The
-        // server's admission sample at each refusal shows the four live, the target free and the scope and service below
-        // their caps. A control releases one of the four, the other three stay live, and the target is admitted.
         private static IEnumerator PayerDeath(TestContext ctx)
         {
             using var scope = Scope.Open(ctx);
@@ -1803,8 +1677,6 @@ namespace Volund.Scenarios.Groups
             if (ctx.Failed) yield break;
             var clock = new HoldClock(ctx, four);
 
-            // Player.OnDeath leaves a ragdoll and a death pin, and a tombstone unless the inventory is empty
-            // (OwnerRequestScenarios, loopback). Remove them and restore skills on every path.
             var ragdollsBefore = new HashSet<Ragdoll>(UnityEngine.Object.FindObjectsByType<Ragdoll>(FindObjectsSortMode.None));
             var tombsBefore = new HashSet<TombStone>(UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None));
             var savedSkills = player.GetSkills().GetSkillList().Select(k => (k.m_info.m_skill, k.m_level, k.m_accumulator)).ToList();
@@ -1851,7 +1723,6 @@ namespace Volund.Scenarios.Groups
                 yield break;
             }
 
-            // The dead character still exists and still carries the player's ID on the same connection.
             Seen dead = default;
             if (!clock.Allow(3, "the old-ID sample", out float seconds)) yield break;
             yield return Identified(ctx, playerId, "while the dead character remains", seconds, s => dead = s);
@@ -1862,7 +1733,6 @@ namespace Volund.Scenarios.Groups
             yield return Within(ctx, clock, () => Player.m_localPlayer == null, 20, "the dead character's removal");
             if (ctx.Failed) yield break;
 
-            // The respawn is held, so the window lasts until the row releases it: a run that never reads 0 fails here.
             Seen gone = default;
             if (!clock.Allow(10, "the zero-ID sample", out seconds)) yield break;
             yield return Identified(ctx, 0, "while it has no character", seconds, s => gone = s);
@@ -1912,7 +1782,6 @@ namespace Volund.Scenarios.Groups
             Capacity(ctx, at, playerId, byKey: 4, byConnection: 4, "at the refusal after the respawn");
             if (ctx.Failed) yield break;
 
-            // Control: release one of the four, by the payer; the other three stay live and the same target is admitted.
             var released = four[3];
             var running = four.Take(3).ToList();
             var control = new HoldClock(ctx, running);
@@ -1947,8 +1816,6 @@ namespace Volund.Scenarios.Groups
             ctx.AssertEqual(released.Refunds, 0, "the released hold was not refunded");
         }
 
-        // The server gives one reason for every admission refusal it checks first (BodyHoldScope.Server.cs:185-188):
-        // invalid terms, an occupied target, and the service, scope and payer counts. Capacity tells them apart.
         private static void Refused(TestContext ctx, Trace trace, string when)
         {
             ctx.Assert(trace.Outcomes.Select(o => o.Kind).SequenceEqual(new[] { HoldOutcomeKind.Aborted }) &&
@@ -1957,10 +1824,6 @@ namespace Volund.Scenarios.Groups
             ctx.AssertEqual(trace.Debits, 0, "the refused hold is never paid " + when);
         }
 
-        // The server's own admission state for this client and target: what Admit checks at BodyHoldScope.Server.cs:185-189.
-        // The target is not reserved, the service holds fewer than 512 targets, the scope fewer than MaxLiveHolds
-        // operations, the payer's slots are full by exactly the given key and connection counts, and each listed hold is
-        // live with the payer it was admitted for. Only the payer count is left to refuse.
         private static void Capacity(TestContext ctx, Admission a, long player, int byKey, int byConnection, string when, int holds = 4)
         {
             if (a == null) { ctx.Fail("no admission sample " + when); return; }
@@ -1974,8 +1837,6 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(a.Live.Length == holds && a.Live.All(live => live), $"the {holds} holds are live on the server {when} ({a})");
         }
 
-        // Waits, within the hold time, until the target is a body this client owns, the server sees that owner, the target
-        // is free there and every listed hold is live on the server.
         private static IEnumerator Eligible(TestContext ctx, HoldClock clock, Trace target, IList<Trace> holds, long peer, string what,
             Action<Admission> got, Func<Admission, bool> also = null)
         {
@@ -2038,8 +1899,6 @@ namespace Volund.Scenarios.Groups
             public override string ToString() => text;
         }
 
-        // Server side of the admission sample. Admit's counters are internal, so they are read by reflection from this
-        // scenario's own scope; a field that moved fails the row instead of guessing.
         private static string AdmissionState(long sender, ObjectKey target, string[] holds, ServerAnswer answer)
         {
             const System.Reflection.BindingFlags Fields = System.Reflection.BindingFlags.Instance |
@@ -2088,9 +1947,6 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        // Committed tickets query the server once a second (BodyHoldScope.cs:296-297), and a query moves its operation onto
-        // the asking connection (BodyHoldScope.Server.cs:112-117). Pushing the next query back keeps an operation on the
-        // connection that started it. HoldTicket.Next is internal: if it is missing the row fails rather than guess.
         private static readonly System.Reflection.FieldInfo TicketNext = typeof(HoldTicket).GetField("Next",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
 
@@ -2106,9 +1962,6 @@ namespace Volund.Scenarios.Groups
             return true;
         }
 
-        // The time left before the earliest of these holds ends, less a margin for the server to answer. Every probe and
-        // wait in the rows is bounded by it and rechecked after each yield; when it runs out the row fails with "setup used
-        // the hold time", not with a passed deadline.
         private sealed class HoldClock
         {
             private const double Margin = 3;
@@ -2163,9 +2016,6 @@ namespace Volund.Scenarios.Groups
             internal bool SawZero;
         }
 
-        // Polls until the server reads this client's player ID as expected. A connection the server cannot identify fails
-        // the row: it is not read as player 0. The last sample's peer and character, and whether any sample read 0, go to
-        // seen.
         private static IEnumerator Identified(TestContext ctx, long player, string when, float seconds = 10f, Action<Seen> seen = null)
         {
             double end = Time.realtimeSinceStartupAsDouble + seconds;
@@ -2218,16 +2068,12 @@ namespace Volund.Scenarios.Groups
                 if (!ctx.Failed)
                 {
                     yield return Waits.Until(ctx, () => !double.IsNaN(probe.ServerReady), 5, "server peer ready again");
-                    // A full logout and rejoin on 1.0.32 takes about 12 s to peer readiness (3 s to reconnect, then the
-                    // join's world sync and spawn), so the time is logged, not bounded; the hold's own checks below decide.
                     ctx.Log($"rejoined {probe.ServerReady - left:R} s after leaving");
                     ctx.Assert(probe.Disconnected, "client left the server before rejoining");
                     yield return Waits.Until(ctx, () => trace.Finished, (float)(22 + JoinSyncWait), "the original ticket ended");
                     ctx.Assert(trace.Writes.All(w => w.Frame <= leftFrame ||
                         !ReferenceEquals(w.Body, original) && w.Real >= probe.ServerReady),
                         "no writes on the departed instance or while disconnected");
-                    // The resumed grant and renewals are not kept, so they can wait out the join's world sync
-                    // (JoinSyncWait, assuming at most 1 MB of sync). A hold whose deadline comes first ends without a write.
                     var resumed = trace.Writes.FirstOrDefault(w => w.Frame > leftFrame);
                     double allowed = .5 + probe.RoundTrip + JoinSyncWait;
                     if (resumed != null)
@@ -2267,8 +2113,6 @@ namespace Volund.Scenarios.Groups
             s_shutdownProbe = new Harmony(ScenarioPlugin.Guid + ".hold-stop");
             try
             {
-                // Game.OnApplicationQuit calls ZNet.Shutdown, which saves synchronously before disconnecting
-                // (dedicated Game.cs:387-411; dedicated ZNet.cs:639-651).
                 s_shutdownProbe.Patch(AccessTools.Method(typeof(ZNet), nameof(ZNet.Shutdown)),
                     prefix: new HarmonyMethod(typeof(BodyHoldScenarios), nameof(StampShutdown)));
             }
@@ -2287,8 +2131,6 @@ namespace Volund.Scenarios.Groups
             {
                 if (FindFixture(marker) is ZDO fixture)
                 {
-                    // Timestamp the beginning of normal shutdown in the fixture's save record. The local
-                    // client and server share the system clock. The fixture is deleted after the scenario.
                     fixture.Set(StopKey, DateTime.UtcNow.Ticks);
                     fixture.Set(StopKey + ".live", Note(fixture) != null);
                 }
@@ -2366,8 +2208,6 @@ namespace Volund.Scenarios.Groups
                 {
                     fixture.Id = new ZDOID(user, (uint)id);
                     yield return ctx.TeleportTo(fixture.Position);
-                    // The scene's backlog after the rejoin (ZNetScene.cs:197-239, 349-357), then the server's ownership pass
-                    // every 2 s on a position reported every 2 s (ZDOMan.cs:907-915, ZNet.cs:1504-1511).
                     yield return Waits.Until(ctx, () =>
                     {
                         if (fixture.Body) Quiet(fixture.Body);
@@ -2377,7 +2217,6 @@ namespace Volund.Scenarios.Groups
                     {
                         ctx.Assert(Note(fixture.Data) == null, "client's matching record has no note");
                         ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "client scope reads no note");
-                        // A loader can retain the ID. Detach the first trace before recording the new ticket.
                         Traces.Remove(trace.Key);
                         yield return s_query.Ask(ctx, new[] { "open" }, _ => { });
                         if (!ctx.Failed)
@@ -2418,8 +2257,6 @@ namespace Volund.Scenarios.Groups
                 ValheimGame.instance.GetPlayerProfile().GetFilename() == HarnessMode.CharacterName,
                 "save and reload only the harness's local test character and world");
             if (ctx.Failed) yield break;
-            // Game.Logout saves before transitioning to the menu (Game.cs:355-420). The save is
-            // deliberate and cannot be undone; the fixture is removed and only the test world is used.
             oldNet.Save(sync: true);
             Run.ExpectDisconnect();
             s_notesAtLoad = -1;
@@ -2427,8 +2264,6 @@ namespace Volund.Scenarios.Groups
             yield return Waits.Until(ctx, () => !ValheimGame.instance && FejdStartup.instance, 60, "returned to the menu");
             if (ctx.Failed) yield break;
 
-            // Reload the existing local world header, then enter the menu's actual main scene
-            // (World.cs:184-206, FejdStartup.cs:1739-1743, 2977-2983).
             if (!SaveSystem.TryGetSaveByName(world.m_name, SaveDataType.World, out var save) || save.IsDeleted)
             {
                 ctx.Fail("the existing test world could not be found after logout");
@@ -2450,7 +2285,6 @@ namespace Volund.Scenarios.Groups
                 ServerReady(), 70, "loaded the same world in a new host session");
             if (ctx.Failed) yield break;
             ctx.SetTimeOfDay(.375f);
-            // A fresh scene recreates SpawnSystem (SpawnSystem.cs:122, 284-287); keep the harness's no-natural-spawns setting.
             SpawnSystem.m_nospawn = true;
             ctx.AssertEqual(ZNet.instance.GetWorldUID(), uid, "same world UID after reload");
             var loaded = FindFixture(fixture.Marker);
@@ -2463,7 +2297,6 @@ namespace Volund.Scenarios.Groups
                 else
                 {
                     yield return ctx.TeleportTo(fixture.Position);
-                    // The scene rebuilds the loaded area's backlog in a bounded number per tick (ZNetScene.cs:197-239, 349-357).
                     yield return Waits.Until(ctx, () => fixture.Key.IsValid, 30, "saved creature's scene object loaded");
                     yield return Waits.Until(ctx, () => trace.Finished, 5, "old ticket ended after the reload");
                     ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "scope reads no note on reloaded creature");

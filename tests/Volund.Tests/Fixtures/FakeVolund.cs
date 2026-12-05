@@ -1,6 +1,3 @@
-// A stand-in for a Volund build, compiled against the fake game, for the coverage and release-guard tests.
-//   GUID_PLACEHOLDER   the plugin GUID is the placeholder (otherwise a real-looking one)
-//   VIOLATIONS         touches game members directly and uses attribute patches
 namespace BepInEx
 {
     [System.AttributeUsage(System.AttributeTargets.Class)]
@@ -28,7 +25,7 @@ namespace FakeVolund
 #endif
     public sealed class Plugin
     {
-        public static int Clean(Character c) => c == null ? 0 : 1; // a type reference only: allowed
+        public static int Clean(Character c) => c == null ? 0 : 1;
 
 #if VIOLATIONS
         public static bool Direct() => Character.IsReady();

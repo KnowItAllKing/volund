@@ -63,8 +63,6 @@ namespace Volund.Game
                 sampled = hit;
                 feet = ToN(hit.point);
                 normal = ToN(hit.normal);
-                // A retained pose holds still. Every requested displacement, including a step
-                // back from the edge, still goes through the ordinary support and clearance sweeps.
                 footing.Save(true, proof);
                 LastRefusal = R.None;
                 return SurfaceResult.Clear;

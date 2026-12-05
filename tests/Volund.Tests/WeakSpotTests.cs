@@ -4,9 +4,6 @@ using Volund.Net;
 
 namespace Volund.Tests;
 
-// A requested hit keeps its weak spot: the requester resolves the index on its own instance as Character.Damage does,
-// carries it in the serialized hit, and the owner gives the hit its own instance's collider for that index, from which
-// its Character.Damage resolves the same weak spot.
 public class WeakSpotTests
 {
     [Fact]
@@ -24,7 +21,6 @@ public class WeakSpotTests
     private static Instruction Call(MethodDefinition method, string type, string name) =>
         Assert.Single(method.Body.Instructions, i => i.Operand is MethodReference m && m.DeclaringType.Name == type && m.Name == name);
 
-    // The game facts the carry rests on, in both builds.
     [Theory]
     [InlineData("game")]
     [InlineData("server")]
@@ -34,22 +30,18 @@ public class WeakSpotTests
         Assert.True(File.Exists(path), $"Required {role} references missing: {path}.");
         using var module = ModuleDefinition.ReadModule(path);
         var character = module.GetType("Character");
-        // Character.Damage resolves m_weakSpot from m_hitCollider and nothing else before sending the hit.
         var damage = character.Methods.Single(m => m.Name == "Damage" && m.Parameters.Count == 1);
         var find = Call(damage, "Character", "FindWeakSpotIndex");
         Assert.Equal(OpCodes.Ldfld, find.Previous.OpCode);
         Assert.Equal("m_hitCollider", ((FieldReference)find.Previous.Operand).Name);
         Assert.Equal(OpCodes.Stfld, find.Next.OpCode);
         Assert.Equal("m_weakSpot", ((FieldReference)find.Next.Operand).Name);
-        // The owner applies the weak spot at the received index.
         var rpc = character.Methods.Single(m => m.Name == "RPC_Damage");
         var at = Call(rpc, "Character", "GetWeakSpot");
         Assert.Equal("m_weakSpot", ((FieldReference)at.Previous.Operand).Name);
-        // The index travels in the serialized hit.
         var hit = module.GetType("HitData");
         Assert.Contains(hit.Methods.Single(m => m.Name == "Serialize").Body.Instructions, i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "m_weakSpot");
         Assert.Contains(hit.Methods.Single(m => m.Name == "Deserialize").Body.Instructions, i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "m_weakSpot");
-        // m_weakSpots is a prefab field the game never assigns, and each spot's collider is its own component.
         var writes = module.Types.SelectMany(t => t.Methods.Concat(t.NestedTypes.SelectMany(n => n.Methods))).Where(m => m.HasBody)
             .SelectMany(m => m.Body.Instructions.Where(i => (i.OpCode == OpCodes.Stfld || i.OpCode == OpCodes.Ldflda) && i.Operand is FieldReference f &&
                 (f.Name == "m_weakSpots" && f.DeclaringType.Name == "Character" || f.Name == "m_collider" && f.DeclaringType.Name == "WeakSpot"))
@@ -73,7 +65,6 @@ public class WeakSpotTests
             m.Body.Instructions.Any(i => i.Operand is MethodReference called && called.Name == "Ready"));
     }
 
-    // Past the next nop or unconditional branch: where control goes from an instruction.
     private static Instruction Settle(Instruction i)
     {
         while (i.OpCode == OpCodes.Nop || i.OpCode == OpCodes.Br || i.OpCode == OpCodes.Br_S)
@@ -81,7 +72,6 @@ public class WeakSpotTests
         return i;
     }
 
-    // The requester resolves the index only on a valid view and sends -1 on any other, not the reverse.
     [Fact]
     public void TheRequesterResolvesOnlyOnAValidView()
     {
@@ -100,7 +90,6 @@ public class WeakSpotTests
             ((FieldReference)whenValid.Next.Operand).Name == "findWeakSpot", $"A valid view goes to {whenValid}, not to the weak spot lookup.");
     }
 
-    // The adapter resolves before it serializes and restores before it submits.
     [Fact]
     public void TheAdapterCarriesAndRestoresTheIndexAroundTheNativeCalls()
     {

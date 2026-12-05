@@ -8,11 +8,6 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Game
 {
-    /// <summary>
-    /// The in-game half of the self-check: data-side entries that only exist once the game is running. Animator
-    /// parameters need a local player's controller. Optional location types can be checked once the world's scene
-    /// exists on either client or server. Prefab and environment keys use their respective managers.
-    /// </summary>
     internal sealed class Probes
     {
         private static readonly GameStaticField<Player> s_localPlayer = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
@@ -34,7 +29,6 @@ namespace Volund.Game
 
         internal Probes(SelfCheck check) => _check = check;
 
-        /// <summary>Called every frame; does real work about once a second, and nothing once all probes are done.</summary>
         internal void Tick()
         {
             if (Time.unscaledTime < _next) return;
@@ -65,7 +59,6 @@ namespace Volund.Game
             }
             else if (net != _classifiedSession && s_localPlayer.Get() != null)
             {
-                // A joining client can lack a server peer until connected. Wait for its player to spawn.
                 _check.ReportHost(s_serverPeer.Call(net) == null);
                 _classifiedSession = net;
             }
@@ -82,7 +75,7 @@ namespace Volund.Game
                 Animator animator = s_animator.Get(player);
                 if (animator == null) return;
                 AnimatorControllerParameter[] parameters = s_parameters.Get(animator);
-                if (parameters == null || parameters.Length == 0) return; // controller not bound yet; try again later
+                if (parameters == null || parameters.Length == 0) return;
                 var results = new List<EntryResult>();
                 foreach (NamedKeyDependency d in pending)
                 {

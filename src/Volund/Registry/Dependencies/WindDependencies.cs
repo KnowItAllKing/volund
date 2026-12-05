@@ -2,10 +2,6 @@ using static Volund.Registry.ServiceCatalog;
 
 namespace Volund.Registry.Dependencies
 {
-    /// <summary>
-    /// What additive wind needs beyond the entries it shares with motion (ground force, body, ground contact, centre
-    /// point, local player, attachment and teleport checks; see <see cref="MotionDependencies"/>).
-    /// </summary>
     internal static class WindDependencies
     {
         private const string Game = Assemblies.Valheim;

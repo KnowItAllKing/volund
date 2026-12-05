@@ -30,7 +30,6 @@ namespace Volund
         private readonly List<ConsumerAction<HoldEnding>> endingListeners = new();
         private bool disposed, closing;
         internal Source Source => source;
-        // Disposed by its consumer and still draining: Close has not run yet.
         internal bool Closing => closing && !disposed;
         internal BodyHoldScope(HoldService service, Source source, BodyHoldRules rules)
         {
@@ -76,7 +75,10 @@ namespace Volund
         /// <see cref="HoldTicket.Pending"/> (<see cref="HoldOutcomeKind.Committed"/> or <see cref="HoldOutcomeKind.Aborted"/>)
         /// at most 3P + C after the request when no payment was taken, and at most S + 3P + C + 60 seconds after
         /// payment, with S the requested seconds and P and C this scope's registered rules; an abort after payment
-        /// refunds once. These are upper bounds; a later release may only lower them.</summary>
+        /// refunds once. These are upper bounds; a later release may only lower them. <paramref name="payload"/> is at
+        /// most 1,024 bytes: a null or larger payload returns a ticket already Aborted, and nothing is sent. A target that
+        /// already has an operation in any scope, paid or not, is refused before payment. Tickets live in memory only: if
+        /// the payer process crashes before settling a ticket, the ticket and its callbacks are lost.</summary>
         public HoldTicket Request(ObjectKey target, byte[] payload, double seconds, Func<bool> tryPay,
             Action<HoldOutcome> refund, Action<HoldOutcome> outcome)
         {
@@ -217,10 +219,6 @@ namespace Volund
             if (Peers.IsServer) Server(connection, f);
         }
 
-        // A frame for an operation that a stopped service on this machine took part in, now arriving at a scope of the
-        // service that replaced it, perhaps one registered with the same source. Nothing of it resumes here: no payment,
-        // outcome, receipt, admission, preparation or drive. A revocation or a clear only stops and clears, so the owner
-        // still applies and acknowledges it, and a payer asking the server about it hears that it is no longer active.
         private void Retired(PeerConnection connection, bool fromServer, HoldFrame f)
         {
             if (fromServer && (f.Op == HoldOp.Revoke || f.Op == HoldOp.Empty)) Owner(f);
@@ -230,15 +228,12 @@ namespace Volund
 
         internal const string ServerGone = "Server connection ended";
         internal const string NoEndHeard = "No ending heard from the server";
-        // World seconds the hold had left when the payer heard Committed, at most the requested seconds.
         private double Left(HoldFrame committed, double seconds)
         {
             double left = committed.Deadline - World.WorldTime;
             return double.IsFinite(left) ? Math.Min(Math.Max(left, 0), seconds) : seconds;
         }
 
-        // How long frames for one operation of this scope can keep arriving: a payer's ticket stays pending at most
-        // S + 3P + C + 60 seconds, and nothing of the operation outlives its ticket or the server's fence.
         private double RetireSeconds => max + 3 * prepare + Math.Max(confirm, service.LongestConfirm) + ReceiptSeconds;
 
         internal void Update()
@@ -268,8 +263,6 @@ namespace Volund
                 }
                 if (Peers.Server == 0 || Peers.Connection(Peers.Server).Peer == 0)
                 {
-                    // No server, for instance back at the main menu: a committed hold has ended there by now. It ends
-                    // here too, charge kept, on the monotonic clock alone: no world is needed.
                     if (t.Committed && World.Now >= t.EndBy)
                     {
                         var gone = t.Frame.Copy(HoldOp.Ended);
@@ -283,9 +276,6 @@ namespace Volund
                     Finish(t, t.Frame, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
                     continue;
                 }
-                // Connected to the same server, which no longer answers for this hold (its scope is gone): the hold
-                // has ended there by now, so it ends here too, charge kept, one confirmation after the no-server bound so
-                // that the server's own ending, with its reason, comes first whenever the server can still send it.
                 if (t.Committed && World.Now >= t.EndBy + confirm)
                 {
                     var unheard = t.Frame.Copy(HoldOp.Ended);
@@ -309,7 +299,7 @@ namespace Volund
         {
             foreach (var op in operations.Values) QueueEnding(op, reason);
             foreach (var driver in drivers.Values) driver.Lease.Dispose();
-            drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); emptyRecords.Clear(); requests.Clear();
+            drivers.Clear(); versions.Clear(); refused.Clear(); revoked.Clear(); unloaded.Clear(); emptyRecords.Clear(); requests.Clear();
             operations.Clear(); byTarget.Clear(); receipts.Clear(); inbox.Clear();
         }
         /// <summary>Close this scope and release its local claims. Its local claims go at once, but the scope can stay
@@ -341,6 +331,7 @@ namespace Volund
                 d.Lease.Dispose();
             }
             drivers.Clear();
+            unloaded.Clear();
             if (tickets.Count == 0 && emptyRecords.Count == 0) Close();
         }
 

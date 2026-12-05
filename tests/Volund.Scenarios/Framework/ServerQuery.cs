@@ -6,17 +6,8 @@ using Bench.Harness;
 
 namespace Volund.Scenarios.Framework
 {
-    /// <summary>
-    /// Answers one of this plugin's server queries, on the server. <paramref name="sender"/> is the asking peer's ID.
-    /// Return null and fill <paramref name="answer"/>, or return an error.
-    /// </summary>
     public delegate string ServerHandler(long sender, string[] args, ServerAnswer answer);
 
-    /// <summary>
-    /// One of this plugin's server queries (<see cref="Registrar.Query"/>). On a client of the dedicated server it travels
-    /// through the harness's <see cref="ServerLink"/>; in single player the host is the server and the handler runs
-    /// in-process, so one scenario reads "the server's view" the same way in both modes.
-    /// </summary>
     public sealed class ServerQuery
     {
         private readonly ServerHandler handler;
@@ -29,10 +20,6 @@ namespace Volund.Scenarios.Framework
 
         public string Name { get; }
 
-        /// <summary>
-        /// Asks the server; gives the reply, or null after recording a failure naming the query (no server, no reply, or
-        /// an error answer). Typed reads of the reply record a failure for a missing or ill-formed value.
-        /// </summary>
         public IEnumerator Ask(TestContext ctx, string[] args, Action<ServerReply> got, float timeoutSeconds = 10f)
         {
             ServerReply reply = null;
@@ -46,10 +33,6 @@ namespace Volund.Scenarios.Framework
             got(reply.For(ctx));
         }
 
-        /// <summary>
-        /// Asks the server without a scenario to report to (a recovery step): the reply always arrives, with
-        /// <see cref="ServerReply.Error"/> set when the query failed.
-        /// </summary>
         public IEnumerator Send(string[] args, Action<ServerReply> got, float timeoutSeconds = 10f)
         {
             args = args ?? Array.Empty<string>();
@@ -87,7 +70,6 @@ namespace Volund.Scenarios.Framework
             return new ServerReply(Name, map, null);
         }
 
-        /// <summary>The handler in the harness's server-command shape.</summary>
         internal string Answer(long sender, string[] args, List<KeyValuePair<string, string>> values)
         {
             var answer = new ServerAnswer(values);
@@ -95,7 +77,6 @@ namespace Volund.Scenarios.Framework
         }
     }
 
-    /// <summary>The server's side of a reply: named values, written invariantly.</summary>
     public sealed class ServerAnswer
     {
         private readonly List<KeyValuePair<string, string>> values;
@@ -117,10 +98,6 @@ namespace Volund.Scenarios.Framework
         public ServerAnswer Put(string key, long? value) => Put(key, value.HasValue ? Observe.Text(value.Value) : "null");
     }
 
-    /// <summary>
-    /// A reply as the client reads it. Each typed read of a reply obtained through <see cref="ServerQuery.Ask"/> records a
-    /// failure naming the query and key when the value is missing or ill-formed, and returns null.
-    /// </summary>
     public sealed class ServerReply
     {
         private readonly IReadOnlyDictionary<string, string> values;
@@ -140,7 +117,6 @@ namespace Volund.Scenarios.Framework
 
         public string Query { get; }
 
-        /// <summary>Why the query failed, or null.</summary>
         public string Error { get; }
 
         public IReadOnlyDictionary<string, string> Values => values;
@@ -159,7 +135,6 @@ namespace Volund.Scenarios.Framework
         public long? Long(string key) =>
             Parse(key, s => long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out long v) ? v : (long?)null);
 
-        /// <summary>A number; "null" reads as no value without a failure, any other text that is not a number fails.</summary>
         public double? Double(string key) =>
             Parse(key, s => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : (double?)null, allowNull: true);
 

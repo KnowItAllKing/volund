@@ -12,8 +12,6 @@ namespace Volund.Bodies
 
     internal static class SupportTurn
     {
-        // Only called for a padded hit on the selected support. Check the entire original
-        // volume for a second obstacle, then preserve every unpadded hit on the old sweep.
         internal static R Check<T>(ref T query, Vector3 foot, Vector3 nextFoot, Vector3 axis, Vector3 nextAxis,
             float soleHeight, float headHeight, float radius, float paddedRadius, float segmentAngle) where T : struct, ITurnProbe
         {
@@ -25,17 +23,12 @@ namespace Volund.Bodies
             verdict = query.Probe(sole, head, travel, radius, TurnPass.Unpadded);
             if (verdict != R.None) return verdict;
 
-            // Sweep the capsule with its midpoint following the actual turn. Halfway
-            // between the axes is the orientation with the smallest maximum error.
-            // Two halves of the segment also check the middle of a concave corner.
             var middleFoot = foot + travel * .5f;
             var middleAxis = Vector3.Normalize(axis + nextAxis);
             float midHeight = (headHeight + soleHeight) * .5f;
             float halfLength = (headHeight - soleHeight) * .5f;
             float angle = segmentAngle * .5f;
-            // The offset of the capsule midpoint from its chord is bounded by
-            // max |position''| / 8. Each endpoint also rotates at most angle/2
-            // about that midpoint. These bounds cover the whole continuous motion.
+            // The capsule midpoint strays from its chord by at most max |position''| / 8, and each end rotates at most angle/2 about it.
             float envelope = radius + midHeight * angle * angle / 8 + halfLength * angle / 2;
             R Half(ref T probe, Vector3 start, Vector3 end, Vector3 first, Vector3 last, TurnPass pass)
             {

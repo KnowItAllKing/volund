@@ -15,6 +15,7 @@ namespace Volund.Game
         private static readonly GameField<ZNetPeer, ZRpc> Connection = Bind.Field<ZNetPeer, ZRpc>(D.Connection);
         private static readonly GameField<ZNetPeer, ZDOID> PeerCharacter = Bind.Field<ZNetPeer, ZDOID>(D.PeerCharacter);
         private static readonly GameAccessor<ZNet, ZDOID> LocalCharacter = Bind.Accessor<ZNet, ZDOID>(D.LocalCharacter);
+        private static readonly GameProperty<long> Creator = Bind.Property<long>(Registry.Dependencies.NetDependencies.KeyUser);
 
         /// <summary>The current local authority id.</summary>
         public static long Local => LocalPeer.Call();
@@ -45,7 +46,9 @@ namespace Volund.Game
             return peer == null ? null : Connection.Get(peer);
         }
 
-        /// <summary>Look up the character reported by the connection currently using this Volund peer ID.
+        /// <summary>Look up the character reported by the connection currently using this Volund peer ID. The player ID is
+        /// read only from a character that this connection both created and owns now; a character it took over through
+        /// replicated ownership gives 0.
         /// Use an ID from <see cref="ChannelMessage.Sender"/> or <see cref="PeerConnection"/>.
         /// Never pass a routed call's sender because the game forwards it unchecked.
         /// Use <see cref="Volund.Peers.TryIdentify(PeerConnection, out PeerIdentity)"/> for a safe lookup
@@ -54,7 +57,8 @@ namespace Volund.Game
         {
             var peer = Peer.Call(net, sender);
             character = sender == Local ? LocalCharacter.Get(net) : peer == null ? default : PeerCharacter.Get(peer);
-            playerId = BodyWorld.CurrentOwner(character) == sender ? BodyWorld.CharacterIdentity(character) : 0;
+            playerId = Creator.Get(character) == sender && BodyWorld.CurrentOwner(character) == sender
+                ? BodyWorld.CharacterIdentity(character) : 0;
             return playerId != 0;
         }
     }

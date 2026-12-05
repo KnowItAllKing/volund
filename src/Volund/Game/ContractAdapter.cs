@@ -11,7 +11,6 @@ using NativeCommand = Volund.MotionCommand;
 namespace Volund.Game;
 #endif
 
-// One buffer per lease. Arrays grow only when this lease sees a new high-water mark.
 internal sealed class ContractAdapter
 {
     private C.Contact[] contacts = Array.Empty<C.Contact>();

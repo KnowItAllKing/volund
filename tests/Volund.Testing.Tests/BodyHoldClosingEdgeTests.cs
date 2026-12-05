@@ -4,7 +4,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Edge cases of closing-scope timing and committed-ticket local end bounds.
 public partial class BodyHoldTests
 {
     [Fact]
@@ -65,7 +64,6 @@ public partial class BodyHoldTests
         s.Paying = () => toPayer.QueuedBytes = 10240;
         var ticket = s.Request(10);
         Assert.True(s.Kit.RunUntil(() => s.Kit.Server.Protocol.KeptCount == 1, 3));
-        // Hold Committed for 4 seconds while the hold runs on the owner.
         s.Kit.RunUntil(() => false, 4);
         toPayer.QueuedBytes = 0;
         Assert.True(s.Kit.RunUntil(() => !ticket.Pending, 2));
@@ -76,7 +74,6 @@ public partial class BodyHoldTests
         s.Payer.WorldGone = true;
         Assert.True(s.Kit.RunUntil(() => s.Outcomes.Count == 2, 10));
         Assert.Equal(HoldOutcomeKind.Ended, s.Outcomes[1]);
-        // Only ~6s remained at commit, plus C=2s => ~8s, well short of S+C=12s.
         Assert.InRange(s.Kit.Elapsed - committed, 7.5, 8.6);
     }
 
@@ -89,7 +86,6 @@ public partial class BodyHoldTests
         var ticket = s.Request(4);
         Assert.True(s.Kit.RunUntil(() => s.Debits == 1, 3));
 
-        // Deliver a Committed frame whose deadline is far ahead of local WorldTime + S (e.g. clock skew).
         var serverConn = s.Payer.Protocol.Connection(s.Payer.Protocol.Server);
         var skewed = new HoldFrame
         {
@@ -103,7 +99,6 @@ public partial class BodyHoldTests
 
         Assert.True(s.Kit.RunUntil(() => s.Outcomes.Count == 2, 8));
         Assert.Equal(HoldOutcomeKind.Ended, s.Outcomes[1]);
-        // Clamped to S (4) + C (2) = 6s, never 52s.
         Assert.InRange(s.Kit.Elapsed - committed, 5.8, 6.2);
     }
 }

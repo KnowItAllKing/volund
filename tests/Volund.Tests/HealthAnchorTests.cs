@@ -25,8 +25,6 @@ public class HealthAnchorTests
         Assert.Contains(floorFault.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Degrade");
     }
 
-    // The floor hook's fallback rests on this: when Harmony throws for an optional hook, Install hands the exception to
-    // the caller's failure callback.
     [Fact]
     public void AnOptionalHookFailureReachesTheCallersFailureCallback()
     {
@@ -63,7 +61,6 @@ public class HealthAnchorTests
             && i.Operand is MethodReference m && m.FullName == apply.FullName && m.Resolve() == apply;
         int anchor = HealthRewrite.CallIndex(code, CallsApply, HealthDependencies.Apply, 1);
         code.RemoveAt(anchor);
-        // Publishing check results no longer clears a recorded fault, so start from a reset.
         ServiceStates.Reset(Registry.Catalog.Main.Services.Select(s => s.Id));
         ServiceStates.Publish(new[] { new ServiceStatus(ServiceNames.Health, ServiceState.Available, null, ""),
             new ServiceStatus(ServiceNames.Motion, ServiceState.Available, null, "") });

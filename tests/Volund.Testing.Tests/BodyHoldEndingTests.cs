@@ -106,7 +106,6 @@ public partial class BodyHoldTests
         AssertEnding(kept, ticket, "Refused here", false, false);
     }
 
-    // Clients raise no ending, also when their own service stops with live tickets.
     [Fact]
     public void ClientsRaiseNoEndingWhenTheirServiceStops()
     {
@@ -122,8 +121,6 @@ public partial class BodyHoldTests
         Assert.Empty(clientReports);
     }
 
-    // A renewal is a drive grant too. An owner that reports Started for the paid revision before any full grant reached
-    // it is then driven by renewals alone, and its ending still says a grant was sent.
     [Fact]
     public void ARenewalAloneCountsAsADriveGrant()
     {
@@ -153,7 +150,6 @@ public partial class BodyHoldTests
         AssertEnding(reports, ticket, "Released", true, true);
     }
 
-    // Each drive grant the server sent the body's owner for one operation: true for a renewal, false for a full grant.
     private static List<bool> SentToOwner(Setup s, Guid id)
     {
         var sent = new List<bool>();

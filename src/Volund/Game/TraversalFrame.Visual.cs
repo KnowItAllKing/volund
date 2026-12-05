@@ -79,7 +79,6 @@ namespace Volund.Game
             var f = new Vector3(tangent.X, tangent.Y, tangent.Z);
             if (!(n.sqrMagnitude > .99f && f.sqrMagnitude > .99f && Mathf.Abs(Vector3.Dot(n, f)) < .02f)) return;
             long end = (long)(expiry * 1000);
-            // Publish changes in world-space offset and direction, never the physics root.
             if ((off - offset).sqrMagnitude > .0001f || (f - facing).sqrMagnitude > .0004f ||
                 (n - up).sqrMagnitude > .0004f || end != expires)
             {

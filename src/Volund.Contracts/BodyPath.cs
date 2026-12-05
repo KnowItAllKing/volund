@@ -119,17 +119,12 @@ namespace Volund.Bodies
         {
             if (Player == 0 || player != Player)
                 return false;
-            // closestAtOrigin is measured on the live collider at the translated launch point.
             var initial = Origin - PlayerPosition - (closestAtOrigin - playerPosition);
             var outward = Current - closestNow;
-            // The nearest point on the live collider defines a separating plane for the proposed
-            // movement and its landing. A caster who steps across that plane loses the exception.
             float launchRadius = _initialRadius ?? radius;
             if (!(initial.LengthSquared() < launchRadius * launchRadius && Vector3.Dot(Direction, outward) > 0))
                 return false;
             if (Vector3.Dot(landing - Current, outward) >= -.0001f) return true;
-            // Near the rounded foot of a capsule, the floor under a tilted drop can be on the
-            // other side of the tangent plane. Prove the whole column stays beside the player.
             var lateral = Current - closestOnColumn;
             lateral.Y = 0;
             return lateral.LengthSquared() > footprint * footprint && Vector3.Dot(Direction, lateral) > 0 &&

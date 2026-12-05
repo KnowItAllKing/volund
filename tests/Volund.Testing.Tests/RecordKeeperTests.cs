@@ -6,7 +6,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Keeper invariants, malformed or forged keepers, latches, set-aside-only worlds, faulted saves and the kit chunk model.
 public class RecordKeeperTests
 {
     private static readonly Source Source = new("example", "keeper");
@@ -110,8 +109,6 @@ public class RecordKeeperTests
         }
 
         kit.SaveWorld();
-        // The repair restores exactly what was saved before, so the kit's content comparison may see no change; the
-        // reload below shows what counts: one sound keeper.
         Assert.Equal(1, kit.RecordKeeperCount);
         Assert.Equal(0, kit.RecordVehicleCount);
         var repaired = (KitObject)kit.Book.Keeper;
@@ -205,7 +202,6 @@ public class RecordKeeperTests
         Assert.Equal(new HashSet<object> { k2, k3 }, fake.SweptQuarantine);
         Assert.Empty(fake.Writes);
 
-        // End-to-end in NetKit: three keepers at load leave one after save and restart, even if an extra was moved and disguised.
         var kit = new NetKit(0);
         Steps(kit);
         kit.Server.Records(Source);
@@ -263,7 +259,6 @@ public class RecordKeeperTests
         }
         else
         {
-            // Non-persistent objects are not saved by the game; exercise Book.Open directly via RecordKit.
             var fake = new ScriptedVehicles();
             var transient = new object();
             fake.Saved.Add((transient, null, 0L, "", Array.Empty<byte>()));
@@ -319,7 +314,6 @@ public class RecordKeeperTests
         Assert.NotSame(inStorage, kit.Book.Keeper);
         Assert.Equal(kit.Server.Peer, ((KitObject)kit.Book.Keeper).OwnerSeenBy(kit.Server));
 
-        // The real keeper is never replicated to a client positioned at Storage.
         client.ReferencePosition = Storage;
         Steps(kit, 40);
         Assert.Null(((KitObject)kit.Book.Keeper).PositionSeenBy(client));
@@ -374,7 +368,6 @@ public class RecordKeeperTests
         Assert.Equal(1, kit.RecordKeeperCount);
         Assert.Equal(1, kit.RecordVehicleCount);
 
-        // Two conflicting copies of the sole latch with no rows or keeper: swept and stays gone across restart.
         var fresh = new NetKit(0);
         fresh.RecordProtectionAvailable = false;
         fresh.CrashServer();
@@ -437,7 +430,6 @@ public class RecordKeeperTests
         Assert.Equal(1, kit.RecordKeeperCount);
         Assert.False(kit.Server.Records(Source).TryRead(RecordSubject.World, out _));
 
-        // When record protection never opened a book, a save creates no keeper.
         var unprotected = new NetKit(0) { RecordProtectionAvailable = false };
         unprotected.CrashServer();
         unprotected.SaveWorld();
@@ -472,7 +464,6 @@ public class RecordKeeperTests
     {
         var kit = new NetKit(0) { RecordProtectionAvailable = false };
         kit.CrashServer();
-        // A persistent object outside Storage does not cause the storage chunk to be written.
         kit.Spawn("Rock", Vector3.Zero, null);
         kit.SaveWorld();
         Assert.False(kit.StorageChunkWritten);
@@ -482,12 +473,10 @@ public class RecordKeeperTests
         kit.SaveWorld();
         Assert.True(kit.StorageChunkWritten);
 
-        // Update storage and save again; the stored chunk updates to the latest written version.
         row.Data["v"] = new byte[] { 2 };
         kit.SaveWorld();
         Assert.True(kit.StorageChunkWritten);
 
-        // Removing the last storage object leaves the chunk unwritten and reloads the last written copy (2, not 1).
         RemoveObject(kit, row);
         kit.SaveWorld();
         Assert.False(kit.StorageChunkWritten);
@@ -495,7 +484,6 @@ public class RecordKeeperTests
         var reloaded = Assert.Single(Enumerable.Range(0, kit.RecordVehicleCount).Select(kit.RecordVehicle));
         Assert.Equal(new byte[] { 2 }, reloaded.Data["v"]);
 
-        // Switching worlds clears the remembered storage chunk.
         kit.SwitchWorld(2);
         kit.SaveWorld();
         Assert.False(kit.StorageChunkWritten);

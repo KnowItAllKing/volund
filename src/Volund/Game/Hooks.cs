@@ -7,21 +7,13 @@ using Volund.Registry;
 
 namespace Volund.Game
 {
-    /// <summary>
-    /// The only place Volund installs Harmony patches, and only on declared <see cref="MethodDependency"/> entries
-    /// that passed the self-check, for a service that lists the entry and is usable. Attribute patches and
-    /// <c>PatchAll</c> are not used (the coverage check rejects them), so every patched game method appears in the
-    /// registry and a broken one disables only its own services. Each service patches under its own Harmony id.
-    /// </summary>
     internal static class Hooks
     {
         private static readonly Dictionary<string, Harmony> s_harmony = new Dictionary<string, Harmony>();
 
-        /// <summary>Installs a prefix. Returns null (and logs why) when the service or target is not usable.</summary>
         internal static Hook Prefix(Service service, MethodDependency target, MethodInfo patch, int priority = Priority.Normal) =>
             Install(service, target, patch, priority, isPrefix: true);
 
-        /// <summary>Installs a postfix. Returns null (and logs why) when the service or target is not usable.</summary>
         internal static Hook Postfix(Service service, MethodDependency target, MethodInfo patch, int priority = Priority.Normal,
             Action<Exception> optionalFailure = null) =>
             Install(service, target, patch, priority, isPrefix: false, optionalFailure: optionalFailure);
@@ -78,7 +70,6 @@ namespace Volund.Game
             s_harmony.Remove(service.Id);
         }
 
-        /// <summary>Removes every patch Volund installed (plugin teardown).</summary>
         internal static void UnpatchAll()
         {
             foreach (Harmony h in s_harmony.Values)
@@ -96,7 +87,6 @@ namespace Volund.Game
         }
     }
 
-    /// <summary>An installed patch; dispose to remove it.</summary>
     internal sealed class Hook : IDisposable
     {
         private Harmony _harmony;

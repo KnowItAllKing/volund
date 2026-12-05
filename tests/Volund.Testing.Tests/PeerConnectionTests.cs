@@ -38,8 +38,6 @@ public class PeerConnectionTests
         Assert.Equal(201, kit.Server.RelayDrops);
     }
 
-    // A relay the queue limit admits is never refused by the per-sender share alone: a sender's first frame to a
-    // destination each second passes, however many clients share the destination's limits.
     [Theory]
     [InlineData(2, 8000)]
     [InlineData(4, 8000)]
@@ -63,7 +61,6 @@ public class PeerConnectionTests
         }
         Assert.All(seen, m => Assert.Equal((a.Peer, payload), (m.Sender, m.Payload.Length)));
         Assert.Equal(0, kit.Server.RelayDrops);
-        // Beyond the first frame the share applies again, and a drop is counted only on the server.
         Assert.Equal(SendResult.Sent, sender.ToPeer(target.Peer, new byte[payload]));
         Assert.Equal(SendResult.Sent, sender.ToPeer(target.Peer, new byte[payload]));
         for (int i = 0; i < 5; i++) kit.Step();
@@ -82,7 +79,6 @@ public class PeerConnectionTests
         var senders = kit.Clients.Take(3).Select(c => c.Open(Source, 8192, _ => { })).ToList();
         using var receiver = target.Open(Source, 8192, seen.Add);
         kit.Step(); kit.Step();
-        // Each frame alone fills half the destination's 16,384-byte total, so the third sender's comes after it is spent.
         for (int i = 0; i < 3; i++)
         {
             Assert.Equal(SendResult.Sent, senders[i].ToPeer(target.Peer, new byte[8000]));
@@ -103,7 +99,6 @@ public class PeerConnectionTests
         using var sender = a.Open(Source, 8192, _ => { });
         using var receiver = target.Open(Source, 8192, seen.Add);
         kit.Step(); kit.Step();
-        // Frame: 11-byte header, the channel key, the payload and an 8-byte sender stamp, against the 8,128-byte queue limit.
         int largest = 8128 - 11 - System.Text.Encoding.UTF8.GetByteCount("11/mod.examplechannel") - 8;
         Assert.Equal(SendResult.TooLarge, sender.ToPeer(target.Peer, new byte[largest + 1]));
         Assert.Equal(SendResult.Sent, sender.ToServer(new byte[largest + 1]));
@@ -247,9 +242,9 @@ public class PeerConnectionTests
     }
 
     [Theory]
-    [InlineData(4)] // stamped application message
-    [InlineData(7)] // membership announcement
-    [InlineData(8)] // departure
+    [InlineData(4)]
+    [InlineData(7)]
+    [InlineData(8)]
     public void DelayedFramesFromAnOlderGenerationCannotReplaceTheCurrentSender(byte kind)
     {
         var kit = new NetKit(2);
@@ -369,8 +364,6 @@ public class PeerConnectionTests
         Assert.Equal(2, seen.Count);
         kit.Connect(later);
         for (int i = 0; i < 4; i++) kit.Step();
-        // 12,080 of the destination's 16,384 bytes are spent: the newcomer's first frame passes, its second would pass
-        // its own share (8,192) but not the destination's remaining total.
         var channel = later.Open(Source, 7000, _ => { });
         channel.ToPeer(target.Peer, new byte[3000]);
         channel.ToPeer(target.Peer, new byte[3000]);

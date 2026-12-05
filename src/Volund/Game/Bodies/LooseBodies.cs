@@ -234,7 +234,6 @@ namespace Volund.Game
             {
                 get
                 {
-                    // An outage of the service is a fault, not a change of owner.
                     if (!Api.IsUsable(ServiceNames.LooseBodies)) return MotionEnd.Faulted;
                     if (!HandoffReady(_item, out _) || _view != _item.GetComponent<ZNetView>() || !ReferenceEquals(_zdo, C.ViewData.Call(_view)) ||
                         !EqualityComparer<ZDOID>.Default.Equals(_id, B.Identity.Get(_zdo)) ||
@@ -263,7 +262,6 @@ namespace Volund.Game
                 if (!_capturedSupport)
                 {
                     _capturedSupport = true;
-                    // A stationary collider on another layer can support this drop if its actual shape touches it.
                     if (!grounded && B.Sweep.Call(_body, Vector3.down, out ground, .06f, QueryTriggerInteraction.Ignore) &&
                         ground.rigidbody == null && ground.normal.y > .05f && ground.collider.GetComponentInParent<Ship>() == null)
                     {

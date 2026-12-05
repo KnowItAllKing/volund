@@ -20,7 +20,6 @@ namespace Volund
         public CreditTag(long playerId, Source source, string marker = null)
         { PlayerId = playerId; Source = source; Marker = marker ?? string.Empty; }
 
-        // Escape the separator so different GUID/name pairs always have different keys.
         internal string Key => Source.PluginGuid.Replace("%", "%25").Replace("/", "%2F") + "/" +
             Source.Name.Replace("%", "%25").Replace("/", "%2F");
         /// <summary>Equal when the player, the source (GUID and name, see <see cref="Volund.Source"/>) and the marker are equal.</summary>
@@ -132,7 +131,6 @@ namespace Volund.Control
     {
         internal const string Key = "volund.health.credit.v1";
         internal const int LedgerBytes = 1024, MaxEntries = 16;
-        // Death flag, GUID, victim facts, contribution table, and an empty effect table.
         private const int VictimFactsBytes = 9;
         internal const int MaxBytes = 61 + VictimFactsBytes + LedgerBytes + 1;
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
@@ -243,7 +241,6 @@ namespace Volund.Control
 
         private static string ReadText(BinaryReader reader, int limit)
         {
-            // Each bounded string written by BinaryWriter has a one-byte length prefix.
             int length = reader.ReadByte();
             if (length > limit) throw new FormatException("Oversized credit field.");
             byte[] bytes = reader.ReadBytes(length);

@@ -103,7 +103,6 @@ public class OwnerLifecycleTests
     {
         var k = World(); var c = k.Clients[0]; var o = k.Spawn("body", default, c);
         Assert.True(k.RunUntilServerHas(o));
-        // The server republishes a changed identity to its client at most once a second.
         Assert.True(k.RunUntilServerHasCharacter(c));
         k.RunUntil(() => false, 1.1f);
         k.Server.TryIdentify(c.Peer, out var who);
@@ -141,7 +140,7 @@ public class OwnerLifecycleTests
         var t = c.Requests.Send(Key, o.Key, Payload, 2, answers.Add);
         Assert.True(k.RunUntil(() => ran, 1));
         k.Step();
-        k.Step(2); // Deliver the pending final before the requester's timeout sweep.
+        k.Step(2);
         Assert.False(t.Pending);
         Assert.Equal(OwnerAnswerKind.NoAnswer, Assert.Single(answers).Kind);
     }

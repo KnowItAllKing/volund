@@ -47,8 +47,6 @@ public class KeptFlushTests
         return p;
     }
 
-    // When a transmit faults the peer channel (Available becomes false and returns false) during FlushKept
-    // or FlushBeforeSync, or when Update runs after !Available, kept frames must drop with Unavailable, not SessionEnded.
     [Fact]
     public void TransmitFaultDuringFlushDropsKeptFramesWithUnavailableNotSessionEnded()
     {
@@ -63,7 +61,6 @@ public class KeptFlushTests
         Assert.Equal(SendResult.Queued, ch.ToPeer(c2, new byte[] { 2 }, 5, tag: "p2-b"));
         Assert.Equal(SendResult.Queued, ch.ToPeer(c3, new byte[] { 3 }, 5, tag: "p3-a"));
 
-        // Model PeerNetwork.Transmit catching an exception via ServiceGate.Run: PeerChannel faults -> Available=false, returns false.
         t.Queue = 0;
         t.OnTransmit = (_, _) => { t.Available = false; return false; };
         p.Update();
@@ -92,7 +89,6 @@ public class KeptFlushTests
         Assert.Equal(KeptDropReason.Unavailable, drop.Reason);
     }
 
-    // FlushBeforeSync must do nothing when !transport.Available (no queue read, no transmit, no expiry drop).
     [Fact]
     public void FlushBeforeSyncDoesNothingWhenUnavailable()
     {
@@ -114,7 +110,6 @@ public class KeptFlushTests
         Assert.Equal(1, p.KeptCount);
     }
 
-    // FlushBeforeSync must not flush re-entrantly while inside a callback.
     [Fact]
     public void FlushBeforeSyncSkipsWhileInsideCallback()
     {
@@ -139,14 +134,12 @@ public class KeptFlushTests
         Assert.Equal(SendResult.Queued, ch.ToPeer(c, new byte[] { 1 }, 0.5));
         Assert.Equal(SendResult.Queued, ch.ToPeer(c, new byte[] { 2 }, 5));
         t.Now = 0.6;
-        // First frame expires and triggers OnDropped inside callback; second frame must not flush from FlushBeforeSync inside that callback.
         p.Update();
         Assert.True(checkedInCallback);
         Assert.Equal(0, sentInside);
         Assert.Equal(1, p.KeptCount);
     }
 
-    // Library replies are exempt from consumer SyncAllowance in FlushBeforeSync.
     [Fact]
     public void LibraryRepliesFlushBeforeSyncEvenWhenConsumerAllowanceExhausted()
     {
@@ -157,7 +150,6 @@ public class KeptFlushTests
         using var lib = p.Open(Lib, 128, _ => { });
         var c = p.Connection(2);
 
-        // Exhaust the 4,096 B consumer burst (and into debt).
         for (int i = 0; i < 10; i++)
             Assert.Equal(SendResult.Queued, consumer.ToPeer(c, new byte[600], 30));
         t.Queue = 0;
@@ -165,9 +157,8 @@ public class KeptFlushTests
         t.Queue = 0;
         int before = t.Sent.Count;
         p.FlushBeforeSync(2);
-        Assert.Equal(before, t.Sent.Count); // consumer allowance <= 0
+        Assert.Equal(before, t.Sent.Count);
 
-        // Queue a library reply while queue is full, then open room: FlushBeforeSync must send the library reply immediately.
         t.Queue = 10240;
         Assert.Equal(SendResult.Queued, lib.ToPeerKept(c, new byte[] { 77 }, 5));
         t.Queue = 0;
@@ -177,7 +168,6 @@ public class KeptFlushTests
         Assert.Equal(1, p.LibraryKeptSent);
     }
 
-    // SyncAllowance is capped at SyncFlushBurst (4,096 B) even after a long idle period.
     [Fact]
     public void SyncAllowanceIsCappedAtBurstAfterLongIdle()
     {
@@ -187,7 +177,6 @@ public class KeptFlushTests
         using var consumer = p.Open(Source, 1000, _ => { }, new ChannelOptions { KeepSeconds = 30 });
         var c = p.Connection(2);
 
-        // Prime SyncAllowanceAt at t=0, then sit idle for 60 seconds (would accumulate 122,880 B if uncapped).
         Assert.Equal(SendResult.Queued, consumer.ToPeer(c, new byte[600], 30));
         t.Queue = 0;
         p.FlushBeforeSync(2);
@@ -198,11 +187,9 @@ public class KeptFlushTests
         t.Queue = 0;
         int before = t.Sent.Count;
         p.FlushBeforeSync(2);
-        // 693 B each on wire: burst 4,096 allows 6 frames (6 * 693 = 4,158, into debt), never all 12.
         Assert.Equal(6, t.Sent.Count - before);
     }
 
-    // Per-send ToPeer rejects a stale PeerConnection after Relog with the same peer ID.
     [Fact]
     public void PerSendRejectsStaleConnectionHandleAfterPeerIdReuse()
     {
@@ -225,7 +212,6 @@ public class KeptFlushTests
         Assert.Empty(seen);
     }
 
-    // Replacing a key works when the per-connection frame/byte budget is full across two channels.
     [Fact]
     public void ReplacingWorksAtFullPerConnectionFrameAndByteBudget()
     {
@@ -239,7 +225,6 @@ public class KeptFlushTests
         var c = kit.Server.Protocol.Connection(client.Peer);
         kit.Link(kit.Server, client).QueuedBytes = 10240;
 
-        // Fill connection frame budget (32 + 32 = 64 frames).
         for (int i = 0; i < 32; i++)
         {
             Assert.Equal(SendResult.Queued, a.ToPeer(c, One, 5, "a" + i, i));
@@ -250,7 +235,6 @@ public class KeptFlushTests
         kit.Step();
         Assert.Equal((KeptDropReason.Replaced, 0), (Assert.Single(drops).Reason, (int)drops[0].Tag));
 
-        // Drain and repeat for the 65,536-byte connection budget (32,768 + 32,768).
         kit.Link(kit.Server, client).QueuedBytes = 0;
         for (int i = 0; i < 10; i++) kit.Step();
         drops.Clear();
@@ -270,7 +254,6 @@ public class KeptFlushTests
         Assert.Equal((KeptDropReason.Replaced, 0), (Assert.Single(drops).Reason, (int)drops[0].Tag));
     }
 
-    // DropKeptWhileUnavailable does nothing while inside a callback.
     [Fact]
     public void DropKeptWhileUnavailableSkipsInsideCallback()
     {
@@ -300,7 +283,6 @@ public class KeptFlushTests
         Assert.Equal(1, keptAfterInsideCall);
     }
 
-    // NetKit captures ChannelOptions.OnSent when opening the channel.
     [Fact]
     public void OnSentCallbackIsCapturedWhenTheChannelOpens()
     {
@@ -319,7 +301,6 @@ public class KeptFlushTests
         Assert.Equal((1, 0), (original, replacement));
     }
 
-    // Channel.Kept drops to 0 when kept frames are cleared by Disconnect, Reset, or DropKeptWhileUnavailable.
     [Fact]
     public void ChannelKeptReturnsToZeroAfterLinkDropResetAndUnavailable()
     {
@@ -339,7 +320,6 @@ public class KeptFlushTests
         Assert.Equal(0, ch.Kept);
     }
 
-    // RoundTripJitterSeconds > 0 changes ack drain timing relative to zero jitter.
     [Fact]
     public void RoundTripJitterVariesAckTiming()
     {
@@ -357,7 +337,6 @@ public class KeptFlushTests
         Assert.NotEqual(TraceQueue(0), TraceQueue(0.08));
     }
 
-    // SyncFrame uses strict > 0.05f (at 40 fps / 0.025 s frame, 2 frames = 0.05f does NOT trigger; 3rd frame does).
     [Fact]
     public void SyncTimerRequiresStrictlyGreaterThanPoint05Seconds()
     {
@@ -367,14 +346,10 @@ public class KeptFlushTests
         link.QueuedBytes = 9000;
         link.StartSyncRefill(100000);
         long start = link.SyncChecks;
-        // At 0.025 s/frame: Frame 1 checks peer (syncTimer=0.025), Frame 2 reaches 0.050 (strict > 0.05f is false),
-        // Frame 3 reaches 0.075 (> 0.05f arms nextSyncPeer=0), Frame 4 checks peer -> 3 frames/cycle (~53 checks in 160).
-        // With >= 0.05f, Frame 2 arms immediately -> 2 frames/cycle (~80 checks in 160).
         for (int i = 0; i < 160; i++) kit.Step(0.025f);
         Assert.InRange(link.SyncChecks - start, 51, 55);
     }
 
-    // Server-to-client frames in Game mode arrive no earlier than RoundTripSeconds / 2 after leaving the socket.
     [Fact]
     public void GameModeServerToClientFramesWaitAtLeastHalfRoundTrip()
     {
@@ -393,7 +368,6 @@ public class KeptFlushTests
         Assert.True(arrivedAt - sentAt >= 0.2 - 1e-6, $"arrived in {arrivedAt - sentAt:F3} s, expected >= 0.2 s");
     }
 
-    // JoinRoutedBytes queues routed bytes immediately on join and delays world sync.
     [Fact]
     public void JoinRoutedBytesQueuesAtJoinAndDelaysSync()
     {
@@ -409,7 +383,6 @@ public class KeptFlushTests
         }
         double t0 = TimeSync(without);
         double t1 = TimeSync(with);
-        // 500 KB at 153,600 B/s adds ~3.25 s before sync can resume.
         Assert.True(t1 - t0 >= 2.5, $"with={t1:F2}s vs without={t0:F2}s");
     }
 }

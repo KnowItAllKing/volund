@@ -112,7 +112,6 @@ public partial class BodyHoldTests
         var fromPayer = s.Kit.Server.Protocol.Connection(s.Payer.Peer);
         var unrelated = new HoldFrame { Op = HoldOp.Release, Session = s.Kit.Server.Peer, WorldUid = s.Kit.WorldUid,
             Target = s.Body.Key, Id = t.Id, Revision = terms.Revision };
-        // A receipt belongs only to the payer. A server-side decision with an unrelated key leaves the reservation in place.
         s.ServerScope.Receive(fromPayer, false, unrelated);
         Assert.Equal(1, CountEntries(s.ServerScope, "operations"));
         var instruction = unrelated.Copy(HoldOp.Revoke);
@@ -212,7 +211,6 @@ public partial class BodyHoldTests
         Assert.NotNull(s.Body.DataSeenBy(s.Payer, HoldNote.Name));
         s.Kit.RemoveData(s.Body, s.Owner, "other");
         Assert.True(s.ServerScope.Release(s.O.Last.HoldId));
-        // Native movement after release produces a full object update from the owner.
         Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Owner, HoldNote.Name) == null, 1));
         s.Kit.SetPosition(s.Body, s.Owner, new Vector3(5, 0, 0));
         Assert.True(s.Kit.RunUntil(() => s.Body.PositionSeenBy(s.Payer)?.X == 5, 1));

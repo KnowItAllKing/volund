@@ -6,7 +6,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// How long the server keeps a hold reply that found no queue room, and which replies it keeps.
 public class BodyHoldReplyKeepTests
 {
     private static readonly Source HoldSource = new("example.replies", "holds");
@@ -32,8 +31,6 @@ public class BodyHoldReplyKeepTests
         return (kit, owner, payer, body);
     }
 
-    // A kept reply waits at most 3P + C, the time its requester still waits for it: with the default rules it is
-    // dropped five seconds after it was kept, not at the channel layer's 30-second ceiling.
     [Theory]
     [InlineData(1, 2, 5)]
     [InlineData(.5, 2, 3.5)]
@@ -58,8 +55,6 @@ public class BodyHoldReplyKeepTests
         Assert.Equal(0, kit.Server.Protocol.KeptCount);
     }
 
-    // Only the one Committed made when the hold started is kept. The answers to the payer's repeated queries are not:
-    // they would otherwise fill the reply reserve of that connection within four seconds of a blocked queue.
     [Fact]
     public void AnswersToRepeatedQueriesAreNotKeptBesideTheOneCommitted()
     {

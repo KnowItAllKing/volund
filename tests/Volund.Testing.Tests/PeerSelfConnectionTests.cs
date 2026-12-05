@@ -4,7 +4,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Client self TryConnection must agree with the send path across handshake, server version mismatch, transport outage and disconnect.
 public class PeerSelfConnectionTests
 {
     private static readonly Source Probe = new("example.peers", "self");

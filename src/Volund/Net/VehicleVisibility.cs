@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace Volund.Net
 {
-    // Work is proportional to candidates for this peer. The set of private IDs is never enumerated.
     internal sealed class VehicleVisibility<TId, TObject>
     {
         internal readonly HashSet<TId> Ids = new HashSet<TId>();

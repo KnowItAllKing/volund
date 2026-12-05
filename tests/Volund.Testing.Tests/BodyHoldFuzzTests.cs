@@ -7,8 +7,6 @@ using Xunit.Abstractions;
 
 namespace Volund.Tests;
 
-// Randomised schedules with link delay, jitter, duplication, reordering, loss, held links, handoffs written on either
-// side, rebuilds, relogs and clock offsets, against the kit's one-driver, deadline and payment monitors.
 public class BodyHoldFuzzTests
 {
     private readonly ITestOutputHelper output;
@@ -159,7 +157,6 @@ public class BodyHoldFuzzTests
             foreach (var c in kit.Clients)
                 foreach (var l in new[] { kit.Link(kit.Server, c), kit.Link(c, kit.Server) })
                 { l.Loss = 0; l.Duplicate = 0; l.Reorder = 0; }
-            // A paid ticket's local cutoff is its duration plus three setup phases, a confirmation and 60 seconds.
             kit.RunUntil(() => tickets.All(t => !t.T.Pending), 75);
         }
         catch (InvalidOperationException e)

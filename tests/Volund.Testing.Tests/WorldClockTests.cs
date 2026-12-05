@@ -17,8 +17,6 @@ public class WorldClockTests
         Assert.Throws<ArgumentNullException>(() => Schedule.Slot(0, null, 0));
     }
 
-    // The game saves its clock with the world and reads it back on load, so a crash or a restored backup steps world
-    // time back; an orderly restart saves first and continues.
     [Fact]
     public void ACrashOrRestoreStepsWorldTimeBackToTheSavedClock()
     {
@@ -36,7 +34,6 @@ public class WorldClockTests
         Assert.Equal(savedTime, kit.WorldTime);
         Assert.True(kit.WorldTime < before - 6);
         Assert.Equal(savedTime, kit.Server.Clock.RawNow);
-        // A client follows the server's clock once it hears it again.
         Assert.True(kit.RunUntil(() => client.Clock.RawNow is double t && t < before, 5));
         kit.RunUntil(() => false, 2);
         double running = kit.WorldTime;

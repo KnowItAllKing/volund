@@ -7,11 +7,6 @@ using Volund.Checking;
 
 namespace Volund.Check
 {
-    /// <summary>
-    /// The committed body-fingerprint baseline (<c>src/Volund/Registry/baseline.json</c>): for each method entry, the
-    /// fingerprint of its body in the last game build that was checked and blessed, plus that build's identity.
-    /// Written only by <c>--update-baseline</c>, deliberately.
-    /// </summary>
     internal sealed class Baseline
     {
         internal const int Schema = 1;
@@ -19,7 +14,6 @@ namespace Volund.Check
         internal GameIdentity Game = new GameIdentity();
         internal SortedDictionary<string, MethodFingerprint> Methods = new SortedDictionary<string, MethodFingerprint>(System.StringComparer.Ordinal);
 
-        /// <summary>Loads a baseline; null when the file does not exist. Throws on a malformed file.</summary>
         internal static Baseline Load(string path)
         {
             if (path == null || !File.Exists(path)) return null;

@@ -6,7 +6,6 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Tests
 {
-    /// <summary>The real registry: well-formed, findable, free of consumer vocabulary, and resolving against the game.</summary>
     [Collection(SerialState.Name)]
     public class RegistryTests
     {
@@ -172,7 +171,6 @@ namespace Volund.Tests
                 Assert.True(m.Success, $"{d.Id}: unexpected declaration location '{d.DeclaredAt}'");
                 string[] lines = File.ReadAllLines(Path.Combine(root, m.Groups[1].Value));
                 int line = int.Parse(m.Groups[2].Value);
-                // The compiler records the line of the call's closing argument; the id is on or just above it.
                 string window = string.Join("\n", lines.Skip(Math.Max(0, line - 8)).Take(8));
                 Assert.True(window.Contains("\"" + d.Id + "\""), $"{d.Id}: id not found near {d.DeclaredAt}");
                 Assert.Contains(".", d.Handle);
@@ -241,7 +239,6 @@ namespace Volund.Tests
             Assert.DoesNotContain("Publicize", csproj);
         }
 
-        /// <summary>The plugin id is written in exactly one place.</summary>
         [Fact]
         public void PluginIdIsDefinedExactlyOnce()
         {
@@ -259,15 +256,11 @@ namespace Volund.Tests
             Assert.Equal(PluginIdentity.Guid, Api.PluginGuid);
         }
 
-        /// <summary>
-        /// The seeded registry against the real game assemblies, when the configured Managed assemblies are available. A failure
-        /// here after a game update means: follow docs/volund-update-runbook.md.
-        /// </summary>
         [Fact]
         public void RealGameResolvesEverySeededEntry()
         {
             string managed = RegistryTests.Managed;
-            if (!File.Exists(Path.Combine(managed, "assembly_valheim.dll"))) return; // no game references on this machine
+            if (!File.Exists(Path.Combine(managed, "assembly_valheim.dll"))) return;
             using var view = new CecilView(managed);
             string baselinePath = Path.Combine(RepoRoot(), "src", "Volund", "Registry", "baseline.json");
             CheckReport report = OfflineChecker.Run(Catalog.Main, view, Baseline.Load(baselinePath), baselinePath);
@@ -276,19 +269,18 @@ namespace Volund.Tests
             Assert.All(report.Results.Where(r => r.Entry is MethodDependency), r =>
             {
                 if (r.Native is Mono.Cecil.MethodDefinition method && (method.IsInternalCall || method.IsAbstract))
-                    Assert.Equal(BodyStatus.NoBody, r.Body.Status); // Native calls and interface declarations have no managed body.
+                    Assert.Equal(BodyStatus.NoBody, r.Body.Status);
                 else Assert.NotNull(r.Body?.Current);
             });
         }
     }
 
-    /// <summary>The release guard and the coverage scan, on fake Volund builds.</summary>
     public class ReleaseAndCoverageTests
     {
         [Fact]
         public void ReleaseGuardRefusesThePlaceholder()
         {
-            Assert.Equal("knowitallking" + ".volund", PluginIdentity.Guid); // the publisher id, not a placeholder
+            Assert.Equal("knowitallking" + ".volund", PluginIdentity.Guid);
             Assert.Null(ReleaseGuard.Evaluate(PluginIdentity.Guid));
             Assert.NotNull(ReleaseGuard.Evaluate(PluginIdentity.PlaceholderPrefix + "volund"));
             Assert.NotNull(ReleaseGuard.Evaluate("placeholder.anything"));
@@ -309,7 +301,7 @@ namespace Volund.Tests
         public void ReleaseGuardMatchesTheConfiguredIdentityOfTheBuiltPlugin()
         {
             string dll = Path.Combine(RegistryTests.RepoRoot(), "src", "Volund", "bin", RegistryTests.Configuration, "Volund.dll");
-            if (!File.Exists(dll)) return; // Volund not built on this machine
+            if (!File.Exists(dll)) return;
             int expected = ReleaseGuard.Evaluate(PluginIdentity.Guid) == null ? CheckReport.ExitOk : CheckReport.ExitPlaceholder;
             Assert.Equal(expected, Program.Run(new[] { "release-guard", "--volund", dll }, new StringWriter(), new StringWriter()));
         }

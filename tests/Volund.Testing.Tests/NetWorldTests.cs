@@ -5,7 +5,6 @@ namespace Volund.Tests;
 
 public class NetWorldTests
 {
-    // The server's store keeps an unchanged key's array when another key is set, as the game's does.
     [Fact]
     public void SettingOneKeyOnTheServerKeepsTheOtherKeysArrays()
     {

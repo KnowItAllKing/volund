@@ -1,14 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!--
-    In-game scenarios for Volund: a test-only BepInEx plugin that registers scenarios with an external test harness.
-    It is not part of Volund.slnx and never ships: scripts/package.sh does not stage it, and the release guard refuses
-    a staged scenario or harness assembly. See README.md.
-
-    The harness is not part of this repository. Two properties, with no default, say where its build is:
-      BenchHarnessDir  a folder holding the built Bench.Harness.dll (referenced, never copied)
-      BenchHooksDir    a folder holding the harness's source-only helpers (VolundHooks.cs is compiled in)
-    Set them on the command line (-p:BenchHarnessDir=...) or in the environment.
-  -->
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>Volund.Scenarios</AssemblyName>
@@ -18,7 +8,6 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <MSBuildWarningsAsMessages>MSB3277;MSB3243</MSBuildWarningsAsMessages>
-    <!-- The one place that names the harness's files; the bench's own layout is a change here only. -->
     <HarnessAssemblyFile>$([MSBuild]::EnsureTrailingSlash('$(BenchHarnessDir)'))Bench.Harness.dll</HarnessAssemblyFile>
     <HooksSourceFile>$([MSBuild]::EnsureTrailingSlash('$(BenchHooksDir)'))VolundHooks.cs</HooksSourceFile>
   </PropertyGroup>
@@ -48,7 +37,6 @@
     <Reference Include="$(LibDir)game/UnityEngine.PhysicsModule.dll" Private="false" />
   </ItemGroup>
 
-  <!-- Volund is deployed as its own plugin: referenced as a mod would, never copied into this plugin's folder. -->
   <ItemGroup>
     <ProjectReference Include="../../src/Volund/Volund.csproj" Private="false" />
     <ProjectReference Include="../../src/Volund.Contracts/Volund.Contracts.csproj" Private="false" />

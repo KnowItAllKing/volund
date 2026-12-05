@@ -7,10 +7,8 @@ using Volund.Registry;
 
 namespace Volund.Tests
 {
-    /// <summary>Compiles the fixture sources into assemblies on disk (for Cecil) and in memory (for reflection).</summary>
     internal static class Fixture
     {
-        /// <summary>The fake game's assembly name. Starts with "assembly_" so the coverage check treats it as game code.</summary>
         internal const string GameAssembly = "assembly_fakegame";
 
         private static readonly ConcurrentDictionary<string, string> s_dirs = new ConcurrentDictionary<string, string>();
@@ -23,7 +21,6 @@ namespace Volund.Tests
         internal static byte[] Compile(string assemblyName, string sourceFile, IEnumerable<string> symbols, params string[] referencePaths) =>
             CompileSource(assemblyName, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", sourceFile)), symbols, referencePaths);
 
-        /// <summary>Compiles C# source text into an assembly image.</summary>
         internal static byte[] CompileSource(string assemblyName, string source, IEnumerable<string> symbols, params string[] referencePaths)
         {
             var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest, preprocessorSymbols: symbols));
@@ -37,10 +34,6 @@ namespace Volund.Tests
             return ms.ToArray();
         }
 
-        /// <summary>
-        /// A folder holding the fake game compiled with the given symbols, as <c>assembly_fakegame.dll</c>, the way a
-        /// game's Managed folder holds the real one. Cached per symbol set.
-        /// </summary>
         internal static string GameDir(params string[] symbols)
         {
             string key = string.Join(",", symbols.OrderBy(s => s));
@@ -63,7 +56,6 @@ namespace Volund.Tests
 
         internal static string GamePath(params string[] symbols) => Path.Combine(GameDir(symbols), GameAssembly + ".dll");
 
-        /// <summary>The fake game loaded for reflection in its own load context, as the running game would be.</summary>
         internal static Assembly LoadGame(params string[] symbols)
         {
             var context = new AssemblyLoadContext("fakegame-" + Guid.NewGuid().ToString("N"), isCollectible: true);
@@ -71,7 +63,6 @@ namespace Volund.Tests
             return context.LoadFromStream(fs);
         }
 
-        /// <summary>A fake Volund build referencing the fake game, written to disk.</summary>
         internal static string FakeVolund(params string[] symbols)
         {
             string dir = Path.Combine(Path.GetTempPath(), "volund-tests", Guid.NewGuid().ToString("N"));
@@ -83,7 +74,6 @@ namespace Volund.Tests
         }
     }
 
-    /// <summary>Services of the fixture registry.</summary>
     internal static class FixtureServices
     {
         internal static readonly Service Walk = new Service("walk", "Walking replacement.");
@@ -92,7 +82,6 @@ namespace Volund.Tests
         internal static readonly IReadOnlyList<Service> All = new[] { Walk, Push, Extra };
     }
 
-    /// <summary>The fixture registry: what a library built on the fake game would declare.</summary>
     internal static class FixtureDependencies
     {
         private const string Game = Fixture.GameAssembly;

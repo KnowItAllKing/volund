@@ -46,8 +46,6 @@ public class FittedFootprintTests
         Assert.True(p.LargestResidual > Settings.MaxResidual);
     }
 
-    // The rightmost ray starts at x=0.200. A few millimetres to its right it sees
-    // the steep adjacent facet. All nine original witnesses still lie on the first face.
     private static SurfaceFootprintKit AtFacetBoundary()
     {
         var hinge = N.UnitX * .201f;
@@ -82,14 +80,14 @@ public class FittedFootprintTests
             Assert.Equal(up, normal);
             Assert.Equal(0, separation);
         }
-        p.CapsuleExtents += N.UnitY * .028f; // Six millimetres of displacement plus 28 mm of growth exceeds the skin.
+        p.CapsuleExtents += N.UnitY * .028f;
         Assert.Equal(SurfaceResult.Missing, Sample(p));
         Assert.Equal(R.FitRayAngle, p.LastRefusal);
     }
 
     [Theory]
-    [InlineData(-.20f, 0, R.SupportEndsAhead)] // Fixed terrain visible behind the rock.
-    [InlineData(0, 60, R.SupportEndsAhead)]    // Adjoining walkable rim.
+    [InlineData(-.20f, 0, R.SupportEndsAhead)]
+    [InlineData(0, 60, R.SupportEndsAhead)]
     [InlineData(0, 0, R.DifferentSupportGroup)]
     [InlineData(.15f, 60, R.DifferentSupportGroup)]
     public void AForeignLeadingHitCanOnlyRequestALandingCheck(float depth, float slope, R reason)
@@ -177,8 +175,6 @@ public class FittedFootprintTests
     [Fact]
     public void RetreatFromARefusedEdgeAfterASeparationCorrection()
     {
-        // Three joined facets of one rock, z = slope*x + intercept. The capsule is
-        // 0.92 m out from the rock, so changing the cast axis moves the measured foot.
         var p = new SurfaceFootprintKit { Center = new N(.442f, 0, .92f), Normal = N.Normalize(new N(.64f, 0, 1)) };
         p.DiscContact = (_, origin, axis) =>
         {
@@ -211,7 +207,6 @@ public class FittedFootprintTests
         p.Center += correction;
         Assert.Equal(SurfaceResult.Clear, p.SampleFitted(default, Settings, .02f, out var before, out n, out _));
         Assert.Equal(SurfaceResult.Clear, p.SampleFitted(-across, Settings, .02f, out var back, out var backNormal, out _));
-        // Reusing the old axis changes this foot; the reverse still lands on its fresh forecast.
         Assert.True(N.Dot(n, backNormal) >= p.Alignment);
         Assert.True(MathF.Abs(N.Dot(back - before, backNormal)) < Settings.Skin);
         p.Center -= across;
@@ -403,8 +398,8 @@ public class FittedFootprintTests
     }
 
     [Theory]
-    [InlineData(.5f, .8660254f)] // Forward-facing 60-degree slope, too steep to stand on.
-    [InlineData(.8660254f, -.5f)] // Walkable 30-degree slope facing away from the cast axis.
+    [InlineData(.5f, .8660254f)]
+    [InlineData(.8660254f, -.5f)]
     public void CoplanarForeignGroundMustBeWalkableAndFaceTheRayAxis(float y, float z)
     {
         var s = Settings;

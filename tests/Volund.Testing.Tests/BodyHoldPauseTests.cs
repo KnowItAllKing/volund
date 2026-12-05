@@ -4,11 +4,9 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// BodyHoldRules.PauseLocomotion and SuppressSpinWhileDriven, applied by the owner to its own claim.
 public partial class BodyHoldTests
 {
     private static readonly Source GateOwner = new("fixture", "gate");
-    // A third-party claim gate that allows the claim and refuses once the test says so.
     private static IDisposable Gate(KitInstance body, Func<bool> veto) =>
         body.Motion.Subject.Gate(GateOwner, new[] { Source }, _ => veto() ? "busy" : null);
 
@@ -24,7 +22,6 @@ public partial class BodyHoldTests
         Assert.Equal(0, s.Body.Loaded(s.Owner).Motion.SpinStops);
     }
 
-    // The pause is taken after a successful prepare and before payment, and lasts while the hold runs.
     [Fact]
     public void ThePauseIsTakenBeforePaymentAndKeptWhileTheHoldRuns()
     {
@@ -42,7 +39,6 @@ public partial class BodyHoldTests
         Assert.True(s.Kit.RunUntil(() => !body.SuppressesAi, .5f));
     }
 
-    // "The pause could not be taken" is its own answer, reached before the receipt boundary: nothing is charged.
     [Fact]
     public void APauseThatCannotBeTakenIsANamedRefusalBeforePayment()
     {
@@ -57,7 +53,6 @@ public partial class BodyHoldTests
         Assert.Equal((0, 0), (s.Debits, s.Refunds));
         Assert.Equal(0, s.Body.Loaded(s.Owner).Motion.Writes);
         Assert.False(s.Body.Loaded(s.Owner).Motion.SuppressesAi);
-        // A consumer's own refusal never reads as the named one.
         s.O.Prepared = null;
         veto = false;
         s.O.Allow = false;
@@ -94,9 +89,6 @@ public partial class BodyHoldTests
         public override System.Numerics.Vector3 Step(Volund.Bodies.BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds) => default;
     }
 
-    // Between prepare and payment the reserved claim is lost (here the owner's instance is rebuilt). The new claim on the
-    // rebuilt instance takes the pause again, or the hold ends with the named answer and a refund: one final answer and
-    // never a second driver either way.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -142,7 +134,6 @@ public partial class BodyHoldTests
         }
     }
 
-    // No creature stays paused after its hold is gone, however the hold ends.
     [Theory]
     [InlineData("release")]
     [InlineData("deadline")]
@@ -179,7 +170,6 @@ public partial class BodyHoldTests
                 break;
         }
         bool moved = ending is "handoff" or "rebuild";
-        // On a handoff or rebuild the new claim takes the pause again and the hold goes on; it then ends by release.
         var successor = ending == "handoff" ? s.Body.Loaded(s.Payer) : ending == "rebuild" ? s.Body.Loaded(s.Owner) : null;
         if (moved)
         {
@@ -190,7 +180,6 @@ public partial class BodyHoldTests
         }
         Assert.True(s.Kit.RunUntil(() => !first.Motion.SuppressesAi && (successor == null || !successor.Motion.SuppressesAi), 4),
             $"{ending}: first {first.Motion.SuppressesAi}, successor {successor?.Motion.SuppressesAi}");
-        // The owner's own service stop releases its claim at once; the server learns of the end only at the deadline.
         if (ending is not ("owner leaves" or "service stop")) Assert.True(s.Kit.RunUntil(() => s.Outcomes.Contains(HoldOutcomeKind.Ended), 4));
         foreach (var machine in new[] { s.Owner, s.Payer })
             if (s.Body.Loaded(machine) is { } instance) Assert.False(instance.Motion.SuppressesAi);
@@ -204,7 +193,6 @@ public partial class BodyHoldTests
         return ticket;
     }
 
-    // Overflow: the holds beyond the owner's 25 end without any instance left paused.
     [Fact]
     public void OverflowLeavesNoBodyPaused()
     {
@@ -243,15 +231,12 @@ public partial class BodyHoldTests
         var body = s.Body.Loaded(s.Owner).Motion;
         s.Start();
         Assert.True(s.Kit.RunUntil(() => body.Writes > 10, 1));
-        // Any driven body suppresses decisions while its claim is enabled; only a creature has AI to pause.
         if (!loose) Assert.True(body.SuppressesAi);
         Assert.Equal(loose ? 0 : 1, body.LocomotionStops);
         Assert.Equal(loose ? body.Writes : 0, body.SpinStops);
         Assert.True(s.Body.PositionSeenBy(s.Owner)?.X > 0);
     }
 
-    // Both settings are local to the owner: with them on and every claim available, every frame and the note on the
-    // body are byte for byte the same as with them off.
     [Fact]
     public void NeitherSettingChangesAFrameOrTheNote()
     {
@@ -283,7 +268,6 @@ public partial class BodyHoldTests
         var outcome = Assert.Single(s.Results);
         Assert.Equal((HoldOutcomeKind.Aborted, "Ineligible"), (outcome.Kind, outcome.Reason));
         Assert.Equal(0, s.Debits);
-        // The server's own record carries the same rewritten text.
         Assert.Equal("Ineligible", Assert.Single(reports).Reason);
     }
 }

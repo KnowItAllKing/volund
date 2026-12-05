@@ -6,7 +6,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// The server's record of an ending says whether the payer keeps its payment.
 public class BodyHoldChargeTests
 {
     private static readonly Source Scope = new("example", "hold");
@@ -47,8 +46,6 @@ public class BodyHoldChargeTests
             () => { Debits++; Paying?.Invoke(); return true; }, _ => Refunds++, Outcomes.Add);
     }
 
-    // Paid, granted and driven, but the owner's start receipt never reaches the server in time: the payer is refunded,
-    // and the server's record says so although the reason and the other two flags match a hold that ran to its deadline.
     [Fact]
     public void AHoldRefundedAfterPaymentIsNotCharged()
     {

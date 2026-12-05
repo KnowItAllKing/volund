@@ -4,7 +4,6 @@ namespace Volund.Control
 {
     internal static class HealthAnchors
     {
-        // A display mod may recompute the total anywhere. Only the store to the scaled-loss local identifies this call.
         internal static int ScaledTotal(int count, Func<int,bool> callsTotal, Func<int,bool> storesLoss)
         {
             int match = -1;

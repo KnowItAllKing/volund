@@ -23,7 +23,6 @@ namespace Volund.Control
 {
     internal static class StatusCredit
     {
-        // Null keeps the previous attribution. Zero records an anonymous applier.
         internal static long? Applier(CreditEffectChange change, bool present, long player, float dose = 0, float remaining = 0)
         {
             if (!present) return null;

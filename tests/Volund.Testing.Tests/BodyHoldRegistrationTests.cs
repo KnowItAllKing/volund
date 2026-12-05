@@ -5,7 +5,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// BodyHold registration refusal parameter naming and dormant/sweep body lease verification.
 public class BodyHoldRegistrationTests
 {
     private static readonly Source Source = new("example.holds", "reg");

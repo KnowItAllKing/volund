@@ -33,7 +33,6 @@ namespace Volund.Net
 
     internal static class WeakSpots
     {
-        // The owner instance's weak spot at the index the requester resolved, or null when this instance has none there.
         internal static T At<T>(T[] spots, short index) where T : class =>
             spots != null && index >= 0 && index < spots.Length ? spots[index] : null;
     }
@@ -68,7 +67,6 @@ namespace Volund.Net
             if (gates.Count == 0) return OwnerVerdict.Refuse("No credit gate");
             if (!DecodeRequest(request.Payload, out var credit, out var bytes) ||
                 !InspectHit(bytes, out var attacker) || !hits.Live(request)) return OwnerVerdict.Refuse("Invalid hit");
-            // Only the gates of the plugin named by the credit's source judge it; another plugin's gates never see it.
             bool judged = false;
             foreach (var entry in gates.Snapshot)
             {
@@ -118,8 +116,6 @@ namespace Volund.Net
             catch (Exception e) when (e is IOException || e is ArgumentException || e is FormatException) { return false; }
         }
 
-        // Inspect the native HitData wire before handing bytes to the game. In particular ReadZDOID
-        // interns its user ID; an unknown remote user must never reach that read.
         internal static bool InspectHit(byte[] bytes, out ObjectKey attacker)
         {
             attacker = default;

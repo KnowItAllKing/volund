@@ -155,11 +155,9 @@ namespace Volund.Game
         private static readonly GameMethod<Func<Character, bool>> s_staggering = Bind.Method<Func<Character, bool>>(PlayerDependencies.IsStaggering);
         private static readonly GameMethod<Action<Character, bool>> s_jump = Bind.Method<Action<Character, bool>>(PlayerDependencies.Jump);
 
-        /// <summary>Session field on the player's network object: 1 while its owner keeps it from sneaking.</summary>
         internal const string SneakKeyName = "volund.pose.no-sneak";
         private static readonly int SneakKey = StableHash(SneakKeyName);
 
-        /// <summary>FNV-1a over the UTF-16 units: the same on every peer, without calling the game's hash.</summary>
         internal static int StableHash(string text)
         {
             unchecked
@@ -172,7 +170,6 @@ namespace Volund.Game
 
         private static readonly SpeedFactors s_speeds = new SpeedFactors();
         private static readonly CrouchClaims s_claims = new CrouchClaims();
-        // Traversal consumes crouch ahead of ranked pose claims. Its hold survives a fault in an unrelated pose hook.
         private static readonly CrouchClaims s_traversalClaims = new CrouchClaims();
         private static readonly PlayerFlags s_sneaks = new PlayerFlags();
         private static readonly PlayerFlags s_jumps = new PlayerFlags();
@@ -180,7 +177,6 @@ namespace Volund.Game
         private static bool s_speedHooked, s_poseHooked, s_closed;
         private static int s_hashCrouching;
 
-        // The flag this owner last published, and on which player's object (null: nothing published).
         private static Player s_publishedOn;
         private static int s_published;
 
@@ -195,7 +191,6 @@ namespace Volund.Game
             s_speedUsable = Api.IsUsable(ServiceNames.PlayerSpeed);
             s_poseUsable = Api.IsUsable(ServiceNames.PlayerPose);
             if (headless) return;
-            // Each service installs behind its own fault boundary: one failing leaves the other as it was.
             try { InstallSpeed(); }
             catch (Exception e) { FaultSpeed("installing the player speed hooks", e); }
             try { InstallPose(); }
@@ -238,14 +233,12 @@ namespace Volund.Game
             Hooks.Prefix(service, TestInputDependencies.SetControls, AccessTools.Method(typeof(PlayerHoldsDriver), nameof(ControlsPrefix))) != null &&
             Hooks.Postfix(service, TestInputDependencies.SetControls, AccessTools.Method(typeof(PlayerHoldsDriver), nameof(ControlsPostfix))) != null;
 
-        // If pose failed its own installation its patches were removed. Traversal still gets the same pair.
         internal static bool EnsureTraversalControls() => s_poseHooked || InstallControls(ServiceCatalog.TraversalInput);
 
         private static bool Refused(Player player) => player == null || Callbacks.Guard.InCallback || !IsLocal(player);
 
         private static bool IsLocal(Player p) => p && ReferenceEquals(p, s_local.Get());
 
-        // One boundary per service: each ends only its own holds before the service is disabled.
         private static void FaultSpeed(string what, Exception e)
         {
             s_speedUsable = false;
@@ -269,8 +262,6 @@ namespace Volund.Game
             s_jumps.EndAll(HoldEnd.ServiceFault);
             ClearPublished();
         }
-
-        // ------------------------------------------------------------------ speed
 
         internal static SpeedHandle HoldSpeed(Player player, Source source, float factor)
         {
@@ -308,8 +299,6 @@ namespace Volund.Game
             }
         }
 
-        // ------------------------------------------------------------------ pose holds
-
         internal static CrouchClaim Claim(Player player, Source source)
         {
             if (!PoseUsable) return null;
@@ -317,7 +306,6 @@ namespace Volund.Game
             catch (Exception e) { FaultPose("claiming the crouch key", e); return null; }
         }
 
-        // Binding errors in this path belong to the traversal hold that requested the latch.
         internal static CrouchClaim TraversalCrouch(Player player, Source source) => TakeCrouch(player, source, s_traversalClaims);
         internal static void ClearTraversalLatch(Player p) => s_latch.Set(p, false);
 
@@ -400,8 +388,6 @@ namespace Volund.Game
             return zdo != null && s_getInt.Call(zdo, SneakKey, 0) == 1;
         }
 
-        // ------------------------------------------------------------------ hooks
-
         private static void ControlsPrefix(Player __instance, Vector3 movedir, ref bool attack, ref bool attackHold,
             ref bool secondaryAttack, ref bool secondaryAttackHold, ref bool block, ref bool blockHold,
             ref bool jump, ref bool crouch, ref bool run, ref bool autoRun, ref bool dodge, out bool __state)
@@ -414,13 +400,10 @@ namespace Volund.Game
                 Attack = attack, AttackHold = attackHold, Secondary = secondaryAttack, SecondaryHold = secondaryAttackHold,
                 Block = block, BlockHold = blockHold, Jump = jump, Crouch = crouch, Run = run, AutoRun = autoRun, Dodge = dodge
             };
-            // Traversal takes its inputs first. Pose claims see what remains. A pose fault preserves buttons traversal already took.
             if (!TraversalFrame.ReadControls(__instance, movedir, ref buttons, out bool traversal)) return;
             var filtered = buttons;
             try
             {
-                // Jump writes velocity before the solve. A plain jump during Hold must
-                // not look like an external shove. Leave guard and crouch dodges to native.
                 if (holdJump && !buttons.Dodge && !buttons.Block && !buttons.BlockHold && !buttons.Crouch &&
                     !s_latch.Get(__instance) && !s_blocking.Call(__instance)) buttons.Jump = false;
                 if (!traversal && s_poseUsable && s_claims.Any(__instance))
@@ -489,7 +472,6 @@ namespace Volund.Game
 
         private static void IsCrouchingPostfix(Player __instance, ref bool __result)
         {
-            // The game's IsCrouching is "the animator is in its crouch state": the pose shows that state without sneaking.
             if (!__result || !s_poseUsable) return;
             try
             {
@@ -501,16 +483,8 @@ namespace Volund.Game
             }
         }
 
-        // ------------------------------------------------------------------ per frame
-
-        /// <summary>
-        /// Ends holds on a player that is no longer the local one and publishes the sneak flag when it changes (retried
-        /// until it takes). Does nothing unless a usable service holds or has published something, and a failure in one
-        /// service never reaches the other or the rest of Volund's frame.
-        /// </summary>
         internal static void Observe()
         {
-            // A published flag outlives a fault or a player change until it is taken back (or its object is gone).
             if (s_publishedOn != null && (!s_poseUsable || s_closed)) ClearPublished();
             bool speed = s_speedUsable && s_speeds.Count > 0;
             bool pose = s_poseUsable && (s_claims.Count > 0 || s_sneaks.Count > 0 || s_jumps.Count > 0 || s_publishedOn != null ||
@@ -533,10 +507,8 @@ namespace Volund.Game
             s_jumps.EndOthers(local);
             try
             {
-                // The local player was replaced (death, respawn, logout): take the flag back on the old player's object
-                // while it is still valid and ours; if it is gone, its session field went with it.
                 if (s_publishedOn != null && s_publishedOn != local) ClearPublished();
-                if (s_publishedOn != null && s_publishedOn != local) return; // not taken yet: retried next frame
+                if (s_publishedOn != null && s_publishedOn != local) return;
                 int want = local != null && LocalSuppressed(local) ? 1 : 0;
                 if (want == (s_publishedOn != null ? s_published : 0)) return;
                 if (local != null && Publish(local, want)) { s_publishedOn = want == 1 ? local : null; s_published = want; }
@@ -547,7 +519,6 @@ namespace Volund.Game
             }
         }
 
-        /// <summary>Writes the flag on the owner's own valid object. False when it cannot now (retried next frame).</summary>
         private static bool Publish(Player p, int value)
         {
             ZNetView view = s_view.Get(p);
@@ -562,11 +533,6 @@ namespace Volund.Game
             return true;
         }
 
-        /// <summary>
-        /// Takes a published flag back on the player's object while that object is valid and ours. The record is kept
-        /// (retried each frame) until the write takes or the object is gone (destroyed player, invalid or foreign view:
-        /// the session field is not saved and goes with the object). A binding failure gives up and says so.
-        /// </summary>
         private static void ClearPublished()
         {
             Player p = s_publishedOn;

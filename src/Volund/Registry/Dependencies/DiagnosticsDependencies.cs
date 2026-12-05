@@ -2,11 +2,6 @@ using static Volund.Registry.ServiceCatalog;
 
 namespace Volund.Registry.Dependencies
 {
-    /// <summary>
-    /// What Volund's own diagnostics need: the game version for reports, and the live objects the in-game probes
-    /// read to check animator parameters, prefabs and environments. If these fail, those probes report their entries
-    /// as unverified; they never disable another service.
-    /// </summary>
     internal static class DiagnosticsDependencies
     {
         private const string Game = Assemblies.Valheim;

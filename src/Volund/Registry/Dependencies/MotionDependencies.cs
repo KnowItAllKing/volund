@@ -2,11 +2,6 @@ using static Volund.Registry.ServiceCatalog;
 
 namespace Volund.Registry.Dependencies
 {
-    /// <summary>
-    /// What owned-player motion needs from the game: the movement branches it hooks, the body and locomotion state it
-    /// reads and writes, the animator parameters it drives, and the timing it relies on. Entries that wind or test
-    /// input also need list those services too, so one failure disables exactly the services that use it.
-    /// </summary>
     internal static class MotionDependencies
     {
         private const string Game = Assemblies.Valheim;
@@ -15,8 +10,6 @@ namespace Volund.Registry.Dependencies
         private static readonly Need[] MotionOnly = { Need.Required(ServiceCatalog.Motion) };
         private static readonly Need[] MotionAndWind = { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind) };
         private static readonly Need[] MotionOptional = { Need.Optional(ServiceCatalog.Motion) };
-
-        // ------------------------------------------------------------------ hooked movement branches
 
         internal static readonly MethodDependency CustomFixedUpdate = Declare.Method("character.custom-fixed-update",
             "Per-tick entry for every character; watched because it decides who reaches UpdateMotion (owner only).",
@@ -46,8 +39,6 @@ namespace Volund.Registry.Dependencies
             "Prefix: remove incoming held momentum into ground when the game judges the fall, before any landing or damage callback can release the hold.",
             Game, "Character", "UpdateGroundContact", Scope.Instance, "void", new[] { "float" }, MotionOptional);
 
-        // ------------------------------------------------------------------ control hand-over (end a controller cleanly)
-
         internal static readonly MethodDependency PlayerOnDeath = Declare.Method("player.on-death",
             "Prefix point that ends an active controller before the game runs its death handling.",
             Game, "Player", "OnDeath", Scope.Instance, "void", new string[0], MotionOnly);
@@ -69,8 +60,6 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency PlayerOnDestroy = Declare.Method("player.on-destroy",
             "Prefix point that forgets a controlled player whose object is destroyed (logout, unload).",
             Game, "Player", "OnDestroy", Scope.Instance, "void", new string[0], new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.OrientedPresentation) });
-
-        // ------------------------------------------------------------------ state queries a controller uses to decide
 
         internal static readonly MethodDependency IsOnGround = Declare.Method("character.is-on-ground",
             "Ground contact: chooses between walking with drift and driving the body, and between ground and air wind.",
@@ -155,8 +144,6 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency ZNetViewIsOwner = Declare.Method("znetview.is-owner",
             "Ownership check: only the owning machine may move a player.",
             Game, "ZNetView", "IsOwner", Scope.Instance, "bool", new string[0], new[] { Need.Required(ServiceCatalog.Growth), Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.BodyHolds), Need.Required(ServiceCatalog.TestInput) });
-
-        // ------------------------------------------------------------------ fields read and written
 
         internal static readonly FieldDependency LocalPlayer = Declare.Field("player.local-player",
             "The local player: the only character this machine may control, push or feed test input to.",
@@ -245,8 +232,6 @@ namespace Volund.Registry.Dependencies
             "Native turn speed, used when turning a driven player.",
             Game, "Character", "m_turnSpeed", Scope.Instance, "float", MotionOnly);
 
-        // ------------------------------------------------------------------ pose sync
-
         internal static readonly MethodDependency AnimatorGetHash = Declare.Method("zsyncanimation.get-hash",
             "Turns an animator parameter name into the id the synchronised animator takes.",
             Game, "ZSyncAnimation", "GetHash", Scope.Static, "int", new[] { "string" }, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.PlayerPose) });
@@ -259,9 +244,6 @@ namespace Volund.Registry.Dependencies
             "Writes a bool pose parameter for a driven player.",
             Game, "ZSyncAnimation", "SetBool", Scope.Instance, "void", new[] { "int", "bool" }, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.PlayerPose) });
 
-        // A missing parameter only spoils the look of a driven player, so these are optional. turn_speed, flying, skating and
-        // skategliding are written by the game on every Character but exist only on creature controllers: the player's has
-        // never had them (writing one does nothing), so their absence on the local player is normal (CreatureAnimatorParameter).
         internal static readonly NamedKeyDependency ForwardSpeed = Declare.AnimatorParameter("animator.forward-speed",
             "Zeroed while driven so the legs do not run in mid-air.", "forward_speed", AnimatorParameterType.Float, Game, "Character", MotionOptional);
         internal static readonly NamedKeyDependency SidewaySpeed = Declare.AnimatorParameter("animator.sideway-speed",
@@ -284,8 +266,6 @@ namespace Volund.Registry.Dependencies
             "Cleared while driven; a sliding pose may set it.", "skating", AnimatorParameterType.Bool, Game, "Character", MotionOptional);
         internal static readonly NamedKeyDependency SkateGliding = Declare.CreatureAnimatorParameter("animator.skate-gliding",
             "Cleared while driven.", "skategliding", AnimatorParameterType.Bool, Game, "Character", MotionOptional);
-
-        // ------------------------------------------------------------------ engine physics members written while driving
 
         internal static readonly PropertyDependency LinearVelocity = Declare.Property("rigidbody.linear-velocity",
             "Read and written every driven tick (renamed from 'velocity' in Unity 6, the kind of change this guards).",
@@ -325,8 +305,6 @@ namespace Volund.Registry.Dependencies
         internal static readonly PropertyDependency Gravity = Declare.Property("physics.gravity",
             "World gravity vector handed to controllers that integrate gravity themselves.",
             Physics, "UnityEngine.Physics", "gravity", Scope.Static, "UnityEngine.Vector3", get: true, set: false, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies) });
-
-        // ------------------------------------------------------------------ physics read for controller contacts
 
         internal static readonly MethodDependency OnCollisionStay = Declare.Method("character.on-collision-stay",
             "Watched: the game's own ground-contact rule, which the contact probe copies to mark ground contacts.",
@@ -373,8 +351,6 @@ namespace Volund.Registry.Dependencies
         internal static readonly PropertyDependency CapsuleCenter = Declare.Property("capsule-collider.center",
             "The player's capsule centre, in the copied ground-contact rule.",
             Physics, "UnityEngine.CapsuleCollider", "center", Scope.Instance, "UnityEngine.Vector3", get: true, set: false, MotionOnly);
-
-        // ------------------------------------------------------------------ assumptions only a running game can verify
 
         internal static readonly AssumptionDependency OwnerOnlyReachesMotion = Declare.Assumption("motion.assume.owner-only",
             "Lets the motion hooks skip remote players with a cheap check instead of re-deriving ownership.",

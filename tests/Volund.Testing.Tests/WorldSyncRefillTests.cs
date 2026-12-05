@@ -5,7 +5,6 @@ using Xunit.Abstractions;
 
 namespace Volund.Tests;
 
-// The game-mode world-sync refill (NetKitOptions.SyncRefill = Game, the default). Game lines are cited in NetKit.cs.
 public class WorldSyncRefillTests
 {
     private static readonly Source Probe = new("mod.example", "probe");
@@ -24,8 +23,6 @@ public class WorldSyncRefillTests
     }
 
     [Theory]
-    // SendZDOToPeers2: a cycle is the check frames plus the frames until the timer, reset when the first peer becomes
-    // due, passes 0.05 s. At 50 fps that is max(3, N + 1) frames per cycle.
     [InlineData(0, 3)]
     [InlineData(2, 3)]
     [InlineData(4, 5)]
@@ -34,7 +31,6 @@ public class WorldSyncRefillTests
     {
         var kit = Ready(new NetKitOptions { SyncPeers = peers, RoundTripSeconds = 100 });
         var link = kit.Link(kit.Server, kit.Clients[0]);
-        // A long round trip keeps every byte unacknowledged, so the checks find the queue full and send nothing.
         link.QueuedBytes = 9000;
         link.StartSyncRefill(100000);
         long start = link.SyncChecks;
@@ -51,7 +47,6 @@ public class WorldSyncRefillTests
         link.QueuedBytes = KitLink.SyncRefillThreshold + 1;
         link.StartSyncRefill(100000);
         for (int i = 0; i < 25; i++) kit.Step(0.02f);
-        // Eight checks found 8,193 bytes, 2,047 bytes of room: no package, no backlog spent.
         Assert.True(link.SyncChecks >= 7);
         Assert.Equal(0, link.SyncPackages);
         Assert.Equal(100000, link.SyncBacklogBytes);
@@ -59,8 +54,6 @@ public class WorldSyncRefillTests
 
         link.QueuedBytes = KitLink.SyncRefillThreshold;
         Assert.True(kit.RunUntil(() => link.SyncPackages == 1, 0.1f));
-        // 2,048 bytes of room: the package writes 300-byte objects while it is at most 2,048 bytes, so seven objects
-        // (4 + 7 x 300 = 2,104), then 12 bytes of terminator and 8 of RPC header.
         Assert.Equal(100000 - 7 * 300, link.SyncBacklogBytes);
         Assert.Equal(KitLink.SyncRefillThreshold + 4 + 7 * 300 + 12 + 8, link.QueuedBytes);
         Assert.InRange(link.QueuedBytes, KitLink.SyncRefillTarget + 1, KitLink.SyncRefillTarget + 300 + 24);
@@ -75,7 +68,6 @@ public class WorldSyncRefillTests
         var link = kit.Link(kit.Server, kit.Clients[0]);
         link.DrainBytesPerSecond = 153600;
         link.QueuedBytes = 6000;
-        // 6,000 bytes take 39 ms to send at 153,600 B/s; none is acknowledged before 0.2 s after its packet left.
         for (int i = 0; i < 10; i++) kit.Step(0.02f);
         Assert.Equal(6000, link.QueuedBytes);
         kit.Step(0.02f);
@@ -83,7 +75,6 @@ public class WorldSyncRefillTests
         kit.Step(0.02f);
         Assert.Equal(0, link.QueuedBytes);
 
-        // With no round trip the send rate alone paces the queue: 15,360 bytes leave in 0.1 s.
         var fast = Ready(new NetKitOptions { RoundTripSeconds = 0, RoundTripJitterSeconds = 0 });
         var socket = fast.Link(fast.Server, fast.Clients[0]);
         socket.DrainBytesPerSecond = 153600;
@@ -115,7 +106,6 @@ public class WorldSyncRefillTests
         int game = Dips(SyncRefillMode.Game, out int gameSamples);
         int harsh = Dips(SyncRefillMode.Instant, out _);
         output.WriteLine($"game: {game} of {gameSamples} library updates found room for a 200-byte frame");
-        // The game's check runs once per cycle, so the library sees the queue between checks with room to send.
         Assert.True(game >= gameSamples / 10, $"{game} of {gameSamples}");
         Assert.Equal(0, harsh);
     }
@@ -133,9 +123,6 @@ public class WorldSyncRefillTests
             $"sync {SyncSeconds:F1} s; reply first {FirstReply:F2} median {Median(ReplyWaits):F2} max {MaxReply:F2} ({ReplyWaits.Count} answered, {Unanswered} not); latch median {Median(LatchWaits):F2} max {MaxLatch:F2} ({LatchWaits.Count} answered, {LatchUnanswered} not)");
     }
 
-    // A client joins; from its first ready update it sends a request every 0.5 s until the sync ends. The server answers
-    // each on a kept channel (KeepSeconds 30), and the client asks for a latch at the same times. Times are the wait
-    // from the request to the answer's arrival on the client.
     internal static JoinProbe MeasureJoin(NetKitOptions options, float frame = 0.02f, Action<NetKit> setup = null)
     {
         var kit = new NetKit(1, options: options);
@@ -186,10 +173,6 @@ public class WorldSyncRefillTests
         return probe;
     }
 
-    // Bound for a reply or latch answer while a client joins: 1 s from the request, a fifth of the 5 s a latch query
-    // waits for its answer (RecordMessages.Ask) and well under the 5 s the server keeps the answer. The wait is a round
-    // trip plus the time until the queue next dips below the library's cap, which in the game's model is a few check
-    // cycles; the instant mode waits for the whole sync instead (3 to 19 s at these sizes).
     internal const double ReplyBound = 1.0;
 
     internal static void AssertWithinBound(JoinProbe probe)
@@ -215,8 +198,6 @@ public class WorldSyncRefillTests
     }
 
     [Theory]
-    // The library retries kept frames on every update (PeerProtocol.Update -> FlushKept, once per frame from
-    // VolundPlugin.Update), so with no jitter at all a reply still finds a dip unless the dips fall only in check frames.
     [InlineData(0.1, false)]
     [InlineData(0.1, true)]
     [InlineData(0.2, true)]
@@ -234,9 +215,6 @@ public class WorldSyncRefillTests
     [Fact]
     public void CheckBeforeLibraryWithRegularAcknowledgementsHoldsRepliesWithoutTheSyncFlush()
     {
-        // The model's lock, with the server's flush before the object sync switched off: at a 0.2 s round trip with no
-        // jitter, the check running first in the frame, the queue falls below the cap only in the frames the sync
-        // checks, and the check refills it before the library's update looks. SyncFlushTests holds the fix.
         var probe = MeasureJoin(new NetKitOptions { JoinSyncBytes = 1_000_000, RoundTripSeconds = 0.2, RoundTripJitterSeconds = 0 },
             setup: kit => kit.SyncFlushOff = true);
         output.WriteLine(probe.ToString());

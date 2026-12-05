@@ -6,10 +6,6 @@ using Volund.Registry;
 
 namespace Volund.Checking
 {
-    /// <summary>
-    /// <see cref="IMetadataView"/> over assemblies loaded in the current process, via System.Reflection. Used by the
-    /// start-up self-check. Does not read method bodies, so string landmarks are not checked at runtime.
-    /// </summary>
     internal sealed class ReflectionView : IMetadataView
     {
         private const BindingFlags All = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
@@ -35,7 +31,6 @@ namespace Volund.Checking
             }
         }
 
-        /// <summary>Snapshot the assemblies already loaded for the self-check. Never request an assembly load.</summary>
         internal static ReflectionView FromLoadedAssemblies() => new ReflectionView(AppDomain.CurrentDomain.GetAssemblies());
 
         private Assembly GetAssembly(string name) => _assemblies.TryGetValue(name, out Assembly a) ? a : null;
@@ -51,7 +46,6 @@ namespace Volund.Checking
             }
             catch
             {
-                // Identity is best effort.
             }
             game.Assemblies.Add(id);
         }
@@ -69,7 +63,6 @@ namespace Volund.Checking
             return view;
         }
 
-        // Only the offline checker searches an entire assembly for rename candidates.
         public IReadOnlyList<string> FindTypesBySimpleName(string assembly, string simpleName) => Array.Empty<string>();
 
         public bool? TypeUsesString(string assembly, string canonicalType, string literal) => null;
@@ -117,7 +110,6 @@ namespace Volund.Checking
 
         private static string FormatReturn(Type t) => t.IsByRef ? "ref " + Format(t.GetElementType()) : Format(t);
 
-        /// <summary>Canonical spelling of a runtime type (see <see cref="TypeNames"/>).</summary>
         internal static string Format(Type t)
         {
             if (t.IsByRef) return Format(t.GetElementType());

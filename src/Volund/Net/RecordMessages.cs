@@ -138,7 +138,6 @@ namespace Volund
             if (!endpoint.Identify(peer, out var identity)) return;
             if (op == Op.Own || op == Op.World)
             {
-                // There is no subject field in an own-read request.
                 if (reader.BaseStream.Position != reader.BaseStream.Length) return;
                 long player = op == Op.Own ? identity.ReportedPlayerId : 0;
                 if ((op == Op.World || player != 0) && Ledger.Rows.TryGetValue(player, out var row) && Allowed(identity, player, row))
@@ -172,7 +171,6 @@ namespace Volund
             answer.Write(result.Holder);
             double remaining = result.RemainingAt(endpoint.Now);
             answer.Write(remaining);
-            // A claim answer kept past the end of its claim would report a reservation another client may already hold.
             channel.ToPeerKept(connection, Frame(answer), result.State == LatchState.Claimed ? Math.Min(5, remaining) : 5);
         }
 
@@ -232,7 +230,6 @@ namespace Volund
 
         private void FlushRemovals()
         {
-            // The transport orders sends on a connection. Keep removals ahead of a replacement even under backpressure.
             foreach (var pair in removals.ToArray())
             {
                 var queue = pair.Value;

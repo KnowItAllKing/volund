@@ -16,7 +16,6 @@ namespace Volund.Game
             private static readonly GameMethod<Func<Character, float>> SlideAngle = Bind.Method<Func<Character, float>>(D.SlideAngle);
             private static readonly GameField<Character, float> GroundAge =
                 Bind.Field<Character, float>(Registry.Dependencies.MotionDependencies.LastGroundTouch);
-            // Check on every use, including routes retained before the lease began.
             private bool CanMeasure => !Callbacks.Guard.ShutdownPending && Api.IsUsable(ServiceNames.SurfaceFootprints) &&
                 _player && _player == TraversalFrame.Local.Get() && CreatureBodies.OwnsView(_player) &&
                 (!surveyCenter.HasValue || !PlayerMotion.Controls(_player));
@@ -67,11 +66,7 @@ namespace Volund.Game
                 float radius = Mathf.Max(bounds.extents.x, bounds.extents.z);
                 if (radius <= skin) return RefuseRoute(R.InvalidDimensions);
                 if ((bounds.center - checkedCenter).sqrMagnitude > skin * skin) return RefuseRoute(R.PoseMoved);
-                // Place the rounded sole tangent to the measured face at the point the boots reached.
-                // The upright approach may be slightly diagonal on a slope.
                 var dest = contact.point + contact.normal * radius + Vector3.up * (bounds.extents.y - radius);
-                // At a rounded transition the downhill part under the capsule can still be steep.
-                // Require continuous fixed ground beneath its centre even there.
                 if (!First(_player, dest, Vector3.down, bounds.extents.y + radius, out var below, out bool full, Solids.Get()))
                     return RefuseRoute(full ? R.QueryBufferFull : R.NoGroundBelow);
                 if (FixedRejection(below, out _, out _, out var belowGroup) != null) return RefuseRoute(R.NotFixed);
@@ -121,7 +116,6 @@ namespace Volund.Game
                     rimNormals[i] = ToN(edge.normal);
                 }
 
-                // On a slope the spherical sole touches before its lowest point reaches the ground.
                 var destination = top.point + Vector3.up * (bounds.extents.y + radius * (1 / top.normal.y - 1));
                 float height = Mathf.Max(bounds.center.y, destination.y) + radius + skin;
                 var lift = new Vector3(bounds.center.x, height, bounds.center.z);
@@ -167,7 +161,6 @@ namespace Volund.Game
                     center = ToN(bounds.center);
                     var player = footprint._player;
                     var ground = !footprint.surveyCenter.HasValue && CreatureBodies.Ground.Call(player) ? GroundCollider.Call(player) : null;
-                    // On a seam Valheim can select the contact beside the one hit by the centre ray.
                     grounded = ground && GroundAge.Get(player) <= Time.fixedDeltaTime && CreatureBodies.Normal.Get(player).y >= footprint.WalkableNormalY &&
                         (ground == support._surface || FixedRejection(ground, out _, out _, out var group) == null &&
                             (group == support._supportGroup || group is Heightmap && support._supportGroup is Heightmap));

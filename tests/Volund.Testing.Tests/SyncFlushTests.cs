@@ -6,8 +6,6 @@ using Xunit.Abstractions;
 
 namespace Volund.Tests;
 
-// The server offers kept frames immediately before the game's per-peer object sync checks that peer's queue
-// (PeerNetwork.BeforeObjectSync, a prefix on ZDOMan.SendZDOs; the kit calls the same ObjectSyncFlush in its game mode).
 public class SyncFlushTests
 {
     private static readonly Source Source = new("mod.example", "kept");
@@ -22,8 +20,6 @@ public class SyncFlushTests
     };
 
     [Theory]
-    // The round trips where, with the game's check first and no jitter, replies waited 22 to 30 s and latch answers
-    // timed out before the flush existed.
     [InlineData(0.15, false)]
     [InlineData(0.15, true)]
     [InlineData(0.2, false)]
@@ -60,8 +56,6 @@ public class SyncFlushTests
     [Fact]
     public void InTheInstantModeTheFlushChangesNothing()
     {
-        // The instant mode refills continuously and has no per-peer check, so there is nothing to run before: replies
-        // wait for the whole sync either way, and every one arrives once, in order.
         var options = new NetKitOptions { JoinSyncBytes = 500_000, SyncRefill = SyncRefillMode.Instant };
         var with = WorldSyncRefillTests.MeasureJoin(options);
         var without = WorldSyncRefillTests.MeasureJoin(options, setup: kit => kit.SyncFlushOff = true);
@@ -74,8 +68,6 @@ public class SyncFlushTests
         Assert.True(with.MaxReply > 2, with.ToString());
     }
 
-    // Seconds until world sync has queued its last package, with a consumer channel sending `flood` frames of 2,000
-    // bytes to the joining client every 20 ms frame (kept 30 s), and kept replies to a request every 0.5 s.
     private static double SyncSeconds(int bytes, bool flush, int flood, out long keptSent)
     {
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = bytes });
@@ -119,11 +111,7 @@ public class SyncFlushTests
         double floodOff = SyncSeconds(bytes, false, 4, out _);
         output.WriteLine(FormattableString.Invariant(
             $"{bytes} B: replies {replies:F2} s with flush, {repliesOff:F2} s without ({repliesKept} kept sent); flood 4 x 2,000 B per frame {flood:F2} s with flush, {floodOff:F2} s without ({floodKept} kept sent)"));
-        // Replies: at most a few percent and one second, whatever the size.
         Assert.True(replies - repliesOff <= Math.Max(0.02 * repliesOff, 1.0), $"{replies} vs {repliesOff}");
-        // A consumer flooding its kept channel already competes with the sync; before the check it may take at most
-        // 2,048 bytes a second of the peer's room.
-        // Measured: +3 to +7 %, which is 2,048 B/s of the sync's 55 to 60 KB/s here plus the burst.
         Assert.True(flood - floodOff <= 0.08 * floodOff + 0.2, $"{flood} vs {floodOff}");
     }
 
@@ -165,8 +153,6 @@ public class SyncFlushTests
         using var ch = p.Open(Source, 1000, _ => { }, new ChannelOptions { KeepSeconds = 5 });
         var c = p.Connection(2);
         for (byte i = 0; i < 6; i++) Assert.Equal(SendResult.Queued, ch.ToPeer(c, Enumerable.Repeat(i, 600).ToArray()));
-        // The sync's check finds 6,000 bytes: room for 2,128 under the library's cap, so three 629-byte frames
-        // (+64 each for the envelope) and no more; the queue stays at or under 8,128, so the sync still sends.
         t.Queue = 6000;
         p.FlushBeforeSync(2);
         Assert.Equal(3, t.Sent.Count);
@@ -175,7 +161,6 @@ public class SyncFlushTests
         Assert.Equal(new byte[] { 0, 1, 2 }, t.Sent.Select(s => s.Frame[^1]).ToArray());
         Assert.Equal(3, p.KeptCount);
         Assert.Equal(3, p.KeptSent);
-        // A full queue: nothing at all.
         p.FlushBeforeSync(2);
         Assert.Equal(3, t.Sent.Count);
         t.Queue = 0;
@@ -200,19 +185,15 @@ public class SyncFlushTests
             p.FlushBeforeSync(2);
             return t.Sent.Count - before;
         }
-        // 693 bytes each on the queue: the 4,096-byte burst lets six through (the sixth into 62 bytes of debt), then
-        // nothing until the allowance, refilled at 2,048 bytes a second, is above zero again.
         Assert.Equal(6, SentBeforeSync());
         Assert.Equal(0, SentBeforeSync());
         t.Now += 0.25;
         Assert.Equal(1, SentBeforeSync());
         t.Now += 0.5;
         Assert.Equal(2, SentBeforeSync());
-        // In 5 s: 2,048 bytes a second, give or take one frame of debt at each end.
         int frames = 0;
         for (int step = 0; step < 50; step++) { t.Now += 0.1; frames += SentBeforeSync(); }
         Assert.InRange(frames * 693, 2048 * 5 - 2 * 693, 2048 * 5 + 2 * 693);
-        // The library's update still flushes everything that fits, unlimited by the allowance.
         t.Queue = 0;
         p.Update();
         Assert.Equal(30, t.Sent.Count);
@@ -221,7 +202,6 @@ public class SyncFlushTests
     [Fact]
     public void ItNeverRunsOnAClientNorForTheHostsOwnConnection()
     {
-        // A client: nothing is ever kept, so the hook reads the counter and returns without asking which peer.
         var ct = new QueueTransport();
         var clientSide = Server(ct, local: 2, server: 1, remote: 1);
         Assert.False(clientSide.IsServer);
@@ -234,8 +214,6 @@ public class SyncFlushTests
         Assert.False(flush.Off);
         Assert.DoesNotContain(ct.Sent, s => s.Frame.Length > 9);
 
-        // A host: remote peers only. The host's own player is never in the sync's peer list, and a call naming it
-        // does nothing.
         var ht = new QueueTransport { Queue = 10240 };
         var host = Server(ht);
         using var hostChannel = host.Open(Source, 64, _ => { }, new ChannelOptions { KeepSeconds = 5 });
@@ -260,19 +238,16 @@ public class SyncFlushTests
         var flush = new ObjectSyncFlush((what, e) => faults.Add((what, e)));
         int calls = 0;
         long PeerOf(int _) { calls++; throw new InvalidOperationException("peer field moved"); }
-        // The call returns normally to the game: no exception escapes.
         flush.Before(p, PeerOf, 0);
         Assert.True(flush.Off);
         var fault = Assert.Single(faults);
         Assert.Equal(ObjectSyncFlush.What, fault.What);
         Assert.IsType<InvalidOperationException>(fault.Error);
-        // Off for the session: later calls do nothing, and a failing reporter is contained too.
         flush.Before(p, PeerOf, 0);
         Assert.Equal(1, calls);
         var loud = new ObjectSyncFlush((_, _) => throw new InvalidOperationException("reporting failed"));
         loud.Before(p, PeerOf, 0);
         Assert.True(loud.Off);
-        // The per-frame flush from the library's update carries on.
         t.Queue = 0;
         p.Update();
         Assert.Equal(0, p.KeptCount);

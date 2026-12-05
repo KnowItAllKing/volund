@@ -6,7 +6,6 @@ namespace Volund.Tests;
 
 public class RecordRegistryTests
 {
-    // An entry the record service binds must disable it when the entry breaks, or the offline report overstates it.
     [Fact]
     public void EveryEntryTheRecordServiceBindsRequiresTheService()
     {

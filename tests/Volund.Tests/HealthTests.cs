@@ -130,7 +130,6 @@ public class HealthFailureTests
             }
             Assert.Equal(ServiceState.Disabled, Api.GetState(health));
         }
-        // A recorded fault lasts for the session; leave none behind for the next test.
         finally { ServiceStates.Reset(Volund.Registry.Catalog.Main.Services.Select(s => s.Id)); }
     }
 }

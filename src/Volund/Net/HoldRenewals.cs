@@ -5,8 +5,6 @@ using Volund.Contracts;
 
 namespace Volund.Net
 {
-    // One owner clock sample covers the whole frame. Four unrelated scopes fit in
-    // a 250-byte renewal without repeating their preparation or command data.
     internal static class HoldRenewals
     {
         internal const int BatchSize = 4;

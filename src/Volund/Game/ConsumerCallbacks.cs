@@ -4,7 +4,6 @@ using Volund.Control;
 
 namespace Volund.Game
 {
-    /// <summary>A holder's step (<see cref="MotionStep"/>), invocable only through the guard (see <see cref="ConsumerFunc{TResult}"/>).</summary>
     [CallbackWrapper]
     internal sealed class StepCallback
     {
@@ -22,7 +21,6 @@ namespace Volund.Game
 
         internal StepCallback(MotionStep step) => _step = step ?? throw new ArgumentNullException(nameof(step));
 
-        /// <summary>Runs the step inside <paramref name="guard"/>, then returns the single decision. An exception is described in <paramref name="error"/> inside the guard.</summary>
         internal bool Call<TState>(CallbackGuard guard, in MotionFrame frame, Func<TState, bool> decide, TState state,
             out MotionCommand command, out string error)
         {
@@ -41,7 +39,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                error = CallbackGuard.Describe(e); // consumer code (a message getter), so inside the guard
+                error = CallbackGuard.Describe(e);
             }
             finally
             {
@@ -51,7 +49,6 @@ namespace Volund.Game
         }
     }
 
-    /// <summary>A wind source's field (<see cref="WindSample"/>), invocable only through the guard.</summary>
     [CallbackWrapper]
     internal sealed class WindCallback
     {
@@ -59,7 +56,6 @@ namespace Volund.Game
 
         internal WindCallback(WindSample sample) => _sample = sample ?? throw new ArgumentNullException(nameof(sample));
 
-        /// <summary>Samples inside <paramref name="guard"/>, then returns the single decision. An exception is described in <paramref name="error"/> inside the guard.</summary>
         internal bool Call<TState>(CallbackGuard guard, Player player, Vector3 position, Func<TState, bool> decide, TState state,
             out Vector3 push, out string error)
         {
@@ -72,7 +68,7 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                error = CallbackGuard.Describe(e); // consumer code (a message getter), so inside the guard
+                error = CallbackGuard.Describe(e);
             }
             finally
             {

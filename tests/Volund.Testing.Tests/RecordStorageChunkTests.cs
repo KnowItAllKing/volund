@@ -3,8 +3,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// The game saves the world by chunk and skips a chunk left with no objects, so the next load reads that chunk's last
-// written file again. Record changes must survive that, including removing the last record.
 public class RecordStorageChunkTests
 {
     private static readonly Source Source = new("example", "camps");
@@ -49,7 +47,6 @@ public class RecordStorageChunkTests
         Assert.Equal(new byte[] { 2 }, view.Bytes);
         Assert.Equal(2, view.Revision);
     }
-    // The keeper: one object the store keeps in storage so its chunk is never empty.
     [Fact]
     public void TheFirstSaveCreatesExactlyOneKeeperThatIsNeverARowOrSwept()
     {
@@ -70,7 +67,6 @@ public class RecordStorageChunkTests
         Assert.False(scope.TryRead(RecordSubject.World, out _));
     }
 
-    // A world saved before the keeper existed (as the fourth drop saved it) loads its rows, and gains one keeper.
     [Fact]
     public void RowsSavedWithoutAKeeperStayReadableAndGainOne()
     {
@@ -80,7 +76,6 @@ public class RecordStorageChunkTests
         Assert.Equal(RecordWrite.Applied, scope.TryApply(RecordSubject.World, Guid.NewGuid(), _ => new byte[] { 7 }));
         kit.SaveWorld();
         Assert.Equal(1, kit.RecordKeeperCount);
-        // Take the keeper out, as a world written by the fourth drop has none, and save that state.
         Assert.NotNull(kit.Book.Keeper);
         RemoveKeeper(kit);
         Assert.Equal(0, kit.RecordKeeperCount);
@@ -92,7 +87,6 @@ public class RecordStorageChunkTests
         Assert.Equal(1, kit.RecordKeeperCount);
     }
 
-    // A second keeper found at load is removed at the next save; one keeper remains, so the chunk is still written.
     [Fact]
     public void ASecondKeeperIsRemovedAndOneRemains()
     {
@@ -121,7 +115,6 @@ public class RecordStorageChunkTests
         SaveWithoutStore(kit);
     }
 
-    // Save the world as code without the store would: no keeper made, nothing swept.
     private static void SaveWithoutStore(NetKit kit)
     {
         kit.Book.Dispose();

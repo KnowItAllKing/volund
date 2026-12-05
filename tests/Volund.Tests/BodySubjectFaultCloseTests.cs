@@ -4,7 +4,6 @@ using Volund.Control;
 
 namespace Volund.Tests;
 
-// BodySubject.Close reports Faulted on service faults while preserving WorldLeft on normal shutdown.
 public class BodySubjectFaultCloseTests
 {
     private sealed class StubAdapter : IBodyAdapter

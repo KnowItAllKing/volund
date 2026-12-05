@@ -106,8 +106,6 @@ namespace Volund
             return registration;
         }
 
-        // Floors are one part of health with their own boundary: a fault in selecting them switches floors off (health
-        // degraded, logged once) and leaves interception, healing and hits running.
         private static bool s_floorsInstalled;
         private static string s_floorsFault;
         private static string FloorsOff => s_floorsFault ?? (s_floorsInstalled ? null : FloorEntriesMissing());
@@ -182,7 +180,6 @@ namespace Volund
             return Math.Min(amount, Math.Max(0, Hp.Call(c) - delivery.Floor));
         }
 
-        // A floor smaller than one ULP of a large HP value can round away in HP minus damage.
         private static float ClampWrite(float proposed, Character c, HitData hit)
         {
             if (!Floors.Any) return proposed;
@@ -211,7 +208,7 @@ namespace Volund
             return Submit(target, hit, marker, routed, out status, credit);
         }
 
-        /// <summary>Record zero-damage displacement on an owned living victim.</summary>
+        /// <summary>Record zero-damage displacement on an owned living victim. Volund never records a displacement itself.</summary>
         public static bool RecordContribution(Character victim, CreditTag credit, ContributionKind kind = ContributionKind.Displacement) =>
             RecordContribution(victim, credit, default, kind);
 
@@ -414,8 +411,6 @@ namespace Volund
 
         private static void RegisterSummaryHash() => ServiceGate.TryRun(CreditService,"excluding live credit from saves",() => SessionHash.Call(summaryHash));
 
-        // Deserialize adds the keys it receives. Omission of this key must clear the old replica
-        // even when a snapshot has no byte-array group at all. This local removal raises no revision.
         private static void BeforeReceive(ZDO __instance) => ServiceGate.TryRun(CreditService,"replacing the received summary",ClearReceivedSummary,__instance);
         private static void ClearReceivedSummary(ZDO __instance)
         {

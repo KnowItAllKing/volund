@@ -2,12 +2,8 @@ using Volund.Net;
 
 namespace Volund.Tests;
 
-// The server's side of a hold: which start receipt it accepts, when it tries a refused renewal again, and what it
-// reports through OperationEnded.
 public partial class BodyHoldTests
 {
-    // The payment gives the operation a new revision. A start receipt still carrying the offer's revision does not
-    // start the hold or charge the payer; the receipt for the paid revision does.
     [Fact]
     public void AStartReceiptForAnEarlierRevisionDoesNotStartTheHold()
     {
@@ -40,8 +36,6 @@ public partial class BodyHoldTests
         Assert.Equal(0, s.Refunds);
     }
 
-    // A renewal that found no queue room is not counted as sent: it is tried again at every update and goes out at
-    // the first one with room, not a resend interval later.
     [Fact]
     public void ARenewalRefusedForQueueRoomGoesOutAtTheFirstUpdateWithRoom()
     {
@@ -53,7 +47,6 @@ public partial class BodyHoldTests
         Assert.True(s.Kit.RunUntil(() => Renewals() >= 2, 3));
         double last = LastRenewal();
 
-        // The next renewal is due half a second after the last. Close the queue across that moment.
         var toOwner = s.Kit.Link(s.Kit.Server, s.Owner);
         s.Kit.RunUntil(() => s.Kit.Elapsed >= last + .4, 1);
         int before = Renewals();
@@ -68,7 +61,6 @@ public partial class BodyHoldTests
         Assert.Equal(before + 1, Renewals());
     }
 
-    // A request refused before an operation exists (here: the body already carries a hold) raises no ending.
     [Fact]
     public void ARequestRefusedForAnOccupiedBodyRaisesNoEnding()
     {
@@ -88,8 +80,6 @@ public partial class BodyHoldTests
         AssertEnding(reports, first, "Released", true, true);
     }
 
-    // Removing a handler takes away one subscription of it, as with any event: subscribed twice and removed once, it
-    // still hears each ending once.
     [Fact]
     public void RemovingAHandlerOnceLeavesItsOtherSubscription()
     {
@@ -105,7 +95,6 @@ public partial class BodyHoldTests
         AssertEnding(heard, ticket, "Refused here", false, false);
     }
 
-    // Operations that end in one server update are reported in the order they ended.
     [Fact]
     public void EndingsOfOneUpdateArriveInTheOrderTheOperationsEnded()
     {

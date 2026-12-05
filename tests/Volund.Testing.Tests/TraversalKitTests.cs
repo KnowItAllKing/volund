@@ -13,10 +13,10 @@ namespace Volund.Testing.Tests
         }
 
         [Theory]
-        [InlineData(10, 0, .04f, true)] // A tilted neighbour exceeds the old 3 cm plane tolerance.
-        [InlineData(0, 0, -.05f, false)] // Parallel recess.
-        [InlineData(175, 0, 0f, false)] // Back face.
-        [InlineData(19, -19, .01f, false)] // Each meets the middle, but the pair is 38 degrees apart.
+        [InlineData(10, 0, .04f, true)]
+        [InlineData(0, 0, -.05f, false)]
+        [InlineData(175, 0, 0f, false)]
+        [InlineData(19, -19, .01f, false)]
         public void BootAndRimSamplesUseMeasuredFacetNormals(float leftAngle, float rightAngle, float offset, bool fits)
         {
             var left = new TerrainFacetKit { Normal = NormalAt(leftAngle), Point = new Vector3(-.16f, offset, 0) };

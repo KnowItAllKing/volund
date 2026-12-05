@@ -4,7 +4,6 @@ using Volund.Registry;
 
 namespace Volund.Tests
 {
-    /// <summary>The peer channel's counters belong to a running game's report only.</summary>
     [Collection(SerialState.Name)]
     public class ReportSummaryModeTests
     {

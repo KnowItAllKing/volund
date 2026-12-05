@@ -29,8 +29,6 @@ namespace Volund
             internal double Deadline;
             internal string Reason;
         }
-        // The payer numbers requests within its connection. Remember reordered arrivals
-        // in a fixed window and discard older starts even after their receipts are settled.
         internal sealed class RequestWindow
         {
             internal long Highest;
@@ -50,7 +48,6 @@ namespace Volund
         private readonly Dictionary<ObjectKey, (HoldFrame Frame, double Until, PeerConnection Owner)> emptyRecords = new();
         internal const double ReceiptSeconds = 60;
         private const int ReceiptLimit = 1024;
-        // The connection's own slots count too: its key moves between peer and player ID as its character comes and goes.
         internal int Count((bool Player, long Id) payer, PeerConnection from) =>
             operations.Values.Count(op => op.Identity == payer || op.Payer == from) + receipts.Values.Count(r => r.Identity == payer || r.Destination == from);
         private readonly Dictionary<ObjectKey, Operation> byTarget = new Dictionary<ObjectKey, Operation>();

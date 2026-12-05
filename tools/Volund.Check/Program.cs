@@ -9,14 +9,6 @@ using Volund.Registry;
 
 namespace Volund.Check
 {
-    /// <summary>
-    /// Command line. Exit codes (also in docs/volund-update-runbook.md):
-    ///   0 everything verifiable is ok;
-    ///   1 something moved (an entry is missing or changed) or coverage found a violation;
-    ///   2 usage or tool error (bad arguments, unreadable files, invalid registry);
-    ///   3 structure ok but method bodies changed since the baseline (review needed);
-    ///   4 release guard: the plugin GUID is still the placeholder.
-    /// </summary>
     internal static class Program
     {
         internal const string Usage =
@@ -55,7 +47,6 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             }
             catch (Exception e)
             {
-                // Usage errors return through Fail; anything thrown here is a checker defect, so keep its stack trace.
                 error.WriteLine("volund-check: unexpected error: " + e);
                 return CheckReport.ExitUsage;
             }
@@ -146,7 +137,6 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             string registry = Path.GetDirectoryName(Path.GetFullPath(baselinePath));
             if (flags.Contains("--update-baseline"))
             {
-                // Each role's baseline must be blessed from that role's build: refuse the build the other role recorded.
                 string refusal = OtherRolesBuild(role, report.Game, Baseline.Load(Path.Combine(registry,
                     role == "client" ? "baseline.server.json" : "baseline.json")));
                 if (refusal != null) return Fail(error, refusal, usage: false);
@@ -185,7 +175,6 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
                     return CheckReport.ExitBroken;
                 }
                 OfflineChecker.MakeBaseline(report).Save(baselinePath, role);
-                // Re-run against the new baseline so the printed report shows the blessed state.
                 report = OfflineChecker.Run(catalog, view, Baseline.Load(baselinePath), baselinePath, role);
                 report.ReportPath = jsonPath;
                 output.WriteLine($"volund-check: baseline written to {baselinePath} ({report.Results.Count(r => r.Body?.Current != null)} fingerprints, game {report.Game.Version ?? "unknown"}).");
@@ -195,8 +184,6 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             return report.ExitCode;
         }
 
-        /// <summary>A refusal when <paramref name="current"/>'s assembly_valheim is the build the other role's baseline
-        /// records; null otherwise.</summary>
         internal static string OtherRolesBuild(string role, GameIdentity current, Baseline other)
         {
             var module = other?.Game.Assemblies.Find(a => a.Name == "assembly_valheim");
@@ -215,7 +202,6 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
             output.Write(flags.Contains("--quiet") ? report.SummaryLine() + Environment.NewLine : report.ToText());
         }
 
-        /// <summary>Walks up from the working directory to the repository's committed baseline.</summary>
         internal static string DefaultBaseline(string role = "client")
         {
             for (DirectoryInfo d = new DirectoryInfo(Directory.GetCurrentDirectory()); d != null; d = d.Parent)
@@ -237,7 +223,6 @@ Exit codes: 0 ok, 1 something moved / violation, 2 usage or tool error, 3 bodies
                     return Fail(error, flag + " needs assembly_valheim.dll in " + directory, usage: false);
             }
             var violations = Coverage.Scan(dll, catalog, opts["--assemblies"], opts["--server-assemblies"]);
-            // Each service's derived reach against its requirement list (and the services it requires).
             foreach (Reach.Finding f in Reach.Analyse(dll, catalog).Findings)
                 violations.Add(new Coverage.Violation { Where = f.Service, What = f.Path == null ? f.Entry : f.Entry + " via " + f.Path,
                     Rule = f.Path == null ? "listed but never reached by the service's code" : "service reaches an entry it does not require", Declared = f.Entry });

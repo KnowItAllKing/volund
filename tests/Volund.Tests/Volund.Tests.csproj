@@ -1,6 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Off-game tests for Volund's registry, offline checker and self-check logic. Fixture "games" are compiled from
-       Fixtures/*.cs with Roslyn during the run; assembly integration checks read the external Managed references selected by VolundRefs. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -29,6 +27,7 @@
   <ItemGroup>
     <Compile Include="../../src/Volund.Testing/ItemsKit.cs" Link="Kit/ItemsKit.cs" />
     <Compile Include="../../src/Volund.Testing/HealthKit.cs" Link="Kit/HealthKit.cs" />
+    <Compile Include="../Volund.Scenarios/Framework/TiltArc.cs" Link="Scenarios/TiltArc.cs" />
     <Compile Remove="Fixtures/**" />
     <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

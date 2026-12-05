@@ -4,7 +4,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Record keeper null-data scanning and backup restoration of the remembered storage chunk.
 public class RecordKeeperNullDataAndBackupTests
 {
     private sealed class NullKeeperVehicles : IRecordVehicles

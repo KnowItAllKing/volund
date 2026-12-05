@@ -42,7 +42,6 @@ def rect(x, y, w, h, color):
     return f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{color}"/>'
 
 def icon():
-    # Hot working face and tapered horn, cut as a single forging.
     body = (path("M21 82 H92 V64 H234 V99 L214 115 Q177 121 172 151 Q170 168 190 177 L209 183 V201 H76 V183 L99 175 Q120 164 114 146 Q110 131 94 124 Q46 118 21 82Z","#abb4a8")
         + path("M21 82 H92 V64 H234 V83 H101 L92 95 H34Z","#ffc075")
         + path("M76 183 H209 V201 H76Z","#788778")

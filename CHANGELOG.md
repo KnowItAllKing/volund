@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A kill notice whose contributor no single ready connection reports when the server forwards the kill is no longer dropped. This covers a player between characters, after a join or a death. The server holds it and delivers it when the contributor is identified again, up to 60 s after it forwarded the kill; a notice older than that is dropped. `Kills.Credited` can therefore fire later than before. Held notices are capped at 256, oldest first. Neither of two connections reporting the same ID receives it while both do, and a connection receives at most one notice per kill. The notice frame is unchanged, and a 0.7.0 client accepts a late notice.
+
 ## 0.7.0 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the required game runs and the cases still unproven in a game for 0.7.0. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run.

@@ -1920,6 +1920,12 @@ namespace Volund.Scenarios.Groups
             /// default 50 degrees a second and 0.02 s steps). The last runs read the two tilts 0 degrees apart.
             /// </summary>
             internal double TiltStep;
+            /// <summary>
+            /// MonsterAI's target after the hit, by role: OnDamaged sets the attacker as the target when it has none
+            /// (MonsterAI.cs:184-200), read through GetTargetCreature and GetStaticTarget (MonsterAI.cs:807-815). Its last-known
+            /// position is not read. "(no MonsterAI)" for the player.
+            /// </summary>
+            internal string Target;
 
             internal bool Changed(string key) => !Before.TryGetValue(key, out var was) || !After.TryGetValue(key, out var now) || was != now;
         }
@@ -1946,10 +1952,12 @@ namespace Volund.Scenarios.Groups
             internal void Take(string what, string victim, Character v, SortedDictionary<string, string> before, Dictionary<PlayerStatType, float> stats, bool sameFrame = true)
             {
                 var last = Last(v);
+                var ai = v.GetComponent<MonsterAI>();
                 Steps.Add(new OutageStep
                 {
                     What = what, Victim = victim, Hp = R(v.GetHealth()), SameFrame = sameFrame,
                     TiltStep = Time.fixedDeltaTime * v.m_groundTiltSpeed,
+                    Target = ai == null ? "(no MonsterAI)" : Label(ai.GetTargetCreature()) + (ai.GetStaticTarget() != null ? ", a static target" : ""),
                     LastType = last == null ? "(none)" : last.m_hitType.ToString(),
                     LastAttacker = last == null ? "(none)" : Label(last.GetAttacker()),
                     Flagged = Flagged(v, Player.m_localPlayer), Attackers = Attackers(v), Modifiers = Modifiers(v),
@@ -1977,8 +1985,10 @@ namespace Volund.Scenarios.Groups
         /// read; the player's look targets within 0.05 m.
         /// Made alike: each pass hits only after every creature's first s_lookTarget write (CharacterAnimEvent.cs:116,
         /// 475-483), so a creature's look target is exact; this leaves out a hit in a creature's first 0.2 s, before that write.
-        /// The creatures' BaseAI is off in both passes (Creatures.Spawn): the row covers MonsterAI.OnDamaged's alert and target
-        /// on a hit (MonsterAI.cs:184-200) but not what BaseAI's update then does: finding enemies, moving, attacking, fleeing.
+        /// The creatures' BaseAI is off in both passes (Creatures.Spawn): the row covers what MonsterAI.OnDamaged sets on a hit
+        /// (MonsterAI.cs:184-200), the alert through its ZDO key and the target by role (the weapon hit's checked to be the
+        /// player; the last-known position not read), but not what BaseAI's update then does: finding enemies, moving,
+        /// attacking, fleeing.
         /// What the sampled keys leave unproven: a credit-caused change to a body's motion, tilt or the player's look that
         /// appears only in later steps and stays under those bounds, and, on poison ticks (no read in the tick's own frame
         /// before it), whether the tick's own call writes them. Not covered: a flagged remote player's routed registrations
@@ -2079,6 +2089,7 @@ namespace Volund.Scenarios.Groups
             var before = GameKeys(w);
             Hits.Land(w, Weapon(player, w, sword));
             pass.Take("player weapon hit", "weapon victim", w, before, stats);
+            ctx.AssertEqual(pass.Steps[pass.Steps.Count - 1].Target, "local player", $"{mode}: the weapon hit makes the player its victim's MonsterAI target");
             if (pass.Credit) ctx.AssertEqual(Rows(w).Count, 1, $"{mode}: credit records the weapon hit: {Text(Rows(w))}");
             else ctx.Assert(Summary(w) == null, $"{mode}: no credit summary is published for the weapon hit");
 
@@ -2177,6 +2188,7 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(b.Hp, a.Hp, at + ": exact HP");
                 ctx.AssertEqual(b.LastType, a.LastType, at + ": last hit's type");
                 ctx.AssertEqual(b.LastAttacker, a.LastAttacker, at + ": last hit's attacker");
+                ctx.AssertEqual(b.Target, a.Target, at + ": MonsterAI's target, by role");
                 ctx.AssertEqual(b.Flagged, a.Flagged, at + ": the local player's attacker flag");
                 ctx.AssertEqual(b.Attackers, a.Attackers, at + ": attacker count");
                 ctx.AssertEqual(b.Modifiers, a.Modifiers, at + ": kill modifiers");

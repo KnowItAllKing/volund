@@ -45,9 +45,6 @@ namespace Volund.Scenarios.Groups
         private const string FaultGuard = "Volund: admin-list-guard disabled after a fault";
         private const string VolundSource = "Volund"; // Volund's BepInEx log source, as LogCapture.VolundProblems reads it
 
-        private const string VanillaPeerName = "volund.server.channel.vanilla-peer";
-        private const string ProtocolMismatchName = "volund.server.channel.protocol-mismatch";
-
         private static ServerQuery s_peer;
 
         public override string Name => "peer";
@@ -60,11 +57,12 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck("volund.server.channel.loopback", Loopback, 420f);
             r.ServerCheck("volund.server.channel.admin", Admin, 100f);
             // The gate's two halves, apart. Both need a Volund server, which bench.toml's server without Volund is not.
-            // Both skip unless named exactly (NamedOnly): the bench would otherwise start them from "volund.server.channel".
-            r.Explicit(VanillaPeerName,
+            // Both skip at once, however selected: neither can pass on the bench's one standard client, and a
+            // "volund.server.channel" group run starts explicit rows (harness TestRegistry.cs:144-152).
+            r.Explicit("volund.server.channel.vanilla-peer",
                 "a client without Volund on the Volund server, beside this one: the bench's test client always runs this " +
                 "plugin (which needs Volund) and the plugin under test, and a run has one client", VanillaPeer, 150f);
-            r.Explicit(ProtocolMismatchName,
+            r.Explicit("volund.server.channel.protocol-mismatch",
                 "a second protocol build: a test-only Volund that announces another peer-channel protocol (not in 0.7.1)",
                 ProtocolMismatch, 150f);
             r.ServerCheck("volund.server.channel.relog", Relog, 240f);
@@ -1437,7 +1435,13 @@ namespace Volund.Scenarios.Groups
         // Volund), so it is another client of the same server; the server's side of the half is checked for each such peer.
         private static IEnumerator VanillaPeer(TestContext ctx)
         {
-            if (!NamedOnly.Require(ctx, VanillaPeerName)) yield break;
+            ctx.Skip("needs a client without the library (not run for 0.7.1)");
+            yield break;
+        }
+
+        // The half's checks, kept for a run with that second client; not registered.
+        private static IEnumerator VanillaPeerChecks(TestContext ctx)
+        {
             if (!ClientIds(ctx, out long me, out long server)) yield break;
             using (var scope = Scope.Open(ctx))
             {
@@ -1461,7 +1465,13 @@ namespace Volund.Scenarios.Groups
         // Half 2, not run in 0.7.1: this client on a test-only build whose Volund announces another protocol version.
         private static IEnumerator ProtocolMismatch(TestContext ctx)
         {
-            if (!NamedOnly.Require(ctx, ProtocolMismatchName)) yield break;
+            ctx.Skip("needs a second protocol build (not run for 0.7.1)");
+            yield break;
+        }
+
+        // The half's checks, kept for a run on that build; not registered.
+        private static IEnumerator ProtocolMismatchChecks(TestContext ctx)
+        {
             if (!ClientIds(ctx, out long me, out long server)) yield break;
             using (var scope = Scope.Open(ctx))
             {

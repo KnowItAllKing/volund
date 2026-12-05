@@ -19,7 +19,7 @@ namespace Volund.Scenarios.Framework
         private static readonly HashSet<string> ReservedQueries = new HashSet<string>(StringComparer.Ordinal)
         {
             "admin", "config", "count_prefab", "edit_settings_file", "fixture-scenery", "info", "log_issues", "mark",
-            "quit_unsaved", "restart", "restore_settings_file", "settime", "settings-backup", "sleep_state", "wall-scenery",
+            "quit_unsaved", "restart", "restore_settings_file", "send_queue", "settime", "settings-backup", "sleep_state", "wall-scenery",
             "world-keys", "zdo", "zdo_value",
         };
 

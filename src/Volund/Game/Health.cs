@@ -391,6 +391,7 @@ namespace Volund
 
         private static void AddLabel(CodeInstruction instruction, Label label)
         {
+            // HarmonyX types this List<Label> against Mono mscorlib, so direct use fails with CS7069 against the netstandard facade.
             var labels = (System.Collections.IList)typeof(CodeInstruction).GetField("labels").GetValue(instruction);
             labels.Add(label);
         }

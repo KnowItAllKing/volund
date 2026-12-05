@@ -272,6 +272,7 @@ namespace Volund.Game
                     Sole = V(sole); Head = V(head); Travel = V(travel); Radius = radius;
                     Pass = pass;
                     bool skipSupport = pass == TurnPass.OtherRoots;
+                    // Unity's capsule cast skips colliders already overlapping its origin.
                     if (travel != default)
                     {
                         var start = Face.Overlap(Sole, Head, radius, Mask, R.TurnBlocked, skipSupport, out Hit);

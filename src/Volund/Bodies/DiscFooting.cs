@@ -157,10 +157,12 @@ namespace Volund.Bodies
                 sum += depth;
                 slope += ray.Offset * depth;
             }
+            // On the regular ring sum(x), sum(y) and sum(x*y) are zero and sum(x*x) = sum(y*y) = (N-1)*radius²/2, so the least-squares fit needs no matrix inversion.
             float gradientScale = 2 / ((rays.Length - 1) * s.Radius * s.Radius);
             if (baseRay >= 0)
             {
                 var offset = rays[baseRay].Offset;
+                // The skipped ray takes the fit's own prediction, so it adds no residual.
                 float leverage = 1f / rays.Length + 2f / (rays.Length - 1);
                 float predicted = (sum / rays.Length + Vector3.Dot(slope, offset) * gradientScale) / (1 - leverage);
                 sum += predicted;

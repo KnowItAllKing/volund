@@ -28,6 +28,7 @@ namespace Volund.Bodies
             float midHeight = (headHeight + soleHeight) * .5f;
             float halfLength = (headHeight - soleHeight) * .5f;
             float angle = segmentAngle * .5f;
+            // The capsule midpoint strays from its chord by at most max |position''| / 8, and each end rotates at most angle/2 about it.
             float envelope = radius + midHeight * angle * angle / 8 + halfLength * angle / 2;
             R Half(ref T probe, Vector3 start, Vector3 end, Vector3 first, Vector3 last, TurnPass pass)
             {

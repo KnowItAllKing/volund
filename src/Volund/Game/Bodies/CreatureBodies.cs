@@ -253,6 +253,7 @@ namespace Volund.Game
             public void Write(NVector velocity)
             {
                 var v = new Vector3(velocity.X, velocity.Y, velocity.Z);
+                // PhysX adds gravity after this write; cancelling it for one step leaves no altered gravity flag behind if ownership is lost.
                 if (UsesGravity.Get(_body)) AddForce.Call(_body, -Gravity.Get(), ForceMode.Acceleration);
                 Move.Set(_character, Vector3.zero);
                 Velocity.Set(_body, v);

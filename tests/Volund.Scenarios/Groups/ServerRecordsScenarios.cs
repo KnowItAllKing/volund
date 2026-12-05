@@ -1435,6 +1435,13 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
+        // A harness reply reaches the client as one network message, which the game's Steam transport caps at 524,288
+        // bytes. A larger reply is never sent, everything queued behind it waits, and the client times out after 30 s.
+        // The server-side counts above already cover long lines, so a long line comes back as its head and its length.
+        private const int ReplyLineMax = 4096;
+        private static string ReplyLine(string line) =>
+            line.Length <= ReplyLineMax ? line : line.Substring(0, 256) + " ... (" + line.Length + " chars)";
+
         private static string QueryLoadLog(ServerAnswer a)
         {
             var (count, chars, nonAscii, sample) = s_log.SnapshotRecordLines();
@@ -1452,18 +1459,18 @@ namespace Volund.Scenarios.Groups
             a.Put("count", count)
                 .Put("chars", chars)
                 .Put("nonAscii", nonAscii)
-                .Put("first", sample.Count > 0 ? sample[0] : "")
-                .Put("last", sample.Count > 0 ? sample[sample.Count - 1] : "")
+                .Put("first", sample.Count > 0 ? ReplyLine(sample[0]) : "")
+                .Put("last", sample.Count > 0 ? ReplyLine(sample[sample.Count - 1]) : "")
                 .Put("setAsideCount", setAsideLines.Count)
                 .Put("copiesCount", copiesLines.Count)
                 .Put("cutCount", cutLines.Count)
-                .Put("cutLine", cutLines.Count > 0 ? cutLines[0] : "")
+                .Put("cutLine", cutLines.Count > 0 ? ReplyLine(cutLines[0]) : "")
                 .Put("cutDecodedLen", cutDecodedLen)
                 .Put("full60kCount", full60kCount)
                 .Put("hasMisplaced", sample.Any(l => l.Contains("misplaced or not persistent", StringComparison.Ordinal)))
-                .Put("copiesJoined", string.Join("\n", copiesLines));
+                .Put("copiesJoined", string.Join("\n", copiesLines.Select(ReplyLine)));
             for (int i = 0; i < Math.Min(setAsideLines.Count, 10); i++)
-                a.Put("sa" + i, setAsideLines[i]);
+                a.Put("sa" + i, ReplyLine(setAsideLines[i]));
             return null;
         }
 

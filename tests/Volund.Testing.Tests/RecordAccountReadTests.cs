@@ -45,6 +45,8 @@ public class RecordAccountReadTests
         Assert.Equal(default(RecordSubject), view.Subject);
         Assert.Equal(0, view.Revision);
         Assert.Null(view.Bytes);
+        Assert.Equal(0, view.WorldUid);
+        Assert.Equal(0, view.Session);
     }
     // A record's bound account and two of the connections reporting its character.
     private static (World W, RecordScope Scope, KitMachine A, KitMachine B) TwoAccountsOnOneCharacter()
@@ -135,6 +137,32 @@ public class RecordAccountReadTests
         Assert.Equal(RecordWrite.Applied, Put(scope, w.Of(a), 1));
         Assert.True(scope.TryRead(w.Of(a), out var bound));
         Assert.Equal(1, bound.Revision);
+    }
+
+    [Fact]
+    public void ReadingAFreshEmptyScopeAddsNoLedgerToTheBook()
+    {
+        // The book's key for each scope: the GUID's length, a slash, the GUID and the name.
+        const string BondKey = "7/examplebond", LanceKey = "7/examplelance";
+        var w = new World(1);
+        var a = w[0];
+        var other = w.Kit.Server.Records(Lance);
+        var scope = w.Kit.Server.Records(Bond);
+        var book = w.Kit.Book;
+        Assert.Null(book.Find(BondKey));
+        Unread(scope.TryRead(default(PeerConnection), out var view), view);
+        Assert.Null(book.Find(BondKey));
+        Unread(scope.TryRead(w.Of(a), out view), view);
+        Assert.Null(book.Find(BondKey));
+        Assert.Equal(RecordWrite.Applied, other.TryApply(w.Of(a), Guid.NewGuid(), _ =>
+        {
+            Unread(scope.TryRead(w.Of(a), out var inside), inside);
+            return new byte[] { 1 };
+        }));
+        Assert.Null(book.Find(BondKey));
+        // The write made the other scope's ledger under the same spelling, so the key above is the right one.
+        Assert.NotNull(book.Find(LanceKey));
+        Assert.Same(book, w.Kit.Book);
     }
 
     [Fact]

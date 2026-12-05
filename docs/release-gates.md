@@ -52,9 +52,9 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 ### Not proven in a game for 0.7.0
 
 - `server.records.crash`. The bench must reopen the same world after an unsaved quit. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run. This is first on the 0.7.1 list.
-- `server.clock.vanilla`. The bench cannot yet declare a server without Volund. No in-game coverage. Due in 0.7.1.
-- `credit.vanilla-server`. The bench cannot yet declare a server without Volund for the restart. No in-game coverage. Due in 0.7.1.
-- `server.channel.vanilla-peer`. The bench cannot yet declare a server without Volund. The protocol mismatch check also needs a second protocol build. No in-game coverage. Due in 0.7.1.
+- `server.clock.vanilla`. Runs in one launch against the server flavour without Volund (`peer` in `bench.toml`): `game-test-server.sh volund.server.clock.vanilla --flavour peer`. That server still carries the bench's harness. It has not passed a game run yet. Due in 0.7.1.
+- `credit.vanilla-server`. Runs in one launch against the same server, its restart included: `game-test-server.sh volund.credit.vanilla-server --flavour peer`. It has not passed a game run yet. Due in 0.7.1.
+- `server.channel.vanilla-peer`. Needs a client without Volund on a Volund server. The bench's test client always runs the scenario plugin, which needs Volund, and a run has one client, so the row stays explicit-only. The protocol mismatch half is its own explicit row, `server.channel.protocol-mismatch`, and needs a second protocol build. Not run in 0.7.1. No in-game coverage.
 - `credit.receive-parity`. Needs a second client and a mixed installation with credit off. No in-game coverage. Runs when a second account is available.
 - `server.credit.report`. Needs a second client as spectator and control over lookup, forwarding and restart timing. No in-game coverage. Runs when a second account is available.
 - `credit.vanilla-unchanged`. No row is registered and there is no in-game coverage. Write the row with the Volund-free setup in 0.7.1.

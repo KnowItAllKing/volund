@@ -51,7 +51,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 
 ### Not proven in a game for 0.7.0
 
-- `server.records.crash`. The bench must reopen the same world after an unsaved quit. The kit's tests prove record consistency after a server crash. The crash scenario still needs a game run. This is first on the 0.7.1 list.
+- `server.records.crash`. The bench now reopens the same throwaway world after `quit_unsaved reopen`, and the row runs in one launch: `game-test-server.sh volund.server.records.crash --throwaway-world` (on any other world it skips). The kit's tests prove record consistency after a server crash. The row has not passed a game run yet. This is first on the 0.7.1 list.
 - `server.clock.vanilla`. The bench cannot yet declare a server without Volund. No in-game coverage. Due in 0.7.1.
 - `credit.vanilla-server`. The bench cannot yet declare a server without Volund for the restart. No in-game coverage. Due in 0.7.1.
 - `server.channel.vanilla-peer`. The bench cannot yet declare a server without Volund. The protocol mismatch check also needs a second protocol build. No in-game coverage. Due in 0.7.1.

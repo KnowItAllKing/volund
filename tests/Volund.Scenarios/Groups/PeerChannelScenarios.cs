@@ -56,7 +56,13 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck("volund.server.channel.hello", Hello, 90f);
             r.ServerCheck("volund.server.channel.loopback", Loopback, 420f);
             r.ServerCheck("volund.server.channel.admin", Admin, 100f);
-            r.Explicit("volund.server.channel.vanilla-peer", "mixed flavours", VanillaPeer, 150f);
+            // The gate's two halves, apart. Both need a Volund server, which bench.toml's server without Volund is not.
+            r.Explicit("volund.server.channel.vanilla-peer",
+                "a client without Volund on the Volund server, beside this one: the bench's test client always runs this " +
+                "plugin (which needs Volund) and the plugin under test, and a run has one client", VanillaPeer, 150f);
+            r.Explicit("volund.server.channel.protocol-mismatch",
+                "a second protocol build: a test-only Volund that announces another peer-channel protocol (not in 0.7.1)",
+                ProtocolMismatch, 150f);
             r.ServerCheck("volund.server.channel.relog", Relog, 240f);
             r.Explicit("volund.server.channel.queue-yield",
                 "a second machine moving a creature near the client, and a dense area the client can run into", QueueYield, 300f);
@@ -1421,9 +1427,34 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- 5. server.channel.vanilla-peer (mixed flavours)
+        // ---------------------------------------------------------------- 5. server.channel.vanilla-peer (two halves)
 
+        // Half 1: a client without Volund on the Volund server. It cannot be this client (the scenario plugin depends on
+        // Volund), so it is another client of the same server; the server's side of the half is checked for each such peer.
         private static IEnumerator VanillaPeer(TestContext ctx)
+        {
+            if (!ClientIds(ctx, out long me, out long server)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                var held = new List<string>();
+                OpenClient(scope);
+                yield return StartServerLines(ctx, held);
+                long? opened = null;
+                yield return OpenServer(ctx, "record", held, s => opened = s);
+                if (opened == null) yield break;
+                ServerReply state = null;
+                yield return ServerState(ctx, r => state = r);
+                if (state == null) yield break;
+                var others = Ids(state.Text("gamePeers")).Where(p => p != me && !Ids(state.Text("ready")).Contains(p)).ToList();
+                if (others.Count == 0)
+                    ctx.Fail("half 1 (a client without Volund): no such client is connected. This plugin needs Volund, so that client is a second machine; the harness has one test account");
+                foreach (long other in others) yield return VanillaClient(ctx, other);
+                yield return ReleaseAll(ctx, held);
+            }
+        }
+
+        // Half 2, not run in 0.7.1: this client on a test-only build whose Volund announces another protocol version.
+        private static IEnumerator ProtocolMismatch(TestContext ctx)
         {
             if (!ClientIds(ctx, out long me, out long server)) yield break;
             using (var scope = Scope.Open(ctx))
@@ -1434,18 +1465,6 @@ namespace Volund.Scenarios.Groups
                 long? opened = null;
                 yield return OpenServer(ctx, "record", held, s => opened = s);
                 if (opened == null) yield break;
-                ServerReply state = null;
-                yield return ServerState(ctx, r => state = r);
-                if (state == null) yield break;
-
-                // A client without Volund: it cannot be this one (the scenario plugin depends on Volund), so it is another
-                // client of the same server; the server's side of the half is checked for each such peer.
-                var others = Ids(state.Text("gamePeers")).Where(p => p != me && !Ids(state.Text("ready")).Contains(p)).ToList();
-                if (others.Count == 0)
-                    ctx.Fail("half 1 (a client without Volund): no such client is connected. This plugin needs Volund, so that client is a second machine; the harness has one test account");
-                foreach (long other in others) yield return VanillaClient(ctx, other);
-
-                // A client whose Volund announces another protocol version: this client, on the test-only build.
                 if (Peers.Ready.Contains(server))
                 {
                     ctx.Fail("half 2 (another protocol version): this client's Volund announced the server's version; run it on the test-only build that announces another");

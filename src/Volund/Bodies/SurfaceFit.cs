@@ -18,8 +18,6 @@ namespace Volund.Bodies
             return count >= 0 && count <= MaxTurnSegments ? Math.Max(1, (int)MathF.Ceiling(count)) : 0;
         }
 
-        // The neighbouring facet can rise across the measured span. A parallel step or the
-        // back of a recess gets no extra tolerance. Normals supplied by the query are unit vectors.
         internal static bool Fits(float offset, float dot, float span, float alignment, float skin)
         {
             if (!(dot >= alignment && dot > 0)) return false;

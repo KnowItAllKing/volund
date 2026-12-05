@@ -23,11 +23,9 @@ namespace Volund.Testing
         private readonly WindFactors _factors = new WindFactors();
         private readonly List<string> _warnings = new List<string>();
 
-        // The claim being admitted.
         private KitStepCallback _admitStep;
         private readonly Action<LeaseCore> _prepare, _install;
 
-        // The current lease's history (as the driver keeps it).
         private bool _lastWasDrive;
         private double _lastDriveTime = -1;
         private Vector3 _lastCommand;
@@ -47,7 +45,6 @@ namespace Volund.Testing
         private bool _taken;
         private bool _faulted;
 
-        // This tick.
         private KitFrame _frame;
         private KitCommand _command;
         private bool _refused, _walkThisTick;
@@ -122,8 +119,6 @@ namespace Volund.Testing
 
         /// <summary>Source holding the motion lease, or its default value.</summary>
         public Source Holder => _arbiter.Active?.Source ?? default;
-
-        // ------------------------------------------------------------------ the claim surface (PlayerMotion)
 
         /// <summary>
         /// <c>PlayerMotion.TryStart</c> for the kit's player: false (nothing charged) when refused; true when admitted and
@@ -224,8 +219,6 @@ namespace Volund.Testing
             });
         }
 
-        // ------------------------------------------------------------------ world events
-
         /// <summary>Another machine takes the player: Volund stops writing at the next check, and the game no longer moves it here.</summary>
         public void LoseOwnership() => Player.Owned = false;
 
@@ -262,8 +255,6 @@ namespace Volund.Testing
             _guard.Defer(() => _arbiter.End(core, reason));
         }
 
-        // ------------------------------------------------------------------ the loop
-
         /// <summary>Runs <paramref name="ticks"/> fixed steps.</summary>
         public void Step(int ticks = 1)
         {
@@ -292,13 +283,11 @@ namespace Volund.Testing
             _refused = false;
             _walkThisTick = false;
             _drift = Vector3.Zero;
-            // The game moves only a player this machine owns (it checks before UpdateMotion).
             if (!Player.Destroyed && Player.Owned) MotionTick();
             if (!Player.Destroyed) Physics();
             Watchdog();
         }
 
-        /// <summary>UpdateMotion: the check and gates, then the branch the game takes, with the holder's step.</summary>
         private void MotionTick()
         {
             LeaseCore core = _arbiter.Active;
@@ -314,7 +303,6 @@ namespace Volund.Testing
             if (game && !_refused) GameBranch(branch);
         }
 
-        /// <summary>The per-frame watchdog: the check, then the gates.</summary>
         private void Watchdog()
         {
             LeaseCore core = _arbiter.Active;
@@ -322,14 +310,11 @@ namespace Volund.Testing
             if (_arbiter.Verify(core)) _arbiter.CheckGates(core);
         }
 
-        // ------------------------------------------------------------------ stand-ins for the game's movement and the engine
-
         private void GameBranch(MotionBranch branch)
         {
             KitBody b = Player;
             if (branch == MotionBranch.Swimming)
             {
-                // Stand-in for the game's swimming: input speed, a spring to the surface, no engine gravity.
                 Vector3 input = Horizontal(b.Input);
                 b.Velocity = new Vector3(input.X * World.SwimSpeed, b.Velocity.Y, input.Z * World.SwimSpeed);
                 if (World.WaterLevel.HasValue)
@@ -340,7 +325,6 @@ namespace Volund.Testing
                 b.UseGravity = false;
                 return;
             }
-            // Walking: wind is sampled before the walking runs; a failed decision refuses the update.
             Vector3 windDrift = Vector3.Zero, airPush = Vector3.Zero;
             if (_winds.Count > 0 && !WalkingWind(out windDrift, out airPush))
             {
@@ -363,7 +347,6 @@ namespace Volund.Testing
             b.UseGravity = true;
         }
 
-        /// <summary>The game's walking response to every wind source, each sample a callback followed by the decision.</summary>
         private bool WalkingWind(out Vector3 drift, out Vector3 airPush)
         {
             drift = Vector3.Zero;
@@ -402,7 +385,6 @@ namespace Volund.Testing
             _guard.Defer(() => _winds.Remove(w));
         }
 
-        /// <summary>The engine's step: gravity if on, integrate, then flat ground and walls (recording contacts after a Drive).</summary>
         private void Physics()
         {
             KitBody b = Player;
@@ -444,14 +426,11 @@ namespace Volund.Testing
 
         private bool OnGroundNow() => World.GroundHeight.HasValue && Player.Position.Y <= World.GroundHeight.Value + 1e-4f;
 
-        /// <summary>The game's ground test: a contact within the last <see cref="KitWorld.OnGroundSeconds"/>.</summary>
         private bool OnGround() => _lastGroundTouch < World.OnGroundSeconds;
 
         private bool InSwimDepth() => World.WaterLevel.HasValue && Player.Position.Y <= World.WaterLevel.Value - World.SwimDepth;
 
         private static Vector3 Horizontal(Vector3 v) => new Vector3(v.X, 0f, v.Z);
-
-        // ------------------------------------------------------------------ the driver's side of a lease
 
         private MotionEnd? AuthorityFor(object subject)
         {
@@ -478,7 +457,6 @@ namespace Volund.Testing
             _contactCount = 0;
         }
 
-        /// <summary>As the driver: pre-empted, the body carries over; otherwise gravity goes back if Volund changed it, on an owned player.</summary>
         private void Teardown(LeaseCore core, MotionEnd reason, LeaseCore successor)
         {
             _lastWasDrive = false;
@@ -493,7 +471,6 @@ namespace Volund.Testing
             _contactCount = 0;
         }
 
-        /// <summary>The frame, as the driver fills it; wind sources are callbacks, each followed by the decision. False when one failed.</summary>
         private bool Fill(MotionBranch branch, LeaseCore core, bool inStep = false)
         {
             KitBody b = Player;
@@ -507,7 +484,6 @@ namespace Volund.Testing
             var resumed = _hold.Resume(b.Position, b.Velocity, out d.HoldDisplaced);
             d.Velocity = inStep ? resumed : b.Velocity;
             d.HasPreviousCommand = _lastWasDrive;
-            // The kit's physics step always follows the tick that wrote: a previous step is never pending.
             d.PreviousStepPending = false;
             d.PreviousCommandFresh = _lastWasDrive && now - _lastDriveTime <= Dt * 1.5 + 1e-4;
             d.PreviousCommand = _lastWasDrive ? _lastCommand : Vector3.Zero;
@@ -543,7 +519,6 @@ namespace Volund.Testing
                     a = Vector3.Zero;
                 }
                 a *= _factors.FactorFor(b, w.Source);
-                // As the game: after a low-slide Drive each source gives its crouch share, with the pose service usable.
                 if (PoseServiceUsable && _lastWasDrive && (_lastPose == MotionPose.LowSlide || _lastPose == MotionPose.SupportedSlide)) a *= w.Response.CrouchFactor;
                 _frame.Wind += a;
                 if (n < _windBuffer.Length) _windBuffer[n++] = new KitWindContribution(w.Source, a);
@@ -567,7 +542,6 @@ namespace Volund.Testing
             bool engine = c.Body == BodyMode.EngineGravity;
             if (!engine) _gravityChanged = true;
             b.UseGravity = engine;
-            // Out of swim depth a driven player is not swimming, whatever the grace timer says.
             if (!InSwimDepth()) _swimTimer = Math.Max(_swimTimer, World.SwimExitSeconds);
             _lastWasDrive = true;
             _lastDriveTime = Time;
@@ -581,7 +555,6 @@ namespace Volund.Testing
         private void ApplyWalk()
         {
             ReturnHeldVelocity(true);
-            // The game's own walking and swimming switch gravity back on themselves.
             _gravityChanged = false;
             _drift = _command.Velocity;
             _walkThisTick = true;
@@ -603,7 +576,6 @@ namespace Volund.Testing
 
         internal void Release(KitLease lease) => _guard.Defer(() => _arbiter.End(lease.Core, MotionEnd.Released));
 
-        /// <summary>The kit's side of a tick for Volund's <see cref="TickFlow"/>.</summary>
         private sealed class Port : ITickPort
         {
             private readonly MotionKit _k;
@@ -694,7 +666,6 @@ namespace Volund.Testing
         public void Dispose() => _kit.Release(this);
     }
 
-    /// <summary>A consumer's step, run only through the guard (the kit's copy of Volund's StepCallback pattern, for the <c>in</c> frame).</summary>
     [CallbackWrapper]
     internal sealed class KitStepCallback
     {

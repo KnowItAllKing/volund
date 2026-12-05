@@ -216,7 +216,6 @@ namespace Volund.Game
             {
                 get
                 {
-                    // An outage of the service is a fault, not a change of owner.
                     if (!Api.IsUsable(ServiceNames.Bodies)) return MotionEnd.Faulted;
                     if (!Owns) return MotionEnd.OwnershipLost;
                     if (AI == null || CreatureBodies.AI.Call(_character) != AI || Kinematic.Get(_body) || Dead.Call(_character) ||
@@ -253,8 +252,6 @@ namespace Volund.Game
 
             public void Write(NVector velocity)
             {
-                // PhysX applies gravity after locomotion. Compensate just for this step so the lease
-                // never leaves an altered gravity flag behind on loss of ownership.
                 var v = new Vector3(velocity.X, velocity.Y, velocity.Z);
                 if (UsesGravity.Get(_body)) AddForce.Call(_body, -Gravity.Get(), ForceMode.Acceleration);
                 Move.Set(_character, Vector3.zero);

@@ -62,8 +62,6 @@ namespace Volund.Game
             if (D.WaterVolumeAt.Resolved == null || D.WaterOffset.Resolved == null ||
                 Registry.Dependencies.LooseDependencies.WaterSurface.Resolved == null) return false;
 
-            // GetWaterLevel identifies the volume at this point. Overlapping water prefabs can have
-            // different levels. Only use a volume's fixed line if it supplied the measured wave.
             WaterVolume volume = null;
             VolumeAt.Call(sample, ref volume);
             if (!volume || !Mathf.Approximately(LooseBindings.WaterSurface.Call(volume, sample, 1f), wave)) return false;

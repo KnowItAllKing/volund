@@ -20,9 +20,6 @@ namespace Volund.Bodies
             };
         }
 
-        /// <summary>Acquires a dormant lease. Higher ranked sources preempt lower ranked ones.
-        /// The step runs only on owned fixed ticks after activation. End notifications run once.
-        /// Callbacks must never transfer ownership, unload the scene, or destroy the body synchronously.</summary>
         internal BodyLease Claim(Source source, Func<BodyFrame, float, Vector3> step, Action<MotionEnd> ended)
         {
             if (step == null) throw new ArgumentNullException(nameof(step));
@@ -66,8 +63,6 @@ namespace Volund.Bodies
             return lease.Enabled || !lease.PassiveReservation;
         }
 
-        // True consumes the vanilla locomotion branch. A failed post-callback decision consumes
-        // this tick too: resuming a branch chosen before the callback could write on a former owner.
         internal bool FixedStep(float dt)
         {
             var core = _claims.Active;
@@ -95,7 +90,6 @@ namespace Volund.Bodies
             if (_claims.Active != null) _claims.Verify(_claims.Active);
         }
 
-        // Ends the active lease: WorldLeft when the body or its world goes, Faulted when the provider failed.
         internal void Close(MotionEnd reason = MotionEnd.WorldLeft)
         {
             _claims.Close();

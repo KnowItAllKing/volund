@@ -2,35 +2,22 @@ using System;
 
 namespace Volund.Control
 {
-    /// <summary>What <see cref="ClaimGates.Veto{TState}"/> found.</summary>
     internal enum GateVerdict
     {
-        /// <summary>Every applicable gate allowed, and the decision after each one held.</summary>
         Allowed = 0,
 
-        /// <summary>A gate refused (the reason is given); later gates were not asked.</summary>
         Vetoed,
 
-        /// <summary>The decision after a gate failed (the caller's check, or a pending shutdown); later gates were not asked.</summary>
         Stopped,
     }
 
-    /// <summary>
-    /// Third-party gates on motion claims: a registration says, for one player, whether claims from some sources (or
-    /// all) may hold that player right now. Vetoes combine by logical OR; gates are asked in rank order and the first
-    /// (best-ranked) refusal gives the explanation, so later gates are not asked. Each gate is a consumer callback run
-    /// through its wrapper, followed by the caller's decision. Copy-on-write like <see cref="RankedSet{T}"/>: checking
-    /// never allocates, and with no gates registered it is one length test. Game-free.
-    /// </summary>
     internal sealed class ClaimGates
     {
         internal sealed class Gate
         {
             internal Source Owner;
             internal object Subject;
-            /// <summary>Claimants the gate applies to (by GUID and name); empty means every claimant.</summary>
             internal Source[] AppliesTo;
-            /// <summary>Returns null to allow, otherwise the reason for refusing.</summary>
             internal ConsumerFunc<object, Source, string> Check;
             internal bool Removed;
         }
@@ -54,7 +41,6 @@ namespace Volund.Control
             return gate;
         }
 
-        /// <summary>A gate not yet in the set (so registration can be deferred while a callback runs).</summary>
         internal static Gate Create(Source owner, object subject, Source[] appliesTo, ConsumerFunc<object, Source, string> check)
         {
             if (!owner.IsValid) throw new ArgumentException("invalid source", nameof(owner));
@@ -63,7 +49,6 @@ namespace Volund.Control
             return new Gate { Owner = owner, Subject = subject, AppliesTo = appliesTo ?? Array.Empty<Source>(), Check = check };
         }
 
-        /// <summary>Adds a gate made by <see cref="Create"/> (no effect if it was removed meanwhile).</summary>
         internal void Insert(Gate gate)
         {
             if (gate.Removed) return;
@@ -92,7 +77,6 @@ namespace Volund.Control
             return true;
         }
 
-        /// <summary>Removes every gate whose player matches <paramref name="gone"/>; returns how many.</summary>
         internal int RemoveWhere(Func<object, bool> gone)
         {
             int n = 0;
@@ -101,21 +85,12 @@ namespace Volund.Control
             return n;
         }
 
-        /// <summary>Removes every gate.</summary>
         internal void Clear()
         {
             foreach (Gate g in _gates) g.Removed = true;
             _gates = Array.Empty<Gate>();
         }
 
-        /// <summary>
-        /// Asks the gates that apply to <paramref name="claimant"/> on <paramref name="subject"/>, best-ranked first,
-        /// each through its wrapper and followed by the single decision (<paramref name="decide"/> on
-        /// <paramref name="state"/>, and no pending shutdown), including after the last one. Stops at the first refusal
-        /// (<see cref="GateVerdict.Vetoed"/>, <paramref name="reason"/> set) or the first failed decision
-        /// (<see cref="GateVerdict.Stopped"/>). A gate that throws refuses (fails closed) with that as its reason, is
-        /// reported, and is removed so it cannot hold the player forever.
-        /// </summary>
         internal GateVerdict Veto<TState>(object subject, Source claimant, Func<TState, bool> decide, TState state, out string reason)
         {
             reason = null;
@@ -148,11 +123,6 @@ namespace Volund.Control
         }
     }
 
-    /// <summary>
-    /// Per-player factors on named wind sources: a registration scales one wind source for one player (default 1).
-    /// Several registrations on the same pair multiply. Copy-on-write; with none registered, a lookup is one length
-    /// test. Game-free.
-    /// </summary>
     internal sealed class WindFactors
     {
         internal sealed class Entry
@@ -175,7 +145,6 @@ namespace Volund.Control
             return e;
         }
 
-        /// <summary>A factor not yet in the set (so registration can be deferred while a callback runs).</summary>
         internal static Entry Create(Source owner, object subject, Source wind, float factor)
         {
             if (!owner.IsValid || !wind.IsValid) throw new ArgumentException("invalid source");
@@ -183,7 +152,6 @@ namespace Volund.Control
             return new Entry { Owner = owner, Subject = subject, Wind = wind, Factor = factor };
         }
 
-        /// <summary>Adds a factor made by <see cref="Create"/> (no effect if it was removed meanwhile).</summary>
         internal void Insert(Entry e)
         {
             if (e.Removed) return;
@@ -208,7 +176,6 @@ namespace Volund.Control
             return true;
         }
 
-        /// <summary>Removes every factor whose player matches <paramref name="gone"/>; returns how many.</summary>
         internal int RemoveWhere(Func<object, bool> gone)
         {
             int n = 0;
@@ -217,14 +184,12 @@ namespace Volund.Control
             return n;
         }
 
-        /// <summary>Removes every factor.</summary>
         internal void Clear()
         {
             foreach (Entry e in _entries) e.Removed = true;
             _entries = Array.Empty<Entry>();
         }
 
-        /// <summary>The product of every factor registered for <paramref name="wind"/> on <paramref name="subject"/>; 1 when none.</summary>
         internal float FactorFor(object subject, Source wind)
         {
             Entry[] entries = _entries;

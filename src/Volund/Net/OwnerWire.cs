@@ -7,7 +7,6 @@ namespace Volund.Net
 {
     internal enum OwnerOp : byte { Start, Probe, Permit, Offer, Check, Execute, Verdict, Final, End, Identity, IdentityAck }
 
-    // Each hop has one bounded, versioned envelope. Only the server may send identity or execution authority.
     internal sealed class OwnerWire
     {
         internal OwnerOp Op;
@@ -20,7 +19,6 @@ namespace Volund.Net
         internal OwnerAnswerKind Kind;
         internal long Seen, OwnerGeneration, AnsweringPeer;
         internal string Reason = "";
-        // Not on the wire: the requester's connection on the machine that owns the body, known only to a server or host.
         internal PeerConnection Requester;
         internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -51,7 +49,6 @@ namespace Volund.Net
             using var w = new BinaryWriter(stream);
             w.Write((byte)1); w.Write((byte)Op); w.Write(Id.ToByteArray()); w.Write(Token.ToByteArray());
             w.Write(Remaining); w.Write((byte)Kind); w.Write(Seen); Write(w, Reason);
-            // Final does not carry a target. Its existing 64-bit slot binds admission to the server-side connection.
             w.Write(Op == OwnerOp.Final ? OwnerGeneration : Target.User); w.Write(Target.Id);
             Write(w, Key.PluginGuid); Write(w, Key.Name);
             w.Write(Op == OwnerOp.Final ? AnsweringPeer : From.Peer); Write(w, From.PlatformUser); Write(w, From.ReportedPlatformUser);

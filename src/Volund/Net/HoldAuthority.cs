@@ -5,8 +5,6 @@ using Volund.Contracts;
 
 namespace Volund.Net
 {
-    // Shared by every registered scope. Ending an operation does not end permission
-    // already on the wire. Only a release receipt, departure, or elapsed time can do that.
     internal sealed class HoldAuthority
     {
         private sealed class Grant
@@ -76,8 +74,6 @@ namespace Volund.Net
         }
         internal void Clear() => grants.Clear();
 
-        // A stopped service's grants, as fences only: no scope can renew, withdraw or acknowledge them, and no
-        // revocation goes out for them. Each blocks a new grant for its body until it lapses or its connection leaves.
         internal void Adopt(HoldAuthority previous)
         {
             foreach (var pair in previous.grants)

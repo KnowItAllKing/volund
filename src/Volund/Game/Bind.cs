@@ -6,14 +6,6 @@ using Volund.Registry;
 
 namespace Volund.Game
 {
-    /// <summary>
-    /// Typed access to declared game members. The only way Volund's code touches a non-public game member: the game
-    /// assembly is referenced without publicizing, so the compiler refuses anything else, and public members are
-    /// held to the same rule by the coverage check (<c>volund-check coverage</c>). Each binding resolves lazily from
-    /// the member the self-check found, checks that its C# types match the declaration, and throws
-    /// <see cref="DependencyUnavailableException"/> (caught by <see cref="ServiceGate"/>) when the entry failed.
-    /// Create bindings as static readonly fields; they do no work until first use.
-    /// </summary>
     internal static class Bind
     {
         internal static GameField<TOwner, TValue> Field<TOwner, TValue>(FieldDependency entry) => new GameField<TOwner, TValue>(entry);
@@ -45,10 +37,8 @@ namespace Volund.Game
 
         internal static GameProperty<TValue> Property<TValue>(PropertyDependency entry) => new GameProperty<TValue>(entry);
 
-        /// <summary>An instance property through typed delegates: no reflection or boxing per call (for per-tick use).</summary>
         internal static GameAccessor<TOwner, TValue> Accessor<TOwner, TValue>(PropertyDependency entry) => new GameAccessor<TOwner, TValue>(entry);
 
-        /// <summary>A static property getter through a typed delegate.</summary>
         internal static GameStaticGetter<TValue> StaticGetter<TValue>(PropertyDependency entry) => new GameStaticGetter<TValue>(entry);
 
         internal static TDelegate Accessor<TDelegate>(PropertyDependency entry, Type valueType, Type owner, bool setter = false) where TDelegate : Delegate
@@ -89,7 +79,6 @@ namespace Volund.Game
         }
     }
 
-    /// <summary>An instance field of a game type. Get, set, or take a reference.</summary>
     internal sealed class GameField<TOwner, TValue>
     {
         private readonly FieldDependency _entry;
@@ -117,7 +106,6 @@ namespace Volund.Game
         internal void Set(TOwner owner, TValue value) => Accessor(owner) = value;
     }
 
-    /// <summary>A static field of a game type.</summary>
     internal sealed class GameStaticField<TValue>
     {
         private readonly FieldDependency _entry;
@@ -138,7 +126,6 @@ namespace Volund.Game
 
         private Func<TValue> _get;
 
-        /// <summary>Reads the field through a delegate compiled once (cheap enough for per-tick use).</summary>
         internal TValue Get()
         {
             if (_get != null) return _get();
@@ -156,10 +143,6 @@ namespace Volund.Game
         internal void Set(TValue value) => Field.SetValue(null, value);
     }
 
-    /// <summary>
-    /// A game method called through a delegate. For instance methods use an open delegate whose first parameter is
-    /// the instance (e.g. <c>Func&lt;Character, bool&gt;</c>); virtual methods dispatch normally.
-    /// </summary>
     internal sealed class GameMethod<TDelegate> where TDelegate : Delegate
     {
         private readonly MethodDependency _entry;
@@ -193,7 +176,6 @@ namespace Volund.Game
         }
     }
 
-    /// <summary>A game property, instance or static (pass null as the instance for static).</summary>
     internal sealed class GameProperty<TValue>
     {
         private readonly PropertyDependency _entry;
@@ -216,7 +198,6 @@ namespace Volund.Game
         internal void Set(object instance, TValue value) => Property.SetValue(instance, value);
     }
 
-    /// <summary>An instance property read and written through open delegates bound once.</summary>
     internal sealed class GameAccessor<TOwner, TValue>
     {
         private readonly PropertyDependency _entry;
@@ -231,7 +212,6 @@ namespace Volund.Game
         internal void Set(TOwner owner, TValue value) =>
             (_set ?? (_set = Bind.Accessor<Action<TOwner, TValue>>(_entry, typeof(TValue), typeof(TOwner), setter: true)))(owner, value);
 
-        /// <summary>Binds the accessors the declaration needs without calling either (so a missing member fails before anything changes).</summary>
         internal void Resolve()
         {
             if (_entry.NeedsGetter && _get == null) _get = Bind.Accessor<Func<TOwner, TValue>>(_entry, typeof(TValue), typeof(TOwner));
@@ -239,7 +219,6 @@ namespace Volund.Game
         }
     }
 
-    /// <summary>A static property read through a delegate bound once.</summary>
     internal sealed class GameStaticGetter<TValue>
     {
         private readonly PropertyDependency _entry;

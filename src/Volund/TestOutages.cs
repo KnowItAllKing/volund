@@ -17,14 +17,12 @@ namespace Volund
 
         private static bool s_enabled, s_headless;
 
-        // Set by the plugin: starts afresh each service that an outage stopped and that is usable again.
         internal static Action Ended;
         private static int s_thread = -1;
 
         /// <summary>True when the process was started with <see cref="Argument"/> and is not headless.</summary>
         public static bool Enabled => s_enabled && !s_headless;
 
-        // Once, at plugin start, on the game thread.
         internal static void Start(string[] arguments, bool headless)
         {
             s_enabled = arguments != null && arguments.Contains(Argument, StringComparer.Ordinal);

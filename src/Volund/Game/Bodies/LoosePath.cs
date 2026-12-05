@@ -21,8 +21,6 @@ namespace Volund.Game
                     ++ShapeStops;
                     return Mathf.Max(0, hit.distance - .015f);
                 }
-                // A character or a tangent floor can hide a second solid from the nearest-hit sweep.
-                // The enclosing box is conservative. Characters remain available for vanilla collision callbacks.
                 int count = B.BoxSweep.Call(_bounds.center, _bounds.extents, axis, _hits, Quaternion.identity,
                     distance, Physics.DefaultRaycastLayers & ~Characters, QueryTriggerInteraction.Ignore);
                 if (count == _hits.Length)
@@ -57,7 +55,6 @@ namespace Volund.Game
             public bool PlayerBelow(N p, float radius)
             {
                 var at = Unity(p);
-                // Test every loaded player directly. An obstructing boat or a full physics buffer cannot hide one.
                 foreach (var player in B.Players.Call())
                 {
                     if (player == null) continue;
@@ -251,8 +248,6 @@ namespace Volund.Game
 
             public bool DrySupport(N p, float depth, out float height)
             {
-                // On bare terrain we already know which collision mesh is under the corridor.
-                // Use its live vertex heights and the same two triangles as Heightmap.RebuildCollisionMesh.
                 if (_prepared && _count < _candidates.Length && !HasStaticAt(p, depth) && _map != null && _terrain != null &&
                     _terrain.enabled && _terrain.gameObject.activeInHierarchy && _terrain.sharedMesh != null)
                 {
@@ -310,7 +305,6 @@ namespace Volund.Game
                 int z0 = Mathf.FloorToInt(lo.z + offset), z1 = Mathf.CeilToInt(hi.z + offset);
                 if (x0 < 0 || z0 < 0 || x1 > _mapWidth || z1 > _mapWidth || (x1 - x0 + 1) * (z1 - z0 + 1) > 128)
                     return false;
-                // Every point of a terrain triangle lies between its three vertex heights.
                 float low = float.PositiveInfinity, high = float.NegativeInfinity;
                 for (int z = z0; z <= z1; ++z)
                     for (int x = x0; x <= x1; ++x)

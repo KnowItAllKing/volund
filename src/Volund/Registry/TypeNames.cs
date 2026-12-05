@@ -3,13 +3,6 @@ using System.Text;
 
 namespace Volund.Registry
 {
-    /// <summary>
-    /// The one spelling of a type that declarations, reports and both checkers use, so expected and found values
-    /// compare as plain strings. Rules: namespace-qualified names (<c>UnityEngine.Vector3</c>); nested types joined with
-    /// <c>+</c> (<c>HitData+DamageModifier</c>); generic arguments in angle brackets without arity
-    /// (<c>System.Collections.Generic.List&lt;EnvSetup&gt;</c>); arrays <c>[]</c>; C# keywords for built-in types
-    /// (<c>void</c>, <c>float</c>, <c>bool</c>, ...). By-ref is not part of a type: parameters carry it as a mode.
-    /// </summary>
     internal static class TypeNames
     {
         private static readonly Dictionary<string, string> s_aliases = new Dictionary<string, string>
@@ -21,13 +14,8 @@ namespace Volund.Registry
             { "System.IntPtr", "nint" }, { "System.UIntPtr", "nuint" },
         };
 
-        /// <summary>Maps a full CLR name of a built-in type to its keyword; returns other names unchanged.</summary>
         internal static string Alias(string fullName) => s_aliases.TryGetValue(fullName, out string a) ? a : fullName;
 
-        /// <summary>
-        /// Rewrites a hand-written type name into canonical form: keyword aliases at every level, no spaces around
-        /// generic separators. Idempotent.
-        /// </summary>
         internal static string Canonicalize(string name)
         {
             if (string.IsNullOrEmpty(name)) return name;
@@ -56,7 +44,6 @@ namespace Volund.Registry
             return sb.ToString();
         }
 
-        /// <summary>Joins generic arguments onto a base name: <c>Name&lt;A,B&gt;</c>. Strips any <c>`n</c> arity suffix.</summary>
         internal static string Generic(string baseName, IEnumerable<string> args)
         {
             int tick = baseName.IndexOf('`');
@@ -64,7 +51,6 @@ namespace Volund.Registry
             return baseName + "<" + string.Join(",", args) + ">";
         }
 
-        /// <summary>Strips a <c>`n</c> arity suffix from a type name segment.</summary>
         internal static string StripArity(string name)
         {
             int tick = name.IndexOf('`');

@@ -59,8 +59,6 @@ namespace Volund.Testing
                 if ((hits & TurnContactsKit.FullBuffer) != 0) return R.QueryBufferFull;
                 if (hits != TurnContactsKit.Clear)
                 {
-                    // Exercise the game query's least favourable ordering: the first contact
-                    // is the support even when another collider is also in the padded volume.
                     if ((hits & TurnContactsKit.Support) == 0 || padded <= radius - skin) return R.TurnBlocked;
                     var result = SupportTurn.Check(ref probe, foot, next, axis, nextAxis, sole, head,
                         radius - skin, padded, angle / count);

@@ -72,7 +72,6 @@ namespace Volund.Game
         /// <inheritdoc/>
         public float TakePushSpeed() => IsActive ? gate.TakePushSpeed() : 0;
 
-        // The pose driver's single SetControls prefix calls this before evaluating its crouch and jump claims.
         internal static bool HasInput => current?.crouch != null;
         internal static bool ReadControls(Player p, Vector3 move, ref TraversalButtons buttons, out bool consumed)
         {
@@ -114,7 +113,6 @@ namespace Volund.Game
         {
             try
             {
-                // UpdatePlacement runs every frame, even when no build action was attempted.
                 if (Applies(__instance) && (current.Blocked & TraversalActions.Build) != 0) takeInput = false;
             }
             catch (Exception e) { Fault(ServiceNames.TraversalInput, nameof(Build), e); }

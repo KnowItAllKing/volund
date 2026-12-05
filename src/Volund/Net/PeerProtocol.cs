@@ -12,15 +12,12 @@ namespace Volund.Net
         double Now { get; }
         bool Available { get; }
         bool Transmit(long peer, byte[] frame);
-        // A remote connection's admin answer; never the local machine's.
         bool Admin(long peer);
-        // Whether this machine, as the world's server, answers for itself.
         bool HostAdmin();
         int QueuedBytes(long peer);
         void Warn(string error);
     }
 
-    // Optional on a transport: the server's view of a ready remote connection, as Peers.TryIdentify gives it.
     internal interface IPeerIdentities
     {
         bool Identify(long peer, out PeerIdentity who);
@@ -28,8 +25,6 @@ namespace Volund.Net
 
     internal static class AdminAnswers
     {
-        // A remote connection counts as an admin only while the admin-list guard is usable: an unguarded server may hold
-        // a list a client sent it. The host's own answer does not depend on the list.
         internal static bool Decide(bool hostItself, bool guarded, bool listed) => hostItself || (guarded && listed);
     }
 
@@ -38,15 +33,7 @@ namespace Volund.Net
         internal const int Version = 2, MaxPayload = 8192;
         private const int Header = 11, MaxKey = 512;
         private const int ReplyReserveFrames = 16, ReplyReserveBytes = 8192;
-        // Before the object sync's check of a peer, consumer frames may take at most this many bytes per second of that
-        // peer's queue room (with this burst, and one frame of debt); library replies are bounded by their reserve. The
-        // per-frame flush from the library's update is not limited by it. In the kit's model a consumer flooding a kept
-        // channel lengthens a join's sync by 3 to 7% with it, 19 to 28% without (SyncFlushTests).
         internal const int SyncFlushBytesPerSecond = 2048, SyncFlushBurst = 4096;
-        // The game sends world sync to a peer only while its socket queue is below 10,240 bytes. A library frame waits
-        // when the queue plus the frame would pass 8,128 bytes (64 reserved for the direct RPC envelope), so library
-        // traffic never leaves world sync less than 2,112 bytes per send round, and while it holds the queue there world
-        // sync gets no more than that. The library yields: it returns RateLimited rather than queue further.
         internal const int SocketOverhead = 64;
         internal const int QueueLimit = 8192 - SocketOverhead;
         internal const int MaxFrame = Header + MaxKey + MaxPayload + 8;
@@ -77,8 +64,6 @@ namespace Volund.Net
                     SyncAllowance = Math.Min(SyncFlushBurst, SyncAllowance + (now - SyncAllowanceAt) * SyncFlushBytesPerSecond);
                 SyncAllowanceAt = now;
             }
-            // Room to keep one more frame, counting a frame it would replace as gone. Library replies use their own
-            // reserve; a consumer frame needs room in the connection's budget and in its channel's share of it.
             internal bool HasKeepRoom(int size, bool libraryReply, Channel channel = null, KeptFrame replacing = null)
             {
                 if (libraryReply) return ReplyFrames < ReplyReserveFrames && ReplyBytes + size <= ReplyReserveBytes;
@@ -144,10 +129,6 @@ namespace Volund.Net
             private const int RelayFrameLimit = 100, RelayByteLimit = 16384;
             private readonly Queue<(double Time, int Size, long Sender)> Relays = new Queue<(double, int, long)>();
             private int relayBytes;
-            // A sender's first relay to this destination in a trailing second passes both the destination's totals and
-            // its own share, so a frame the queue limit admits is never refused by the share alone, however many
-            // clients are ready. Later frames in that second need room in both. A destination can therefore receive
-            // one frame per ready sender beyond its totals each second.
             internal bool Relay(double now, int size, long senderGeneration, int readySenders)
             {
                 while (Relays.Count > 0 && Relays.Peek().Time <= now - 1) relayBytes -= Relays.Dequeue().Size;
@@ -186,14 +167,12 @@ namespace Volund.Net
         private readonly int version;
         private readonly Dictionary<long, Link> links = new Dictionary<long, Link>();
         private readonly Dictionary<long, long> members = new Dictionary<long, long>();
-        // A callback may close and reopen a source before deferred changes are applied.
         private readonly Dictionary<string, Channel> registrations = new Dictionary<string, Channel>();
         private readonly Dictionary<string, Channel> channels = new Dictionary<string, Channel>();
         private readonly Dictionary<long, (double Deadline, long Session, ConsumerAction<bool?> Callback)> queries =
             new Dictionary<long, (double, long, ConsumerAction<bool?>)>();
         private readonly Queue<(long Order, Channel Channel, long Hop, ChannelMessage Message)> inbox =
             new Queue<(long, Channel, long, ChannelMessage)>();
-        // Drop and sent notices for kept frames, in the order they happened, raised on the next update.
         private readonly Queue<(Channel Channel, bool Sent, KeptSendDrop Drop, KeptSendSent Done)> notices =
             new Queue<(Channel, bool, KeptSendDrop, KeptSendSent)>();
         private readonly HashSet<Channel> blockedChannels = new HashSet<Channel>();
@@ -226,14 +205,10 @@ namespace Volund.Net
             members.TryGetValue(peer, out long stamp) && stamp == serverGeneration;
         internal bool HasLink(long peer) => links.ContainsKey(peer);
         internal long Session => session;
-        // May this machine send to the peer now: itself, an announced direct link, or on a client a member the server has
-        // announced. The same condition the send path checks before returning NoPeerSupport.
         internal bool TryConnection(long peer, out PeerConnection connection)
         {
             connection = default;
             if (!transport.Available || peer == 0 || Local == 0 || Server == 0) return false;
-            // Step for step as Send: the server reaches itself by loopback; everything else goes over the hop's link,
-            // which must have announced the matching version. A client's own frames also travel through the server.
             if (!(IsServer && peer == Local))
             {
                 long hop = IsServer ? peer : Server;
@@ -292,9 +267,6 @@ namespace Volund.Net
                 }
             }
         }
-        // Peers.IdentityChanged: the last identity raised per connection (Armed false until a reading's player ID has been
-        // non-zero), and when to sample it next. Once a second, the cadence OwnerRouter.PublishIdentities uses for the same
-        // reads.
         private readonly Dictionary<PeerConnection, (PeerIdentity Who, bool Armed, double Next)> identities = new();
         internal int IdentityEntries => identities.Count;
         private readonly List<long> identityPeers = new();
@@ -321,10 +293,6 @@ namespace Volund.Net
                     identities[c] = (last.Who, last.Armed, now + 1);
                     continue;
                 }
-                // Nothing is raised until the player ID has been non-zero once, so a first event carries a real ID; from
-                // then on every change is raised, the ID going to 0 and back included. The character key can arrive
-                // before the player ID (ZNetPeer.m_characterID): a change before the first real ID raises nothing, and
-                // after it a key change while the ID is 0 raises another 0 event.
                 bool armed = last.Armed || who.ReportedPlayerId != 0;
                 bool raise = armed && (!last.Armed || !who.Equals(last.Who));
                 identities[c] = (armed ? who : default, armed, now + 1);
@@ -343,7 +311,6 @@ namespace Volund.Net
         internal long QueueRefusals { get; private set; }
         internal long KeptDrops { get; private set; }
         internal long KeptSent { get; private set; }
-        // The library's own kept replies, a part of the two totals above; the rest are consumer channels' frames.
         internal long LibraryKeptDrops { get; private set; }
         internal long LibraryKeptSent { get; private set; }
         internal PeerChannelCounters Counters => new PeerChannelCounters(RateDrops, RelayDrops, SuppressedWarnings, QueueRefusals,
@@ -354,7 +321,6 @@ namespace Volund.Net
         internal long RateDrops { get; private set; }
         internal bool IsServer => Local != 0 && Server == Local;
         internal long[] Ready => links.Where(p => p.Value.Version == version).Select(p => p.Key).OrderBy(p => p).ToArray();
-        /// <summary><see cref="Ready"/> into a caller's list, without allocating (for per-frame use).</summary>
         internal void FillReady(List<long> into)
         {
             into.Clear();
@@ -394,7 +360,6 @@ namespace Volund.Net
 
         private void DropKept(KeptFrame item, KeptDropReason reason)
         {
-            // A replaced frame is the caller's own choice, not a loss: it is reported but not counted as a drop.
             if (reason == KeptDropReason.Replaced) item.Channel.KeptReplacedCount++;
             else
             {
@@ -415,8 +380,6 @@ namespace Volund.Net
                 notices.Enqueue((item.Channel, true, default, new KeptSendSent(item.Connection, item.Tag, transport.Now - item.KeptAt)));
         }
 
-        // The service cannot run (a fault or a test outage): every kept frame is dropped and reported now, so none is
-        // sent later, and a channel reopened for the same source starts empty.
         internal void DropKeptWhileUnavailable()
         {
             if (guard.InCallback) return;
@@ -424,7 +387,6 @@ namespace Volund.Net
             if (notices.Count != 0) NotifyKept(shutdown: false);
         }
 
-        /// <summary>Drops every kept frame with this reason; notices follow on the next update.</summary>
         internal void DropAllKept(KeptDropReason reason)
         {
             if (keptTotal == 0) return;
@@ -479,7 +441,6 @@ namespace Volund.Net
             if (IsServer)
                 foreach (long other in Ready) Membership(other, Kind.Left, peer, previous.Generation);
             else { ForgetMembership(); session++; }
-            // Pending deliveries belong to this incarnation of the connection.
             for (int i = inbox.Count; i > 0; i--)
             {
                 var item = inbox.Dequeue();
@@ -556,14 +517,12 @@ namespace Volund.Net
         internal SendResult Send(Channel channel, long dest, byte[] bytes, bool queueChecked = false, double keepSeconds = 0) =>
             Send(channel, dest, bytes, queueChecked, keepSeconds, keepSeconds > 0, false, null, null);
 
-        // A server-to-client send on a kept channel with its own keep time, replace key and tag.
         internal SendResult SendKept(Channel channel, PeerConnection connection, byte[] bytes, double keepSeconds, string replaceKey, object tag)
         {
             if (channel.KeepSeconds <= 0)
                 throw new InvalidOperationException("This channel was opened without ChannelOptions.KeepSeconds.");
             if (double.IsNaN(keepSeconds) || keepSeconds <= 0 || keepSeconds > channel.KeepSeconds)
                 throw new ArgumentOutOfRangeException(nameof(keepSeconds), "The keep time must be above 0 and at most the channel's KeepSeconds.");
-            // Server-to-client only; on a client or outside a world nothing is kept.
             if (!IsServer) return SendResult.Unavailable;
             if (!IsCurrent(connection)) return SendResult.NotConnected;
             return Send(channel, connection.Peer, bytes, false, keepSeconds, false, true, replaceKey, tag);
@@ -621,8 +580,6 @@ namespace Volund.Net
                 }
                 if (replacing != null)
                 {
-                    // Room now and nothing else of this channel waits: the newer frame goes at once and the older one,
-                    // still unsent, is replaced by it.
                     if (!Data(hop, Kind.Data, dest, channel.Key, bytes))
                         return transport.Available ? SendResult.NotConnected : SendResult.Unavailable;
                     Replace(link, replacing);
@@ -630,8 +587,6 @@ namespace Volund.Net
                 }
             }
             Kind route = !IsServer && dest != Server ? Kind.Relay : Kind.Data;
-            // The server forwards a relay only while the destination's queue has room for it, so a larger one could
-            // never arrive.
             if (route == Kind.Relay && FrameSize(channel, bytes.Length) + 8 > QueueLimit) return SendResult.TooLarge;
             if (Data(hop, route, dest, channel.Key, bytes)) return SendResult.Sent;
             return transport.Available ? SendResult.NotConnected : SendResult.Unavailable;
@@ -669,7 +624,6 @@ namespace Volund.Net
             return size >= 9 && size <= MaxFrame;
         }
 
-        // The adapter charges the actual received size before it copies the frame.
         internal void Receive(long peer, byte[] frame)
         {
             if (!links.TryGetValue(peer, out var link) || frame.Length < 9 || frame.Length > MaxFrame) return;
@@ -803,11 +757,6 @@ namespace Volund.Net
             }
         }
 
-        /// <summary>Called by the game's object sync immediately before it checks one peer's socket queue, so kept
-        /// frames take the room the sync would otherwise fill in that frame. Sends only what fits under the queue limit
-        /// for that peer, in order per channel, so the sync still finds at least 2,112 bytes of room and sends; consumer
-        /// frames only within <see cref="SyncFlushBytesPerSecond"/>. Never on a client, and never for the host's own
-        /// connection. Notices wait for the next update. With nothing kept it reads one counter and returns.</summary>
         internal void FlushBeforeSync(long peer)
         {
             if (keptTotal == 0 || guard.InCallback || !IsServer || peer == Local || !transport.Available) return;
@@ -816,8 +765,6 @@ namespace Volund.Net
             FlushLink(peer, link, beforeSync: true);
         }
 
-        // Sends a link's kept frames that fit under the queue limit, in order per channel; a channel whose head does not
-        // fit waits without holding back other channels. Expired frames and those of closed channels are dropped.
         private void FlushLink(long peer, Link link, bool beforeSync = false)
         {
             blockedChannels.Clear();
@@ -898,7 +845,6 @@ namespace Volund.Net
 
         private void NotifyKept(bool shutdown)
         {
-            // A normal update stops when a callback requests shutdown. Teardown drains terminal notices before reporting.
             for (int i = notices.Count; i > 0 && notices.Count > 0 && (shutdown || !guard.ShutdownPending); i--)
             {
                 var item = notices.Dequeue();

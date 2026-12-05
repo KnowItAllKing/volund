@@ -114,7 +114,6 @@ namespace Volund
         /// again after it expires. Keep this duration separate from world time and other machines' clocks.
         /// </summary>
         public double RemainingSeconds { get; }
-        // The claim's deadline on the server's own clock, so a repeated answer is re-measured when it is sent. Never sent.
         internal double Expires { get; }
         internal double RemainingAt(double now) => Expires > 0 ? Math.Max(0, Expires - now) : RemainingSeconds;
     }
@@ -122,7 +121,6 @@ namespace Volund
 
 namespace Volund.Net
 {
-    // Handles are session-local. Keys, grant history and bindings travel in the world snapshot.
     internal interface IRecordVehicles
     {
         event Action SaveStarted;
@@ -133,8 +131,6 @@ namespace Volund.Net
         void Write(object handle, string scope, long player, string latch, byte[] data);
         void ClearFields(object handle);
         void Reown(object handle);
-        // An equatable value that changes whenever the game, a peer or another mod changes the vehicle through the
-        // game's object API, including its payload array reference. In-place edits of that array are checked separately.
         object Stamp(object handle);
     }
 
@@ -147,7 +143,6 @@ namespace Volund.Net
             internal long Revision;
             internal byte[] Bytes = Array.Empty<byte>();
             internal readonly Queue<Guid> Grants = new Queue<Guid>();
-            // The array last handed to or loaded from the vehicle. A save encodes again when it no longer matches the fields.
             internal byte[] Image;
 
             private byte[] Header()
@@ -176,7 +171,6 @@ namespace Volund.Net
                 return Image = image;
             }
 
-            // A world object exposes its arrays to other mods. Compare the saved image with the fields without encoding.
             internal bool Matches(byte[] image, Scratch scratch)
             {
                 var header = Header();
@@ -208,7 +202,6 @@ namespace Volund.Net
             }
         }
 
-        // Reused by every comparison at save start.
         internal sealed class Scratch
         {
             internal readonly Guid[] Ids = new Guid[1024];
@@ -226,9 +219,6 @@ namespace Volund.Net
         internal readonly long World, Session;
         private readonly HashSet<object> owned = new HashSet<object>();
         private readonly HashSet<object> quarantine = new HashSet<object>();
-        // The game writes no chunk left without objects (ZDOMan.AddObjectsPerChunk), and the next load reads that chunk's
-        // last file again, so removing the last record object would come back. One keeper object always stays in the
-        // storage sector. Its scope has no slash, so no record scope can equal it.
         internal const string KeeperScope = "volund.keeper";
         private object keeper;
         internal object Keeper => keeper;
@@ -253,12 +243,10 @@ namespace Volund.Net
             Session = session;
             var aside = new List<(object Handle, string Scope, long Player, string Latch, byte[] Data, string Reason)>();
             var conflicts = new List<string>();
-            // Group by durable keys. A latch's holder is a value, not part of its key.
             var scanned = vehicles.Scan().ToList();
             foreach (var saved in scanned)
             {
                 if (saved.Scope != KeeperScope) continue;
-                // One keeper is kept; another one is removed at the next save, after which the first still holds the chunk.
                 if (keeper == null && saved.Player == 0 && saved.Latch == "" && saved.Data != null && saved.Data.Length == 0)
                 {
                     keeper = saved.Handle;
@@ -312,7 +300,6 @@ namespace Volund.Net
             vehicles.SaveStarted += Save;
         }
 
-        // Null for a sound copy. A row is decoded into its record.
         private static string Check(string scope, string latch, long player, byte[] data, object handle, out Row row)
         {
             row = null;
@@ -326,8 +313,6 @@ namespace Volund.Net
             return (row.Platform.Length == 0) != (player == 0) ? "binding does not match subject" : null;
         }
 
-        // The highest revision wins. Copies sharing it must be identical, or none is used. Latches compare holders.
-        // The outcome depends only on the copies' contents, never on the order the world listed them.
         private static int Choose(string latch, List<(object Handle, long Player, byte[] Data, Row Row)> copies, out string outcome)
         {
             if (latch != "")
@@ -352,14 +337,12 @@ namespace Volund.Net
             latch != "" ? $"latch {Quote(latch)}" : player == 0 ? "the world record" : $"character {player}";
 
         internal const int ReportBytesPerObject = 65536, ReportBytesPerLoad = 1048576, ReportLinesPerLoad = 1000;
-        // Every line one world load writes, closing line included. Lines are ASCII, so characters are bytes.
         private sealed class LoadLog
         {
             private const int Closing = 256;
             private readonly Action<string> warn;
             private int written, lines, omitted;
             internal LoadLog(Action<string> warn) => this.warn = warn;
-            // What one more line may take, keeping room for the closing line.
             internal int Room => lines + 1 >= ReportLinesPerLoad ? 0 : Math.Max(0, ReportBytesPerLoad - Closing - written);
             internal void Write(string line)
             {
@@ -375,7 +358,6 @@ namespace Volund.Net
             }
         }
 
-        // Write each set-aside object once, in a form a person can copy back by hand.
         private static void Report(List<(object Handle, string Scope, long Player, string Latch, byte[] Data, string Reason)> aside, LoadLog log)
         {
             const string loadCut = " Cut at the per-load limit.";
@@ -389,7 +371,6 @@ namespace Volund.Net
                 string cut = count == data.Length ? "" : $" Cut at the per-object limit of {ReportBytesPerObject} bytes.";
                 if (head.Length + (count + 2) / 3 * 4 + 1 + cut.Length > log.Room)
                 {
-                    // Keep whole base64 groups. A line whose fixed part does not fit is counted as left out.
                     count = Math.Max(0, Math.Min(count, (log.Room - head.Length - 1 - loadCut.Length) / 4 * 3));
                     cut = count == data.Length ? "" : loadCut;
                 }
@@ -397,7 +378,6 @@ namespace Volund.Net
             }
         }
 
-        // Keys come from saved objects. Quote each one on one line and within a readable length.
         private static string Quote(string value)
         {
             if (value == null) return "unknown";
@@ -432,7 +412,6 @@ namespace Volund.Net
 
         public void Dispose() => vehicles.SaveStarted -= Save;
 
-        // What each owned vehicle looked like right after the store last wrote or indexed it.
         private readonly Dictionary<object, object> stamps = new Dictionary<object, object>();
         private readonly Scratch scratch = new Scratch();
         private bool Intact(object handle) => handle != null && vehicles.Exists(handle) &&
@@ -451,7 +430,6 @@ namespace Volund.Net
                 owned.Add(handle);
             }
             else vehicles.ClearFields(handle);
-            // The game keeps owner information with the other extra data.
             vehicles.Reown(handle);
             vehicles.Write(handle, scope, player, latch, data);
             stamps[handle] = vehicles.Stamp(handle);
@@ -468,7 +446,6 @@ namespace Volund.Net
                 foreach (var pair in scope.Value.Rows)
                 {
                     var row = pair.Value;
-                    // An unchanged row whose vehicle nobody touched is already in the last snapshot of its chunk.
                     bool current = row.Matches(row.Image, scratch);
                     if (current && Intact(row.Vehicle)) continue;
                     if (!current) row.Encode();

@@ -57,7 +57,6 @@ namespace Volund.Game
         {
             var peer = Peer.Call(net, sender);
             character = sender == Local ? LocalCharacter.Get(net) : peer == null ? default : PeerCharacter.Get(peer);
-            // A client's session ID creates every object it spawns, so its own character's creator is this sender.
             playerId = Creator.Get(character) == sender && BodyWorld.CurrentOwner(character) == sender
                 ? BodyWorld.CharacterIdentity(character) : 0;
             return playerId != 0;

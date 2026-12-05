@@ -40,11 +40,8 @@ namespace Volund.Game
         private readonly GameMethod<Func<ZNet, long>> worldUid = Bind.Method<Func<ZNet, long>>(HoldDependencies.WorldUid);
         public long WorldUid => worldUid.Call(net.Get());
         internal static HoldService Service { get; private set; }
-        // The running service, or null while body holds are unusable or an interruption awaits its restart.
         internal static HoldService Live => Service is HoldService service && !Interrupted && Api.IsUsable(ServiceNames.BodyHolds) ? service : null;
-        // Installed once at plugin start, with the notes' hooks; every later service runs on the same world.
         private static HoldNetwork installed;
-        // The service an interruption closed, until a fresh one replaces it.
         private static HoldService stopped;
         private static long interruptions;
         private static bool shutDown;
@@ -64,11 +61,8 @@ namespace Volund.Game
             interruptions = ServiceStates.Interruptions(ServiceNames.BodyHolds);
             Service = new HoldService(installed, PeerNetwork.Instance.Protocol, Callbacks.Guard, previous);
         }
-        // An outage, however short, ends the service that ran before it, even if no update ran while it lasted.
         private static bool Interrupted => ServiceStates.Interruptions(ServiceNames.BodyHolds) != interruptions;
 
-        /// <summary>The running service for a public entry: the documented unavailable exception, never a null, while
-        /// the service is out or between an outage's end and the fresh start.</summary>
         internal static HoldService Running()
         {
             Api.Require(ServiceNames.BodyHolds);
@@ -86,9 +80,6 @@ namespace Volund.Game
             Restart();
         }
 
-        /// <summary>After an interruption, once body holds are usable again: a fresh service, as at plugin start, carrying
-        /// only what other machines rely on (see <see cref="HoldService"/>). A genuine fault keeps the service unusable,
-        /// so nothing restarts.</summary>
         internal static void Restart()
         {
             if (Service != null || stopped == null || installed == null || shutDown || !Api.IsUsable(ServiceNames.BodyHolds)) return;
@@ -137,7 +128,6 @@ namespace Volund.Game
             if (body is Character creature) return ClaimCreature(creature, source, step);
             return body is ItemDrop item ? ClaimItem(item, source, step) : null;
         }
-        // Each kind of hold runs behind its body service's own check: without it that kind is refused (holds degraded).
         private static BodyLease ClaimCreature(Character creature, Source source, Func<BodyFrame, float, Vector3> step) =>
             Api.IsUsable(ServiceNames.Bodies) && CreatureBodies.HandoffReady(creature, out _) ? CreatureBodies.Claim(creature, source, step, null) : null;
         private static BodyLease ClaimItem(ItemDrop item, Source source, Func<BodyFrame, float, Vector3> step) =>
@@ -146,7 +136,6 @@ namespace Volund.Game
         public void Paid(Guid id) { }
     }
 
-    // The plugin's update stops on hot unload.
     internal sealed class HoldEndingDelivery : UnityEngine.MonoBehaviour
     {
         internal HoldService Service;

@@ -5,8 +5,6 @@ using R = Volund.Contracts.SurfaceRefusal;
 
 namespace Volund.Bodies
 {
-    // Only a fresh, successful actual measurement replaces this proof. Forecasts and holds
-    // leave it in place, including when a read-only survey advances its capsule.
     internal readonly struct DiscRest
     {
         internal readonly Vector3 Center, Axis, Foot, Normal;
@@ -40,11 +38,8 @@ namespace Volund.Bodies
         }
     }
 
-    // Earlier rests supply a casting axis, never a verdict. The same function selects
-    // the axis at the forecast and at the actual landing, before that landing is saved.
     internal sealed class DiscTrail
     {
-        // Cover the last half metre, including intervening separation corrections.
         private const float TrailLength = .6f, Coincident = .001f;
         private readonly DiscRest[] rests = new DiscRest[24];
         private int next, count;
@@ -52,7 +47,6 @@ namespace Volund.Bodies
         internal RestWalkCommand Pending;
         internal RestWalkCommand LastWalk => count == 0 ? default : commands[Index(1)];
 
-        // Normal trail recording continues while the walker approaches a distant rest.
         private DiscRest destination;
         private Vector3 approachHeading, expectedCenter;
 
@@ -81,10 +75,6 @@ namespace Volund.Bodies
             return result.Proven;
         }
 
-        // A separation hold can move the raw back input farther than a skin along
-        // the old rays. Moving their origins along their own axis leaves their lines
-        // unchanged. Use that axis only on a return to the same footprint on the
-        // wall, and always cast from the real target with the ordinary reach.
         internal bool ReturnAxis(in DiscRest current, Vector3 target, Vector3 extents,
             in FittedFootprintSettings s, out DiscRest previous)
         {
@@ -100,8 +90,6 @@ namespace Volund.Bodies
                 if (Math.Abs(depth) > maxDepth) continue;
                 float lateral = (offset - depth * rest.Axis).Length();
                 var from = current.Center - rest.Center;
-                // On a convex turn the old rays diverge from the new rays.
-                // On a concave turn their lines cross inside the approach.
                 if (Vector3.Dot(current.Normal - rest.Normal, current.Foot - rest.Foot) < 0) continue;
                 var fromLateral = from - Vector3.Dot(from, rest.Axis) * rest.Axis;
                 if (fromLateral.LengthSquared() <= s.Skin * s.Skin || lateral >= best) continue;
@@ -121,8 +109,6 @@ namespace Volund.Bodies
                 Vector3.Distance(current.Center, destination.Center) <= Coincident))
                 destination = default;
             if (moved > TrailLength) { Clear(); return; }
-            // Unwind the path on arrival. The next backward input then sees the next
-            // earlier step, even when the last move only undid a normal correction.
             for (int i = 1; i <= count; i++)
             {
                 int index = Index(i);
@@ -132,8 +118,6 @@ namespace Volund.Bodies
                 return;
             }
             if (count > 0 && rests[Index(1)].DistanceTo(previous.Center, extents, s) < Coincident) return;
-            // A solver correction is still a measured rest. Its incoming direction is
-            // inherited from the walk, even if the correction itself looks tangential.
             commands[next] = accepted.Axes == default ? LastWalk : accepted;
             rests[next] = previous;
             next = (next + 1) % rests.Length;
@@ -154,7 +138,6 @@ namespace Volund.Bodies
             var reverse = heading - normal * Vector3.Dot(heading, normal);
             float along = Vector3.Dot(wanted, reverse);
             float across = Vector3.Dot(Vector3.Cross(wanted, reverse), normal);
-            // Include the rounding at equal back and strafe components.
             return along > 0 && Math.Abs(across) <= along * 1.00001f;
         }
 
@@ -167,9 +150,6 @@ namespace Volund.Bodies
             return step;
         }
 
-        // A return can finish less than a millimetre from where it began. Save
-        // deliberately ignores such movement; the arrival must still consume its
-        // target before the walker reads the next incoming command.
         internal void ConsumeReached(Vector3 from, Vector3 extents, in FittedFootprintSettings s)
         {
             if (destination.Proven && destination.DistanceTo(from, extents, s) <= Coincident)
@@ -217,8 +197,6 @@ namespace Volund.Bodies
                 if (start.DistanceTo(start.Center, extents, s) > s.Skin) break;
                 var backward = start.Center - end;
                 var tangent = backward - start.Normal * Vector3.Dot(backward, start.Normal);
-                // Separation-only moves have no heading. Match input to the last walking
-                // step, undoing any later corrections one proved centre at a time.
                 if (tangent.LengthSquared() > .01f * backward.LengthSquared())
                 {
                     if (BackInput(wanted, tangent, current.Normal))
@@ -246,7 +224,6 @@ namespace Volund.Bodies
         internal DiscPose(Vector3 target, Vector3 axis, Vector3 reference, bool mayHold)
         { Target = target; Axis = axis; Reference = reference; this.mayHold = mayHold; }
 
-        // Even when this says yes, the caller must verify every original witness.
         internal bool MayRetain(R reason) => mayHold &&
             reason is R.FaceAngle or R.FitResidual or R.FitRayAngle or R.NoSupport;
 
@@ -259,9 +236,6 @@ namespace Volund.Bodies
             if (Math.Max(from, to) <= settings.Skin) return true;
             if (Math.Min(from, to) > settings.Skin || chord.LengthSquared() > 4 * settings.Radius * settings.Radius)
                 return false;
-            // At a bend the same chord can leave one end's tangent plane while lying
-            // within the other's skin. Compare the heights of the two planes at its
-            // midpoint along their common bisector. Swapping the ends gives the same gap.
             var bisector = fromNormal + toNormal;
             return Math.Abs(Vector3.Dot(chord, bisector)) <= settings.Skin * bisector.Length();
         }

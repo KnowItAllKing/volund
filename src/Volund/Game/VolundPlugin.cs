@@ -20,7 +20,6 @@ namespace Volund.Game
     [BepInPlugin(PluginIdentity.Guid, PluginIdentity.Name, PluginIdentity.Version)]
     public sealed class VolundPlugin : BaseUnityPlugin
     {
-        /// <summary>File name of the self-check report, written next to BepInEx's LogOutput.log.</summary>
         internal const string ReportFileName = "volund-selfcheck.json";
 
         private static ManualLogSource s_log;
@@ -63,15 +62,10 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                // SelfCheck catches its own failures; this is the last line of defence for everything around it.
                 Logger.LogError("Volund: start-up failed: " + e);
             }
         }
 
-        /// <summary>
-        /// Installs the services' hooks once their states are known. A dedicated server (batch mode, no graphics) has no
-        /// local player: no player hooks are installed there and no lease can start.
-        /// </summary>
         private static void InstallServices()
         {
             ServiceGate.TryRun(ServiceNames.AdminListGuard, "protecting the server admin list", AdminListGuard.Install);
@@ -82,7 +76,6 @@ namespace Volund.Game
             ServiceGate.TryRun(ServiceNames.OwnerRequests, "installing owner requests", OwnerNetwork.Install);
             ServiceGate.TryRun(ServiceNames.WorldClock, "installing world clock", ClockDriver.Install);
             ServiceGate.TryRun(ServiceNames.BodyHolds, "installing body holds", HoldNetwork.Install);
-            // Ending a test outage starts these two afresh at once, as their next update would.
             TestOutages.Ended = () => { OwnerNetwork.Restart(); HoldNetwork.Restart(); };
             bool headless = Application.isBatchMode;
             ServiceGate.TryRun(ServiceNames.PlayerContacts, "checking character contact layers", PlayerContacts.CheckLayers);
@@ -121,7 +114,6 @@ namespace Volund.Game
             {
                 ServiceStates.Fault(ServiceNames.TestInput, "installing the test-input service", e);
             }
-            // Each of the two services installs behind its own fault boundary inside.
             PlayerHoldsDriver.Install(headless);
             if (!headless)
             {
@@ -132,7 +124,6 @@ namespace Volund.Game
                 if (!Api.IsUsable(ServiceNames.TraversalInput)) Hooks.Remove(ServiceCatalog.TraversalInput);
                 if (!Api.IsUsable(ServiceNames.OrientedPresentation)) Hooks.Remove(ServiceCatalog.OrientedPresentation);
             }
-            // Every service, after installation: an install fault shows here, after the self-check line.
             s_log?.LogInfo("Volund services: " + string.Join(", ", ServiceCatalog.All.Select(s => s.Id + " " + Api.GetState(s.Id))) +
                            $"; role {(headless ? "dedicated server (player hooks not installed)" : "client")}.");
         }
@@ -141,15 +132,11 @@ namespace Volund.Game
 
         private void Update()
         {
-            // Flush the inspection report before subscribers can cause another change. A fault since the last update
-            // rewrites it at once.
             _check?.FlushPendingWrite();
             _check?.WriteStatusChanges();
-            // Lambdas without captures: the compiler keeps one delegate, so the frame allocates none.
             if (!ServiceGate.TryRun(ServiceNames.PeerChannel, "updating peer connections", () => PeerNetwork.Instance.Tick()))
             {
                 PeerNetwork.Instance.Protocol.ExpireQueries();
-                // Frames kept for a service that can no longer run are dropped and reported, never sent later.
                 PeerNetwork.Instance.Protocol.DropKeptWhileUnavailable();
             }
             if (!ServiceGate.TryRun(ServiceNames.ServerRecords, "updating records", RecordService.Tick))
@@ -191,8 +178,6 @@ namespace Volund.Game
 
         private void OnDestroy()
         {
-            // Visible at once to every decision (even inside a running callback); the unload itself, including the hook
-            // removal, waits until no callback runs. The player is handed back before the hooks go.
             Callbacks.Guard.RequestShutdown(s_shutdown);
         }
 
@@ -234,7 +219,6 @@ namespace Volund.Game
             Hooks.UnpatchAll();
         };
 
-        /// <summary>The start-up self-check (in-game probe results included), for services that skip what it found missing.</summary>
         internal static SelfCheck Check { get; private set; }
 
         internal static void CompleteWorldTypes(bool inspectingLocation)
@@ -255,7 +239,6 @@ namespace Volund.Game
             }
             catch
             {
-                // Headless or early: no engine version.
             }
             foreach (string name in Catalog.Main.Entries.OfType<AssemblyTypeTarget>().Select(t => t.Assembly).Distinct().OrderBy(n => n))
                 loaded.RecordIdentity(game, name);

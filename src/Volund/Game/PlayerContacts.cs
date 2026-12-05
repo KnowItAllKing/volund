@@ -101,7 +101,6 @@ namespace Volund.Game
         {
             if (!_capsule) _capsule = GetComponent<CapsuleCollider>();
             if (!_capsule || !_capsule.enabled) { _entries.Reset(); return; }
-            // Character.Awake takes the upright capsule on the rigidbody's own object.
             var b = _capsule.bounds;
             float radius = Mathf.Min(b.extents.x, b.extents.z);
             var axis = Vector3.up * Mathf.Max(0, b.extents.y - radius);

@@ -85,8 +85,6 @@ namespace Volund.Net
             Observe(null, null, null, null);
         }
 
-        // Publish only after the adapter finishes sampling. A subscriber can read or correct
-        // the clock again, including several corrections during one event.
         internal void Deliver()
         {
             if (delivering || notifications.Count == 0) return;

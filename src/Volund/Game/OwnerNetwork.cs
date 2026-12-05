@@ -67,7 +67,6 @@ namespace Volund.Game
         private readonly Func<long, uint, ZDOID> key = Bind.Constructor<long, uint, ZDOID>(OwnerDependencies.Key);
         internal static OwnerRouter Router { get; private set; }
         private static OwnerNetwork installed;
-        // The router an interruption closed, until a fresh one replaces it.
         private static OwnerRouter stopped;
         private static long interruptions;
         private static bool shutDown;
@@ -84,18 +83,12 @@ namespace Volund.Game
             interruptions = ServiceStates.Interruptions(ServiceNames.OwnerRequests);
             Router = new OwnerRouter(installed, PeerNetwork.Instance.Protocol, Callbacks.Guard,
                 message => ServiceGate.TryRun(ServiceNames.OwnerRequests, "receiving owner request", () => Live?.Receive(message)), previous);
-            // The library's own operations register again; consumers' handlers do not carry over.
             if (previous != null) Health.ReopenRequests(Router);
         }
-        // An outage, however short, ends the router that ran before it, even if no update ran while it lasted.
         private static bool Interrupted => ServiceStates.Interruptions(ServiceNames.OwnerRequests) != interruptions;
 
-        /// <summary>The router while it runs and the service is usable; null while out or between an outage's end and the
-        /// fresh start.</summary>
         internal static OwnerRouter Live => Router is OwnerRouter router && !Interrupted && Api.IsUsable(ServiceNames.OwnerRequests) ? router : null;
 
-        /// <summary>The running router for a public entry: the documented unavailable exception, never a null, while the
-        /// service is out or between an outage's end and the fresh start.</summary>
         internal static OwnerRouter Running()
         {
             Api.Require(ServiceNames.OwnerRequests);
@@ -113,8 +106,6 @@ namespace Volund.Game
             Restart();
         }
 
-        /// <summary>After an interruption, once owner requests are usable again: a fresh router, as at plugin start. A
-        /// genuine fault keeps the service unusable, so nothing restarts.</summary>
         internal static void Restart()
         {
             if (Router != null || stopped == null || installed == null || shutDown || !Api.IsUsable(ServiceNames.OwnerRequests)) return;

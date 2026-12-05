@@ -96,8 +96,6 @@ namespace Volund.Game
             _alignment = alignment;
         }
 
-        // ZoneSystem spawns network children separately and disables the corresponding templates
-        // in the proxy copy. Room geometry stays parented to its dungeon generator.
         private static Component Layout(Collider c, ZNetView view)
         {
             var location = c.GetComponentInParent<Location>();
@@ -122,18 +120,13 @@ namespace Volund.Game
             return null;
         }
 
-        // A location interaction may change other objects while leaving the support itself fixed.
-        // A stand's displayed item and a boss stone's switchable effect are separate children.
         private static string LocationRejection(Collider c)
         {
             if (c.GetComponentInParent<IDestructible>() != null) return "destructible location part";
             if (c.GetComponentInParent<Animator>() || c.GetComponentInParent<Animation>()) return "animated location part";
-            // A consumer may inspect geometry before the next world probe tick.
             VolundPlugin.CompleteWorldTypes(inspectingLocation: true);
             foreach (var script in c.GetComponentsInParent<Behaviour>(true))
             {
-                // The temple rock and waystone fade their LOD renderers. The location
-                // instance also holds its loaded asset. Neither changes a collider.
                 if (script && LocationComponents.Allows(script.GetType())) continue;
                 if (script is ZNetView || script is LocationProxy || script is Location || script is Room ||
                     script is DungeonGenerator || script is SnapToGround || script is TerrainModifier) continue;
@@ -277,8 +270,6 @@ namespace Volund.Game
             var reason = FixedRejection(best, out var view, out var id, out var group);
             if (reason != null) { if (trace) Log($"capture rejected: {reason}"); return null; }
             var contact = new FixedSurface(rb, best, view, id, group, bodyPoint, tolerance, alignment);
-            // Invariant: whatever Capture returns, Trace's first recheck (TryError) accepts on the same frame. The picker
-            // looks past bodies on a ray of any length; Trace refuses a full buffer before it filters them.
             if (!contact.TryError(out _)) { if (trace) Log("capture rejected: first recheck refused the contact"); return null; }
             bool clear = contact.Clear(ToN(best.point - rb.transform.TransformPoint(bodyPoint)), trace);
             if (trace && subject is Character character)
@@ -304,8 +295,6 @@ namespace Volund.Game
                 { Point = point, Normal = normal, LocalPoint = localPoint, LocalNormal = localNormal };
         }
 
-        // Rechecks a contact for TryError and Restore. Capture returns only a contact whose TryError, and so this, accepts
-        // it on the same frame.
         private static bool Trace(Vector3 p, Vector3 n, float tolerance, out RaycastHit hit)
         {
             hit = default;
@@ -348,8 +337,6 @@ namespace Volund.Game
         /// <summary>Whether the body can take the proposed world-space step without an obstruction.</summary>
         public bool Clear(N step) => Clear(step, false);
 
-        // The body collision matrix can suppress a character layer. Sweep each part's bounds
-        // against just those two layers as well, including when the native shape sweep is empty.
         private bool CharacterPathClear(Vector3 dir, float distance, bool trace)
         {
             _body.GetComponentsInChildren(false, _sweepParts);
@@ -395,7 +382,6 @@ namespace Volund.Game
                 bool fixedHit = FixedRejection(h, out _, out _, out var group) == null;
                 bool related = selected || fixedHit && _supportGroup && group == _supportGroup;
                 bool standing = fixedHit && standingOn && standingOn == c;
-                // Initial overlap hits can report the reverse cast direction in place of a face normal.
                 float normalDot = h.distance > 0 ? Mathf.Min(floorDot, Vector3.Dot(dir, h.normal)) : floorDot;
                 var verdict = sweep.Check(distance, h.distance, selected, related, standing, normalDot);
                 if (trace) { LogHit(h, _body); Log($"clearance={verdict}"); }

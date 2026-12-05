@@ -247,7 +247,6 @@ namespace Volund
         public static string ReportPath => ServiceStates.ReportPath;
     }
 
-    /// <summary>The live service states behind <see cref="Api"/>.</summary>
     internal static class ServiceStates
     {
         private static readonly Dictionary<string, ServiceStatus> s_checked = new Dictionary<string, ServiceStatus>();
@@ -259,12 +258,9 @@ namespace Volund
         private static readonly HashSet<string> s_logged = new HashSet<string>();
         private static readonly object s_lock = new object();
 
-        /// <summary>Writes one plain line per fault and per change a fault causes in another service (the plugin logs it).</summary>
         internal static Action<string> Warn;
 
-        // Subscribers, each held in its wrapper (consumer code is invoked only through the guard). Copy-on-write.
         private static Control.ConsumerAction<ServiceStatus>[] s_handlers = new Control.ConsumerAction<ServiceStatus>[0];
-        // Probe and fault notifications waiting for the next Volund Update.
         private static readonly Queue<ServiceStatus> s_pending = new Queue<ServiceStatus>();
 
         internal static event Action<ServiceStatus> Changed
@@ -274,7 +270,6 @@ namespace Volund
                 if (value == null) return;
                 lock (s_lock)
                 {
-                    // One wrapper per target, so a decision follows each handler of a combined delegate too.
                     Delegate[] targets = value.GetInvocationList();
                     var next = new Control.ConsumerAction<ServiceStatus>[s_handlers.Length + targets.Length];
                     Array.Copy(s_handlers, next, s_handlers.Length);
@@ -288,7 +283,6 @@ namespace Volund
                 if (value == null) return;
                 lock (s_lock)
                 {
-                    // Like a multicast delegate: for each target, the last matching subscription goes.
                     foreach (Delegate target in value.GetInvocationList())
                     {
                         for (int i = s_handlers.Length - 1; i >= 0; i--)
@@ -307,7 +301,6 @@ namespace Volund
 
         internal static string ReportPath { get; set; }
 
-        /// <summary>Called for every exception a <see cref="Changed"/> handler throws (the plugin logs it).</summary>
         internal static Action<string> HandlerError;
 
         static ServiceStates() => Reset(Registry.ServiceCatalog.All.Select(s => s.Id));
@@ -317,10 +310,6 @@ namespace Volund
             get { lock (s_lock) return s_states.Keys.ToList(); }
         }
 
-        /// <summary>
-        /// Forgets all states and marks the given services pending. Tests use this to start clean; they may pass their
-        /// own links (none by default for a test's names, the catalog's for Volund's).
-        /// </summary>
         internal static void Reset(IEnumerable<string> services, IReadOnlyList<Registry.ServiceLink> links = null)
         {
             lock (s_lock)
@@ -338,9 +327,6 @@ namespace Volund
             }
         }
 
-        /// <summary>How many times the service has stopped being usable this session, for any reason: a fault, a test outage
-        /// or a service it builds on. A runtime object built while the count had one value is stale once it has another,
-        /// even if the service is usable again.</summary>
         internal static long Interruptions(string service)
         {
             lock (s_lock) return service != null && s_interruptions.TryGetValue(service, out long n) ? n : 0;
@@ -355,11 +341,8 @@ namespace Volund
             return new ServiceStatus(service ?? "(null)", ServiceState.Unknown, null, $"'{service}' is not a Volund service.");
         }
 
-        /// <summary>The service's own status, before following the services it builds on.</summary>
         internal static ServiceStatus GetOwn(string service) => Own(service, outages: true);
 
-        /// <summary>The service's own status from check results and genuine faults only, without any test outage: what
-        /// the self-check report records.</summary>
         internal static ServiceStatus GetChecked(string service) => Own(service, outages: false);
 
         private static ServiceStatus Own(string service, bool outages)
@@ -378,10 +361,6 @@ namespace Volund
             return Get(service);
         }
 
-        /// <summary>
-        /// Sets services' own statuses and publishes the effective ones that changed: immediately, or, for probe and
-        /// fault notifications, at the next Volund Update.
-        /// </summary>
         internal static void Publish(IEnumerable<ServiceStatus> statuses, bool queue = false)
         {
             List<ServiceStatus> changed;
@@ -404,7 +383,6 @@ namespace Volund
             new ServiceStatus(status.Service, state >= status.State ? state : status.State,
                 status.Failures.Concat(failures).ToList(), state >= status.State ? summary : status.Summary);
 
-        // Under the lock. Effective states in the order the checked states were first published.
         private static List<ServiceStatus> Recompute()
         {
             var changed = new List<ServiceStatus>();
@@ -431,7 +409,6 @@ namespace Volund
             LogChanges(changed);
         }
 
-        // Under the lock. A fault logs itself; this names each other service that changed because of it, once per state.
         private static void LogChanges(List<ServiceStatus> changed)
         {
             foreach (ServiceStatus s in changed)
@@ -451,13 +428,9 @@ namespace Volund
         private static void WarnSafely(string line)
         {
             try { Warn?.Invoke(line); }
-            catch { /* Logging must never take anything down. */ }
+            catch { }
         }
 
-        /// <summary>
-        /// Raises the queued status notifications (the plugin calls this once per frame, outside physics). Stops at the
-        /// first failed decision (a subscriber requested unloading): nothing more is delivered.
-        /// </summary>
         internal static void Deliver()
         {
             while (!Control.Callbacks.Guard.ShutdownPending)
@@ -472,11 +445,6 @@ namespace Volund
             }
         }
 
-        /// <summary>
-        /// Disables a service that faulted while running (an exception escaped one of its operations). The service
-        /// stays disabled for the session; its fault joins any start-up failures. The state changes at once; subscribers
-        /// hear about it from <see cref="Deliver"/> (next frame), never from inside the step that faulted.
-        /// </summary>
         internal static void Fault(string service, string what, Exception e)
         {
             lock (s_lock)
@@ -518,9 +486,6 @@ namespace Volund
             }
         }
 
-        /// <summary>Switches off one part of a service and records the degradation for the session. Call it only on a
-        /// usable service: on one still Pending it raises the state to Degraded, which reads as usable before its check
-        /// has run.</summary>
         internal static void Degrade(string service, string part, string what, Exception e)
         {
             lock (s_lock)
@@ -535,8 +500,6 @@ namespace Volund
             }
         }
 
-        /// <summary>Genuine runtime faults and degradations recorded since the last reset; the self-check report is
-        /// rewritten when it changes.</summary>
         internal static int FaultCount { get; private set; }
 
         private static void RecordFault(string service, ServiceState state, DependencyFailure failure, string summary)
@@ -549,7 +512,6 @@ namespace Volund
             EnqueueAndLog(Recompute());
         }
 
-        /// <summary>Calls each subscriber, each followed by the decision; false (and no later subscriber) once one fails.</summary>
         private static bool Raise(ServiceStatus s)
         {
             Control.ConsumerAction<ServiceStatus>[] handlers = s_handlers;
@@ -564,7 +526,6 @@ namespace Volund
                     }
                     catch
                     {
-                        // Logging must never take anything down.
                     }
                 }
                 if (!go) return false;

@@ -103,7 +103,6 @@ namespace Volund.Testing
         private static readonly Vector3 RecordPosition = new Vector3(16320, 0, 16320);
         private static bool InStorage(Vector3 point) => RecordBook.InStorage(point.X, point.Z);
 
-        // Keep the fixture handle usable across a reload, but restore all durable fields from independent copies.
         private sealed class ObjectSnapshot
         {
             private readonly KitObject record;
@@ -117,12 +116,9 @@ namespace Volund.Testing
                 prefab = record.Prefab;
                 position = serverView.Position;
                 distant = record.Distant;
-                // Data is the server copy, including direct fixture edits to the saved fields.
                 data = record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value?.Clone());
             }
             internal Vector3 Position => position;
-            // Two copies of one object in a load (a retained old chunk file and its moved original) become two objects:
-            // the first reuses the fixture handle, any other is a fresh object, as the game loads each copy anew.
             internal KitObject Restore(HashSet<KitObject> restored)
             {
                 var target = restored.Add(record) ? record : new KitObject(record.Key, prefab, position, true, null, record.BodyKind);
@@ -134,12 +130,8 @@ namespace Volund.Testing
                 foreach (var pair in data) target.Data.Add(pair.Key, (byte[])pair.Value?.Clone());
                 return target;
             }
-            // What a chunk file holds of this object. Object IDs are not part of it (a load assigns fresh ones), so a loaded
-            // copy and its original compare equal; a null field differs from an empty one.
             internal string ContentKey()
             {
-                // Every variable-length part is length-prefixed and null is tagged apart from bytes, so no two different
-                // contents can share a key.
                 var text = new StringBuilder();
                 void Part(string value)
                 {
@@ -200,13 +192,10 @@ namespace Volund.Testing
             public void ClearFields(object handle)
             {
                 var v = (KitObject)handle;
-                // ZDOExtraData.Release drops every field and the owner.
                 v.Data.Clear();
                 kit.SetOwner(v, kit.Server, 0);
             }
             public bool Exists(object handle) => handle is KitObject v && kit.Find(v.Key) == v;
-            // As in the game: the server's owner and data revisions, the fields that change without a revision, and
-            // the payload array by reference. The book compares the array's contents for an in-place edit.
             public object Stamp(object handle)
             {
                 var v = (KitObject)handle;
@@ -228,7 +217,6 @@ namespace Volund.Testing
                 v.Data["scope"] = Encoding.UTF8.GetBytes(scope);
                 v.Data["player"] = BitConverter.GetBytes(player);
                 v.Data["latch"] = Encoding.UTF8.GetBytes(latch);
-                // ZDO.Set keeps the caller's array and raises the data revision on the owning server.
                 v.Data["payload"] = data;
                 v.Views[kit.Server] = new KitObject.View(view.Revision, view.Owner, unchecked(view.DataRevision + 1), RecordPosition,
                     new Dictionary<string, byte[]>(v.Data));
@@ -246,9 +234,7 @@ namespace Volund.Testing
         private readonly List<double> timeSaves = new List<double>();
         private readonly List<ObjectSnapshot[]> saves = new List<ObjectSnapshot[]>();
         private int selectedSave = -1;
-        // The storage chunk's contents as last written by a save.
         private ObjectSnapshot[] storageChunk;
-        // Equal as multisets of chunk contents, in one pass over each.
         private static bool SameContents(ObjectSnapshot[] a, ObjectSnapshot[] b)
         {
             if (a.Length != b.Length) return false;
@@ -262,7 +248,6 @@ namespace Volund.Testing
             }
             return true;
         }
-        // The storage file each save left mapped, so restoring a backup restores its mapping too.
         private readonly List<ObjectSnapshot[]> storageFiles = new List<ObjectSnapshot[]>();
         /// <summary>Whether the last <see cref="SaveWorld"/> wrote the record storage chunk. A game save skips a chunk with
         /// no objects, so a save after the last record object there is removed leaves the old chunk to be loaded again.</summary>
@@ -281,17 +266,11 @@ namespace Volund.Testing
         {
             vehicles.BeginSave();
             keySaves.Add(WorldKeys.ToArray());
-            // ZNet.SaveWorldThread writes m_netTime beside the objects; LoadWorld reads it back (client 1836, 1978).
             timeSaves.Add(WorldTime);
             var snapshots = new List<ObjectSnapshot>();
             foreach (var record in objects.Values)
                 if (record.Persistent && record.Views.TryGetValue(Server, out var view))
                     snapshots.Add(new ObjectSnapshot(record, view));
-            // As the game saves by chunk (ZDOMan.AddObjectsPerChunk): a chunk left with no objects is not written, even
-            // when it changed, and the next load reads the chunk file of the last save that wrote it. The record
-            // storage sector is a chunk nothing else occupies, so it is modelled here.
-            // A chunk is rewritten only when something in it changed; the kit compares its saved contents, an approximation of
-            // the game's dirty marks that misses a change reverted before the save.
             var storage = snapshots.Where(s => InStorage(s.Position)).ToArray();
             bool unchanged = storageChunk != null && SameContents(storage, storageChunk);
             StorageChunkWritten = storage.Length != 0 && !unchanged;

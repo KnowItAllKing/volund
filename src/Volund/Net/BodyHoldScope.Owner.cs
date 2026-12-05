@@ -22,28 +22,20 @@ namespace Volund
             internal double Until, NextReady;
         }
         private readonly Dictionary<ObjectKey, Driver> drivers = new Dictionary<ObjectKey, Driver>();
-        // Keep a revision fence until every live or preparation message already in flight
-        // is too old to use the owner's monotonic confirmation stamp.
         private readonly Dictionary<ObjectKey, (long Revision, Guid Closed, double Until)> versions =
             new Dictionary<ObjectKey, (long, Guid, double)>();
         private readonly Dictionary<ObjectKey, (long Revision, string Reason)> refused = new Dictionary<ObjectKey, (long, string)>();
         private readonly Dictionary<ObjectKey, long> revoked = new Dictionary<ObjectKey, long>();
-        // Targets renewed while their body was not loaded here, until that renewal's validity ends: the rebuilt
-        // body asks for its terms once it is loaded and carries this scope's live note, instead of waiting for the
-        // next renewal.
         private readonly Dictionary<ObjectKey, double> unloaded = new Dictionary<ObjectKey, double>();
         private void Owner(HoldFrame f)
         {
             if (f.Op == HoldOp.Revoke)
             {
-                // A revocation addresses a previous grant, even after local ownership changed.
                 versions.TryGetValue(f.Target, out var version);
                 if (version.Revision <= f.Revision)
                 {
                     if (drivers.TryGetValue(f.Target, out var driver) && driver.Live?.Id == f.Id &&
                         driver.Live.Revision <= f.Revision) Drop(f.Target);
-                    // The old owner may still see itself as owner. Publishing a data
-                    // revision here could overwrite the game's newer owner assignment.
                     World.Remove(f.Target, f.Id, publish: false);
                     versions[f.Target] = (f.Revision, default, World.Now + confirm);
                     revoked[f.Target] = f.Revision;
@@ -66,8 +58,6 @@ namespace Volund
                 refused.Remove(f.Target);
                 versions[f.Target] = (f.Revision, f.Id, World.Now + confirm);
                 Drop(f.Target);
-                // A revocation may already have erased this field without publishing.
-                // The current owner's first authoritative clear publishes its absence.
                 bool firstClear = last.Revision != f.Revision || last.Closed != f.Id;
                 World.Remove(f.Target, f.Id, publish: firstClear, confirmAbsence: firstClear);
                 channel.ToServer(f.Copy(HoldOp.Seen).Encode());
@@ -93,7 +83,6 @@ namespace Volund
                 if (!reserve.Call(service.Guard, new HoldRequest(f, who), body, CurrentDriver, d, out var result, out var error) ||
                     result.Data == null || result.Data.Length > 1024 || error != null)
                 { Drop(f.Target); Reject(f, HoldOp.Decline, Consumer(error ?? result.Reason) ?? "Preparation refused"); return; }
-                // Before payment: a hold whose pause cannot be had is refused here and never charged.
                 if (!Pause(d)) { Drop(f.Target); Reject(f, HoldOp.Decline, HoldOutcome.PauseRefused); return; }
                 versions[f.Target] = (f.Revision, default, World.Now + confirm);
                 d.Prepared = f.Copy(HoldOp.Ready).WithoutData();
@@ -126,7 +115,6 @@ namespace Volund
                 Reject(f, HoldOp.Rejected, refused[f.Target].Reason);
                 return;
             }
-            // A new claim after a handoff or rebuild takes the pause again, or the hold ends with the named answer.
             if (restoring && !Pause(d))
             {
                 Drop(f.Target);
@@ -142,7 +130,6 @@ namespace Volund
             d.Until = until;
             d.Note = HoldNote.Encode(f, scopeId);
             PublishChangedNote(d);
-            // The first applied physics command supplies the start receipt.
         }
         internal void Renew(HoldFrame f)
         {
@@ -160,7 +147,6 @@ namespace Volund
                 d.Live.Revision == f.Revision && World.WorldTime < d.Live.Deadline && World.Now < d.Until)
             {
                 d.Until = Math.Max(d.Until, until);
-                // A newer whole-object update can displace the owner's note.
                 PublishChangedNote(d);
                 return;
             }
@@ -192,9 +178,7 @@ namespace Volund
             answer.Reason = reason;
             channel.ToServer(answer.Encode());
         }
-        // The pause applies to a creature only; a loose body has no locomotion to pause.
         private bool Pause(Driver d) => !pause || !(d.Lease.Subject.Adapter is IBodyLocomotion) || d.Lease.PauseLocomotion();
-        // A consumer's text never reads as the library's named pause refusal.
         private static string Consumer(string reason) => reason == HoldOutcome.PauseRefused ? "Preparation refused" : reason;
         private bool CurrentDriver(Driver d) => !disposed && World.Available && d.Lease.IsActive && World.Owner(d.Key) == Peers.Local &&
             ReferenceEquals(World.Loaded(d.Key), d.Body);
@@ -255,10 +239,7 @@ namespace Volund
             {
                 if (World.Now >= pair.Value) { unloaded.Remove(pair.Key); continue; }
                 if (World.Loaded(pair.Key) == null || World.Owner(pair.Key) != Peers.Local) continue;
-                // A current live driver already has the terms.
                 if (drivers.TryGetValue(pair.Key, out var d) && d.Live != null && CurrentDriver(d)) { unloaded.Remove(pair.Key); continue; }
-                // Once only: the same frame a consumer's Refresh sends, from the rebuilt body's live note. Until this
-                // scope's note is readable and the frame goes out, keep the reminder to its expiry.
                 if (Refresh(pair.Key)) unloaded.Remove(pair.Key);
             }
         }

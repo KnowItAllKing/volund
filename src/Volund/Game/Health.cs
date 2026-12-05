@@ -189,7 +189,6 @@ namespace Volund
 
         private static readonly GameMethod<Func<Character,float>> MaxHp = Bind.Method<Func<Character,float>>(D.MaxHp);
 
-        // Priority.High bonuses have run; ordinary-priority shield prefixes may now divert all or part of the request.
         private static void BeforeDiversion(Character __instance, ref float hp)
         {
             if (Installed && currentHeal != null && ReferenceEquals(currentHeal.Target, __instance))
@@ -232,7 +231,6 @@ namespace Volund
         private static MethodInfo Patch(string name) => typeof(Health).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic);
         internal static void Install()
         {
-            // Resolve passthrough delegates before a transpiler can place them in the game's call path.
             _ = RoutedHit.Call;
             _ = Apply.Call;
             if (!Application.isBatchMode) _ = TombSetup.Call;
@@ -391,8 +389,6 @@ namespace Volund
             });
         }
 
-        // HarmonyX exposes List<Label> from Mono mscorlib. Direct access and WithLabels(Label) both fail
-        // with CS7069 against the netstandard facade, so append through the non-generic IList.
         private static void AddLabel(CodeInstruction instruction, Label label)
         {
             var labels = (System.Collections.IList)typeof(CodeInstruction).GetField("labels").GetValue(instruction);
@@ -409,8 +405,6 @@ namespace Volund
 
         private static List<CodeInstruction> RewriteRouted(List<CodeInstruction> code, ILGenerator generator)
         {
-            // ApplyDamage returns to a caller that applies split status damage. A final callback can have destroyed
-            // the victim or transferred its view. Stop that caller too before it touches the status manager.
             int after = Anchor(code, D.Apply) + 1;
             Label split = generator.DefineLabel();
             var check = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[after]);
@@ -444,7 +438,6 @@ namespace Volund
         private static List<CodeInstruction> RewriteApply(List<CodeInstruction> code, ILGenerator generator)
         {
             int write = Anchor(code, D.SetHealth);
-            // Preserve the actual SetHealth call and its Harmony chain. Record only a confirmed transition through zero.
             var before = generator.DeclareLocal(typeof(float));
             var witness = generator.DeclareLocal(typeof(bool));
             code.InsertRange(write + 1, new[] { new CodeInstruction(OpCodes.Ldloc, witness), new CodeInstruction(OpCodes.Ldarg_0),
@@ -460,11 +453,8 @@ namespace Volund
             int total = HealthAnchors.ScaledTotal(code.Count, i => code[i].Calls(totalMethod),
                 i => code[i].opcode == OpCodes.Stloc_1);
             int read = Anchor(code, D.HealthValue) - 1;
-            // Reuse the actual scaled-damage local; fail installation when the compiler changes either anchor.
             if (total < 0 || read <= total || code[read].opcode != OpCodes.Ldarg_0)
                 throw new InvalidOperationException("health.apply: unexpected scaled damage or current-health operand.");
-            // The native showDamageText condition is the first instruction after the minimum-hit return.
-            // Preserve the original unscaled display local unless a final rule actually changes the HP amount.
             int display = code.FindIndex(total + 2, read - total - 2, i => i.opcode == OpCodes.Ldarg_2);
             if (display < 1 || code[display - 1].opcode != OpCodes.Ret)
                 throw new InvalidOperationException("health.apply: missing post-threshold damage text gate.");
@@ -509,7 +499,6 @@ namespace Volund
             });
         }
 
-        /// <summary>Replicated lethal record on the victim or corpse: hit GUID, HitType, attacker ZDOID, tool tier separated by pipes.</summary>
         private static string DeathRecord(ZNetView view) => ServiceGate.Run(ServiceNames.Health, "reading lethal damage",
             () => view && Valid.Call(view) ? Read.Call(Zdo.Call(view), DeathKey, "") : "", "");
 

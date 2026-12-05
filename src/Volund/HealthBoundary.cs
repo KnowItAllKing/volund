@@ -2,7 +2,6 @@ using System;
 
 namespace Volund
 {
-    // Hook failures must preserve the in-flight native operation even when the failure disables later submissions.
     internal static class HealthBoundary
     {
         internal static bool BeforeResistance(Func<bool> apply) =>

@@ -3,7 +3,6 @@ namespace Volund.Registry.Dependencies
     internal static class HealthDependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.Health) };
-        // Only Health.Floor uses these: without them floors are unavailable and the rest of health carries on.
         private static readonly Need[] FloorsOnly = { Need.Optional(ServiceCatalog.Health) };
 
         internal static readonly MethodDependency LoadedCharacters = Declare.Method("health.loaded-characters","Select floors for already loaded characters.",

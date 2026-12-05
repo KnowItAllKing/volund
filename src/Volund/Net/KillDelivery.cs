@@ -95,18 +95,11 @@ namespace Volund.Net
         private readonly Recent submitted = new Recent(), credited = new Recent();
         internal readonly ReportWindow Reports = new ReportWindow();
         private readonly Queue<double> sends = new Queue<double>();
-        // The connection generations a kill's notice was handed to, shared by that kill's sends, held entries and retries,
-        // so one connection generation gets one frame per kill whichever contributor ID it reports. A connection is added
-        // only when the notice entry of one distinct contributor ID is handed over, and that entry then ends, so the set
-        // holds at most one connection per distinct non-zero contributor ID in the report. Only the kill's held and retry
-        // entries refer to it, so it is released with the kill's last entry.
         private sealed class KillSends
         {
             internal readonly HashSet<PeerConnection> Sent = new();
         }
-        // Until is the 5 s retry deadline; HoldUntil, the contributor's hold window, 60 s from forwarding.
         private readonly Queue<(PeerConnection Peer, long Player, byte[] Bytes, double Until, double HoldUntil, KillSends Kill)> retries = new();
-        // On the server, notices for contributors no single connection reported when the kill was forwarded, oldest first.
         private const double HoldSeconds = 60;
         private const int HoldCapacity = 256;
         private readonly List<(long Player, byte[] Bytes, double Until, KillSends Kill)> held = new();
@@ -117,8 +110,6 @@ namespace Volund.Net
         {
             while (times.Count > 0 && times.Peek() <= now - 1) times.Dequeue();
         }
-        // Both the sliding rate and the lifetime apply to distinct accepted IDs. Replays
-        // do not move a kill's expiry or consume another slot in the global rate.
         internal sealed class ReportWindow
         {
             private readonly HashSet<Guid> seen = new HashSet<Guid>();
@@ -245,8 +236,6 @@ namespace Volund.Net
             incoming.Add((isNotice, message, world.Now + 5));
         }
 
-        // At capacity a newcomer can displace the newest report from the largest backlog.
-        // Keep the older reports' place and never evict a notice already addressed to the host.
         private bool MakeRoom(Reporter newcomer)
         {
             var largest = default(PeerConnection);
@@ -306,7 +295,6 @@ namespace Volund.Net
             }
         }
 
-        // Ties are FIFO. Leave valid reports staged when the sliding global window is full.
         private int NextMessage()
         {
             int best = -1, fewest = int.MaxValue;
@@ -330,11 +318,9 @@ namespace Volund.Net
             foreach (long player in recipients)
             {
                 if (destinations.TryGetValue(player, out var connection) && connection != default) Send(connection, player, payload, holdUntil, kill);
-                // No one connection reports this contributor now: hold the notice for when one does.
                 else Hold((player, payload, holdUntil, kill));
             }
         }
-        // Kept in deadline order, ties first come first; at the cap the earliest deadline leaves.
         private void Hold((long Player, byte[] Bytes, double Until, KillSends Kill) entry)
         {
             if (held.Count == 0) nextHeld = world.Now + 1;
@@ -343,8 +329,6 @@ namespace Volund.Net
             held.Insert(at, entry);
             if (held.Count > HoldCapacity) held.RemoveAt(0);
         }
-        // Exactly one ready connection (or this machine) whose current character reports the ID. Conflicting identity
-        // reports do not identify one destination: the ID maps to the default connection.
         private Dictionary<long, PeerConnection> Destinations(HashSet<long> recipients)
         {
             var destinations = new Dictionary<long,PeerConnection>();
@@ -357,7 +341,6 @@ namespace Volund.Net
             }
             return destinations;
         }
-        // A connection generation the kill already reached is skipped: the entry is done.
         private void Send(PeerConnection connection, long player, byte[] payload, double holdUntil, KillSends kill)
         {
             if (!peers.IsCurrent(connection) || kill.Sent.Contains(connection)) return;
@@ -366,8 +349,6 @@ namespace Volund.Net
             else if (result == SendResult.RateLimited && retries.Count < 1024)
                 retries.Enqueue((connection, player, payload, world.Now + 5, holdUntil, kill));
         }
-        // Each retry still needs its connection generation to be the one connection reporting the contributor. If it is
-        // not, nothing is sent and the notice goes back to the hold while the contributor's 60 s last, else it is dropped.
         private void Retry()
         {
             var destinations = Destinations(retries.Select(r => r.Player).ToHashSet());
@@ -385,7 +366,6 @@ namespace Volund.Net
                 else if (result == SendResult.Sent || result == SendResult.Queued) r.Kill.Sent.Add(r.Peer);
             }
         }
-        // Held notices leave at their deadline, sending nothing; once a second the rest are resolved again.
         private void Redeliver()
         {
             while (held.Count > 0 && held[0].Until <= world.Now) held.RemoveAt(0);

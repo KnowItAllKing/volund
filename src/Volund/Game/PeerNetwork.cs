@@ -139,7 +139,6 @@ namespace Volund.Game
 
     }
 
-    // A hot unload can remove the plugin component before its next Update.
     internal sealed class PeerQueryCancellation : UnityEngine.MonoBehaviour
     {
         internal PeerProtocol Protocol;
@@ -202,10 +201,6 @@ namespace Volund.Game
                 typeof(PeerNetwork).GetMethod(nameof(BeforeObjectSync), BindingFlags.NonPublic | BindingFlags.Static));
         }
 
-        // Kept frames go out immediately before world sync checks a peer's queue (ZDOMan.SendZDOs), so they take room
-        // ahead of the sync in the same frame. Unity sets no order between ZNet.Update and the plugin's Update, and with
-        // the sync first a kept frame could otherwise find the queue refilled on every frame it had room. On a client
-        // nothing is ever kept, so the body reads one counter and returns.
         private static readonly GameField<ZDOMan.ZDOPeer, ZNetPeer> SyncPeer = Bind.Field<ZDOMan.ZDOPeer, ZNetPeer>(D.SyncPeer);
         private static readonly GameField<ZNetPeer, long> SyncPeerId = Bind.Field<ZNetPeer, long>(BodyDependencies.PeerId);
         private static readonly Func<ZDOMan.ZDOPeer, long> PeerOf = p => SyncPeerId.Get(SyncPeer.Get(p));
@@ -241,7 +236,6 @@ namespace Volund.Game
                 bool isServer = server.Call(world);
                 Protocol.Server = BodyPeers.Server(world, isServer);
                 var list = peers.Call(world);
-                // No copy or closure per frame: only departed connections are collected.
                 departed.Clear();
                 foreach (var pair in connected)
                 {
@@ -303,7 +297,6 @@ namespace Volund.Game
 
         bool IPeerIdentities.Identify(long peer, out PeerIdentity who) => Peers.TryIdentify(peer, out who);
 
-        // Subject grants use native connections, including peers that have yet to announce Volund.
         internal PeerIdentity[] ConnectedCharacters() =>
             ServiceGate.Run(ServiceNames.PeerChannel, "reading connected character identities", () =>
             {
@@ -320,15 +313,12 @@ namespace Volund.Game
             var steam = transport as ZSteamSocket;
             var kind = steam != null && backend.Get() == steamBackend.Get() ? PeerBackend.Steam :
                 transport is ZPlayFabSocket ? PeerBackend.PlayFab : PeerBackend.Other;
-            // The ID on the character this connection created and owns, else 0 (Player.SetPlayerID). ZNetPeer.m_playerID is not read:
-            // only the "PlayerID" call sets it, which no 1.0.32 client sends, and it takes any number.
             BodyPeers.Identify(net.Get(), id.Get(p), out _, out long reported);
             return new PeerIdentity(id.Get(p), steam == null ? "" : steamHost.Call(steam), gameUser, kind, reported, Key(character.Get(p)));
         }
 
         private bool InServerWorld => Protocol.IsServer && world != null && ReferenceEquals(net.Get(), world);
 
-        // The game admits no joining peer whose ID equals the server's or a live connection's (ZNet.RPC_PeerInfo, IsConnected).
         private ZNetPeer FindReady(long number) => InServerWorld
             ? peers.Call(world).Find(candidate => id.Get(candidate) == number && ready.Call(candidate))
             : null;
@@ -342,7 +332,6 @@ namespace Volund.Game
             return connection == null ? 0 : queueSize.Call(socket.Get(connection));
         }, int.MaxValue);
 
-        // A remote connection's answer, behind Peers.IsAdmin and the server's reply to AskAdmin. Never the host's own.
         public bool Admin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>
         {
             var connection = FindReady(peer);
@@ -350,7 +339,6 @@ namespace Volund.Game
                 connection != null && admin.Call(world, host.Call(socket.Get(connection))));
         }, false);
 
-        // The host answers for itself only on its own server world.
         public bool HostAdmin() => ServiceGate.Run(ServiceNames.PeerChannel, "checking host admin", () => InServerWorld, false);
 
         internal bool IsAdmin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>

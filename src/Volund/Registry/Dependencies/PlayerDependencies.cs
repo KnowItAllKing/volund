@@ -1,17 +1,10 @@
 namespace Volund.Registry.Dependencies
 {
-    /// <summary>
-    /// What the player-speed and player-pose services need beyond the entries they share with motion (local player,
-    /// network view and ownership, synchronised animator, ground test, the controls entry point; see
-    /// <see cref="MotionDependencies"/> and <see cref="TestInputDependencies"/>).
-    /// </summary>
     internal static class PlayerDependencies
     {
         private const string Game = Assemblies.Valheim;
         private static readonly Need[] Speed = { Need.Required(ServiceCatalog.PlayerSpeed) };
         private static readonly Need[] Pose = { Need.Required(ServiceCatalog.PlayerPose) };
-
-        // ------------------------------------------------------------------ player-speed
 
         internal static readonly MethodDependency JogSpeedFactor = Declare.Method("player.jog-speed-factor",
             "Postfix point: held speed factors multiply the native jog speed.",
@@ -20,8 +13,6 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency RunSpeedFactor = Declare.Method("player.run-speed-factor",
             "Postfix point: held speed factors multiply the native sprint speed.",
             Game, "Player", "GetRunSpeedFactor", Scope.Instance, "float", new string[0], Speed);
-
-        // ------------------------------------------------------------------ player-pose
 
         internal static readonly MethodDependency UpdateCrouch = Declare.Method("player.update-crouch",
             "Prefix point: in the low-slide pose the crouch animation follows the pose instead of the sneak latch.",

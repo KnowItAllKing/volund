@@ -46,8 +46,6 @@ namespace Volund.Net
                     if (until > now && ids.Add(id)) expiry.Enqueue((id, until));
             }
         }
-        // What a closed router leaves for the router that replaces it on this machine: the request IDs and offer tokens it
-        // already handled, so that none of them runs again, and the identities that the other side keeps counting on.
         private sealed class Carried
         {
             internal readonly Window<Guid> Handled = new(), Executed = new(), Started = new();
@@ -56,7 +54,6 @@ namespace Volund.Net
             internal long IdentityRevision, Session;
         }
         private Carried carried;
-        // Requests a closed router on this machine had already taken from callers; a late or repeated start is dropped.
         private readonly Window<Guid> retiredStarts = new Window<Guid>();
         private sealed class Handler : IDisposable
         {
@@ -102,8 +99,6 @@ namespace Volund.Net
         private PeerIdentity localIdentity;
         private long identityRevision;
         private long arrival;
-        // At most 20 finals per second for ten seconds, plus eight caller routes and eight destination
-        // routes. Queue rejection notices separately so overload cannot displace admitted work.
         private const int OutboxCapacity = 256;
         private const double ListenerSeconds = 60;
         private const int ListenerCapacity = 64;
@@ -202,23 +197,20 @@ namespace Volund.Net
             else if (peers.IsServer) Start(m, default);
             else if (!Post(peers.Connection(peers.Server), m, ticket.Deadline)) Finish(ticket, OwnerAnswerKind.Unavailable);
         }
-        // Retained frame sizes to one destination, for tests of the socket room accounting.
         internal int[] Retained(PeerConnection to) => outbox.Where(p => p.Key.Item1 == to).Select(p => p.Value.Size).ToArray();
         internal bool Post(PeerConnection to, OwnerWire m, double until)
         {
             var bytes = m.Encode();
             var result = channel.ToPeer(to, bytes);
             if (result != SendResult.RateLimited) return Sent(result);
-            // Coalesce duplicates and bound retained frames independently per destination.
             var key = (to, m.Op, m.Id, m.Token);
             if (m.Op == OwnerOp.Final && m.Kind == OwnerAnswerKind.RateLimited)
             {
                 if (outbox.Count(p => p.Key.Item1 == to && p.Value.Message.Kind == OwnerAnswerKind.RateLimited) >= 8)
-                    return true; // The requester will time out if this overload notice cannot be retained.
+                    return true;
             }
             if (outbox.ContainsKey(key) || outbox.Keys.Count(k => k.Item1 == to) < OutboxCapacity)
                 outbox[key] = (m, until, peers.FrameSize(channel, bytes.Length));
-            // A live destination with exhausted capacity still has the original deadline.
             return true;
         }
         private void RetrySends()
@@ -295,8 +287,6 @@ namespace Volund.Net
         }
         internal void InvokeWhenReady(OwnerWire m, double deadline, StillPending valid, Returned done)
         {
-            // Native operations must execute outside protocol and consumer callbacks so ordinary health
-            // rules and payments run. Public owner handlers retain their synchronous guarded dispatch.
             if (operations.ContainsKey(Name(m.Key)) && guard.InCallback)
             {
                 if (work.Count < 128) work.Enqueue((m, deadline, valid, done));
@@ -350,7 +340,6 @@ namespace Volund.Net
         internal void Receive(ChannelMessage message) =>
             Receive(OwnerWire.Decode(message.Payload), message.Connection, message.FromServer);
 
-        // Apply one decoded transition to this endpoint, using the channel's authenticated metadata.
         internal void Receive(OwnerWire m, PeerConnection sender, bool fromServer)
         {
             if (closed || !world.Available || session != peers.Session || m == null) return;
@@ -407,7 +396,6 @@ namespace Volund.Net
                 var waiting = group.ToList();
                 while (waiting.Count != 0 && recent.Count < 20 && active < 8)
                 {
-                    // A waiting caller with fewer grants in the trailing second goes first.
                     var r = waiting.OrderBy(candidate => recent.Count(g => g.Caller == candidate.Caller))
                         .ThenBy(candidate => candidate.WaitingOrder).First();
                     waiting.Remove(r);
@@ -451,8 +439,6 @@ namespace Volund.Net
             if (!routes.TryGetValue(m.Token, out var r) || m.Id != r.Request.Id || world.Now >= r.Deadline) return;
             if (m.Op == OwnerOp.Permit && sender == r.Caller && !r.Permitted && r.Attempts == 0)
             {
-                // The caller sampled its remaining time AFTER we sent Probe. This local bound
-                // therefore cannot extend its deadline, even when clocks have different origins.
                 r.Deadline = Math.Min(r.Deadline, r.Started + m.Remaining);
                 r.Permitted = true;
                 WaitForDestination(r);
@@ -570,7 +556,6 @@ namespace Volund.Net
                     if (world.Now < item.Deadline && item.Valid()) item.Done(Invoke(item.Request));
                 }
             }
-            // Idle frames allocate nothing: each sweep copies only what it changes, into a list kept between frames.
             if (pending.Count != 0)
             {
                 scratchTickets.Clear();
@@ -674,7 +659,6 @@ namespace Volund.Net
             handlers.Clear(); operations.Clear();
         }
 
-        // Before the close clears them. Every window keeps its own ten-second expiry.
         private Carried Carry()
         {
             var c = new Carried { Identities = new(identities), LocalIdentity = localIdentity, IdentityRevision = identityRevision, Session = session };

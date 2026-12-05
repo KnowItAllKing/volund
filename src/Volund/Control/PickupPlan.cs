@@ -3,7 +3,6 @@ using System.Collections.Generic;
 
 namespace Volund
 {
-    // Materialize all accepted stack space before vanilla can credit the first unit.
     internal sealed class PickupPlan<T> where T : class
     {
         private readonly Queue<(T Target,int Units)> _allocations = new Queue<(T,int)>();

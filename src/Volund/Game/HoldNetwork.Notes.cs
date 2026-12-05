@@ -47,8 +47,6 @@ namespace Volund.Game
             if (changed && publish && local != 0 && Owner(target) == local) Dirty.Call(zdo);
         }
 
-        // Deserialize receives the entire field set. An omitted byte-array field need
-        // not erase an earlier local value. Remove just our key before replacement.
         private static void DiscardNote(ZDO __instance)
         {
             if (Live == null) return;

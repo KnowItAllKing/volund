@@ -2,7 +2,6 @@ using System.Numerics;
 
 namespace Volund.Control
 {
-    // One first-tick snapshot per uninterrupted hold. Position is in world metres.
     internal struct HeldMomentum
     {
         private const float PushSpeed = .10f;
@@ -23,8 +22,6 @@ namespace Volund.Control
             Active = true;
         }
 
-        // UpdateGroundContact raises its landing event for a drop over 0.8 m, before it
-        // resets the fall peak. A wall brush or another resting solve consumes no fall.
         internal void GroundContact(bool hasGround, float fallDistance, Vector3 normal)
         {
             if (!Active || !hasGround || !(fallDistance > .8f)) return;
@@ -34,8 +31,6 @@ namespace Volund.Control
             if (into < 0) incoming -= normal * (into / lengthSquared);
         }
 
-        // Ignore small resting-solver corrections. Slow movement still breaks the hold
-        // once its total travel from the first solve exceeds one centimetre.
         internal Vector3 Resume(Vector3 position, Vector3 solved, out bool displaced)
         {
             displaced = Active && (solved.LengthSquared() > PushSpeed * PushSpeed ||

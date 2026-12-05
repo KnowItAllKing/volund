@@ -5,19 +5,13 @@ using Volund.Contracts;
 
 namespace Volund.Net
 {
-    // One queue for all scopes in a server session. A missed acknowledgement does not
-    // change priority: a silent owner or an unloaded target must not starve its neighbours.
     internal sealed class HoldDispatch
     {
         internal const double UrgencySeconds = 1.25;
-        // Allow another renewal after a loss, including the age of its echoed probe.
         internal static double MinimumConfirmation(double resend) =>
             Math.Max(resend + Math.Max(1, resend) + .5, 2 * resend + 1);
         internal const int PerSecond = 50;
         internal static int AdmissionLimit(double interval) => (int)(PerSecond * Math.Min(.5, interval));
-        // Started holds one owner keeps authorised, also after handoffs bring it more. Equal to the admission limit at the
-        // default resend interval, so an owner never carries more 81-byte notes than it could admit: at most 2,025 bytes
-        // of the 10,240-byte per-peer sync window. Batched renewals could keep PerSecond / 2 * BatchSize (100) running.
         internal const int OwnerLimit = 25;
         internal sealed class Target
         {
@@ -77,7 +71,6 @@ namespace Volund.Net
             }
             bool due = false;
             foreach (var t in targets.Values) due |= t.Owner.Peer != 0 && t.Due <= now;
-            // The sending pass captures 'now' in its ordering; kept apart so an idle tick allocates no closure.
             if (due) SendDue(now, send, renew);
         }
 

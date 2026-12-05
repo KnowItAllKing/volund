@@ -26,7 +26,6 @@ namespace Volund.Game
             privateWireIds.Add((UserKey.Get(id), ObjectId.Get(id)));
         }
 
-        // Reading a peer-supplied ZDOID through the game interns its user ID. Membership checks must be read-only.
         private bool PrivateWireId(ReadOnlySpan<byte> bytes) => privateWireIds.Contains((
             BinaryPrimitives.ReadInt64LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(8))));
         private static readonly GameField<ZDOConnection, ZDOID> LinkedId = Bind.Field<ZDOConnection, ZDOID>(D.LinkedId);
@@ -84,8 +83,6 @@ namespace Volund.Game
             catch (Exception e) { s.FilterFault(e); throw new AbortRecordSend(); }
         }
 
-        // CreateSyncList has one caller. Abort that peer's packet before SendZDOs serializes either the
-        // candidates or the invalid-sector list. Preserve any exception originating in the game.
         private sealed class AbortRecordSend : Exception { }
         private static Exception EndSend(Exception __exception, ref bool __result)
         {
@@ -136,7 +133,6 @@ namespace Volund.Game
             int length = BinaryPrimitives.ReadInt32LittleEndian(bytes);
             if (length != bytes.Length - 4) return false;
             int count = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
-            // ZPackage encodes each ZDOID as Int64 followed by UInt32.
             if (count < 0 || 4L + 12L * count != length) return false;
             bool changed = false;
             for (int i = 0; i < count; i++)

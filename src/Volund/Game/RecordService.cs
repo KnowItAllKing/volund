@@ -125,7 +125,6 @@ namespace Volund.Game
             if (Book == null || player == null) return false;
             var account = Account.Get(User.Call());
             string user = Format.Call(ref account);
-            // Steam sockets return the numeric ID. The platform's local spelling is Steam_<number>.
             if (user.StartsWith("Steam_", StringComparison.Ordinal)) user = user.Substring(6);
             who = new PeerIdentity(peer, user, user, PeerBackend.Other, PlayerId.Call(player), default);
             return true;
@@ -168,7 +167,6 @@ namespace Volund.Game
             s.installed = true;
         }
 
-        // Also after a fault: a dedicated server destroys an unregistered prefab that enters its own active area.
         private static void RegisterPrefab(ZNetScene __instance)
         {
             if (!Current.installed) return;
@@ -205,7 +203,6 @@ namespace Volund.Game
                     if (s.prefab == null) throw new InvalidOperationException("The record vehicle is unavailable.");
                     s.book = RecordBook.Open(s.installed, s, Uid.Call(__instance), BodyPeers.Local, s.Warn);
                 }
-                // After a fault the installed filters still hide this world's vehicles. Nothing repairs them.
                 else foreach (var _ in s.Scan()) { }
             }
             catch (Exception e) { ServiceStates.Fault(ServiceNames.ServerRecords, "loading world records", e); }
@@ -218,7 +215,6 @@ namespace Volund.Game
             if (s.book == null || s.saveFaulted) return;
             try
             {
-                // A filter fault disables the public API. An already-open book still owns this world's save repair.
                 if (ReferenceEquals(s.loaded, Net.Get()) && ReferenceEquals(s.manager, Manager.Get())) s.SaveStarted?.Invoke();
             }
             catch (Exception e)
@@ -241,8 +237,6 @@ namespace Volund.Game
             }
             if (victims.Count == 0) return;
 
-            // Destruction removes by position. A dirty chunk must instead lose every reference in its actual list,
-            // before HandleDestroyedZDO returns the object to the pool and clears its ID.
             var sectors = Sectors.Get(manager);
             Predicate<ZDO> remove = victims.Contains;
             for (int i = 0; i < sectors.Length; i++)
@@ -284,8 +278,6 @@ namespace Volund.Game
 
         public void Reown(object handle) => Owner.Call(Lookup.Call(manager, (ZDOID)handle), BodyPeers.Local);
 
-        // Peer data and owner changes raise a revision. A sector invalidation and the persistent flag do not, so they
-        // are compared directly. The book compares the payload's contents for an in-place edit.
         public object Stamp(object handle)
         {
             var zdo = Lookup.Call(manager, (ZDOID)handle);
@@ -301,7 +293,6 @@ namespace Volund.Game
             Category.Call(zdo, default);
             Distant.Call(zdo, false);
             Rotation.Call(zdo, Quaternion.identity);
-            // Invalidation can leave an unchanged position indexed in sector zero.
             if (Outside.Get(zdo)) Move.Call(zdo, Position + Vector3.right);
             Move.Call(zdo, Position);
             PutText.Call(zdo, ScopeKey, scope);
@@ -325,7 +316,6 @@ namespace Volund.Game
                 foreach (var scope in s.scopes.ToArray()) scope.Reset();
             }
             Current.scopes.RemoveAll(scope => scope.Closed);
-            // A list kept between frames: an idle tick allocates nothing.
             s.ticking.Clear();
             s.ticking.AddRange(s.scopes);
             foreach (var scope in s.ticking) scope.Tick();

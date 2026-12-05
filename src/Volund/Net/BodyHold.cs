@@ -203,7 +203,6 @@ namespace Volund
         internal readonly ConsumerAction<HoldOutcome> Refund, Outcome;
         internal bool Attempted, Paying, Paid, Committed, Releasing;
         internal double Next, ConfirmBy;
-        // Monotonic time by which a committed hold must have ended on the server: what it had left at commit, plus C.
         internal double EndBy;
         /// <summary>Original operation ID.</summary>
         public Guid Id => Frame.Id;

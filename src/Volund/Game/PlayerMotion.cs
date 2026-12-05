@@ -365,7 +365,6 @@ namespace Volund
             (uint)index < (uint)_d.ContactCount ? _d.Contacts[index] : throw new ArgumentOutOfRangeException(nameof(index));
     }
 
-    /// <summary>The mutable data behind a <see cref="MotionFrame"/>, filled in place each tick (no allocation).</summary>
     internal struct FrameData
     {
         internal Player Player;

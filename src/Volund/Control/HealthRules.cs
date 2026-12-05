@@ -100,7 +100,6 @@ namespace Volund
 
 namespace Volund.Control
 {
-    // One decoded HitData on one victim. A status tick has a new HitData even when it follows a routed hit.
     internal sealed class DamageDelivery
     {
         internal readonly Guid Id = Guid.NewGuid();

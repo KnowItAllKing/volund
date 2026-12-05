@@ -5,25 +5,18 @@ using Volund.Registry;
 
 namespace Volund.Checking
 {
-    /// <summary>How a method's body compares with the committed baseline (offline checker only).</summary>
     internal enum BodyStatus
     {
-        /// <summary>Same fingerprint as the baseline.</summary>
         Unchanged,
-        /// <summary>The signature matches but the code differs: behaviour may have moved.</summary>
         Changed,
-        /// <summary>The baseline has no fingerprint for this entry (new entry, or baseline not refreshed).</summary>
         NoBaseline,
-        /// <summary>The method has no IL body (abstract or external).</summary>
         NoBody,
     }
 
-    /// <summary>A normalised fingerprint of a method body: a hash plus the members it references.</summary>
     internal sealed class MethodFingerprint
     {
         internal string Hash;
         internal int Instructions;
-        /// <summary>Sorted, distinct members the body calls or reads/writes, in canonical spelling.</summary>
         internal List<string> References = new List<string>();
     }
 
@@ -50,28 +43,22 @@ namespace Volund.Checking
         }
     }
 
-    /// <summary>Identity of one assembly a check ran against.</summary>
     internal sealed class AssemblyIdentity
     {
         internal string Name;
         internal string Mvid;
-        internal string Sha256; // Optional in schema 1. Only the offline checker hashes assembly files.
+        internal string Sha256;
         internal string FileVersion;
     }
 
-    /// <summary>Which game the check ran against.</summary>
     internal sealed class GameIdentity
     {
-        /// <summary>Game version, e.g. <c>1.0.31</c>; null when it could not be read.</summary>
         internal string Version;
-        /// <summary>Engine version, when known (runtime only).</summary>
         internal string Unity;
-        /// <summary>Where the assemblies came from (offline: the Managed folder).</summary>
         internal string Source;
         internal List<AssemblyIdentity> Assemblies = new List<AssemblyIdentity>();
     }
 
-    /// <summary>An assumption whose scenario should be re-run, and why.</summary>
     internal sealed class Recheck
     {
         internal string AssumptionId;
@@ -80,18 +67,13 @@ namespace Volund.Checking
         internal List<string> Because = new List<string>();
     }
 
-    /// <summary>
-    /// The outcome of one check run (runtime self-check or offline checker), with the renderers for the summary
-    /// line, the human report and the JSON report. Both checks produce the same JSON shape (<see cref="SchemaVersion"/>).
-    /// </summary>
     internal sealed class CheckReport
     {
         internal const int SchemaVersion = 1;
 
-        /// <summary>Exit codes of the offline checker. Documented in docs/volund-update-runbook.md.</summary>
         internal const int ExitOk = 0, ExitBroken = 1, ExitUsage = 2, ExitBodyChanged = 3, ExitPlaceholder = 4;
 
-        internal string Mode; // "runtime" or "offline"
+        internal string Mode;
         internal string VolundVersion = PluginIdentity.Version;
         internal string PluginGuid = PluginIdentity.Guid;
         internal GameIdentity Game = new GameIdentity();
@@ -112,15 +94,11 @@ namespace Volund.Checking
         internal int NoBaselineCount => Results.Count(r => r.Body != null && r.Body.Status == BodyStatus.NoBaseline);
         internal bool AnyFailure => Results.Any(r => r.IsFailure);
 
-        /// <summary>0 all verifiable entries ok; 1 something missing/changed; 3 only method bodies changed.</summary>
-        // A divergence review that no longer matches anything (vanished) means one baseline was blessed from the wrong
-        // build or a review is stale; either needs a person, like an unreviewed one.
         private bool NeedsReview => BodyChangedCount > 0 || UnreviewedDifferences.Count > 0 || VanishedDifferences.Count > 0;
         internal int ExitCode => AnyFailure ? ExitBroken : NeedsReview ? ExitBodyChanged : ExitOk;
 
         internal string Verdict => AnyFailure ? "broken" : NeedsReview ? "review" : "ok";
 
-        /// <summary>Assumptions to re-verify because an entry they watch failed or its body changed.</summary>
         internal List<Recheck> Rechecks()
         {
             var list = new List<Recheck>();
@@ -139,8 +117,6 @@ namespace Volund.Checking
             }
             return list;
         }
-
-        // ------------------------------------------------------------------ text
 
         internal string SummaryLine()
         {
@@ -226,7 +202,6 @@ namespace Volund.Checking
             if (fix != null) sb.AppendLine($"      fix:      {fix}");
         }
 
-        /// <summary>What a maintainer should do about this result, or null when nothing.</summary>
         internal static string UpdateCommand(string role) => role == "server"
             ? "scripts/volund-check.sh --role server --update-baseline"
             : "scripts/volund-check.sh --update-baseline";
@@ -258,8 +233,6 @@ namespace Volund.Checking
                 return $"No baseline fingerprint yet: run '{UpdateCommand(Role)}' once the entry is known good.";
             return null;
         }
-
-        // ------------------------------------------------------------------ JSON
 
         internal string ToJson()
         {
@@ -333,7 +306,6 @@ namespace Volund.Checking
             return w.ToString() + "\n";
         }
 
-        /// <summary>Services that are usable but have entries whose bodies changed.</summary>
         internal List<string> ServicesToReview() =>
             ServiceDefinitions.Where(svc => Results.Any(r => r.Body?.Status == BodyStatus.Changed && r.Entry.Needs.Any(n => n.Service == svc)))
                 .Select(s => s.Id).ToList();

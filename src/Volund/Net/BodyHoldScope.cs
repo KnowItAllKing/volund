@@ -30,7 +30,6 @@ namespace Volund
         private readonly List<ConsumerAction<HoldEnding>> endingListeners = new();
         private bool disposed, closing;
         internal Source Source => source;
-        // Disposed by its consumer and still draining: Close has not run yet.
         internal bool Closing => closing && !disposed;
         internal BodyHoldScope(HoldService service, Source source, BodyHoldRules rules)
         {
@@ -220,10 +219,6 @@ namespace Volund
             if (Peers.IsServer) Server(connection, f);
         }
 
-        // A frame for an operation that a stopped service on this machine took part in, now arriving at a scope of the
-        // service that replaced it, perhaps one registered with the same source. Nothing of it resumes here: no payment,
-        // outcome, receipt, admission, preparation or drive. A revocation or a clear only stops and clears, so the owner
-        // still applies and acknowledges it, and a payer asking the server about it hears that it is no longer active.
         private void Retired(PeerConnection connection, bool fromServer, HoldFrame f)
         {
             if (fromServer && (f.Op == HoldOp.Revoke || f.Op == HoldOp.Empty)) Owner(f);
@@ -233,15 +228,12 @@ namespace Volund
 
         internal const string ServerGone = "Server connection ended";
         internal const string NoEndHeard = "No ending heard from the server";
-        // World seconds the hold had left when the payer heard Committed, at most the requested seconds.
         private double Left(HoldFrame committed, double seconds)
         {
             double left = committed.Deadline - World.WorldTime;
             return double.IsFinite(left) ? Math.Min(Math.Max(left, 0), seconds) : seconds;
         }
 
-        // How long frames for one operation of this scope can keep arriving: a payer's ticket stays pending at most
-        // S + 3P + C + 60 seconds, and nothing of the operation outlives its ticket or the server's fence.
         private double RetireSeconds => max + 3 * prepare + Math.Max(confirm, service.LongestConfirm) + ReceiptSeconds;
 
         internal void Update()
@@ -271,8 +263,6 @@ namespace Volund
                 }
                 if (Peers.Server == 0 || Peers.Connection(Peers.Server).Peer == 0)
                 {
-                    // No server, for instance back at the main menu: a committed hold has ended there by now. It ends
-                    // here too, charge kept, on the monotonic clock alone: no world is needed.
                     if (t.Committed && World.Now >= t.EndBy)
                     {
                         var gone = t.Frame.Copy(HoldOp.Ended);
@@ -286,9 +276,6 @@ namespace Volund
                     Finish(t, t.Frame, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
                     continue;
                 }
-                // Connected to the same server, which no longer answers for this hold (its scope is gone): the hold
-                // has ended there by now, so it ends here too, charge kept, one confirmation after the no-server bound so
-                // that the server's own ending, with its reason, comes first whenever the server can still send it.
                 if (t.Committed && World.Now >= t.EndBy + confirm)
                 {
                     var unheard = t.Frame.Copy(HoldOp.Ended);

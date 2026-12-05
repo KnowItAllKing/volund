@@ -3,8 +3,6 @@ using System.Numerics;
 
 namespace Volund.Bodies
 {
-    // Two independently fixed heightmap facets, on different tiles. Project their measured planes
-    // to the shared tile edge. A missing strip, a drop, or tiles meeting only at a corner refuse.
     internal readonly struct TerrainFacet
     {
         internal readonly Vector2 Min, Max;

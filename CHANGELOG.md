@@ -4,7 +4,7 @@
 
 ### Added
 
-- `RecordScope.TryRead(connection, out view)` reads, on the server, the record of the character a live connection reports, only when that record is bound to the connection's account: the account check `TryApply(connection, …)` makes. It writes nothing and warns nothing. `TryRead(subject)` still finds a record by player ID alone.
+- `RecordScope.TryRead(connection, out view)` reads, on the server, the record of the character a live connection reports, only when that record is bound to the connection's account: the account check `TryApply(connection, …)` makes. It writes nothing and emits no warning of its own, not even the binding warning a refused write emits; a fault in the game's identity lookup is handled as it is for `TryApply(connection, …)`. `TryRead(subject)` still finds a record by player ID alone.
 
 ## 0.7.1 (Valheim 1.0.32)
 

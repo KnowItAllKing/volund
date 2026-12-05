@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `RecordScope.TryRead(connection, out view)` reads, on the server, the record of the character a live connection reports, only when that record is bound to the connection's account: the account check `TryApply(connection, …)` makes. It writes nothing and warns nothing. `TryRead(subject)` still finds a record by player ID alone.
+
 ## 0.7.1 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven in a game. 0.7.1 adds one public member. It changes no message format, channel, record or hello.

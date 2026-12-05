@@ -1577,6 +1577,7 @@ namespace Volund.Scenarios.Groups
             s_allowRoutedKeyRpc = false;
             ClearPendingInjector();
             if (!HarnessMode.ClientOfServer || !ServerLink.Connected) yield break;
+            if (VolundFreeServer.SkipServerCleanup(actions)) yield break;
             ServerReply reply = null;
             yield return s_query.Send(new[] { "cleanup-tagged", "all" }, r => reply = r);
             if (reply != null && reply.Error == null && reply.Values.TryGetValue("removed", out string n) && n != "0")

@@ -1567,6 +1567,7 @@ namespace Volund.Scenarios.Groups
         private static IEnumerator Recover(List<string> actions, Action<string> fatal)
         {
             if (ZDOMan.instance == null || !Observe.IsServer && !ServerLink.Connected) yield break;
+            if (!Observe.IsServer && VolundFreeServer.SkipServerCleanup(actions)) yield break;
             ServerReply result = null;
             yield return s_requests.Send(new[] { "clean" }, reply => result = reply);
             if (result.Error != null) actions.Add("hold fixture recovery: " + result.Error);

@@ -20,6 +20,27 @@ namespace Volund.Scenarios.Framework
         /// <summary>The manifest's server flavour without Volund (bench.toml, [flavour.peer]).</summary>
         public const string Flavour = "peer";
 
+        /// <summary>What the runner's server-side recoveries log, once per pass, when they skip on a server without the library.</summary>
+        public const string NoServerCleanup = "server runs no plugin of this project: no server-side cleanup";
+
+        // The game session in which Require found the server without a plugin of the project. Keyed on that finding only:
+        // any other session, server or answer leaves the server-side recoveries as they are.
+        private static ZNet s_freeSession;
+
+        /// <summary>True only after <see cref="Require"/> found this session's server without a plugin of the project.</summary>
+        public static bool KnownFree => s_freeSession != null && ReferenceEquals(s_freeSession, ZNet.instance);
+
+        /// <summary>
+        /// For a server-side recovery: true, logging <see cref="NoServerCleanup"/> once in <paramref name="actions"/>, when
+        /// <see cref="KnownFree"/> holds and the recovery should send nothing; otherwise false.
+        /// </summary>
+        public static bool SkipServerCleanup(System.Collections.Generic.List<string> actions)
+        {
+            if (!KnownFree) return false;
+            if (!actions.Contains(NoServerCleanup)) actions.Add(NoServerCleanup);
+            return true;
+        }
+
         /// <summary>
         /// Gives true when this client is joined to a server started without a plugin of the project; otherwise records a
         /// skip (or a failure when the server cannot be asked) and gives false.
@@ -27,6 +48,7 @@ namespace Volund.Scenarios.Framework
         public static IEnumerator Require(TestContext ctx, string row, Action<bool> got)
         {
             string launch = $"game-test-server.sh {row} --flavour {Flavour}";
+            s_freeSession = null;
             if (!HarnessMode.ClientOfServer || !ServerLink.Connected)
             {
                 ctx.Skip($"needs a client of a dedicated server without Volund ({launch})");
@@ -50,6 +72,7 @@ namespace Volund.Scenarios.Framework
             }
             ctx.Log($"the server runs no plugin of this project (info: subject none; declared server flavour {HarnessMode.ServerFlavour ?? "none"}); " +
                 "it is not an unmodified game: BepInEx, the bench's preloader and its harness run there, and the harness patches the game's clock writers");
+            s_freeSession = ZNet.instance;
             got(true);
         }
     }

@@ -84,6 +84,7 @@ namespace Volund.Scenarios.Framework
         {
             foreach (string what in Scope.CloseAll())
                 actions.Add($"volund: removed '{what}', left registered by an earlier scenario");
+            if (VolundFreeServer.SkipServerCleanup(actions)) yield break;
             ServerReply reply = null;
             yield return s_query.Send(new[] { "clear" }, r => reply = r);
             if (reply.Error != null)

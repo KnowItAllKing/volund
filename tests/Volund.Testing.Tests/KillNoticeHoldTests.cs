@@ -228,7 +228,8 @@ public class KillNoticeHoldTests
         Kill(k, owner, now, later);
         Assert.True(k.RunUntil(() => notices == 1, 2));
         Assert.Equal(1, k.Server.Kills.Delivery.HeldNotices);
-        // The same client's next character carries the other contributor's ID: the server sends it the notice again.
+        // The same client's next character carries the other contributor's ID: the held entry resolves to it, but the server
+        // sends no second notice of the kill to a connection that already received one.
         helper.ReportedPlayerId = later;
         Assert.True(k.RunUntilServerHasCharacter(helper));
         Assert.True(k.RunUntil(() => k.Server.Kills.Delivery.HeldNotices == 0, 3));

@@ -1773,8 +1773,102 @@ namespace Volund.Scenarios.Groups
         private static string SpawnTimeKey => "long " + KeyName(ZDOVars.s_spawnTime);
 
         /// <summary>
+        /// Humanoid.Awake writes s_seed as the object's own ZDO ID hash when it is zero (Humanoid.cs:159-163); its other writers
+        /// are Plant (Plant.cs:98-102), LocationProxy (LocationProxy.cs:40) and a load-time conversion (ZDOMan.cs:2067). Two
+        /// passes have two creatures with two IDs, so that value is written as this text and every other value stays raw.
+        /// </summary>
+        private const string OwnIdHash = "(own ZDO ID hash)";
+
+        /// <summary>CharacterAnimEvent's head-look target (CharacterAnimEvent.cs:455-483), written only in its late update.</summary>
+        private static string LookTargetKey => "vec3 " + KeyName(ZDOVars.s_lookTarget);
+
+        /// <summary>The kinds of the keys a still body samples each step, which two separate bodies cannot hold equal.</summary>
+        private enum Sampled { None, Velocity, Tilt, Look }
+
+        /// <summary>
+        /// Velocity: s_bodyVelocity is the rigidbody's velocity, written each owner fixed step (Character.cs:842, 3987-3994);
+        /// s_velHash (ZSyncTransform.cs:186-189, 101-106) and s_bodyVelHash (ZSyncTransform.cs:241-245) are the same velocity,
+        /// written each late update (ZSyncTransform.cs:486-491). Tilt: s_tiltrot is the visual's ground tilt, written each fixed
+        /// step (Character.cs:824, 2027-2108). Look: the local player's s_lookTarget is its eyes' position plus 100 m along its
+        /// look direction, written every 0.2 s (CharacterAnimEvent.cs:466-483, 501-513); a creature's is held exact.
+        /// </summary>
+        private static Sampled SampledKind(string key, string victim)
+        {
+            if (key == "vec3 " + KeyName(ZDOVars.s_bodyVelocity) || key == "vec3 " + KeyName(ZDOVars.s_velHash) || key == "vec3 " + KeyName(ZDOVars.s_bodyVelHash))
+                return Sampled.Velocity;
+            if (key == "quat " + KeyName(ZDOVars.s_tiltrot)) return Sampled.Tilt;
+            if (key == LookTargetKey && victim == "local player") return Sampled.Look;
+            return Sampled.None;
+        }
+
+        /// <summary>A still body's speed bound in each pass, m/s. The first runs read under 1e-4 m/s on every body.</summary>
+        private const double StillBound = 0.01;
+
+        /// <summary>The bound between the passes on the local player's look target, metres (0.03 degrees at 100 m).</summary>
+        private const double LookBound = 0.05;
+
+        /// <summary>Tolerance, degrees, on the two tilts lying on one arc from upright toward the same ground normal.</summary>
+        private const double TiltArcTolerance = 0.01;
+
+        private static double[] Parts(string value) =>
+            value.Split(',').Select(p => double.Parse(p, NumberStyles.Float, CultureInfo.InvariantCulture)).ToArray();
+
+        /// <summary>The rotation angle of quaternion (x, y, z, w), radians, by atan2 so it stays exact near zero.</summary>
+        private static double Angle(double x, double y, double z, double w) => 2.0 * Math.Atan2(Math.Sqrt(x * x + y * y + z * z), Math.Abs(w));
+
+        /// <summary>
+        /// A sampled key on one step: the hit's own call does not write it (a step read in its hit's frame keeps the value from
+        /// before the hit, in each pass), and its value holds its bound. Velocity: each pass under <see cref="StillBound"/>.
+        /// Tilt: the ground tilt eases from upright toward the normal of the ground under the body, 5 percent per step
+        /// (Character.cs:2048-2050, 2079-2087); both passes stand at the same point with the same yaw, so both tilts lie on one
+        /// arc and the angle between them equals the difference of their angles from upright. Look: within <see cref="LookBound"/>.
+        /// </summary>
+        private static List<string> CheckSampled(Sampled kind, string key, OutageStep a, OutageStep b, out string reading)
+        {
+            var problems = new List<string>();
+            foreach (var (s, mode) in new[] { (a, "available"), (b, "unavailable") })
+                if (s.SameFrame && s.Changed(key))
+                    problems.Add($"{mode}: the hit's own call wrote it ({(s.Before.TryGetValue(key, out var was) ? was : "(absent)")} to {s.After[key]})");
+            double[] pa = Parts(a.After[key]), pb = Parts(b.After[key]);
+            switch (kind)
+            {
+                case Sampled.Velocity:
+                {
+                    double sa = Math.Sqrt(pa.Sum(v => v * v)), sb = Math.Sqrt(pb.Sum(v => v * v));
+                    reading = $"speed {R(sa)} and {R(sb)} m/s, bound {R(StillBound)} in each";
+                    if (!(sa <= StillBound)) problems.Add($"available: speed {R(sa)} m/s above {R(StillBound)}");
+                    if (!(sb <= StillBound)) problems.Add($"unavailable: speed {R(sb)} m/s above {R(StillBound)}");
+                    break;
+                }
+                case Sampled.Tilt:
+                {
+                    double ua = Angle(pa[0], pa[1], pa[2], pa[3]), ub = Angle(pb[0], pb[1], pb[2], pb[3]);
+                    // conj(a) * b: w = a.b, xyz = aw*b - bw*a - a x b.
+                    double rw = pa[3] * pb[3] + pa[0] * pb[0] + pa[1] * pb[1] + pa[2] * pb[2];
+                    double rx = pa[3] * pb[0] - pb[3] * pa[0] - (pa[1] * pb[2] - pa[2] * pb[1]);
+                    double ry = pa[3] * pb[1] - pb[3] * pa[1] - (pa[2] * pb[0] - pa[0] * pb[2]);
+                    double rz = pa[3] * pb[2] - pb[3] * pa[2] - (pa[0] * pb[1] - pa[1] * pb[0]);
+                    double between = Angle(rx, ry, rz, rw) * 180.0 / Math.PI, apart = Math.Abs(ua - ub) * 180.0 / Math.PI;
+                    reading = $"tilt from upright {R(ua * 180.0 / Math.PI)} and {R(ub * 180.0 / Math.PI)} degrees, {R(between)} apart";
+                    if (!(Math.Abs(between - apart) <= TiltArcTolerance))
+                        problems.Add($"the tilts are {R(between)} degrees apart but differ by {R(apart)} from upright: not on one arc toward the same ground");
+                    break;
+                }
+                default:
+                {
+                    double d = Math.Sqrt(pa.Zip(pb, (x, y) => (x - y) * (x - y)).Sum());
+                    reading = $"{R(d)} m apart, bound {R(LookBound)}";
+                    if (!(d <= LookBound)) problems.Add($"{R(d)} m apart, above {R(LookBound)}");
+                    break;
+                }
+            }
+            return problems;
+        }
+
+        /// <summary>
         /// The victim's stored fields, every type, read from the game's own store (ZDOExtraData.GetData, ZDOExtraData.cs:377-387),
-        /// less Volund's three. The harness's fixture mark is kept with the object's own ZDO ID written as "(own ZDO ID)".
+        /// less Volund's three. The harness's fixture mark is kept with the object's own ZDO ID written as "(own ZDO ID)", and an
+        /// s_seed equal to the object's own ZDO ID hash is written as <see cref="OwnIdHash"/>.
         /// </summary>
         private static SortedDictionary<string, string> GameKeys(Character c)
         {
@@ -1791,7 +1885,9 @@ namespace Volund.Scenarios.Groups
             for (int i = 0; i < floats.Count; i++) Add("float", floats[i].Key, R(floats[i].Value));
             for (int i = 0; i < vec3s.Count; i++) { var v = vec3s[i].Value; Add("vec3", vec3s[i].Key, $"{R(v.x)},{R(v.y)},{R(v.z)}"); }
             for (int i = 0; i < quats.Count; i++) { var q = quats[i].Value; Add("quat", quats[i].Key, $"{R(q.x)},{R(q.y)},{R(q.z)},{R(q.w)}"); }
-            for (int i = 0; i < ints.Count; i++) Add("int", ints[i].Key, ints[i].Value.ToString(CultureInfo.InvariantCulture));
+            int ownHash = zdo.m_uid.GetHashCode();
+            for (int i = 0; i < ints.Count; i++)
+                Add("int", ints[i].Key, ints[i].Key == ZDOVars.s_seed && ints[i].Value == ownHash ? OwnIdHash : ints[i].Value.ToString(CultureInfo.InvariantCulture));
             for (int i = 0; i < longs.Count; i++) Add("long", longs[i].Key, longs[i].Value.ToString(CultureInfo.InvariantCulture));
             for (int i = 0; i < strings.Count; i++)
                 Add("string", strings[i].Key, strings[i].Key == mark ? (strings[i].Value ?? "").Replace(own, "(own ZDO ID)") : strings[i].Value);
@@ -1817,6 +1913,8 @@ namespace Volund.Scenarios.Groups
         {
             internal string What, Victim, Hp, LastType, LastAttacker, Stats;
             internal bool Flagged;
+            /// <summary>Before was read in the hit's own frame, just before it; false for a poison tick, whose Before is the previous step's.</summary>
+            internal bool SameFrame;
             internal int Attackers, Modifiers;
             internal SortedDictionary<string, string> Before, After;
 
@@ -1842,12 +1940,12 @@ namespace Volund.Scenarios.Groups
                 return "other " + c.name;
             }
 
-            internal void Take(string what, string victim, Character v, SortedDictionary<string, string> before, Dictionary<PlayerStatType, float> stats)
+            internal void Take(string what, string victim, Character v, SortedDictionary<string, string> before, Dictionary<PlayerStatType, float> stats, bool sameFrame = true)
             {
                 var last = Last(v);
                 Steps.Add(new OutageStep
                 {
-                    What = what, Victim = victim, Hp = R(v.GetHealth()),
+                    What = what, Victim = victim, Hp = R(v.GetHealth()), SameFrame = sameFrame,
                     LastType = last == null ? "(none)" : last.m_hitType.ToString(),
                     LastAttacker = last == null ? "(none)" : Label(last.GetAttacker()),
                     Flagged = Flagged(v, Player.m_localPlayer), Attackers = Attackers(v), Modifiers = Modifiers(v),
@@ -1861,9 +1959,24 @@ namespace Volund.Scenarios.Groups
         /// build: first with damage credit available, then with it in a test outage (Volund.TestOutages), with no floor. After
         /// each hit the exact HP, the last hit's type and attacker, the local player's attacker flag, the attacker count, the
         /// kill modifiers, the local player's statistic delta and the victim's complete non-Volund key set are equal, and the
-        /// local player's profile registers the same kill. Not covered: a flagged remote player's routed registrations and
-        /// statistic delta (waits for a second account). What this row does not prove: it compares credit on with credit off
-        /// inside one build, not against a game without Volund, so it cannot see a change Volund's patches make that an
+        /// local player's profile registers the same kill. Every key's value is compared exactly except these:
+        /// s_spawnTime, within each victim's own spawn window (two creatures spawn at two times);
+        /// s_seed, exact once its value is checked to be the victim's own ZDO ID hash (Humanoid.cs:159-163; two creatures
+        /// have two IDs);
+        /// the sampled keys s_bodyVelocity, s_velHash, s_bodyVelHash (velocity), s_tiltrot (ground tilt) and the local
+        /// player's s_lookTarget (eyes plus 100 m along its look): each written by the game every fixed step, late update or
+        /// 0.2 s, never in a hit's own call, so two separate bodies, or one body at two times, cannot hold them equal. On every
+        /// hit read in its own frame neither pass may change them; velocity stays under 0.01 m/s in each pass; the two tilts
+        /// lie on one arc toward the same ground normal (0.01 degree); the player's look targets lie within 0.05 m.
+        /// Made alike: each pass hits only after every creature's first s_lookTarget write (CharacterAnimEvent.cs:116,
+        /// 475-483), so a creature's look target is exact; this leaves out a hit in a creature's first 0.2 s, before that write.
+        /// The creatures' BaseAI is off in both passes (Creatures.Spawn): the row covers MonsterAI.OnDamaged's alert and target
+        /// on a hit (MonsterAI.cs:184-200) but not what BaseAI's update then does: finding enemies, moving, attacking, fleeing.
+        /// What the sampled keys leave unproven: a credit-caused change to a body's motion, tilt or the player's look that
+        /// appears only in later steps and stays under those bounds, and, on poison ticks (no read in the tick's own frame
+        /// before it), whether the tick's own call writes them. Not covered: a flagged remote player's routed registrations
+        /// and statistic delta (waits for a second account). What this row does not prove: it compares credit on with credit
+        /// off inside one build, not against a game without Volund, so it cannot see a change Volund's patches make that an
         /// outage leaves in place.
         /// </summary>
         private static IEnumerator OutageUnchangedRun(TestContext ctx)
@@ -1873,7 +1986,14 @@ namespace Volund.Scenarios.Groups
             ctx.Log($"{OutageUnchanged}: compares credit on with credit off inside this one Volund build; it does not compare against a game without " +
                 "Volund, so a change Volund's patches make that an outage leaves in place is not seen");
             ctx.Log($"{OutageUnchanged}: loose keys: {SpawnTimeKey} (time ticks; bound: each pass's value inside the ZNet.GetTime() window read " +
-                "just before and after that victim's own spawn). Every other key is compared exactly");
+                "just before and after that victim's own spawn); int ZDOVars.s_seed (exact once its value is checked to be the victim's own ZDO ID " +
+                "hash); sampled keys vec3 ZDOVars.s_bodyVelocity, vec3 ZDOVars.s_velHash, vec3 ZDOVars.s_bodyVelHash (not changed by a hit's own " +
+                "call; under 0.01 m/s in each pass), quat ZDOVars.s_tiltrot (not changed by a hit's own call; both tilts on one arc toward the same " +
+                "ground normal, 0.01 degree) and the local player's vec3 ZDOVars.s_lookTarget (not changed by a hit's own call; within 0.05 m). " +
+                "Every other key is compared exactly");
+            ctx.Log($"{OutageUnchanged}: made alike: each pass hits only after every creature's first head-look write, so a hit in a creature's " +
+                "first 0.2 s is not covered; creature AI is off in both passes, so BaseAI's update after a hit (finding enemies, moving, " +
+                "attacking, fleeing) is not covered");
             using (var scope = Scope.Open(ctx))
             {
                 var problems = LogCapture.VolundProblems(scope);
@@ -1937,6 +2057,13 @@ namespace Volund.Scenarios.Groups
             SetHp(k, 1000f, 5f);
             player.SetHealth(player.GetMaxHealth());
             yield return Waits.FixedSteps(10);
+            // Made alike: a creature's first s_lookTarget write comes once 0.2 s of frames have passed, whatever it holds, since
+            // the cached value starts at negative infinity (CharacterAnimEvent.cs:116, 475-483). With no target it writes
+            // Vector3.zero. Hitting only after every creature's first write keeps frame timing out of the key set.
+            bool looked = false;
+            yield return Waits.Until(ctx, () => pass.Fixtures.Values.All(f => f && GameKeys(f).ContainsKey(LookTargetKey)), 5f,
+                $"{mode}: every creature's first head-look write before the first hit", ok => looked = ok);
+            if (!looked) yield break;
 
             // The player's weapon hit on a creature.
             var stats = Stats();
@@ -1962,7 +2089,7 @@ namespace Volund.Scenarios.Groups
             Action<float, Character> onTick = (damage, attacker) =>
             {
                 ticks++;
-                pass.Take($"poison tick {ticks}", "poison victim", p, prev, tickStats);
+                pass.Take($"poison tick {ticks}", "poison victim", p, prev, tickStats, sameFrame: false);
                 prev = pass.Steps[pass.Steps.Count - 1].After;
                 tickStats = Stats();
             };
@@ -2047,9 +2174,19 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(b.Stats, a.Stats, at + ": the local player's statistic delta");
                 ctx.AssertEqual(string.Join(", ", b.After.Keys), string.Join(", ", a.After.Keys), at + ": the complete non-Volund key set");
                 var differ = new List<string>();
+                var sampled = new List<string>();
+                var outside = new List<string>();
                 foreach (var key in a.After.Keys.Where(b.After.ContainsKey))
                 {
                     string va = a.After[key], vb = b.After[key];
+                    var kind = SampledKind(key, a.Victim);
+                    if (kind != Sampled.None)
+                    {
+                        var problems = CheckSampled(kind, key, a, b, out string reading);
+                        sampled.Add($"{key} {reading}");
+                        outside.AddRange(problems.Select(p => $"{key}: {p}"));
+                        continue;
+                    }
                     if (key == SpawnTimeKey && !a.Changed(key) && !b.Changed(key)
                         && on.Spawned.TryGetValue(a.Victim, out var wa) && off.Spawned.TryGetValue(b.Victim, out var wb)
                         && long.TryParse(va, NumberStyles.Integer, CultureInfo.InvariantCulture, out long ta)
@@ -2064,6 +2201,12 @@ namespace Volund.Scenarios.Groups
                     if (va != vb) differ.Add($"{key}: available {va}, unavailable {vb}");
                 }
                 ctx.Assert(differ.Count == 0, $"{at}: every key's value is equal" + (differ.Count == 0 ? "" : ": " + string.Join("; ", differ)));
+                if (sampled.Count > 0)
+                {
+                    ctx.Log($"{OutageUnchanged}: sampled keys, {at}" + (a.SameFrame && b.SameFrame ? "" : " (a tick: no same-frame read before it)") + ": " + string.Join("; ", sampled));
+                    ctx.Assert(outside.Count == 0, $"{at}: sampled keys are not written by the hit's own call and hold their bounds" +
+                        (outside.Count == 0 ? "" : ": " + string.Join("; ", outside)));
+                }
             }
             ctx.AssertEqual(off.Kill, on.Kill, "the kill: the local player's statistic delta from the killing hit to the death");
             ctx.Assert(!string.IsNullOrEmpty(on.Kill), "credit available: the local player's profile registers the kill");

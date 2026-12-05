@@ -2235,7 +2235,7 @@ namespace Volund.Scenarios.Groups
                 string sent = Sha256(Summary(kept));
                 ZDOID keptId = Zdo(kept)?.m_uid ?? ZDOID.None;
                 // The reload gives the creature a new object ID; the harness's fixture mark is saved with it and names it.
-                string mark = Zdo(kept)?.GetString(FixtureMark);
+                string mark = Zdo(kept)?.GetString(SavedFixtureMark);
                 ctx.Assert(!string.IsNullOrEmpty(mark), "the creature carries the harness's fixture mark: " + mark);
                 // The vanilla server's own copy (the harness's zdo_value reads a byte array as presence, length and SHA-256).
                 ServerLink.Reply stored = null;
@@ -2320,14 +2320,14 @@ namespace Volund.Scenarios.Groups
         /// The harness's fixture mark: a string FixtureScenery.Track writes on the object (run token and original object ID,
         /// harness FixtureScenery.cs:17, 38-46), saved with it; the server's zdo query answers it as "fixture".
         /// </summary>
-        private const string FixtureMark = "bench.test.fixture";
+        private const string SavedFixtureMark = "bench.test.fixture";
 
         /// <summary>An int this row writes on its reloaded fixture to see a later snapshot of it arrive on the server.</summary>
         private const string SnapshotProbe = "volund.test.snapshot-probe";
 
         /// <summary>The loaded creatures carrying <paramref name="mark"/>.</summary>
         private static List<Character> WithMark(string mark) => UnityEngine.Object.FindObjectsByType<Character>(FindObjectsSortMode.None)
-            .Where(c => c && !(c is Player) && Zdo(c)?.GetString(FixtureMark) == mark).ToList();
+            .Where(c => c && !(c is Player) && Zdo(c)?.GetString(SavedFixtureMark) == mark).ToList();
 
         /// <summary>The server's stored summary of <paramref name="id"/>: zdo_value's present, length and sha256.</summary>
         private static IEnumerator StoredSummary(ZDOID id, Action<ServerLink.Reply> got) =>

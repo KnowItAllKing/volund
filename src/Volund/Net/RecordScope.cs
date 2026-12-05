@@ -176,13 +176,43 @@ namespace Volund
         /// <para>The answer is a snapshot. A <see cref="Rebind"/>, <see cref="Remove"/> or a first write can change it, so
         /// make the read in the same update as the write it guards; making it inside that write's change callback is
         /// allowed.</para></summary>
-        public bool TryRead(PeerConnection connection, out RecordView view)
+        public bool TryRead(PeerConnection connection, out RecordView view) => ReadBound(connection, out view, out _);
+
+        /// <summary>On the server, read the record of the character this live connection reports, only if that record is
+        /// bound to this connection's account, and say whether the record has already applied a grant.
+        /// <para>True, with the view, under exactly the conditions of <see cref="TryRead(PeerConnection, out RecordView)"/>;
+        /// otherwise false, with a default view and <paramref name="alreadyApplied"/> false. No record is false, and so is a
+        /// connection of another account than the record's.</para>
+        /// <para><paramref name="alreadyApplied"/> is true exactly when
+        /// <see cref="TryApply(PeerConnection, Guid, Func{RecordView, byte[]})"/> with this connection, this grant ID and a
+        /// change, made in the same update, would answer <see cref="RecordWrite.AlreadyApplied"/> without running the change.
+        /// The record remembers only its last 1,024 grants, so an older grant reads as not applied and a write with it would
+        /// apply again.</para>
+        /// <para>It writes nothing and emits no warning of its own, as <see cref="TryRead(PeerConnection, out RecordView)"/>.
+        /// After <see cref="Remove"/>, the record's next first write starts an empty grant history, so a grant applied before
+        /// the removal reads as not applied. <see cref="Rebind"/> keeps the history: the new account reads the same answers,
+        /// and the old account reads false.</para>
+        /// <para>The answer is a snapshot. A write that applies, a <see cref="Rebind"/>, a <see cref="Remove"/> or a first
+        /// write can change it, so make the read in the same update as the write it decides. Inside a change callback of this
+        /// same scope every write to the scope is refused, so there <paramref name="alreadyApplied"/> still reports the
+        /// record's grant history but not the write's answer: make the read outside this scope's change callbacks when it
+        /// decides a write to this scope.</para></summary>
+        public bool TryRead(PeerConnection connection, Guid grantId, out RecordView view, out bool alreadyApplied)
+        {
+            bool read = ReadBound(connection, out view, out var row);
+            alreadyApplied = read && row.Grants.Contains(grantId);
+            return read;
+        }
+
+        private bool ReadBound(PeerConnection connection, out RecordView view, out RecordBook.Row row)
         {
             view = default;
+            row = null;
             var ledger = Book?.Find(scope);
-            if (ledger == null || !Reporting(connection, out var who) || !ledger.Rows.TryGetValue(who.ReportedPlayerId, out var row) ||
-                row.Platform == "" || !Admits(row.Platform, Platform(who)))
+            if (ledger == null || !Reporting(connection, out var who) || !ledger.Rows.TryGetValue(who.ReportedPlayerId, out var found) ||
+                found.Platform == "" || !Admits(found.Platform, Platform(who)))
                 return false;
+            row = found;
             view = View(RecordSubject.Character(who.ReportedPlayerId), row);
             return true;
         }

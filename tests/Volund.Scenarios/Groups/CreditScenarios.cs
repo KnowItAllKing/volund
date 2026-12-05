@@ -2242,7 +2242,7 @@ namespace Volund.Scenarios.Groups
                     yield return StoredSummary(keptId, r => stored = r);
                 } while ((stored == null || !stored.Ok || stored.Get("sha256") != sent) && Time.realtimeSinceStartup < until);
                 ctx.Assert(stored != null && stored.Ok && stored.Get("present") == "true" && stored.Get("sha256") == sent,
-                    "the vanilla server stores the summary bytes the owner sent: " + stored);
+                    "the Volund-free server (BepInEx and the bench harness only) stores the summary bytes the owner sent: " + stored);
                 yield return ctx.WaitRealtime(3f);
                 Run.ExpectDisconnect();
                 ServerLink.Reply restart = null;
@@ -2265,7 +2265,7 @@ namespace Volund.Scenarios.Groups
                 yield return ctx.WaitRealtime(4f);
                 ServerLink.Reply after = null;
                 yield return StoredSummary(Zdo(reloaded)?.m_uid ?? keptId, r => after = r);
-                ctx.Log("the vanilla server's summary after the omitting snapshot: " + after);
+                ctx.Log("the Volund-free server's summary after the omitting snapshot: " + after);
                 ctx.Assert(after != null && after.Ok && after.Get("exists") == "true"
                         && (after.Get("present") == "false" || after.Get("sha256") == sent),
                     "after a snapshot omitting the key the server holds the stale summary or none");

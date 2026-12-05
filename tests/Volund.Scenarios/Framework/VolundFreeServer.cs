@@ -48,7 +48,8 @@ namespace Volund.Scenarios.Framework
                 got(false);
                 yield break;
             }
-            ctx.Log($"the server runs no plugin of this project (info: subject none; declared server flavour {HarnessMode.ServerFlavour ?? "none"})");
+            ctx.Log($"the server runs no plugin of this project (info: subject none; declared server flavour {HarnessMode.ServerFlavour ?? "none"}); " +
+                "it is not an unmodified game: BepInEx, the bench's preloader and its harness run there, and the harness patches the game's clock writers");
             got(true);
         }
     }

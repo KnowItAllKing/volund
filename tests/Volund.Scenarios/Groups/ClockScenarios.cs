@@ -629,7 +629,7 @@ namespace Volund.Scenarios.Groups
             LogTiming(ctx, ZNet.instance);
             yield return Waits.Until(ctx, () => session.FirstCorrection != null, 10f, "vanilla native time correction");
             AssertCorrection(ctx, session.FirstCorrection);
-            ctx.AssertEqual(Peers.Ready.Count, 0, "vanilla server has no matching peer channel");
+            ctx.AssertEqual(Peers.Ready.Count, 0, "the Volund-free server (BepInEx and the bench harness only) has no matching peer channel");
         }
 
         private static IEnumerator Headless(TestContext ctx)

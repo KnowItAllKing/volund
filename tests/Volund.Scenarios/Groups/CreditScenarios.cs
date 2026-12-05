@@ -1813,22 +1813,30 @@ namespace Volund.Scenarios.Groups
         private static double[] Parts(string value) =>
             value.Split(',').Select(p => double.Parse(p, NumberStyles.Float, CultureInfo.InvariantCulture)).ToArray();
 
-        /// <summary>The rotation angle of quaternion (x, y, z, w), radians, by atan2 so it stays exact near zero.</summary>
-        private static double Angle(double x, double y, double z, double w) => 2.0 * Math.Atan2(Math.Sqrt(x * x + y * y + z * z), Math.Abs(w));
+        private static string Held(SortedDictionary<string, string> keys, string key) => keys.TryGetValue(key, out var v) ? v : "(absent)";
 
         /// <summary>
-        /// A sampled key on one step: the hit's own call does not write it (a step read in its hit's frame keeps the value from
-        /// before the hit, in each pass), and its value holds its bound. Velocity: each pass under <see cref="StillBound"/>.
-        /// Tilt: the ground tilt eases from upright toward the normal of the ground under the body, 5 percent per step
-        /// (Character.cs:2048-2050, 2079-2087); both passes stand at the same point with the same yaw, so both tilts lie on one
-        /// arc and the angle between them equals the difference of their angles from upright. Look: within <see cref="LookBound"/>.
+        /// A sampled key on one step, visited when either pass holds it before or after the hit. Same frame: on a step read in
+        /// its hit's frame, the hit's own call does not write or remove it, in each pass; a poison tick has no read in its own
+        /// frame before it, so it gets no such check. Value, when both passes hold it after the hit (the complete key set is
+        /// compared apart): velocity under <see cref="StillBound"/> in each pass. Tilt (<see cref="TiltArc.Check"/>): the ground
+        /// tilt eases from upright toward the normal of the ground under the body, 5 percent per step (Character.cs:2048-2050,
+        /// 2079-2087); both passes stand at the same point with the same yaw, so both tilts lie on one arc and the angle between
+        /// them equals the difference of their angles from upright, within <see cref="TiltArcTolerance"/>; and they are at most
+        /// one fixed step of the visual's turn apart (<see cref="OutageStep.TiltStep"/>). The ground normal itself is not read.
+        /// Look: within <see cref="LookBound"/>.
         /// </summary>
         private static List<string> CheckSampled(Sampled kind, string key, OutageStep a, OutageStep b, out string reading)
         {
             var problems = new List<string>();
             foreach (var (s, mode) in new[] { (a, "available"), (b, "unavailable") })
                 if (s.SameFrame && s.Changed(key))
-                    problems.Add($"{mode}: the hit's own call wrote it ({(s.Before.TryGetValue(key, out var was) ? was : "(absent)")} to {s.After[key]})");
+                    problems.Add($"{mode}: the hit's own call wrote it ({Held(s.Before, key)} to {Held(s.After, key)})");
+            if (!a.After.ContainsKey(key) || !b.After.ContainsKey(key))
+            {
+                reading = $"after the hit available {Held(a.After, key)}, unavailable {Held(b.After, key)}: no value bound read";
+                return problems;
+            }
             double[] pa = Parts(a.After[key]), pb = Parts(b.After[key]);
             switch (kind)
             {
@@ -1841,19 +1849,8 @@ namespace Volund.Scenarios.Groups
                     break;
                 }
                 case Sampled.Tilt:
-                {
-                    double ua = Angle(pa[0], pa[1], pa[2], pa[3]), ub = Angle(pb[0], pb[1], pb[2], pb[3]);
-                    // conj(a) * b: w = a.b, xyz = aw*b - bw*a - a x b.
-                    double rw = pa[3] * pb[3] + pa[0] * pb[0] + pa[1] * pb[1] + pa[2] * pb[2];
-                    double rx = pa[3] * pb[0] - pb[3] * pa[0] - (pa[1] * pb[2] - pa[2] * pb[1]);
-                    double ry = pa[3] * pb[1] - pb[3] * pa[1] - (pa[2] * pb[0] - pa[0] * pb[2]);
-                    double rz = pa[3] * pb[2] - pb[3] * pa[2] - (pa[0] * pb[1] - pa[1] * pb[0]);
-                    double between = Angle(rx, ry, rz, rw) * 180.0 / Math.PI, apart = Math.Abs(ua - ub) * 180.0 / Math.PI;
-                    reading = $"tilt from upright {R(ua * 180.0 / Math.PI)} and {R(ub * 180.0 / Math.PI)} degrees, {R(between)} apart";
-                    if (!(Math.Abs(between - apart) <= TiltArcTolerance))
-                        problems.Add($"the tilts are {R(between)} degrees apart but differ by {R(apart)} from upright: not on one arc toward the same ground");
+                    problems.AddRange(TiltArc.Check(pa, pb, TiltArcTolerance, Math.Min(a.TiltStep, b.TiltStep), out reading));
                     break;
-                }
                 default:
                 {
                     double d = Math.Sqrt(pa.Zip(pb, (x, y) => (x - y) * (x - y)).Sum());
@@ -1917,6 +1914,12 @@ namespace Volund.Scenarios.Groups
             internal bool SameFrame;
             internal int Attackers, Modifiers;
             internal SortedDictionary<string, string> Before, After;
+            /// <summary>
+            /// The bound on the two passes' tilts apart, degrees: the most the victim's visual turns in one fixed step, which
+            /// Character.UpdateGroundTilt does by at most dt * m_groundTiltSpeed (Character.cs:183, 824, 2062; 1 degree at the
+            /// default 50 degrees a second and 0.02 s steps). The last runs read the two tilts 0 degrees apart.
+            /// </summary>
+            internal double TiltStep;
 
             internal bool Changed(string key) => !Before.TryGetValue(key, out var was) || !After.TryGetValue(key, out var now) || was != now;
         }
@@ -1946,6 +1949,7 @@ namespace Volund.Scenarios.Groups
                 Steps.Add(new OutageStep
                 {
                     What = what, Victim = victim, Hp = R(v.GetHealth()), SameFrame = sameFrame,
+                    TiltStep = Time.fixedDeltaTime * v.m_groundTiltSpeed,
                     LastType = last == null ? "(none)" : last.m_hitType.ToString(),
                     LastAttacker = last == null ? "(none)" : Label(last.GetAttacker()),
                     Flagged = Flagged(v, Player.m_localPlayer), Attackers = Attackers(v), Modifiers = Modifiers(v),
@@ -1965,9 +1969,12 @@ namespace Volund.Scenarios.Groups
         /// have two IDs);
         /// the sampled keys s_bodyVelocity, s_velHash, s_bodyVelHash (velocity), s_tiltrot (ground tilt) and the local
         /// player's s_lookTarget (eyes plus 100 m along its look): each written by the game every fixed step, late update or
-        /// 0.2 s, never in a hit's own call, so two separate bodies, or one body at two times, cannot hold them equal. On every
-        /// hit read in its own frame neither pass may change them; velocity stays under 0.01 m/s in each pass; the two tilts
-        /// lie on one arc toward the same ground normal (0.01 degree); the player's look targets lie within 0.05 m.
+        /// 0.2 s, never in a hit's own call, so two separate bodies, or one body at two times, cannot hold them equal. A sampled
+        /// key is visited when either pass holds it before or after the hit. Same frame: on every hit read in its own frame,
+        /// neither pass may write or remove it; poison ticks get no such check. Values, where both passes hold the key after
+        /// the hit: velocity under 0.01 m/s in each pass; the two tilts on one arc from upright (arc residual 0.01 degree) and
+        /// at most one fixed step of the visual's turn apart (1 degree at the defaults), with the ground normal itself not
+        /// read; the player's look targets within 0.05 m.
         /// Made alike: each pass hits only after every creature's first s_lookTarget write (CharacterAnimEvent.cs:116,
         /// 475-483), so a creature's look target is exact; this leaves out a hit in a creature's first 0.2 s, before that write.
         /// The creatures' BaseAI is off in both passes (Creatures.Spawn): the row covers MonsterAI.OnDamaged's alert and target
@@ -1988,9 +1995,11 @@ namespace Volund.Scenarios.Groups
             ctx.Log($"{OutageUnchanged}: loose keys: {SpawnTimeKey} (time ticks; bound: each pass's value inside the ZNet.GetTime() window read " +
                 "just before and after that victim's own spawn); int ZDOVars.s_seed (exact once its value is checked to be the victim's own ZDO ID " +
                 "hash); sampled keys vec3 ZDOVars.s_bodyVelocity, vec3 ZDOVars.s_velHash, vec3 ZDOVars.s_bodyVelHash (not changed by a hit's own " +
-                "call; under 0.01 m/s in each pass), quat ZDOVars.s_tiltrot (not changed by a hit's own call; both tilts on one arc toward the same " +
-                "ground normal, 0.01 degree) and the local player's vec3 ZDOVars.s_lookTarget (not changed by a hit's own call; within 0.05 m). " +
-                "Every other key is compared exactly");
+                "call; under 0.01 m/s in each pass), quat ZDOVars.s_tiltrot (not changed by a hit's own call; both tilts on one arc from upright, " +
+                "arc residual 0.01 degree, and at most one fixed step of the visual's turn apart; the ground normal is not read) and the local " +
+                "player's vec3 ZDOVars.s_lookTarget (not changed by a hit's own call; within 0.05 m). Sampled keys are visited when either pass " +
+                "holds them before or after a hit; \"not changed by a hit's own call\" is checked on hits read in their own frame, not on poison " +
+                "ticks. Every other key is compared exactly");
             ctx.Log($"{OutageUnchanged}: made alike: each pass hits only after every creature's first head-look write, so a hit in a creature's " +
                 "first 0.2 s is not covered; creature AI is off in both passes, so BaseAI's update after a hit (finding enemies, moving, " +
                 "attacking, fleeing) is not covered");
@@ -2176,9 +2185,9 @@ namespace Volund.Scenarios.Groups
                 var differ = new List<string>();
                 var sampled = new List<string>();
                 var outside = new List<string>();
-                foreach (var key in a.After.Keys.Where(b.After.ContainsKey))
+                // Every key either pass held before or after the hit: a sampled key the hit removed in both passes is visited too.
+                foreach (var key in a.Before.Keys.Union(a.After.Keys).Union(b.Before.Keys).Union(b.After.Keys).OrderBy(k => k, StringComparer.Ordinal))
                 {
-                    string va = a.After[key], vb = b.After[key];
                     var kind = SampledKind(key, a.Victim);
                     if (kind != Sampled.None)
                     {
@@ -2187,6 +2196,7 @@ namespace Volund.Scenarios.Groups
                         outside.AddRange(problems.Select(p => $"{key}: {p}"));
                         continue;
                     }
+                    if (!a.After.TryGetValue(key, out var va) || !b.After.TryGetValue(key, out var vb)) continue; // the key set is compared above
                     if (key == SpawnTimeKey && !a.Changed(key) && !b.Changed(key)
                         && on.Spawned.TryGetValue(a.Victim, out var wa) && off.Spawned.TryGetValue(b.Victim, out var wb)
                         && long.TryParse(va, NumberStyles.Integer, CultureInfo.InvariantCulture, out long ta)
@@ -2203,8 +2213,11 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(differ.Count == 0, $"{at}: every key's value is equal" + (differ.Count == 0 ? "" : ": " + string.Join("; ", differ)));
                 if (sampled.Count > 0)
                 {
-                    ctx.Log($"{OutageUnchanged}: sampled keys, {at}" + (a.SameFrame && b.SameFrame ? "" : " (a tick: no same-frame read before it)") + ": " + string.Join("; ", sampled));
-                    ctx.Assert(outside.Count == 0, $"{at}: sampled keys are not written by the hit's own call and hold their bounds" +
+                    bool sameFrame = a.SameFrame && b.SameFrame;
+                    ctx.Log($"{OutageUnchanged}: sampled keys, {at}" + (sameFrame ? "" : " (a tick: no same-frame read before it)") + ": " + string.Join("; ", sampled));
+                    ctx.Assert(outside.Count == 0, $"{at}: " + (sameFrame
+                            ? "sampled keys are not written by the hit's own call and hold their bounds"
+                            : "sampled keys hold their bounds (a tick: whether its own call writes them is not checked)") +
                         (outside.Count == 0 ? "" : ": " + string.Join("; ", outside)));
                 }
             }

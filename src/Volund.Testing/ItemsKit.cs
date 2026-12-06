@@ -148,7 +148,7 @@ namespace Volund.Testing
                 part.Position = FreeCell();
                 stack.Count -= count;
                 _stacks.Add(part);
-                _session.Notify(ItemEventKind.Split,part,part.CustomData,_stacks.IndexOf(part).ToString());
+                _session.Notify(ItemEventKind.Split,part,part.CustomData,Cell(part));
                 return part;
             }
             /// <summary>Plan and apply a pickup into compatible stacks and available cells.</summary>
@@ -159,6 +159,7 @@ namespace Volund.Testing
                     s => s.Limit - s.Count,s => _session.Allow(ground.CustomData,s.CustomData,1),
                     _stacks.Count < Capacity ? ground.Limit : 0);
                 if (!plan.Fits) return false;
+                var merged = new List<Stack>();
                 while (ground.Count > 0)
                 {
                     var target = plan.Next();
@@ -169,8 +170,14 @@ namespace Volund.Testing
                         _stacks.Add(remainder);
                         ground.Count = 0;
                     }
-                    else { target.Count++; ground.Count--; }
+                    else
+                    {
+                        if (!merged.Contains(target)) merged.Add(target);
+                        target.Count++;
+                        ground.Count--;
+                    }
                 }
+                foreach (var target in merged) _session.Notify(ItemEventKind.Merged,target,target.CustomData,Cell(target));
                 return true;
             }
 
@@ -196,9 +203,10 @@ namespace Volund.Testing
                 destination.Count += units;
                 source.Count -= units;
                 if (source.Count == 0) _stacks.Remove(source);
-                _session.Notify(ItemEventKind.Merged,destination,destination.CustomData,_stacks.IndexOf(destination).ToString());
+                _session.Notify(ItemEventKind.Merged,destination,destination.CustomData,Cell(destination));
                 return true;
             }
+            private static string Cell(Stack stack) => stack.Position.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",0";
             private static Stack Copy(Stack stack, int count) => new Stack { Count = count,
                 Kind = stack.Kind, Limit = stack.Limit, Position = stack.Position, CustomData = new Dictionary<string,string>(stack.CustomData) };
             /// <summary>Serialize the stacks, cells and custom data for a simulated reload.</summary>

@@ -198,5 +198,31 @@ namespace Volund.Testing.Tests
             kit.Session.Commit(Guid.NewGuid(),before,"spent");
             Assert.Equal(customRule,roomy.Merge(part,stack));
         }
+
+        [Fact]
+        public void SplitAndMergeEventsNameGridCellsAndPickupReportsMerged()
+        {
+            var events = new List<ItemEvent>();
+            kit.Session.Register(new Source("sample","watch"),1,out var watch,events: events.Add);
+            var roomy = kit.Bag(4);
+            roomy.Add(1).Kind = "filler";
+            var stack = roomy.Add(3);
+            roomy.Capture(watch,stack,out var before);
+            kit.Session.Commit(Guid.NewGuid(),before,"lit");
+            roomy.SuggestedCell = 3;
+            var part = roomy.Split(stack,1);
+            roomy.SuggestedCell = null;
+            Assert.Equal((ItemEventKind.Split,"3,0"),(events[^1].Kind,events[^1].Slot));
+            Assert.True(roomy.Merge(part,stack));
+            Assert.Equal((ItemEventKind.Merged,"1,0"),(events[^1].Kind,events[^1].Slot));
+
+            events.Clear();
+            var ground = kit.Bag(1).Add(2);
+            foreach (var pair in stack.CustomData) ground.CustomData[pair.Key] = pair.Value;
+            Assert.True(roomy.Pickup(ground));
+            Assert.Equal(5,stack.Count);
+            var merged = Assert.Single(events);
+            Assert.Equal((ItemEventKind.Merged,"1,0"),(merged.Kind,merged.Slot));
+        }
     }
 }

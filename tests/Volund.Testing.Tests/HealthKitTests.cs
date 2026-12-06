@@ -57,4 +57,81 @@ public class HealthKitTests
         Assert.Equal(0, kit.Hit("Fall", 10, retained: 0));
         Assert.Equal(new[] { true }, receipts);
     }
+
+    [Fact]
+    public void SplitHitPaidInFullReturnsNoPartAndSettlesTrue()
+    {
+        var kit = new HealthKit();
+        var receipts = new List<bool>();
+        int debits = 0;
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (_, _) => DamageChange.Paid(0, () => { debits++; return true; }, receipts.Add));
+        Assert.Equal(default, kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0)));
+        Assert.Equal(1, debits);
+        Assert.Equal(new[] { true }, receipts);
+        Assert.Equal(100, kit.Health);
+    }
+
+    [Fact]
+    public void SplitHitPaidInPartHalvesEachPart()
+    {
+        var kit = new HealthKit();
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (cause, amount) =>
+        {
+            Assert.Equal(60, amount);
+            Assert.Equal(60, cause.Split.Total);
+            return DamageChange.Paid(amount / 2, () => true);
+        });
+        Assert.Equal(new DamageSplit(15, 5, 10), kit.SplitHit("EnemyHit", new DamageSplit(30, 10, 20)));
+    }
+
+    [Fact]
+    public void SplitHitOffersPoisonRemainderUnchanged()
+    {
+        var kit = new HealthKit();
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (cause, amount) =>
+        {
+            Assert.Equal(25, cause.Split.PoisonRemaining);
+            return DamageChange.Paid(amount / 4, () => true);
+        });
+        Assert.Equal(new DamageSplit(0, 0, 20, 25), kit.SplitHit("EnemyHit", new DamageSplit(0, 0, 80, 25)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => kit.SplitHit("EnemyHit", new DamageSplit(0, 0, 80, float.NaN)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => kit.SplitHit("EnemyHit", new DamageSplit(-1, 0, 0)));
+    }
+
+    [Fact]
+    public void SplitHitOwnerLostDuringDebitSettlesFalse()
+    {
+        var kit = new HealthKit();
+        var receipts = new List<bool>();
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (_, _) => DamageChange.Paid(10, () =>
+        {
+            kit.Owned = false;
+            return true;
+        }, receipts.Add));
+        Assert.Equal(default, kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0)));
+        Assert.Equal(new[] { false }, receipts);
+        Assert.Equal(default, kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0)));
+    }
+
+    [Fact]
+    public void SplitHitAndHitWithOneIdentityDebitIndependently()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var hitIds = new List<Guid>();
+        int debits = 0;
+        DamageChange Pay(DamageCause cause, float amount)
+        {
+            hitIds.Add(cause.HitId);
+            return DamageChange.Paid(amount / 2, () => { debits++; return true; });
+        }
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, Pay);
+        kit.Intercept(new Source("test", "final"), DamageStage.Final, Pay);
+        Assert.Equal(new DamageSplit(20, 0, 0), kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
+        Assert.Equal(5, kit.Hit("EnemyHit", 10, identity: id));
+        Assert.Equal(2, debits);
+        Assert.Single(hitIds.Distinct());
+        Assert.Equal(default, kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
+        Assert.Equal(2, debits);
+    }
 }

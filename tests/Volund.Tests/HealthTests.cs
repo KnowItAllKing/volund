@@ -101,6 +101,118 @@ public class HealthTests
         Assert.Contains("broken rule", Assert.Single(warnings));
         Assert.Equal(1, calls);
     }
+
+    private readonly DamageCause burn = new(new object(), new object(), "EnemyHit", 0, true);
+    private static readonly DamageSplit Offered = new(30, 10, 20, 5);
+
+    [Fact]
+    public void PaidAtStatusDamageLowersEveryPartByOneFraction()
+    {
+        var rules = new DamageRules(guard, warnings.Add);
+        int debits = 0;
+        rules.Add(new Source("test", "armour"), DamageStage.BeforeStatusDamage, (cause, amount) =>
+        {
+            Assert.Equal(60, amount);
+            Assert.Equal(Offered, cause.Split);
+            return DamageChange.Paid(15, () => { debits++; return true; });
+        });
+        Assert.Equal(new DamageSplit(7.5f, 2.5f, 5, 5), rules.RunSplit(burn, Offered, _ => true));
+        Assert.Equal(1, debits);
+        Assert.Empty(warnings);
+    }
+
+    [Fact]
+    public void RefusedDebitKeepsEveryPart()
+    {
+        var rules = new DamageRules(guard, warnings.Add);
+        var payment = new DamageDelivery();
+        rules.Add(new Source("test", "armour"), DamageStage.BeforeStatusDamage, (_, _) => DamageChange.Paid(0, () => false));
+        Assert.Equal(Offered, rules.RunSplit(burn, Offered, _ => true, payment));
+        Assert.False(payment.PaymentAccepted);
+    }
+
+    [Fact]
+    public void LaterRuleSeesPartsLeftByEarlierRule()
+    {
+        var rules = new DamageRules(guard, warnings.Add);
+        var seen = new List<(DamageSplit, float)>();
+        rules.Add(new Source("a", "armour"), DamageStage.BeforeStatusDamage, (_, amount) => DamageChange.Paid(amount / 2, () => true));
+        rules.Add(new Source("b", "observe"), DamageStage.BeforeStatusDamage, (cause, amount) =>
+        {
+            seen.Add((cause.Split, amount));
+            return DamageChange.Keep;
+        });
+        Assert.Equal(new DamageSplit(15, 5, 10, 5), rules.RunSplit(burn, Offered, _ => true));
+        Assert.Equal(new[] { (new DamageSplit(15, 5, 10, 5), 30f) }, seen);
+    }
+
+    [Fact]
+    public void SplitDebitDoesNotLimitFinalReplace()
+    {
+        var rules = new DamageRules(guard, warnings.Add);
+        var hit = new DamageDelivery();
+        var payment = new DamageDelivery();
+        rules.Add(new Source("a", "armour"), DamageStage.BeforeStatusDamage, (_, _) => DamageChange.Paid(0, () => true));
+        rules.Add(new Source("b", "raise"), DamageStage.Final, (_, _) => DamageChange.Replace(12));
+        Assert.Equal(new DamageSplit(0, 0, 0, 5), rules.RunSplit(burn, Offered, _ => true, payment));
+        Assert.Equal(12, rules.Run(DamageStage.Final, burn, 10, _ => true, hit));
+        Assert.True(payment.PaymentAccepted);
+        Assert.False(hit.PaymentAccepted);
+    }
+
+    [Fact]
+    public void NoPositivePartCallsNoRule()
+    {
+        var rules = new DamageRules(guard, warnings.Add);
+        int calls = 0;
+        rules.Add(new Source("test", "armour"), DamageStage.BeforeStatusDamage, (_, _) => { calls++; return DamageChange.Replace(0); });
+        var remainderOnly = new DamageSplit(0, 0, 0, 40);
+        Assert.Equal(remainderOnly, rules.RunSplit(burn, remainderOnly, _ => true));
+        Assert.Equal(0, calls);
+        Assert.True(rules.HasSplitRules);
+    }
+
+    [Fact]
+    public void StatusDamageEnteredOncePerHit()
+    {
+        var hit = new DamageDelivery();
+        Assert.True(hit.Enter(DamageStage.BeforeResistance));
+        Assert.True(hit.Enter(DamageStage.BeforeStatusDamage));
+        Assert.True(hit.Enter(DamageStage.Final));
+        Assert.False(hit.Enter(DamageStage.BeforeStatusDamage));
+        var rules = new DamageRules(guard, warnings.Add);
+        var payment = new DamageDelivery();
+        int calls = 0;
+        rules.Add(new Source("test", "count"), DamageStage.BeforeStatusDamage, (_, _) => { calls++; return DamageChange.Keep; });
+        rules.RunSplit(burn, Offered, _ => true, payment);
+        rules.RunSplit(burn, Offered, _ => true, payment);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void PaidByEquipmentCommitsAtStatusDamage()
+    {
+        var kit = new Volund.Testing.ItemsKit();
+        var health = new Volund.Testing.HealthKit(kit);
+        kit.Session.Register(new Source("test", "ward"), 1, out var schema);
+        var bag = kit.Bag(1);
+        var chest = bag.Add(1);
+        bag.Capture(schema, chest, out var charge);
+        kit.Session.Commit(Guid.NewGuid(), charge, "10");
+        bag.TryEquip(chest, "chest");
+        bag.Capture(schema, chest, out charge);
+        var edit = new EquipmentEdit(new[] { charge }, new[] { "4" });
+        health.Intercept(new Source("test", "ward"), DamageStage.BeforeStatusDamage, (_, amount) =>
+        {
+            Assert.Equal(ItemResult.Busy, edit.Commit());
+            return DamageChange.PaidByEquipment(amount / 4, edit);
+        });
+        Assert.Equal(new DamageSplit(10, 0, 5, 0), health.SplitHit("EnemyHit", new DamageSplit(40, 0, 20, 0)));
+        bag.Capture(schema, chest, out var after);
+        Assert.Equal("4", after.Value);
+        Assert.Equal(ItemResult.AlreadyCommitted, edit.Commit());
+        Assert.Empty(health.Warnings);
+    }
 }
 
 [Collection(SerialState.Name)]

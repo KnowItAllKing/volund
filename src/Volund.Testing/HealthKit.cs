@@ -10,6 +10,8 @@ namespace Volund.Testing
     {
         private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery> _deliveries =
             new System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery>();
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery> _splitPayments =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery>();
         private readonly CallbackGuard _guard;
         private readonly DamageRules _rules;
         private readonly HealthFloors _floors;
@@ -297,6 +299,38 @@ namespace Volund.Testing
             finally
             {
                 delivery.Settle(_guard, Warnings.Add);
+            }
+        }
+
+        /// <summary>Run <see cref="DamageStage.BeforeStatusDamage"/> once for a routed hit whose fire, spirit and poison
+        /// are <paramref name="offered"/>, already after resistance, armour and the damage-taken rate. Returns the parts the
+        /// game would pass to its burning, spirit and poison calls, with <see cref="DamageSplit.PoisonRemaining"/>
+        /// unchanged, or default when the target is not ready before or after the rules. The cause is built as
+        /// <see cref="HitWithCredit"/> builds it. The same <paramref name="identity"/> shares the hit's ID with
+        /// <see cref="Hit"/> but keeps its own payment, as in the game, and a second split for it offers nothing. Receipts
+        /// report true when the target is still ready after the rules. The kit models no effect and no tick. Throws
+        /// <see cref="ArgumentOutOfRangeException"/> for a negative or non-finite part or remainder.</summary>
+        public DamageSplit SplitHit(string kind, DamageSplit offered, object attacker = null, CreditTag? credit = null,
+            long attackerPlayerId = 0, string skill = "", object identity = null)
+        {
+            foreach (float part in new[] { offered.Fire, offered.Spirit, offered.Poison, offered.PoisonRemaining })
+                if (!(part >= 0) || float.IsInfinity(part)) throw new ArgumentOutOfRangeException(nameof(offered));
+            if (!Ready(this) || credit.HasValue && (!CreditEnabled || !credit.Value.Fits) || !CreditLedger.Fits(skill, 32)) return default;
+            var delivery = identity == null ? new DamageDelivery() : _deliveries.GetValue(identity, _ => new DamageDelivery());
+            var payment = identity == null ? new DamageDelivery() : _splitPayments.GetValue(identity, _ => new DamageDelivery());
+            long player = credit?.PlayerId ?? attackerPlayerId;
+            var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, null, false,
+                CreditEnabled ? skill : "", CreditEnabled ? player : 0);
+            try
+            {
+                var after = _rules.RunSplit(cause, offered, Ready, payment);
+                if (!Ready(this)) return default;
+                payment.Applied = true;
+                return after;
+            }
+            finally
+            {
+                payment.Settle(_guard, Warnings.Add);
             }
         }
 

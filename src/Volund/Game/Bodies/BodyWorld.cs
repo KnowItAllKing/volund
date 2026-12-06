@@ -40,8 +40,10 @@ namespace Volund.Game
         private static readonly GameField<WaterVolume, float> WaterOffset = Bind.Field<WaterVolume, float>(D.WaterOffset);
         private static readonly int FootingLayers = LayerMask.GetMask("terrain", "piece", "static_solid", "Default", "Default_small", "blocker", "vehicle");
 
-        /// <summary>Nearest fixed footing under the feet and its local waterline. A passing crest can cover
-        /// a flush shore. In a trough the live surface can expose it. Wave height comes from TryWaterSurface.</summary>
+        /// <summary>Nearest fixed footing under the feet and its local waterline. The waterline is the live wave height,
+        /// lowered to the volume's still-water line when the footing lies below the wave and that line can be read. A crest
+        /// therefore does not cover a shore flush with still water; a trough can expose it. Wave height comes from
+        /// TryWaterSurface.</summary>
         public static bool TryWaterFooting(Player player, Vector3 feet, float reach, float wave, out RaycastHit hit, out float waterline)
         {
             const float skin = .01f;
@@ -167,7 +169,8 @@ namespace Volund.Game
         public static Character Select(Character caster, Vector3 cameraOrigin, Vector3 direction, float reach) =>
             SelectBody(caster, cameraOrigin, direction, reach) as Character;
 
-        /// <summary>Select a visible character or loose item within reach along the aim ray.</summary>
+        /// <summary>Select a visible character, or while the loose-body service is available a visible item drop, within reach
+        /// along the aim ray. A selected drop may not be eligible for loose-body control: check LooseBodies.IsLoose.</summary>
         public static Component SelectBody(Character caster, Vector3 cameraOrigin, Vector3 direction, float reach) =>
             SelectBody(caster, cameraOrigin, direction, reach, reach);
 
@@ -178,7 +181,9 @@ namespace Volund.Game
             return First(caster, cameraOrigin + direction * cameraOffset, direction, reach);
         }
 
-        /// <summary>Select a visible character or loose item within reach along the aim ray.</summary>
+        /// <summary>Select a visible character within reach, or while the loose-body service is available a visible item drop
+        /// within itemReach, along the aim ray. A selected drop may not be eligible for loose-body control: check
+        /// LooseBodies.IsLoose.</summary>
         public static Component SelectBody(Character caster, Vector3 cameraOrigin, Vector3 direction, float reach, float itemReach)
         {
             var hit = AimedCollider(caster, cameraOrigin, direction, Mathf.Max(reach, itemReach));

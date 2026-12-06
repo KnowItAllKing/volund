@@ -43,8 +43,9 @@ namespace Volund
         /// <summary>Optional, off by default. On the owner, once <see cref="OwnerPrepare"/> succeeds and before payment,
         /// pause the creature's locomotion and AI on the reserved claim, and keep them paused for the hold's life; a new
         /// claim after a handoff or rebuild takes the pause again. Without it a reservation leaves normal AI running
-        /// until the first command. When the pause cannot be taken the hold ends <see cref="HoldOutcomeKind.Aborted"/>
-        /// with <see cref="HoldOutcome.PauseRefused"/>, before payment or with a refund. No effect on a loose body.</summary>
+        /// until the first command. If the pause cannot be taken, or cannot be taken again on a new claim, the hold ends with
+        /// <see cref="HoldOutcome.PauseRefused"/>: <see cref="HoldOutcomeKind.Aborted"/> before commitment, refunding any
+        /// payment, or <see cref="HoldOutcomeKind.Ended"/> after it, with the charge kept. No effect on a loose body.</summary>
         public bool PauseLocomotion { get; set; }
         /// <summary>Optional, off by default. On the owner, zero a loose body's spin on every command applied to it, so a
         /// struck item does not spin its body-local contact point off the surface. No effect on a creature.</summary>
@@ -137,8 +138,9 @@ namespace Volund
     /// <summary>Requester notification.</summary>
     public readonly struct HoldOutcome
     {
-        /// <summary>The <see cref="Reason"/> of an <see cref="HoldOutcomeKind.Aborted"/> outcome when the owner could not
-        /// pause the creature (<see cref="BodyHoldRules.PauseLocomotion"/>). No consumer refusal carries this text.</summary>
+        /// <summary>The <see cref="Reason"/> when the owner could not pause the creature (<see cref="BodyHoldRules.PauseLocomotion"/>):
+        /// on an <see cref="HoldOutcomeKind.Aborted"/> outcome before commitment, or an <see cref="HoldOutcomeKind.Ended"/>
+        /// one after it. No consumer refusal carries this text.</summary>
         public const string PauseRefused = "Locomotion pause refused";
         internal HoldOutcome(HoldFrame f, HoldOutcomeKind kind)
         { HoldId = f.Id; Kind = kind; Reason = f.Reason; Deadline = f.Deadline; }
@@ -150,7 +152,8 @@ namespace Volund
         /// tickets end with "Body hold service stopped", or "Scope closed during payment" for one whose payment callback
         /// was running. Decide on <see cref="Kind"/>, not on the text.</summary>
         public string Reason { get; }
-        /// <summary>Original expiry, or zero before commitment.</summary>
+        /// <summary>Original expiry in server world seconds as last supplied by the server, or zero when none was. An Aborted
+        /// outcome carries an expiry when the server had accepted payment before the abort.</summary>
         public double Deadline { get; }
     }
 
@@ -186,8 +189,9 @@ namespace Volund
         /// start receipt, and the server's reply to the payer is <see cref="HoldOutcomeKind.Ended"/>. False when it ended
         /// before that point: the reply is <see cref="HoldOutcomeKind.Aborted"/>, and a payer that had paid is refunded.
         /// This is the server's decision, and the payer applies it when that reply arrives. When the server's own hold service
-        /// closes while the operation is live, the server attempts one unkept reply to the payer's current connection while
-        /// the peer channel is usable, possibly after a short outage has cleared; a session reset sends none. Without the reply
+        /// closes while the operation is live, the server attempts one unkept reply to the connection the payer last used for
+        /// this operation, while the peer channel is usable, possibly after a short outage has cleared; a payer that has
+        /// reconnected since then gets none, and a session reset sends none. Without the reply
         /// the payer settles by its own cutoff at the latest, and this flag is the server's view only.</summary>
         public bool PayerCharged { get; }
     }

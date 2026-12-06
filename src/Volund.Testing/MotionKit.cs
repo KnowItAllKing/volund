@@ -660,7 +660,7 @@ namespace Volund.Testing
         public bool IsActive => Core.IsActive;
         /// <summary>Why it ended; null while active.</summary>
         public MotionEnd? EndReason => Core.EndReason;
-        /// <summary>When a gate ended the lease (Blocked), the gate's reason; otherwise null.</summary>
+        /// <summary>Optional text on why the lease ended, such as a gate's reason or "Volund is unloading". Often null.</summary>
         public string EndDetail => Core.EndDetail;
 
         /// <summary>Measurements between ticks (mirror of <c>MotionLease.TryMeasure</c>): never from inside a callback; ends a lease that may no longer hold the player.</summary>

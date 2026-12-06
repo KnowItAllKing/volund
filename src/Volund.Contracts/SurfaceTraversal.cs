@@ -58,7 +58,8 @@ namespace Volund.Contracts
         Vector2 Move { get; }
         /// <summary>Whether a jump press was captured since the last take. Clears the latch.</summary>
         bool TakeJump();
-        /// <summary>Whether an action in Blocked was attempted since the last take. Clears the latch.</summary>
+        /// <summary>Whether a blocked attack, block, dodge, tool use or interaction was attempted since the last take. A
+        /// blocked build does not set it, in the game or in the testing kit. Clears the latch.</summary>
         bool TakeRefusal();
         /// <summary>Largest received pushback speed in metres per second since the last take. Resets to zero.</summary>
         float TakePushSpeed();

@@ -44,7 +44,9 @@ namespace Volund.Testing
         /// <summary>Availability of the recorded support. Increment the revision when a recorded
         /// contact is moved, replaced or reshaped, independently of what the new rays measure.</summary>
         public bool SupportPresent = true;
-        /// <summary>Change this value to invalidate rests saved on earlier geometry.</summary>
+        /// <summary>Change this value to make contacts retained at an earlier revision unusable: a zero-travel sample near a
+        /// saved rest then fails with SupportChanged, and a fitted sample will not fall back to them. A fresh fit and the
+        /// fitted return trail do not check it; call ClearTrail to discard recorded rests.</summary>
         public int SupportRevision;
         private readonly FootingHistory<(Vector3 feet, Vector3 normal, int revision, TerrainFacetKit terrain)> footing = new();
         /// <summary>Signed correction returned by the footprint measurement in metres.</summary>

@@ -50,7 +50,9 @@ namespace Volund
 
         /// <summary>Receives the server's own record once when each operation ends, during a Volund update on the
         /// server or host. Use this event for server-side decisions that would otherwise rely on the payer's report.
-        /// Requests refused before an operation is created do not raise this event.</summary>
+        /// A request refused before ServerAdmit runs raises no event. One that ServerAdmit refuses, or whose ServerAdmit
+        /// throws or is interrupted by the scope closing, raises an ending with all three flags false. Listeners run as
+        /// Volund callbacks: calls that are refused inside a callback, such as a new claim, are refused here too.</summary>
         public event Action<HoldEnding> OperationEnded
         {
             add { if (value != null) endingListeners.Add(new ConsumerAction<HoldEnding>(value)); }
@@ -311,7 +313,8 @@ namespace Volund
         /// (60 seconds at the defaults); an owner whose own scope for this source is disposed, or that no longer owns the
         /// body's object, never acknowledges, so its clears take that full time;</item>
         /// <item>on a payer, once each of its tickets has its final outcome: a ticket not yet paid at most 3P + C after
-        /// its request (5 seconds at the defaults), and at once if the server connection ends; a paid ticket not yet
+        /// its request (5 seconds at the defaults), and on the next update if the server connection ends before its payment
+        /// callback has run; a paid ticket not yet
         /// committed at most S + 3P + C + 60 seconds after payment; a committed ticket when the server answers its release,
         /// or with no server connection at most the world seconds it had left at commit plus C after commit (S + C at
         /// most, 62 seconds at the defaults), at once on joining a different server, and, still connected to a server that

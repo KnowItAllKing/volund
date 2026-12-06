@@ -38,9 +38,12 @@ namespace Volund.Bodies
         bool Warded(Vector3 position, float margin);
         /// <summary>Height of the liquid surface at the world position.</summary>
         float LiquidLevel(Vector3 position);
-        /// <summary>Find dry support within the specified depth and return its height.</summary>
+        /// <summary>Find fixed ground within the specified depth and return its height. The ground may be under liquid:
+        /// compare with <see cref="LiquidLevel"/>.</summary>
         bool DrySupport(Vector3 position, float depth, out float height);
-        /// <summary>Classify the first obstruction to the proposed landing and its clearance column.</summary>
+        /// <summary>Classify an obstruction to the proposed landing and its clearance column. A player or boat is
+        /// reported as soon as one is found; otherwise a structure is reported before a solid. Solids count only within
+        /// the footprint. A full candidate buffer reports Solid.</summary>
         BodyObstacle Clearance(Vector3 position, Vector3 landing, float footprint, float clearance, BodyDeparture departure);
     }
 
@@ -108,7 +111,9 @@ namespace Volund.Bodies
                 Vector3.Dot(landing - closestNow, normal) >= required;
         }
 
-        /// <summary>Check whether the proposed landing stays outside the moving player's separating plane or beside the player's feet.</summary>
+        /// <summary>Check whether the proposed landing stays outside the moving player's separating plane, for an outward
+        /// departure that began overlapping this player. To also accept a landing beside the player's feet, use the
+        /// overload that takes the closest point on the column.</summary>
         public bool Allows(long player, Vector3 playerPosition, Vector3 closestAtOrigin, Vector3 closestNow,
             Vector3 landing, float radius)
             => Allows(player, playerPosition, closestAtOrigin, closestNow, landing, radius, Current, 0);

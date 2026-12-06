@@ -9,8 +9,9 @@ namespace Volund
 {
     /// <summary>
     /// A wind field: the acceleration (m/s², world space) a source pushes <paramref name="player"/> with at
-    /// <paramref name="position"/>. Zero where it does not blow (sheltered, calm). Called on the game thread, up to twice
-    /// per physics tick for the local player (in the walking prefix, and in a controller's frame); keep it cheap and
+    /// <paramref name="position"/>. Zero where it does not blow (sheltered, calm). Called on the game thread whenever
+    /// Volund needs the wind: in the walking player's tick, when a controller's frame is measured (including
+    /// <c>TryMeasure</c>), and from <see cref="Wind.SampleAt"/>, which passes its own player. Keep it cheap and
     /// side-effect free. It runs as a Volund callback: it cannot claim motion or sample wind itself, and registration
     /// changes it makes apply when it returns.
     /// </summary>
@@ -63,7 +64,9 @@ namespace Volund
         internal Game.WindCallback Sample { get; }
         internal WindResponse Response { get; }
 
-        /// <summary>False when the wind service was unusable at registration, after disposal, or after its sample threw.</summary>
+        /// <summary>False when the wind service was unusable at registration, after disposal, after its sample threw, after
+        /// Volund unloads, or when a registration from inside a callback was a duplicate. While the wind service is out, an
+        /// active source does not push.</summary>
         public bool IsActive { get; internal set; }
 
         internal Player For;
@@ -75,7 +78,8 @@ namespace Volund
         /// <summary>Walking ticks this source pushed a player on the ground.</summary>
         public int GroundTicks { get; internal set; }
 
-        /// <summary>Walking ticks this source pushed an airborne body.</summary>
+        /// <summary>Walking ticks on which this source blew on an airborne player, including ticks where the player was
+        /// already at the source's airborne speed and got no extra push.</summary>
         public int AirTicks { get; internal set; }
 
         /// <summary>Removes the source; it stops pushing from the next tick.</summary>
@@ -105,8 +109,10 @@ namespace Volund
     public static class Wind
     {
         /// <summary>
-        /// Registers a wind source. Returns an inactive handle (no exception) when the wind service is unusable; a
-        /// duplicate GUID and name throws <see cref="ArgumentException"/>.
+        /// Registers a wind source. Throws <see cref="ArgumentNullException"/> for a null sample and
+        /// <see cref="ArgumentException"/> for an invalid source. Returns an inactive handle when the wind service is
+        /// unusable. A duplicate GUID and name throws <see cref="ArgumentException"/>; registered from inside a Volund
+        /// callback, the duplicate instead stays inactive and Volund logs a warning.
         /// </summary>
         public static WindSource Register(Source source, WindSample sample, WindResponse response) =>
             Game.WindDriver.Register(source, sample, response);

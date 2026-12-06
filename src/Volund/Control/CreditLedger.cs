@@ -22,7 +22,8 @@ namespace Volund
 
         internal string Key => Source.PluginGuid.Replace("%", "%25").Replace("/", "%2F") + "/" +
             Source.Name.Replace("%", "%25").Replace("/", "%2F");
-        /// <summary>Equal when the player, the source (GUID and name, see <see cref="Volund.Source"/>) and the marker are equal.</summary>
+        /// <summary>Equal when the player, the source (GUID, name and priority) and the marker are equal. A null marker
+        /// equals an empty one.</summary>
         public bool Equals(CreditTag other) => PlayerId == other.PlayerId && Source.Equals(other.Source) && string.Equals(Marker ?? "", other.Marker ?? "", StringComparison.Ordinal);
         /// <inheritdoc/>
         public override bool Equals(object value) => value is CreditTag other && Equals(other);
@@ -39,13 +40,13 @@ namespace Volund
     /// <summary>The observed path of a contribution.</summary>
     public enum ContributionKind
     {
-        /// <summary>Hit carrying an attacker.</summary>
+        /// <summary>Damage carrying an attacker or a credit tag, other than a fall or a status tick.</summary>
         Hit,
         /// <summary>Periodic damage from a supported status effect.</summary>
         StatusTick,
-        /// <summary>Hit carrying the game's fall kind.</summary>
+        /// <summary>Damage of the game's fall kind, with or without an attacker.</summary>
         Fall,
-        /// <summary>Attackerless damage.</summary>
+        /// <summary>Other damage: no attacker, no credit tag, not a fall or a status tick.</summary>
         Environment,
         /// <summary>Consumer-recorded movement with no damage.</summary>
         Displacement

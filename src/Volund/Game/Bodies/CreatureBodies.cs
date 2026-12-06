@@ -93,7 +93,8 @@ namespace Volund.Game
         }
 
         /// <summary>Ranks and installs a dormant claim. Activate the returned lease to begin fixed-step
-        /// commands. A null result means the creature is unavailable (see <see cref="CanClaim"/>) or a claim outranks this source.
+        /// commands. Returns null when admission fails: the creature is unavailable (see <see cref="CanClaim"/>), a claim
+        /// outranks this source, this source already holds it, or a claim gate refuses.
         /// Callbacks must not synchronously transfer ownership, unload a zone, or destroy a body.
         /// The enclosing game method has already checked ownership when it enters locomotion.</summary>
         public static BodyLease Claim(Character character, Source source, Func<BodyFrame, float, NVector> step, Action<MotionEnd> ended)

@@ -46,9 +46,10 @@ namespace Volund.Testing
         /// <summary>Game mode: maximum random extra seconds added to each acknowledgement (default 0.02). Acknowledgements
         /// stay in send order.</summary>
         public double RoundTripJitterSeconds { get; set; } = 0.02;
-        /// <summary>Game mode: run the library's update before world sync's check in the same frame. The game sets no order
-        /// between ZNet.Update and the plugin's Update. The default (false) lets the check go first, the harsher order:
-        /// with very regular acknowledgements the queue can then fall below the library's cap only in check frames.</summary>
+        /// <summary>Game mode: in the last sync frame of each step, run the peer protocol's update before world sync's check.
+        /// The library's other services still update after the check. The game sets no order between ZNet.Update and the
+        /// plugin's Update. The default (false) lets the check go first, the harsher order: with very regular
+        /// acknowledgements the queue can then fall below the library's cap only in check frames.</summary>
         public bool LibraryUpdatesFirst { get; set; }
     }
 

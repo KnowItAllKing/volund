@@ -78,7 +78,9 @@ namespace Volund.Testing
         /// <summary>Do what the plugin does when server records have an outage on this machine alone and a Volund update
         /// runs during it, as <c>Volund.TestOutages</c> causes in a game: every record scope registered here is disposed,
         /// and on the server the record book reads as unavailable until <see cref="StartRecords"/>. Other machines carry on.
-        /// Stored records are kept.</summary>
+        /// Stored records are kept. The fixture disposes the scopes at once, so every pending request gets null or NoAnswer.
+        /// The game disposes them in its next update, after that update has delivered peer-channel messages, so a reply
+        /// already received can still complete a request.</summary>
         public void StopRecords()
         {
             if (RecordsStopped) return;
@@ -257,11 +259,14 @@ namespace Volund.Testing
         public bool RecordProtectionAvailable { get; set; } = true;
         /// <summary>Number of record vehicles present in the live world, not counting the store's keeper.</summary>
         public int RecordVehicleCount => objects.Values.Count(v => (v.Prefab == VehicleName || bookVehicles.Contains(v)) && !IsKeeper(v));
-        /// <summary>Number of keeper objects the record store holds in its storage sector (one once a save has run).</summary>
+        /// <summary>Number of live record vehicles carrying the keeper scope, wherever they are. One after a save made while a
+        /// record book is open.</summary>
         public int RecordKeeperCount => objects.Values.Count(IsKeeper);
         private static bool IsKeeper(KitObject v) => v.Prefab == VehicleName && v.Data.TryGetValue("scope", out var scope) &&
             scope != null && Encoding.UTF8.GetString(scope) == RecordBook.KeeperScope;
-        /// <summary>Save after all records have been rewritten, with the world clock. Returns the zero-based backup index.</summary>
+        /// <summary>Run the save-start handlers, which, while a record book is open, write the records changed since the last
+        /// save and repair tampered ones. Then snapshot the server's view of the persistent objects, the world keys and the
+        /// world clock. Returns the zero-based backup index.</summary>
         public int SaveWorld()
         {
             vehicles.BeginSave();
@@ -280,7 +285,10 @@ namespace Volund.Testing
             storageFiles.Add(storageChunk);
             return selectedSave = saves.Count - 1;
         }
-        /// <summary>Discard every change made since the last completed save. World time steps back to that save's clock.</summary>
+        /// <summary>Restart the server from the selected save: the last <see cref="SaveWorld"/>, or the backup a later
+        /// <see cref="RestoreBackup"/> chose. Its objects, world keys and clock come back. With no save, the world restarts
+        /// with no objects or keys and the clock keeps its current value. The restart disposes the server's record scopes and
+        /// world-key registrations: register them again in <see cref="ServerStarted"/>.</summary>
         public void CrashServer() => RestartFromSave();
         /// <summary>Restart using one of this world's earlier complete snapshots. World time steps back to its clock.</summary>
         public void RestoreBackup(int saveIndex)
@@ -319,7 +327,9 @@ namespace Volund.Testing
             objects.Values.Where(v => (v.Prefab == VehicleName || bookVehicles.Contains(v)) && !IsKeeper(v)).ElementAt(index);
         /// <summary>Remove one backing object between world saves.</summary>
         public void DeleteRecordVehicle(int index) => RemoveObject(RecordVehicle(index));
-        /// <summary>Apply a peer's newer data to a backing object between saves, as the server does for any object ID.</summary>
+        /// <summary>Tamper with a backing object between saves, to exercise save-time repair: move it out of storage, change
+        /// its prefab and data, and clear its owner. The game refuses a peer's data for a known record object; this helper
+        /// applies the change directly. Takes an index as <see cref="RecordVehicle"/> does.</summary>
         public void OverwriteRecordVehicle(int index)
         {
             var v = RecordVehicle(index);

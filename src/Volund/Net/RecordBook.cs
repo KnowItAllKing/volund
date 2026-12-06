@@ -83,11 +83,13 @@ namespace Volund
         AlreadyLatched,
         /// <summary>A temporary reservation was acquired.</summary>
         Claimed,
-        /// <summary>Another reservation is live.</summary>
+        /// <summary>A live claim, or the server's reservation of the key, blocks this request. A new claim on a key this
+        /// connection has already claimed also gets Busy, with its own player ID.</summary>
         Busy,
         /// <summary>Invalid or stale request.</summary>
         Refused,
-        /// <summary>No reply before timeout.</summary>
+        /// <summary>No server answer was delivered: the request could not be sent, was cancelled by disposal or a session
+        /// change, or got no answer within five seconds. A request that was sent may still have taken effect.</summary>
         NoAnswer,
         /// <summary>The holder released its claim.</summary>
         Released
@@ -103,15 +105,19 @@ namespace Volund
         }
         /// <summary>Outcome.</summary>
         public LatchState State { get; }
-        /// <summary>Holder's reported player ID.</summary>
+        /// <summary>Player ID recorded for the holder: for a client request, the player ID its connection reported; for
+        /// <see cref="RecordScope.TryLatch"/>, the ID its caller passed. Zero when the answer names no player, including
+        /// <see cref="LatchState.Busy"/> for the server's reservation.</summary>
         public long Holder { get; }
         /// <summary>
-        /// For <see cref="LatchState.Claimed"/> and <see cref="LatchState.Busy"/>: the seconds the live claim had left
-        /// when the server made this answer, at most 60. Zero for every other state. It is a duration, not a time on
-        /// any clock: world time can jump (a sleep skip, a server time change) and does not shorten or lengthen it. On
-        /// the machine that receives it, count it from the moment the answer arrived: the claim ends no later than that,
-        /// and earlier by up to the delivery delay. Commit well before it runs out. A live claim can only be taken
-        /// again after it expires. Keep this duration separate from world time and other machines' clocks.
+        /// For <see cref="LatchState.Claimed"/>, and <see cref="LatchState.Busy"/> with a nonzero <see cref="Holder"/>: the
+        /// seconds the claim had left when the server made this answer. For <see cref="LatchState.Busy"/> with holder zero:
+        /// the seconds the server's reservation had left. At most 60, and zero for every other state. It is a duration, not a
+        /// time on any clock: world time can jump (a sleep skip, a server time change) and does not shorten or lengthen it. On
+        /// the machine that receives it, count it from the moment the answer arrived. A claim ends no later than that, earlier
+        /// by up to the delivery delay, and earlier still on release, disconnect or a server restart: commit well before it
+        /// runs out. A reservation can last longer than the 60 seconds reported. Keep this duration separate from world time
+        /// and other machines' clocks.
         /// </summary>
         public double RemainingSeconds { get; }
         internal double Expires { get; }

@@ -245,7 +245,8 @@ namespace Volund
             return ledger;
         }
 
-        /// <summary>Read an owner's synchronous report, or the report replicated to a victim or corpse.</summary>
+        /// <summary>Read the report on the victim's owner, or the report copied to a corpse. On other machines the
+        /// victim's own view gives no report, even after its death is recorded: read the corpse.</summary>
         public static bool TryReadKill(ZNetView victimOrCorpse, out KillReport report)
         {
             report = ServiceGate.Run(CreditService, "reading a kill report", () =>

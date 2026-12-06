@@ -255,7 +255,14 @@ namespace Volund
             finally { changing = false; }
         }
 
-        /// <summary>Server administrator operation. Future reads and writes require the new platform ID.</summary>
+        /// <summary>Server administrator operation: replace the platform ID a character record is bound to. Connection reads
+        /// and writes, and the character's own client requests, then require the new platform ID.
+        /// <see cref="TryRead(RecordSubject, out RecordView)"/> does not check it, and
+        /// <see cref="TryApply(RecordSubject, Guid, Func{RecordView, byte[]})"/> still applies while no connection reports the
+        /// character. Returns false and changes nothing when the scope is not ready, the record does not exist, the player ID is
+        /// zero, the platform ID is null or empty, or a change callback of this scope is running. The revision and grant
+        /// history stay the same. No permission is checked and any nonempty string is accepted: check the caller before
+        /// exposing this in a command, and pass the platform ID in the form the server uses for that connection.</summary>
         public bool Rebind(long playerId, string platformUser)
         {
             if (changing || playerId == 0 || string.IsNullOrEmpty(platformUser) || Ledger == null || !Ledger.Rows.TryGetValue(playerId, out var row)) return false;

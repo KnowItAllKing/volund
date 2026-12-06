@@ -30,7 +30,9 @@ namespace Volund
             add => Game.ClockDriver.State.Readiness.Add(value);
             remove => Game.ClockDriver.State.Readiness.Remove(value);
         }
-        /// <summary>Published time before and after a backward correction of at least five seconds or forward jump over five seconds.</summary>
+        /// <summary>Raised when the time moves back by at least five seconds from the published time, or forward by more than
+        /// five seconds from the previous reading. Gives the published time before and after. Delivered on the next Volund
+        /// update to the handlers subscribed when the jump happened; nothing is replayed on subscribe.</summary>
         public static event Action<(double Old, double New)> Jumped
         {
             add => Game.ClockDriver.State.Jumps.Add(value);

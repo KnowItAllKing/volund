@@ -72,7 +72,8 @@ namespace Volund.Testing
             set { position = value; IndexedPosition = value; }
         }
         private Vector3 position;
-        /// <summary>A point in the sector list that contains this object. Load rebuilds this index from Position.</summary>
+        /// <summary>A point in the sector list that contains this object. Setting <see cref="Position"/> also sets it, and a
+        /// server restart rebuilds it from Position. <see cref="NetKit.Load"/> does not.</summary>
         public Vector3 IndexedPosition { get; set; }
         /// <summary>Include this prefab in distant-sector searches.</summary>
         public bool Distant { get; set; }
@@ -185,8 +186,8 @@ namespace Volund.Testing
         /// <summary>Time before an explicit handoff reaches the server's routing view. May be infinite.</summary>
         public double OwnerSyncDelay { get; set; } = .1;
         /// <summary>Spawn a record and load its body on a simulating owner. A record a client spawns exists at first only
-        /// on that client: as in the game, the server receives it through object sync, after any frame the client already
-        /// sent on that link. Use <see cref="RunUntilServerHas"/> before work that needs the server to know it.</summary>
+        /// on that client: as in the game, the server receives it through object sync. Do not rely on its order against
+        /// frames the client sent. Use <see cref="RunUntilServerHas"/> before work that needs the server to know it.</summary>
         public KitObject Spawn(string prefab, Vector3 at, KitMachine owner, bool persistent = true) =>
             Spawn(prefab, at, owner, BodyKit.Kind.Both, persistent);
 

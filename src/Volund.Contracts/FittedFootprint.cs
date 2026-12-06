@@ -19,9 +19,11 @@ namespace Volund.Contracts
         public float Reach;
         /// <summary>Clearance allowance in metres.</summary>
         public float Skin;
-        /// <summary>Limit on presentation rotation per second.</summary>
+        /// <summary>Presentation rotation allowed per second, added to the per-metre allowance. The display turns further
+        /// when needed to stay within the maximum display lag.</summary>
         public float DisplayDegreesPerSecond;
-        /// <summary>Limit on presentation rotation per metre of travel.</summary>
+        /// <summary>Presentation rotation allowed per metre of travel, added to the per-second allowance. The display turns
+        /// further when needed to stay within the maximum display lag.</summary>
         public float DisplayDegreesPerMetre;
         /// <summary>Maximum angle between the displayed body and the proof, also limited by RayDegrees.
         /// Zero preserves the ray bound for callers using the original settings.</summary>
@@ -30,7 +32,7 @@ namespace Volund.Contracts
         /// plane. The centre and remaining rays must surround and prove the footing on the original
         /// support. Defaults to false.</summary>
         public bool AllowAdjacentGround;
-        /// <summary>Full-speed travel in metres for this tick, used only by Retrace. Rests farther
+        /// <summary>Full-speed travel in metres for this tick, used by Retrace and TryReturn. Rests farther
         /// than two strides away are approached one stride per tick. Zero keeps the original spacing.</summary>
         public float RetraceStride;
     }

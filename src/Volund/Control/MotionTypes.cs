@@ -18,7 +18,8 @@ namespace Volund
         /// <summary>The player object was destroyed (logout, world change). Nothing was written.</summary>
         WorldLeft = 4,
 
-        /// <summary>The step function threw, or Volund's motion service faulted. The player is back under the game's own movement.</summary>
+        /// <summary>The step function threw, Volund's motion service faulted, or Volund is unloading. The player is back under
+        /// the game's own movement.</summary>
         Faulted = 5,
     }
 
@@ -35,13 +36,16 @@ namespace Volund
     /// <summary>How landing damage is judged while a controller drives the body.</summary>
     public enum FallMode
     {
-        /// <summary>The game's own fall accounting runs untouched (highest point minus landing height).</summary>
+        /// <summary>The game's own fall accounting (highest point minus landing height). A Drive in the swimming branch resets
+        /// the highest point to the current height.</summary>
         Vanilla = 0,
 
         /// <summary>
-        /// The game's fall reference is held at the current height every driven tick, so the game charges no landing
-        /// damage; the controller judges impacts itself (from the contacts in <c>MotionFrame</c>; it delivers the damage itself, as an ordinary fall hit).
-        /// When the game takes over again in the air, the current downward speed is credited as fall height.
+        /// Before each driven tick, the game's fall reference is reset to the current height, so the game's own landing
+        /// damage sees at most that tick's drop. The controller judges impacts itself (from the contacts in
+        /// <c>MotionFrame</c>) and delivers any damage itself, as an ordinary fall hit. When the game takes over again (a
+        /// release while this machine owns the player, a Walk, or a Vanilla Drive), the current downward speed is credited as
+        /// fall height.
         /// </summary>
         TrackControllerImpact = 1,
     }

@@ -27,9 +27,11 @@ namespace Volund.Game
         private TraversalFrame(Player p, MotionLease l, CrouchClaim claim, bool visual)
         { player = p; lease = l; crouch = claim; useVisual = visual; }
 
-        /// <summary>True from admission until disposal, loss of the lease, a service fault or shutdown.</summary>
+        /// <summary>True until the frame ends or Volund begins shutting down. During an outage of a requested service, that
+        /// effect stops while this stays true.</summary>
         public bool IsActive => !EndReason.HasValue && lease.IsActive && !Callbacks.Guard.ShutdownPending;
-        /// <summary>The first reason the hold ended, or null while held.</summary>
+        /// <summary>The first reason the frame ended, or null until it ends. During shutdown, IsActive can turn false before
+        /// this is set.</summary>
         public HoldEnd? EndReason { get; private set; }
         bool ITraversalInput.IsActive => IsActive && crouch != null;
         bool IOrientedPresentation.IsActive => IsActive && useVisual;

@@ -55,8 +55,9 @@ namespace Volund.Testing
         public bool HoldsStopped { get; private set; }
         internal bool WorldGone { get; set; }
         /// <summary>Do what the plugin does when body holds have an outage on this machine alone, as
-        /// <c>Volund.TestOutages</c> causes in a game: the hold service closes and delivers its endings at once, and
-        /// nothing runs on this machine until <see cref="StartHolds"/>. Other machines carry on.</summary>
+        /// <c>Volund.TestOutages</c> causes in a game: the hold service closes and delivers its endings, at once outside a
+        /// Volund callback, or on a later kit step when called inside one. No other hold work runs on this machine until
+        /// <see cref="StartHolds"/>. Other machines carry on.</summary>
         public void StopHolds()
         {
             if (HoldsStopped) return;

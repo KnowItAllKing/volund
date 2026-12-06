@@ -123,8 +123,10 @@ namespace Volund.Testing
                 destination._stacks.Add(copy);
                 return true;
             }
-            /// <summary>Replace the stack instance and transfer tracked item references and equipment.
-            /// No events, unless an equip veto refuses the re-equip.</summary>
+            /// <summary>Replace a stack in this bag with a copy that keeps its session identity, count, kind, cell, limit,
+            /// custom data and equipment: an equipped stack is equipped again in the same slot, which consults the equip vetoes.
+            /// Snapshots captured before the move are stale: capture the returned stack again. No events, unless an equip veto
+            /// refuses the re-equip. The copy then ends unequipped, and Unequipped is raised for it.</summary>
             public Stack Move(Stack stack)
             {
                 int index = _stacks.IndexOf(stack);

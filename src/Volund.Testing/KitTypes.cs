@@ -58,7 +58,8 @@ namespace Volund.Testing
         /// <summary>Drive only.</summary>
         public MotionPose Pose { get; }
 
-        /// <summary>Run simulated walking or swimming and add the supplied drift in the walking branch.</summary>
+        /// <summary>Run simulated walking or swimming and add the horizontal part of the supplied drift in the walking
+        /// branch. In the game, Volund adds the whole vector to the walking velocity.</summary>
         public static KitCommand Walk(Vector3 drift) =>
             new KitCommand(Kinds.Walk, drift, BodyMode.EngineGravity, GameFriction, FallMode.Vanilla, MotionPose.Airborne);
 
@@ -123,7 +124,7 @@ namespace Volund.Testing
         public Vector3 Position;
         /// <summary>The body's centre.</summary>
         public Vector3 Center;
-        /// <summary>The body's actual velocity after the preceding physics step.</summary>
+        /// <summary>The body's velocity when measured. In a step during a Hold, the velocity the player will resume with.</summary>
         public Vector3 Velocity;
         /// <summary>True when this lease's previous step returned Drive (PreviousCommand is then valid).</summary>
         public bool HasPreviousCommand;
@@ -132,8 +133,8 @@ namespace Volund.Testing
         public Vector3 PreviousCommand;
         /// <summary>The body mode of the previous Drive.</summary>
         public BodyMode PreviousBody;
-        /// <summary>True when the previous Drive was on the immediately preceding physics tick, so Velocity and the
-        /// contacts are exactly what the physics engine made of it.</summary>
+        /// <summary>True when the previous Drive was on the immediately preceding tick, so the contacts are that tick's
+        /// solve (at most 32). During a Hold, Velocity is the held momentum, not the solved velocity.</summary>
         public bool PreviousCommandFresh;
         /// <summary>True when the previous Drive's physics step has not run yet (a measurement taken inside the physics
         /// tick that wrote it, before the solve). Its result arrives in the next step's frame; a holder must not treat
@@ -150,7 +151,8 @@ namespace Volund.Testing
         /// contact). Unlike OnGround, which stays true for 0.2 s after the last contact, this tells a controller at
         /// once that the body has left a ledge or crest.</summary>
         public float GroundContactAge;
-        /// <summary>The last ground contact normal the game recorded.</summary>
+        /// <summary>Always <see cref="Vector3.UnitY"/> in the kit, including on a sloped plane that counts as ground. After a
+        /// fresh Drive, the contacts carry the solved normals.</summary>
         public Vector3 GroundNormal;
         /// <summary>Velocity of the moving body the player stands on at their feet (zero on static ground or in the
         /// air).</summary>
@@ -167,14 +169,17 @@ namespace Volund.Testing
         public MotionBranch Branch;
         /// <summary>The body is in swim depth.</summary>
         public bool InSwimDepth;
-        /// <summary>Touching water at any positive depth, including wading.</summary>
+        /// <summary>Touching water at any positive depth, including wading. Measured only for a portable step while
+        /// <see cref="KitWorld.WaterContactAvailable"/> is true (see <see cref="WaterContactKnown"/>); false otherwise.</summary>
         public bool InWater;
         /// <summary>True when the portable lease sampled the optional water-contact query.</summary>
         public bool WaterContactKnown;
         /// <summary>The game counts the player as swimming (in swim depth, or within its grace period after leaving
         /// it).</summary>
         public bool Swimming;
-        /// <summary>Sum of every wind source's acceleration at Center, m/s² (no stance factor).</summary>
+        /// <summary>Sum of the active wind sources' accelerations at Center, m/s², after per-player scaling. While the
+        /// previous Drive used LowSlide or SupportedSlide and <see cref="MotionKit.PoseServiceUsable"/> is true, each source
+        /// is multiplied by its crouch factor. No other stance factor applies.</summary>
         public Vector3 Wind;
         /// <summary>Number of wind sources contributing to Wind.</summary>
         public int WindCount;

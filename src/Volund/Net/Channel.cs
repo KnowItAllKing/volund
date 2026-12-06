@@ -124,7 +124,7 @@ namespace Volund
     /// <summary>Reason a kept server-to-client frame was dropped before transmission.</summary>
     public enum KeptDropReason
     {
-        /// <summary>The frame's deadline expired before the outbound socket queue had room.</summary>
+        /// <summary>The frame's deadline passed before it could be sent.</summary>
         Expired,
         /// <summary>The destination connection left or was replaced before transmission.</summary>
         Disconnected,
@@ -237,10 +237,12 @@ namespace Volund
         /// <summary>Maximum kept frame bytes one channel holds per destination connection: half of
         /// <see cref="MaxKeptBytesPerConnection"/>.</summary>
         public const int MaxKeptBytesPerChannel = 32768;
-        /// <summary>Keep direct server-to-client frames refused only for socket queue room for up to this many monotonic seconds,
-        /// fractional, counted from each send call (not from the request a frame answers: to keep a frame only until a
-        /// request's own deadline, pass the time remaining with the per-send form). Zero (the default) disables keeping.
-        /// A positive value must be finite and at most <see cref="MaxKeepSeconds"/>; anything else throws.</summary>
+        /// <summary>Keep direct server-to-client frames that cannot go at once, for lack of socket queue room or behind an
+        /// earlier kept frame of this channel to the same connection, for up to this many monotonic seconds, fractional,
+        /// counted from each send call (not from the request a frame answers: to keep a frame only until a request's own
+        /// deadline, pass the time remaining with the per-send form). A frame over 8,128 bytes is never kept. Zero (the
+        /// default) disables keeping. A positive value must be finite and at most <see cref="MaxKeepSeconds"/>; anything
+        /// else throws.</summary>
         public double KeepSeconds { get; set; }
         private ConsumerAction<KeptSendDrop> dropped;
         internal ConsumerAction<KeptSendDrop> Dropped => dropped;
@@ -302,7 +304,9 @@ namespace Volund
         /// 8,128 is the game's 8,192-byte world-sync threshold less 64 bytes kept for the game's RPC envelope. A frame that
         /// would pass it is refused with <see cref="SendResult.RateLimited"/>, or, on a channel opened with
         /// <see cref="ChannelOptions.KeepSeconds"/>, kept (<see cref="SendResult.Queued"/>) in send order behind any frame
-        /// of this channel already kept for that connection, until the same test passes or its deadline expires. When
+        /// of this channel already kept for that connection, until the same test passes or its deadline expires. While
+        /// such a frame waits, a new frame of this channel to that connection waits behind it even if it would fit. A frame
+        /// over 8,128 bytes on its own is never kept: it is refused with <see cref="SendResult.RateLimited"/>. When
         /// several kept frames go in one update, each one already sent counts with its 64-byte envelope.</para></summary>
         public SendResult ToPeer(long peer, byte[] payload) => Protocol.Send(this, peer, payload);
         /// <summary>Send only if the observed connection generation is still live on this endpoint.</summary>
@@ -318,14 +322,16 @@ namespace Volund
         /// <para><paramref name="replaceKey"/>: null (the default) never replaces anything. Otherwise a kept frame on
         /// this channel to this connection with the same key, not yet sent, is dropped with
         /// <see cref="KeptDropReason.Replaced"/> when this frame is sent or kept; this frame goes to the back of the
-        /// channel's order with its own deadline, so re-sending with the same key extends the deadline. A frame already
-        /// sent is never affected.</para>
+        /// channel's order with its own deadline, so re-sending with the same keep time extends the deadline. A frame
+        /// already sent is never affected.</para>
         /// <para><paramref name="tag"/> is returned in <see cref="KeptSendDrop.Tag"/> and <see cref="KeptSendSent.Tag"/>.</para>
         /// <para>Returns <see cref="SendResult.Sent"/> when sent at once, <see cref="SendResult.Queued"/> when kept,
         /// <see cref="SendResult.KeptFull"/> when the channel's share (<see cref="ChannelOptions.MaxKeptFramesPerChannel"/>,
         /// <see cref="ChannelOptions.MaxKeptBytesPerChannel"/>) or the connection's budget is full,
         /// <see cref="SendResult.Unavailable"/> on a client, and otherwise what <see cref="ToPeer(PeerConnection, byte[])"/>
-        /// returns.</para></summary>
+        /// returns. The keep-time checks above come first, so they throw on a client too. A send to the host's own
+        /// connection is delivered locally on the next update and returns <see cref="SendResult.Queued"/> without being
+        /// kept: no <see cref="ChannelOptions.OnSent"/> or <see cref="ChannelOptions.OnDropped"/> follows.</para></summary>
         public SendResult ToPeer(PeerConnection connection, byte[] payload, double keepSeconds, string replaceKey = null, object tag = null) =>
             Protocol.SendKept(this, connection, payload, keepSeconds, replaceKey, tag);
         internal SendResult ToPeerKept(PeerConnection connection, byte[] payload, double keepSeconds) =>

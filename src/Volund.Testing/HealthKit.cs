@@ -89,7 +89,8 @@ namespace Volund.Testing
         /// <summary>Include a named attacker in the simulated game's player list.</summary>
         public void AddPlayer(object body, string name, bool local) => players.Add(body, (name, local));
 
-        /// <summary>Set false to model the same native hits without credit observation.</summary>
+        /// <summary>Set false to model the game with damage credit unavailable: hits are not recorded, and a hit carrying a
+        /// credit tag is refused and returns 0.</summary>
         public bool CreditEnabled { get; set; } = true;
         /// <summary>World timestamp supplied by the scenario.</summary>
         public double WorldTime { get; set; }
@@ -105,7 +106,7 @@ namespace Volund.Testing
         public int Prefab { get; set; }
         /// <summary>Position of the simulated victim.</summary>
         public System.Numerics.Vector3 Position { get; set; }
-        /// <summary>Number of complete snapshots published by this owner.</summary>
+        /// <summary>Number of times this owner changed its published summary, clearing it included.</summary>
         public int Writes { get; private set; }
 
         private CreditLedger OwnerLedger
@@ -148,7 +149,8 @@ namespace Volund.Testing
             Flush();
             return true;
         }
-        /// <summary>Advance the publication timer independently of world-clock corrections.</summary>
+        /// <summary>Advance the publication timer independently of world-clock corrections. On a body in a
+        /// <see cref="NetKit"/> the timer follows the kit's clock and <paramref name="seconds"/> is ignored.</summary>
         public void Advance(double seconds)
         {
             if (!(seconds >= 0) || double.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
@@ -193,7 +195,8 @@ namespace Volund.Testing
         private float localHealth;
         /// <summary>Maximum hit points of the simulated target.</summary>
         public float Maximum { get; set; }
-        /// <summary>Source of the last accepted healing attempt.</summary>
+        /// <summary>Source of the last heal that passed the target and amount checks. It is set even when the payment
+        /// refuses or nothing is restored.</summary>
         public Source LastHeal { get; private set; }
 
         /// <summary>Create a target at the supplied maximum health.</summary>
@@ -223,7 +226,9 @@ namespace Volund.Testing
             return HitWithCredit(kind, amount, null, retained, direct, attacker, statusTick, identity);
         }
 
-        /// <summary>Simulate a hit with the attacker's observed player ID and the status effect hash when applicable.</summary>
+        /// <summary>Simulate a hit with the attacker's observed player ID and the status effect hash when applicable. Only
+        /// <paramref name="attacker"/> gives the hit an attacker; <paramref name="contributor"/> only sets the recorded
+        /// contributor key.</summary>
         public float HitWithCredit(string kind, float amount, CreditTag? credit, float retained = 1, bool direct = false,
             object attacker = null, bool statusTick = false, object identity = null, long attackerPlayerId = 0,
             ObjectKey contributor = default, string skill = "", int effect = 0)

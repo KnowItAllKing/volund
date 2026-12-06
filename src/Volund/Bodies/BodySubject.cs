@@ -29,8 +29,11 @@ namespace Volund.Bodies
             return result == Admission.Admitted && _claims.Verify(lease) ? (BodyLease)lease.Payload : null;
         }
 
-        /// <summary>Registers a refusal for the named claimant sources. Return null to allow the
-        /// claim. A transfer, release or shutdown during the callback cancels that decision.</summary>
+        /// <summary>Registers a refusal for the named claimant sources; null or an empty array applies it to every source.
+        /// Return null to allow the claim. The gate is checked at admission, before each driven command and when a lease
+        /// pauses locomotion; refusing a held lease ends it with MotionEnd.Blocked. After the callback Volund rechecks
+        /// the claim: a transfer or shutdown during the callback, or the release of the lease being checked, cancels the
+        /// decision. Releasing the current holder while a new claim is checked does not.</summary>
         public IDisposable Gate(Source owner, Source[] claimants, Func<BodySubject, string> refusal)
         {
             var gate = ClaimGates.Create(owner, this, claimants == null ? null : (Source[])claimants.Clone(),
@@ -106,7 +109,7 @@ namespace Volund.Bodies
         public readonly Vector3 SolvedVelocity;
         /// <summary>World gravity in metres per second squared.</summary>
         public readonly Vector3 Gravity;
-        /// <summary>Most recent support normal from the locomotion solver.</summary>
+        /// <summary>For a creature, the game's last ground normal. For a loose drop, always world up.</summary>
         public readonly Vector3 ContactNormal;
         /// <summary>World velocity of the supporting body at the creature centre.</summary>
         public readonly Vector3 SupportVelocity;

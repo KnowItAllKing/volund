@@ -17,6 +17,7 @@
 - Testing kit: a `KitOwnerRequests` kept from before `NetKit.RestartServer` registers handlers on, and sends through, the restarted server's router, as the static `OwnerRequests` does in a game. Its handlers never ran and its tickets stayed pending.
 - Testing kit: a loose `BodyKit` ends its lease `Blocked` when its `Stack` differs from the count at claim time, as a game does, with or without scene queries. A drop of more than one item could not be claimed, and a body made by `BodyKit.Loose(null)` kept its lease through a split or merge.
 - Testing kit: when a `MotionKit` lease that drove the player ends, `KitBody.UseGravity` returns to its value before the first Drive, and only while it still holds the value the last Drive wrote, as in a game. The kit turned engine gravity on after any controller-gravity Drive, even when it had been off.
+- Testing kit: `TraversalInputKit.Deny(TraversalActions.Build)` still reports a blocked Build but no longer makes `TakeRefusal()` return true, as in a game, where a blocked Build is never reported as a refusal.
 
 ## 0.7.1 (Valheim 1.0.32)
 

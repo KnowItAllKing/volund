@@ -204,5 +204,15 @@ namespace Volund.Testing.Tests
             Assert.False(kit.IsActive);
             Assert.False(kit.Deny(TraversalActions.Tool));
         }
+
+        [Fact]
+        public void ABlockedBuildIsDeniedWithoutARefusal()
+        {
+            var kit = new TraversalInputKit { Blocked = TraversalActions.Build | TraversalActions.Tool };
+            Assert.True(kit.Deny(TraversalActions.Build));
+            Assert.False(kit.TakeRefusal(), "A blocked Build was reported as a refusal.");
+            Assert.True(kit.Deny(TraversalActions.Tool));
+            Assert.True(kit.TakeRefusal());
+        }
     }
 }

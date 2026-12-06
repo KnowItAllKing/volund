@@ -24,8 +24,14 @@ namespace Volund.Testing
         }
         /// <summary>Record a received pushback speed in metres per second.</summary>
         public void Push(float speed) { if (IsActive) gate.Push(speed); }
-        /// <summary>Record an attempted action and return whether the active gate blocks it.</summary>
-        public bool Deny(TraversalActions action) => IsActive && gate.Deny(action);
+        /// <summary>Record an attempted action and return whether the active gate blocks it. A blocked
+        /// <see cref="TraversalActions.Build"/> is not recorded as a refusal, as in a game.</summary>
+        public bool Deny(TraversalActions action)
+        {
+            if (!IsActive) return false;
+            bool refused = gate.Deny(action & ~TraversalActions.Build);
+            return refused || (Blocked & action) != 0;
+        }
         /// <inheritdoc/>
         public bool TakeJump() => IsActive && gate.TakeJump();
         /// <inheritdoc/>

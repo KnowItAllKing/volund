@@ -206,6 +206,20 @@ namespace Volund.Testing.Tests
         }
 
         [Fact]
+        public void AForecastAfterThePoseMovedBeyondTheSkinIsRefused()
+        {
+            var kit = new SurfaceFootprintKit { Normal = Vector3.UnitY };
+            Assert.Equal(SurfaceResult.Clear, kit.Sample(default, Vector3.UnitZ, 2, .32f, .03f, out _, out _, out _));
+            kit.Center += Vector3.UnitX * .02f;
+            Assert.Equal(SurfaceResult.Clear, kit.Sample(Vector3.UnitZ * .06f, Vector3.UnitZ, 2, .32f, .03f, out _, out _, out _));
+            kit.Center += Vector3.UnitX * .02f;
+            var result = kit.Sample(Vector3.UnitZ * .06f, Vector3.UnitZ, 2, .32f, .03f, out _, out _, out _);
+            Assert.Equal((SurfaceResult.Missing, SurfaceRefusal.PoseMoved), (result, kit.LastRefusal));
+            Assert.Equal(SurfaceResult.Missing, kit.Sample(Vector3.UnitZ * .06f, Vector3.UnitZ, 2, .32f, .03f, out _, out _, out _));
+            Assert.Equal(SurfaceRefusal.UncheckedPose, kit.LastRefusal);
+        }
+
+        [Fact]
         public void ABlockedBuildIsDeniedWithoutARefusal()
         {
             var kit = new TraversalInputKit { Blocked = TraversalActions.Build | TraversalActions.Tool };

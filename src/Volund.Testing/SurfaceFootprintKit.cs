@@ -159,7 +159,17 @@ namespace Volund.Testing
             if (route is StandingRouteKit kit) kit.Footprint = this;
             return route;
         }
-        private bool checkedHere;
+        private bool checkedPose;
+        private Vector3 checkedCenter;
+        private bool checkedHere
+        {
+            get => checkedPose;
+            set
+            {
+                checkedPose = value;
+                if (value) checkedCenter = Center;
+            }
+        }
         /// <inheritdoc/>
         public SurfaceResult Sample(Vector3 travel, Vector3 heading, float reach, float width, float skin,
             out Vector3 feet, out Vector3 normal, out float separation)
@@ -211,6 +221,8 @@ namespace Volund.Testing
             LastRefusal = R.None;
             if (travel == default) checkedHere = false;
             else if (!checkedHere) { LastRefusal = R.UncheckedPose; return SurfaceResult.Missing; }
+            else if (Vector3.DistanceSquared(checkedCenter, Center) > skin * skin)
+            { checkedHere = false; LastRefusal = R.PoseMoved; return SurfaceResult.Missing; }
             float dot = Vector3.Dot(CurrentTerrain?.Normal ?? Normal, normal);
             FaceDegrees = SurfaceFit.Degrees(dot);
             if (travel == default && CurrentRayNormal.HasValue && dot < Alignment)

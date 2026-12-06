@@ -42,6 +42,7 @@ Use `HealthKit` to unit-test damage interception and healing rules:
 3. Pass the same object as `identity` twice to verify replay handling.
 4. Trigger a new vanilla hit inside a rule to test modifying HP without re-invoking rules.
 5. Set `Owned` or `Exists` to `false` inside a quote or payment callback to exercise ownership checks and settlement behavior.
+6. Call `SplitHit("EnemyHit", new DamageSplit(fire, spirit, poison, poisonRemaining))` to run a `BeforeStatusDamage` rule on a hit's fire, spirit and poison, already after resistance, armour and the damage-taken rate. It returns the parts the game would hand to its effects. Pass the same `identity` as a `Hit` call to give both the same hit ID; each keeps its own payment. The kit models no effect and no tick.
 
 Like `MotionKit`, `HealthKit` compiles Volund's production delivery, ordering, payment, settlement, and heal-admission logic. The live hook resets the heal context in the game adapter. Its target flags and HP stand in for the live character and game view, while your test supplies the residual fraction, heal scaling, and any shield diversion. For example, calling `TryHeal(2, source, scaling: HealScaling.Exact, scale: 3, tryPay: pay)` exercises capped HP payment.
 

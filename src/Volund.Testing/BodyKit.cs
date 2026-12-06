@@ -13,15 +13,17 @@ namespace Volund.Testing
         {
             internal bool Owned = true, Present = true;
             internal BodyPathKit Path;
-            internal int Stack = 1;
+            internal int Stack = 1, ClaimedStack = 1;
+            internal bool Held;
             internal int Writes;
             internal Vector3 Velocity, Center;
             internal bool Integrate;
             internal int Contacts;
             internal Vector3 ContactPoint, Steepest;
             internal virtual bool ReportsContacts => true;
+            internal virtual bool TracksStack => false;
             public MotionEnd? Authority => !Owned || !Present ? MotionEnd.OwnershipLost :
-                Path != null && Stack != 1 ? MotionEnd.Blocked : null;
+                TracksStack && Stack != ClaimedStack ? MotionEnd.Blocked : null;
             public BodyFrame Measure() => ReportsContacts && Contacts > 0
                 ? new BodyFrame(Center, Velocity, -Vector3.UnitY * 10, Vector3.UnitY, 40, true, Contacts, ContactPoint, Steepest, path: Path, radius: .2f, bottom: .1f)
                 : new BodyFrame(Center, Velocity, -Vector3.UnitY * 10, Vector3.UnitY, 40, true, path: Path, radius: .2f, bottom: .1f);
@@ -30,12 +32,16 @@ namespace Volund.Testing
             public void StopLocomotion() { Velocity = Vector3.Zero; ++LocomotionStops; }
             public void StopSpin() => ++SpinStops;
             public void Write(Vector3 velocity) { Velocity = velocity; ++Writes; }
-            public void End(bool successor) { }
+            public void End(bool successor) { if (!successor) Held = false; }
         }
 
         private sealed class MixedAdapter : Adapter, IBodySpin, IBodyLocomotion { }
         private sealed class CreatureAdapter : Adapter, IBodyLocomotion { }
-        private sealed class LooseAdapter : Adapter, IBodySpin { internal override bool ReportsContacts => false; }
+        private sealed class LooseAdapter : Adapter, IBodySpin
+        {
+            internal override bool ReportsContacts => false;
+            internal override bool TracksStack => true;
+        }
 
         private readonly Adapter _adapter;
         private readonly CallbackGuard _guard;
@@ -75,8 +81,13 @@ namespace Volund.Testing
         /// <summary>Body whose leases and callbacks this kit drives.</summary>
         public BodySubject Subject { get; }
         /// <summary>Request a lease on the scripted body using the supplied step and end callbacks.</summary>
-        public BodyLease Claim(Source source, System.Func<BodyFrame, float, Vector3> step, System.Action<MotionEnd> ended) =>
-            Subject.Claim(source, step, ended);
+        public BodyLease Claim(Source source, System.Func<BodyFrame, float, Vector3> step, System.Action<MotionEnd> ended)
+        {
+            if (!_adapter.Held) _adapter.ClaimedStack = _adapter.Stack;
+            var lease = Subject.Claim(source, step, ended);
+            if (lease != null) _adapter.Held = true;
+            return lease;
+        }
         /// <summary>Whether the simulated local peer owns this object.</summary>
         public bool Owned { get => _adapter.Owned; set => _adapter.Owned = value; }
         /// <summary>Whether native AI decisions would be suppressed this step.</summary>

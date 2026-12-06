@@ -15,6 +15,7 @@
 - `IStandingRoute.Measure` reports `grounded` on a terrain tile other than the destination's only when the two tiles share an edge at the player's contact and the ground is continuous across it, the seam test the footprint applies elsewhere. Any terrain tile counted before, so a controller could hand control back while the player stood on another tile.
 - `RecordScope.ReleaseLatch` releases a live claim in a scope that holds its 4,096 latches. The release was refused there, so the claim kept one of the connection's 16 claim slots until it expired or the client left.
 - Testing kit: a `KitOwnerRequests` kept from before `NetKit.RestartServer` registers handlers on, and sends through, the restarted server's router, as the static `OwnerRequests` does in a game. Its handlers never ran and its tickets stayed pending.
+- Testing kit: a loose `BodyKit` ends its lease `Blocked` when its `Stack` differs from the count at claim time, as a game does, with or without scene queries. A drop of more than one item could not be claimed, and a body made by `BodyKit.Loose(null)` kept its lease through a split or merge.
 
 ## 0.7.1 (Valheim 1.0.32)
 

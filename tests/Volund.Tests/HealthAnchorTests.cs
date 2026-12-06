@@ -26,6 +26,22 @@ public class HealthAnchorTests
     }
 
     [Fact]
+    public void StatusDamageFaultsSwitchOffOnlyTheStage()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var off = health.Methods.Single(m => m.Name == "SwitchSplitOff");
+        Assert.Contains(health.Fields, f => f.Name == "SplitPart" && Equals(f.Constant, "health.split"));
+        Assert.Contains(off.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Degrade");
+        foreach (var name in new[] { "InstallSplit", "SplitIL", "StatusDamage" })
+        {
+            var method = health.Methods.Single(m => m.Name == name);
+            Assert.Contains(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "SwitchSplitOff");
+            Assert.DoesNotContain(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Fault");
+        }
+    }
+
+    [Fact]
     public void AnOptionalHookFailureReachesTheCallersFailureCallback()
     {
         using var dll = CallbackDisciplineTests.Volund();

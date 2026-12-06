@@ -251,6 +251,7 @@ namespace Volund
             foreach (var tick in new[] { D.Poison, D.Burning, D.Smoke }) Hooks.Transpiler(s, tick, Patch(nameof(DirectStatusIL)));
             Hooks.Prefix(s, D.RpcDamage, Patch(nameof(DecodeStatus)), Priority.First);
             Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(EarlyIL)));
+            InstallSplit(s);
             Hooks.Prefix(s, D.Apply, Patch(nameof(BeginApply)), Priority.First);
             Hooks.Prefix(s, D.Apply, Patch(nameof(FallPrefix)), Priority.Normal);
             Hooks.Transpiler(s, D.Apply, Patch(nameof(FinalIL)));
@@ -405,8 +406,13 @@ namespace Volund
             labels.Add(label);
         }
 
-        private static bool ContinueRouted(Character target) => !Api.IsUsable(ServiceNames.Health) ||
-            ServiceGate.Run(ServiceNames.Health, "returning to routed damage", () => Owned(target), true);
+        private static bool ContinueRouted(Character target, HitData hit) => !Api.IsUsable(ServiceNames.Health) ||
+            ServiceGate.Run(ServiceNames.Health, "returning to routed damage", () =>
+            {
+                if (!Owned(target)) return false;
+                SplitReached(target, hit);
+                return true;
+            }, true);
 
         private static IEnumerable<CodeInstruction> EarlyIL(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
@@ -419,7 +425,7 @@ namespace Volund
             Label split = generator.DefineLabel();
             var check = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[after]);
             AddLabel(code[after], split);
-            code.InsertRange(after, new[] { check, CodeInstruction.Call(typeof(Health), nameof(ContinueRouted)),
+            code.InsertRange(after, new[] { check, new CodeInstruction(OpCodes.Ldarg_2), CodeInstruction.Call(typeof(Health), nameof(ContinueRouted)),
                 new CodeInstruction(OpCodes.Brtrue, split), new CodeInstruction(OpCodes.Ret) });
             int i = Anchor(code, D.Modifiers) - 2;
             if (code[i].opcode != OpCodes.Ldarg_0 || code[i + 1].opcode != OpCodes.Ldloc_2)

@@ -41,7 +41,7 @@ namespace Volund.Testing
         private bool _recording;
         private readonly KitContact[] _contacts = new KitContact[MaxContacts];
         private int _contactCount;
-        private bool _gravityChanged;
+        private bool _gravityChanged, _gravityBefore, _gravityWritten;
         private bool _taken;
         private bool _faulted;
 
@@ -464,7 +464,7 @@ namespace Volund.Testing
             ReturnHeldVelocity(Player.Owned && !Player.Destroyed && reason != MotionEnd.WorldLeft && reason != MotionEnd.OwnershipLost);
             if (successor != null && ReferenceEquals(successor.Subject, core.Subject)) return;
             bool write = reason != MotionEnd.OwnershipLost && reason != MotionEnd.WorldLeft && _taken && Player.Owned && !Player.Destroyed;
-            if (write && _gravityChanged) Player.UseGravity = true;
+            if (write && _gravityChanged && Player.UseGravity == _gravityWritten) Player.UseGravity = _gravityBefore;
             _gravityChanged = false;
             _taken = false;
             _recording = false;
@@ -539,9 +539,13 @@ namespace Volund.Testing
             if (c.HoldsMomentum) _hold.Begin(b.Position, b.Velocity);
             else ReturnHeldVelocity(true);
             b.Velocity = c.Velocity;
-            bool engine = c.Body == BodyMode.EngineGravity;
-            if (!engine) _gravityChanged = true;
-            b.UseGravity = engine;
+            if (!_gravityChanged)
+            {
+                _gravityBefore = b.UseGravity;
+                _gravityChanged = true;
+            }
+            _gravityWritten = c.Body != BodyMode.ControllerGravity;
+            b.UseGravity = _gravityWritten;
             if (!InSwimDepth()) _swimTimer = Math.Max(_swimTimer, World.SwimExitSeconds);
             _lastWasDrive = true;
             _lastDriveTime = Time;

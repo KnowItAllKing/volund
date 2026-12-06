@@ -357,5 +357,19 @@ namespace Volund.Testing.Tests
             walker.Step(2);
             Assert.Equal(2f, walker.Player.Velocity.X, 3);
         }
+
+        [Theory]
+        [InlineData(BodyMode.ControllerGravity)]
+        [InlineData(BodyMode.EngineGravity)]
+        public void HandbackRestoresTheGravitySettingFromBeforeTheFirstDrive(BodyMode mode)
+        {
+            MotionKit kit = Airborne();
+            kit.Player.UseGravity = false;
+            kit.TryStart(A, (in KitFrame f) => KitCommand.Drive(new Vector3(0f, 5f, 0f), mode, 0f, FallMode.TrackControllerImpact, MotionPose.Airborne), _ => { }, out KitLease lease);
+            kit.Step(2);
+            lease.Dispose();
+            Assert.False(kit.Controls);
+            Assert.False(kit.Player.UseGravity, "Handback turned engine gravity on although it was off before the first Drive.");
+        }
     }
 }

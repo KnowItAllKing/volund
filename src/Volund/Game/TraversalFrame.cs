@@ -41,8 +41,10 @@ namespace Volund.Game
         private static bool Shows(Player p) => current != null && current.useVisual && current.IsActive &&
             p == current.player && Api.IsUsable(ServiceNames.OrientedPresentation) && current.OwnsPlayer;
 
-        /// <summary>Open at most one frame on a live local lease. Input also claims the native sneak latch.
-        /// A competing open or an unavailable requested service returns null and leaves existing holds alone.</summary>
+        /// <summary>Open at most one frame, for player <paramref name="p"/> held by <paramref name="lease"/>. Returns null when
+        /// a frame is already open, when called from inside a Volund callback, when neither input nor presentation is
+        /// requested, when a requested service is unavailable, or when the lease is not active on <paramref name="p"/> as this
+        /// machine's own local player. Input also claims the native sneak latch. A refused open leaves existing holds alone.</summary>
         public static TraversalFrame Open(Player p, MotionLease lease, bool input = true, bool presentation = true)
         {
             if (current != null || Callbacks.Guard.InCallback || Callbacks.Guard.ShutdownPending || (!input && !presentation) ||

@@ -57,7 +57,8 @@ namespace Volund.Game
             return true;
         }
 
-        /// <summary>Still-water line of the volume that supplied this wave sample.</summary>
+        /// <summary>Still-water line of the volume that supplied this wave sample. Pass the current wave height at this
+        /// sample point; returns false if the volume's surface there differs from it.</summary>
         public static bool TryStillWaterline(Vector3 sample, float wave, out float still)
         {
             still = 0;
@@ -126,7 +127,8 @@ namespace Volund.Game
             return bytes == null || bytes.Length > 4096 ? null : (byte[])bytes.Clone();
         }
 
-        /// <summary>Replaces one namespaced record on the locally owned non-player view. Returns false after ownership loss.</summary>
+        /// <summary>Replaces one namespaced record on the locally owned non-player view. Returns false for a null record,
+        /// one over 4,096 bytes, or a character that is not this machine's loaded, owned incarnation.</summary>
         public static bool WriteRecord(Character c, string key, byte[] bytes)
         {
             if (Control.Callbacks.Guard.ShutdownPending || c == null || c is Player || bytes == null ||
@@ -137,7 +139,8 @@ namespace Volund.Game
             return true;
         }
 
-        /// <summary>Write the byte record under the given key on the item's network data if authorized.</summary>
+        /// <summary>Write the byte record under the given key on the item's network data. Returns false for a null record,
+        /// one over 4,096 bytes, or a drop that is not this machine's loaded, owned incarnation.</summary>
         public static bool WriteRecord(ItemDrop item, string key, byte[] bytes)
         {
             if (!LooseBodies.Owns(item) || bytes == null || bytes.Length > 4096) return false;
@@ -174,7 +177,8 @@ namespace Volund.Game
         public static Component SelectBody(Character caster, Vector3 cameraOrigin, Vector3 direction, float reach) =>
             SelectBody(caster, cameraOrigin, direction, reach, reach);
 
-        /// <summary>First interaction-layer collider under the crosshair at the requested reach from the eyes.</summary>
+        /// <summary>First interaction-layer collider under the crosshair. Pass a unit direction. Reach is measured from the
+        /// eyes' projection onto the aim ray, or from the camera when the eyes lie behind it.</summary>
         public static Collider AimedCollider(Character caster, Vector3 cameraOrigin, Vector3 direction, float reach)
         {
             float cameraOffset = Mathf.Max(0, Vector3.Dot(Eye.Call(caster) - cameraOrigin, direction));

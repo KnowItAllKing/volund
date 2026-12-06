@@ -19,7 +19,8 @@ namespace Volund.Testing
         }
         /// <summary>Owner health and attribution for this simulated incarnation.</summary>
         public HealthKit Health { get; }
-        /// <summary>Body claim service for this incarnation. The world advances it once per step.</summary>
+        /// <summary>Body claim service for this incarnation. The world advances it once per step, and once more with zero
+        /// time when the body unloads or this machine loses ownership.</summary>
         public BodyKit Motion { get; }
         /// <summary>Replicated data for this body.</summary>
         public KitObject Record { get; }
@@ -54,9 +55,10 @@ namespace Volund.Testing
             Key = key; Prefab = prefab; Position = at; Persistent = persistent; Owner = owner?.Peer ?? 0;
             BodyKind = bodyKind;
         }
-        /// <summary>Owner in this machine's copy of the record, including while its scene instance is unloaded.</summary>
+        /// <summary>Owner in this machine's copy of the record, including while its scene instance is unloaded; 0 when this
+        /// machine has no copy.</summary>
         public long OwnerSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Owner : 0;
-        /// <summary>Position in the machine’s last received record, or null before its first sync.</summary>
+        /// <summary>Position in this machine's copy of the record, or null while it has none.</summary>
         public Vector3? PositionSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Position : null;
         /// <summary>Copy of a data field in the machine's record, or null if absent.</summary>
         public byte[] DataSeenBy(KitMachine machine, string key) =>
@@ -81,7 +83,7 @@ namespace Volund.Testing
         public bool Persistent { get; set; }
         /// <summary>Last ownership assignment made by the fixture. Use OwnerSeenBy for machine decisions.</summary>
         public long Owner { get; internal set; }
-        /// <summary>Replicated fixture data.</summary>
+        /// <summary>The server's copy of this record's data fields. Use the kit's write methods to change what machines see.</summary>
         public IDictionary<string, byte[]> Data { get; } = new Dictionary<string, byte[]>();
         /// <summary>Local body, or null if unloaded.</summary>
         public KitInstance Loaded(KitMachine machine) => Instances.TryGetValue(machine, out var body) ? body : null;
@@ -175,7 +177,9 @@ namespace Volund.Testing
         private readonly List<OwnerUpdate> updates = new();
         private uint nextObject;
         private float sweepTimer;
-        /// <summary>Suppress server body simulation, as on the dedicated build.</summary>
+        /// <summary>Model a dedicated server: the server has no local player, and
+        /// <see cref="Spawn(string, Vector3, KitMachine, bool)"/> does not load bodies on it. True by default when the
+        /// kit has clients.</summary>
         public bool DedicatedServer { get; set; }
         /// <summary>Run Valheim's periodic ownership sweep.</summary>
         public bool SweepOwnership { get; set; }
@@ -183,7 +187,8 @@ namespace Volund.Testing
         public int NearDistance { get; set; } = 2;
         /// <summary>Use the classic square sector search.</summary>
         public bool ClassicDistance { get; set; } = true;
-        /// <summary>Time before an explicit handoff reaches the server's routing view. May be infinite.</summary>
+        /// <summary>Delay before any record change, whether a spawn, data or ownership, leaves one machine for another. Link
+        /// delays come on top. May be infinite.</summary>
         public double OwnerSyncDelay { get; set; } = .1;
         /// <summary>Spawn a record and load its body on a simulating owner. A record a client spawns exists at first only
         /// on that client: as in the game, the server receives it through object sync. Do not rely on its order against
@@ -230,7 +235,8 @@ namespace Volund.Testing
         }
         /// <summary>Find a current world record.</summary>
         public KitObject Find(ObjectKey key) => objects.TryGetValue(key, out var record) ? record : null;
-        /// <summary>Copy an owner's frozen report and lethal hit to a separate corpse record.</summary>
+        /// <summary>Copy an owner's frozen report and lethal hit to a separate corpse record. Does nothing unless
+        /// <paramref name="owner"/> owns both records and the victim's body there has a report.</summary>
         public void CopyKillTo(KitMachine owner, KitObject victim, KitObject corpse)
         {
             CheckMachine(owner); CheckRecord(victim); CheckRecord(corpse);
@@ -241,7 +247,8 @@ namespace Volund.Testing
             fields.Corpse = hp.Frozen();
             fields.Lethal = hp.Kill.Lethal;
         }
-        /// <summary>Fixture-driven ownership transfer. Does not load a body.</summary>
+        /// <summary>Fixture-driven ownership transfer. Does not load a body. Throws <see cref="InvalidOperationException"/>
+        /// when the writing machine has not received the record.</summary>
         public void Handoff(KitObject record, KitMachine to)
             => Handoff(record, to, to ?? Server);
 

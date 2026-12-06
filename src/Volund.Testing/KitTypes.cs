@@ -12,7 +12,9 @@ namespace Volund.Testing
         /// <summary>Operations recognized by the simulated motion driver.</summary>
         public enum Kinds
         {
-            /// <summary>No movement command.</summary>
+            /// <summary>Value of a default <see cref="KitCommand"/>. Returned from a step, it acts as
+            /// <see cref="KitCommand.Finish()"/>: the lease ends (Released) and simulated native movement runs this tick if the
+            /// player can still move.</summary>
             None = 0,
             /// <summary>Run native movement with the supplied drift.</summary>
             Walk,
@@ -26,7 +28,9 @@ namespace Volund.Testing
         public const float GameFriction = -1f;
 
         /// <summary>Hold still for this solve. Incoming momentum returns on the next step or owned handback.
-        /// Native landing consumes the component into the ground. A displaced hold adds the last solve's push once.</summary>
+        /// A landing after a drop of more than 0.8 m, reported through <see cref="MotionKit.ObserveGroundContact"/>, consumes
+        /// the component into the ground; the kit's own collisions do not. A displaced hold adds the last solve's push once.
+        /// When <see cref="MotionKit.HoldAvailable"/> is false, or the frame reports HoldDisplaced, Hold acts as Finish.</summary>
         public static KitCommand Hold() => new KitCommand(Kinds.Drive, Vector3.Zero, BodyMode.ControllerGravity,
             0, FallMode.Vanilla, MotionPose.Coasting, hold: true);
 
@@ -51,9 +55,9 @@ namespace Volund.Testing
         /// <summary>Drive only.</summary>
         public BodyMode Body { get; }
         /// <summary>Drive only: the player's own static and dynamic friction (combined by minimum), or
-        /// GameFriction.</summary>
+        /// GameFriction. Carried, not simulated by the kit.</summary>
         public float Friction { get; }
-        /// <summary>Drive only.</summary>
+        /// <summary>Drive only. Carried, not simulated by the kit.</summary>
         public FallMode Fall { get; }
         /// <summary>Drive only.</summary>
         public MotionPose Pose { get; }
@@ -63,7 +67,8 @@ namespace Volund.Testing
         public static KitCommand Walk(Vector3 drift) =>
             new KitCommand(Kinds.Walk, drift, BodyMode.EngineGravity, GameFriction, FallMode.Vanilla, MotionPose.Airborne);
 
-        /// <summary>Apply the requested velocity to the scripted body and select gravity, fall policy and pose.</summary>
+        /// <summary>Apply the requested velocity to the scripted body and select gravity, fall policy and pose. The kit
+        /// records friction and the fall policy but simulates neither; the pose only selects the wind crouch factor.</summary>
         public static KitCommand Drive(Vector3 velocity, BodyMode body, float friction, FallMode fall, MotionPose pose) =>
             new KitCommand(Kinds.Drive, velocity, body, friction, fall, pose);
 
@@ -75,7 +80,8 @@ namespace Volund.Testing
     /// <summary>A contact from the physics step after the previous Drive (mirror of <c>Volund.MotionContact</c>).</summary>
     public readonly struct KitContact
     {
-        /// <summary>Record the simulated contact normal and whether it supports the player.</summary>
+        /// <summary>Record the simulated contact normal and whether it supports the player. The normal is stored as given:
+        /// pass a unit vector pointing out of the surface.</summary>
         public KitContact(Vector3 normal, bool ground)
         {
             Normal = normal;
@@ -148,8 +154,9 @@ namespace Volund.Testing
         /// <summary>The game's ground test (recent ground contact).</summary>
         public bool OnGround;
         /// <summary>Seconds since the body last touched the ground, as of the end of the previous tick (0 while in
-        /// contact). Unlike OnGround, which stays true for 0.2 s after the last contact, this tells a controller at
-        /// once that the body has left a ledge or crest.</summary>
+        /// contact). Unlike OnGround, which stays true for <see cref="KitWorld.OnGroundSeconds"/> (0.2 s by default) after
+        /// the last contact, this tells a controller at once that the body has left a ledge or crest. Before the first tick
+        /// it is 0 if the body stood on the ground plane when the kit was created, and 1 otherwise.</summary>
         public float GroundContactAge;
         /// <summary>Always <see cref="Vector3.UnitY"/> in the kit, including on a sloped plane that counts as ground. After a
         /// fresh Drive, the contacts carry the solved normals.</summary>
@@ -224,7 +231,8 @@ namespace Volund.Testing
     /// <summary>A flat plane the body cannot pass (a wall, a ceiling): a point on it and its outward normal.</summary>
     public readonly struct KitPlane
     {
-        /// <summary>Define an infinite collision plane from a point and outward normal.</summary>
+        /// <summary>Define an infinite collision plane from a point and outward normal. The normal is normalized and must
+        /// be finite and nonzero, or the body's position becomes NaN; it points to the side the body stays on.</summary>
         public KitPlane(Vector3 point, Vector3 normal)
         {
             Point = point;
@@ -278,7 +286,9 @@ namespace Volund.Testing
         public Vector3 Gravity = new Vector3(0f, -20f, 0f);
         /// <summary>Height of a flat ground plane, or null for none.</summary>
         public float? GroundHeight = 0f;
-        /// <summary>Collision planes used by the point-body simulation.</summary>
+        /// <summary>Collision planes used by the point-body simulation. Each keeps the body's centre at least
+        /// <see cref="KitBody.Radius"/> on the side its normal points to, and pushes a body found behind it out to that
+        /// side. A plane whose normal has Y above 0.7 counts as ground.</summary>
         public System.Collections.Generic.List<KitPlane> Walls = new System.Collections.Generic.List<KitPlane>();
         /// <summary>Height of the water surface, or null for none.</summary>
         public float? WaterLevel;

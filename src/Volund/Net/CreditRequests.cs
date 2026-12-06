@@ -12,7 +12,7 @@ namespace Volund
     {
         internal CreditRequest(OwnerRequest request, object hit, CreditTag credit)
         { Request = request; Hit = hit; Credit = credit; }
-        /// <summary>Requester identity, target key and loaded owner body.</summary>
+        /// <summary>Requester identity, target key and loaded owner body. Every gate gets the same object; do not change it.</summary>
         public OwnerRequest Request { get; }
         /// <summary>A private copy of the proposed HitData for this gate, or its kit equivalent.</summary>
         public object Hit { get; }

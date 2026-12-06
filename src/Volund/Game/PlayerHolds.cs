@@ -107,7 +107,9 @@ namespace Volund
         /// <summary>Whether the game's crouch toggle was set when the claim was taken (it is cleared then).</summary>
         public bool WasLatched => Entry.WasLatched;
 
-        /// <summary>The oldest press delivered to this claim, and whether the player was on the ground at that press.</summary>
+        /// <summary>Take the oldest press delivered to this claim, and whether the player was on the ground at that press. Up
+        /// to eight presses are kept; a ninth drops the oldest. False, with grounded false, when the claim has ended or holds
+        /// no press.</summary>
         public bool TryTakePress(out bool grounded) => Game.PlayerHoldsDriver.TakePress(this, out grounded);
 
         /// <summary>Ends the claim. Safe to call twice.</summary>

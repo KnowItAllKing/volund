@@ -30,7 +30,8 @@ namespace Volund.Bodies
     /// <summary>Experimental interface. Query members may be added. Owned loose-body scene measurements. Positions and distances are in world metres.</summary>
     public interface IBodyPath
     {
-        /// <summary>Measure how far the body can travel along the direction before hitting an obstruction.</summary>
+        /// <summary>Measure how far the body can travel along the direction before hitting an obstruction. Characters are
+        /// not obstructions here: check players separately, for example with Clearance.</summary>
         float ShapeSweep(Vector3 direction, float distance);
         /// <summary>Whether the zones within the requested margin are ready.</summary>
         bool Loaded(Vector3 position, float margin);
@@ -52,7 +53,9 @@ namespace Volund.Bodies
     {
         /// <summary>Prepare repeated path queries along this segment, with the supplied margin and depth.</summary>
         void Prepare(Vector3 start, Vector3 end, float margin, float depth);
-        /// <summary>Certify continuous dry support under the whole strip. Floor is a lower bound for clearance.</summary>
+        /// <summary>Certify continuous dry support under the whole strip. Floor is a lower bound for clearance. Needs a
+        /// prepared corridor and a terrain tile found by an earlier DrySupport on it; until then, or for a strip off that
+        /// tile, it returns false. On false, check support point by point.</summary>
         bool TryLandingFloor(Vector3 start, Vector3 end, float radius, float depth, out float floor);
     }
 
@@ -99,7 +102,8 @@ namespace Volund.Bodies
             Direction = direction;
         }
 
-        /// <summary>Prove full clearance using the nearest point on the live collider and both ends of the landing column.</summary>
+        /// <summary>Prove full clearance using the nearest point on the live collider and both ends of the landing column.
+        /// Always false for a departure built without an initial radius.</summary>
         public bool ClearsPlayer(Vector3 closestNow, Vector3 position, Vector3 landing)
         {
             if (!_initialRadius.HasValue) return false;

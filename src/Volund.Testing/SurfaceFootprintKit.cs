@@ -63,7 +63,8 @@ namespace Volund.Testing
         public IStandingRoute WalkOnRoute;
         /// <inheritdoc/>
         public float WalkableNormalY { get; set; } = (float)System.Math.Cos(38 * System.Math.PI / 180);
-        /// <inheritdoc/>
+        /// <summary>Scripted. While true, standing and walk-on planning fail with LandingOccupied. Reset it when the
+        /// occupancy no longer applies.</summary>
         public bool LandingOccupied { get; set; }
         /// <summary>Terrain facet at the measured rest.</summary>
         public TerrainFacetKit CurrentTerrain;

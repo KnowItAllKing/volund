@@ -27,7 +27,8 @@ namespace Volund.Contracts
         TrackControllerImpact = 1,
     }
 
-    /// <summary>The look of a driven player, written to the synchronised animator so every client sees it.</summary>
+    /// <summary>The look of a driven player. Volund writes it to the player's synchronised animator, when there is one,
+    /// so every client sees it.</summary>
     public enum MotionPose
     {
         /// <summary>In the air, legs still.</summary>
@@ -44,10 +45,11 @@ namespace Volund.Contracts
 
         /// <summary>
         /// Carried along the ground in the low crouched pose: the game's walking velocity follows the body as in
-        /// <see cref="Coasting"/>; on the ground the crouch animation shows without the player counting as sneaking, and
-        /// the wind in the frame is each source's crouch share. Needs the player-pose service; without it the pose behaves
-        /// as <see cref="Coasting"/> (full wind, no animation). To keep the same input behavior in the air and
-        /// before the first Drive, hold <c>PlayerPose.SuppressSneak</c> and <c>PlayerPose.ClaimJump</c>.
+        /// <see cref="Coasting"/>; on the ground the crouch animation shows without the player counting as sneaking, except
+        /// during an attack, bow draw, block, dodge or stagger. From the next step on, the wind in the frame is each source's
+        /// crouch share. Needs the player-pose service; without it the pose behaves as <see cref="Coasting"/> (full wind, no
+        /// animation). To keep the same input behavior in the air and before the first Drive, hold
+        /// <c>PlayerPose.SuppressSneak</c> and <c>PlayerPose.ClaimJump</c>.
         /// </summary>
         LowSlide = 4,
 

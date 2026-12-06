@@ -10,12 +10,20 @@ namespace Volund
     /// <summary>Register work on a body owner, or submit a request from another machine.</summary>
     public static class OwnerRequests
     {
-        /// <summary>Register a guarded handler on this machine.</summary>
+        /// <summary>Register a guarded handler on this machine for requests sent with <paramref name="key"/> (GUID and name).
+        /// Dispose the handle to remove it. Throws <see cref="ArgumentException"/> for an invalid, reserved or already
+        /// registered key, <see cref="ArgumentNullException"/> for a null handler, and <c>ServiceUnavailableException</c>
+        /// while owner requests are unavailable. An outage drops every handler: register again after it ends.</summary>
         public static IDisposable Handle(Source key, Func<OwnerRequest, OwnerVerdict> handler) =>
             Game.OwnerNetwork.Running().Handle(key, handler);
-        /// <summary>Submit on the game thread. The final callback runs after Send returns. <paramref name="payload"/> is at
-        /// most 512 bytes, each part of <paramref name="key"/> at most 512 UTF-8 bytes, and <paramref name="timeoutSeconds"/>
-        /// above 0 and at most 10; otherwise, or with a null payload, the ticket is answered Unavailable.</summary>
+        /// <summary>Submit a request to the owner of <paramref name="target"/>. Call on the game thread.
+        /// <paramref name="answered"/> must not be null (<see cref="ArgumentNullException"/>); it runs once with the final
+        /// answer, always after Send returns. <paramref name="ended"/> may be null; if given, it can later receive one end
+        /// notification for an admitted effect. The ticket is answered Unavailable when <paramref name="payload"/> is null or
+        /// over 512 bytes, a part of <paramref name="key"/> is over 512 UTF-8 bytes, <paramref name="target"/> is invalid,
+        /// <paramref name="timeoutSeconds"/> is not above 0 and at most 10, or the service or server connection is
+        /// unavailable. With 8 requests pending, or 20 sent in the last second, it is answered RateLimited. The deadline is
+        /// <paramref name="timeoutSeconds"/> of real time from this call, not world time.</summary>
         public static OwnerRequestTicket Send(Source key, ObjectKey target, byte[] payload, float timeoutSeconds,
             Action<OwnerAnswer> answered, Action<OwnerAnswer> ended = null)
         {
@@ -25,7 +33,10 @@ namespace Volund
             Game.OwnerRequestRejections.Enqueue(t);
             return t;
         }
-        /// <summary>Call from the admitted effect's end notification.</summary>
+        /// <summary>Tell the requester that an effect you admitted has ended. Call it once, after your handler has returned
+        /// Admit, with a reason of at most 512 UTF-8 bytes; otherwise, or after a reconnect, the call does nothing. Delivery is
+        /// best effort: the requester gets it only if it passed <c>ended</c> and is still listening, which lasts up to 60
+        /// seconds after its answer.</summary>
         public static void NotifyEnded(OwnerRequest admitted, string reason) => admitted?.Router?.NotifyEnded(admitted, reason);
     }
 }

@@ -48,6 +48,10 @@ namespace Volund
         /// subscribers hear it at the next Volund update, or at <see cref="Deliver"/>. Dispose the returned handle to undo
         /// it. Check results and genuine faults remain in effect. A second outage for the same service throws
         /// <see cref="InvalidOperationException"/> while the first is active.
+        /// <paramref name="owner"/> must be valid, <paramref name="service"/> one of <see cref="Api.Services"/>, and
+        /// <paramref name="reason"/> not blank (<see cref="ArgumentException"/>). Dispose the handle on the game thread outside
+        /// Volund callbacks; elsewhere it throws and the outage stays. Ending it updates <see cref="Api.GetStatus"/> at once,
+        /// and subscribers hear it at the next Volund update or at <see cref="Deliver"/>.
         /// </summary>
         public static IDisposable Inject(Source owner, string service, string reason)
         {

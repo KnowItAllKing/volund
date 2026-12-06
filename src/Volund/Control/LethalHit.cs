@@ -14,7 +14,7 @@ namespace Volund
         public string AttackerId { get; }
         /// <summary>Tool tier transported by the game.</summary>
         public short ToolTier { get; }
-        /// <summary>Marker supplied for this direct hit, otherwise empty.</summary>
+        /// <summary>Marker supplied for this direct hit, otherwise empty. Null on a default value.</summary>
         public string Marker { get; }
 
         internal LethalHit(Guid id, string kind, string attacker, short tier, string marker)

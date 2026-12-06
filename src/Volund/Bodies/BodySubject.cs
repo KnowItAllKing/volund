@@ -119,10 +119,12 @@ namespace Volund.Bodies
         public readonly Vector3 ContactPoint, SteepestNormal;
         /// <summary>Dynamic mass in kilograms.</summary>
         public readonly float Mass;
-        /// <summary>Whether vanilla reports ground support this step.</summary>
+        /// <summary>Whether this frame found ground support. A creature uses the game's grounded state. A loose drop casts
+        /// a short ray down for fixed ground, and on its first measurement also sweeps its body a short way down.</summary>
         public readonly bool Supported;
 
-        /// <summary>Scene queries for this body, when the adapter supplies them.</summary>
+        /// <summary>Scene queries for this body, when the adapter supplies them. Use it during the step that supplied the
+        /// frame: the object is shared, and the next measurement replaces its body bounds and prepared corridor.</summary>
         public readonly IBodyPath Path;
         /// <summary>Bounding radius of the measured body in metres.</summary>
         public readonly float Radius;
@@ -164,8 +166,9 @@ namespace Volund.Bodies
         /// <summary>Allow normal AI while a dormant reservation awaits its commit.</summary>
         public void DeferControlUntilActivation() => PassiveReservation = true;
 
-        /// <summary>Stop an owned creature's locomotion and suppress new AI decisions during a reservation.
-        /// Physics and collisions continue. Spring or velocity commands still require activation.</summary>
+        /// <summary>Stop an owned creature's locomotion and suppress new AI decisions during a reservation. The first
+        /// successful call sets the rigidbody's whole velocity, vertical included, to zero. Physics and collisions continue.
+        /// Spring or velocity commands still require activation. Returns false inside a Volund callback.</summary>
         public bool PauseLocomotion()
         {
             if (_claims.Guard.InCallback || Enabled || !(Subject.Adapter is IBodyLocomotion movement) ||
@@ -183,7 +186,8 @@ namespace Volund.Bodies
             Step = step;
         }
 
-        /// <summary>Enables fixed-step commands if this is still the current owned lease.</summary>
+        /// <summary>Enables fixed-step commands if this is still the current owned lease. Returns false inside a Volund
+        /// callback.</summary>
         public bool Activate()
         {
             if (_claims.Guard.InCallback || !_claims.Verify(_core)) return false;

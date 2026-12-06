@@ -93,12 +93,14 @@ namespace Volund.Contracts
     /// operation, before another measurement. Success clears the reason.</summary>
     public interface ISurfaceDiagnostics
     {
-        /// <summary>The last operation’s reason, or None when it succeeded.</summary>
+        /// <summary>The last operation’s reason, or None when it succeeded. A footprint and the routes planned from it share
+        /// one value.</summary>
         SurfaceRefusal LastRefusal { get; }
     }
 
     /// <summary>Measurements at the last surface check. Angles are degrees; boot offsets
-    /// are signed metres from the middle contact plane. Read before the next query.</summary>
+    /// are signed metres from the middle contact plane. Read before the next query. A value is updated only when the
+    /// query reaches the check that measures it; after an earlier refusal it can still hold an older value.</summary>
     public interface ISurfaceAngles
     {
         /// <summary>Angle between the measured and reference face normals in degrees.</summary>

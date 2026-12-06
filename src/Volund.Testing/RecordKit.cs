@@ -11,7 +11,10 @@ namespace Volund.Testing
     public sealed partial class KitMachine
     {
         private ProtectedKeys protectedKeys = new ProtectedKeys();
-        /// <summary>Reserve world-key prefixes on this endpoint for changes originating on the server.</summary>
+        /// <summary>Reserve world-key prefixes on this endpoint for changes originating on the server. Only the server
+        /// machine's registrations decide (see <see cref="ChangeWorldKey"/>). Throws <see cref="ArgumentException"/> for an
+        /// invalid owner or a null or blank prefix, or one containing a space. Unlike the game, it accepts a registration while
+        /// records are stopped.</summary>
         public IDisposable ProtectWorldKeys(Source owner, string prefix) => protectedKeys.Protect(owner, prefix);
         /// <summary>Model the server's decision on a set or remove received from this endpoint.</summary>
         public bool ChangeWorldKey(string key, bool set)
@@ -56,7 +59,11 @@ namespace Volund.Testing
         }
         /// <summary>Register this endpoint's record scope. Throws <see cref="InvalidOperationException"/> between
         /// <see cref="StopRecords"/> and <see cref="StartRecords"/>, as registering does in a game while server records are
-        /// unusable (there, its subclass <c>ServiceUnavailableException</c>).</summary>
+        /// unusable (there, its subclass <c>ServiceUnavailableException</c>). Throws as the game does for invalid options or a
+        /// source already open here. Unlike the game, it also registers when the server has no record book (record protection
+        /// unavailable or version 0); the server's scope then never becomes ready.
+        /// On a dedicated-server fixture the server machine still reports its own <see cref="ReportedPlayerId"/> for its own
+        /// connection, which a dedicated game server never does; set the server's ReportedPlayerId to 0 to model one.</summary>
         public RecordScope Records(Source scope, RecordOptions options = null)
         {
             if (RecordsStopped) throw new InvalidOperationException("Server records are stopped on this machine.");
@@ -252,10 +259,15 @@ namespace Volund.Testing
         }
         private readonly List<ObjectSnapshot[]> storageFiles = new List<ObjectSnapshot[]>();
         /// <summary>Whether the last <see cref="SaveWorld"/> wrote the record storage chunk. A game save skips a chunk with
-        /// no objects, so a save after the last record object there is removed leaves the old chunk to be loaded again.</summary>
+        /// no objects, so a save after the last record object there is removed leaves the old chunk to be loaded again. The
+        /// fixture treats the storage zone as one chunk and writes it when the zone has objects whose contents differ from the
+        /// last snapshot written; the game writes chunks by its own boundaries and dirty marks.</summary>
         public bool StorageChunkWritten { get; private set; }
         internal RecordBook Book;
-        /// <summary>Whether record replication protection can install on the next server start.</summary>
+        /// <summary>Whether record replication protection can install on the next server start. The constructor opens the
+        /// first book with the default, true, before an object initializer runs, and a change leaves the open book alone: set
+        /// it before <see cref="RestartServer"/>, <see cref="CrashServer"/>, <see cref="RestoreBackup"/> or
+        /// <see cref="SwitchWorld"/> to control the next one.</summary>
         public bool RecordProtectionAvailable { get; set; } = true;
         /// <summary>Number of record vehicles present in the live world, not counting the store's keeper.</summary>
         public int RecordVehicleCount => objects.Values.Count(v => (v.Prefab == VehicleName || bookVehicles.Contains(v)) && !IsKeeper(v));
@@ -290,7 +302,10 @@ namespace Volund.Testing
         /// with no objects or keys and the clock keeps its current value. The restart disposes the server's record scopes and
         /// world-key registrations: register them again in <see cref="ServerStarted"/>.</summary>
         public void CrashServer() => RestartFromSave();
-        /// <summary>Restart using one of this world's earlier complete snapshots. World time steps back to its clock.</summary>
+        /// <summary>Restart using one of this world's earlier complete snapshots. World time steps back to its clock. An index
+        /// outside the saved list throws <see cref="ArgumentOutOfRangeException"/>. Later <see cref="CrashServer"/> calls
+        /// restart from this backup until the next <see cref="SaveWorld"/>. The restart disposes the server's record scopes and
+        /// world-key registrations: register them again in <see cref="ServerStarted"/>.</summary>
         public void RestoreBackup(int saveIndex)
         {
             if (saveIndex < 0 || saveIndex >= saves.Count) throw new ArgumentOutOfRangeException(nameof(saveIndex));
@@ -298,7 +313,9 @@ namespace Volund.Testing
             storageChunk = storageFiles[saveIndex];
             RestartFromSave();
         }
-        /// <summary>Join a fresh world with an empty save history.</summary>
+        /// <summary>Join a fresh world with an empty save history. The restart disposes the server's record scopes and
+        /// world-key registrations: register them again in <see cref="ServerStarted"/>.
+        /// World time keeps its current value.</summary>
         public void SwitchWorld(long worldUid)
         {
             WorldUid = worldUid;
@@ -322,10 +339,13 @@ namespace Volund.Testing
             Book?.Dispose();
             Book = RecordBook.Open(RecordProtectionAvailable && Server.Version != 0, vehicles, WorldUid, Server.Peer, Record);
         }
-        /// <summary>Inspect a live vehicle using the same object and per-machine owner views as ordinary world objects.</summary>
+        /// <summary>Inspect a live vehicle using the same object and per-machine owner views as ordinary world objects.
+        /// <paramref name="index"/> is zero-based in the fixture's current object order, below
+        /// <see cref="RecordVehicleCount"/>, and skips the keeper; out of range throws
+        /// <see cref="ArgumentOutOfRangeException"/>.</summary>
         public KitObject RecordVehicle(int index) =>
             objects.Values.Where(v => (v.Prefab == VehicleName || bookVehicles.Contains(v)) && !IsKeeper(v)).ElementAt(index);
-        /// <summary>Remove one backing object between world saves.</summary>
+        /// <summary>Remove one backing object between world saves. Takes an index as <see cref="RecordVehicle"/> does.</summary>
         public void DeleteRecordVehicle(int index) => RemoveObject(RecordVehicle(index));
         /// <summary>Tamper with a backing object between saves, to exercise save-time repair: move it out of storage, change
         /// its prefab and data, and clear its owner. The game refuses a peer's data for a known record object; this helper
@@ -341,7 +361,7 @@ namespace Volund.Testing
             v.Views[Server] = new KitObject.View(view.Revision, view.Owner, unchecked(view.DataRevision + 1), v.Position, new Dictionary<string, byte[]>(v.Data));
             SetOwner(v, Server, 0);
         }
-        /// <summary>Read current server-side backing-object ownership.</summary>
+        /// <summary>Read current server-side backing-object ownership. Takes an index as <see cref="RecordVehicle"/> does.</summary>
         public long RecordVehicleOwner(int index) => RecordVehicle(index).OwnerSeenBy(Server);
     }
 }

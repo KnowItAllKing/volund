@@ -116,7 +116,7 @@ namespace Volund.Testing
         /// <summary>Read the synchronous owner report or this machine's frozen corpse copy.</summary>
         public KillReport Kill => record?.Corpse is byte[] frozen ? CreditLedger.Decode(frozen).Report(record.Lethal)
             : Owned && _lethal.HitId != Guid.Empty ? OwnerLedger.Report(_lethal) : null;
-        /// <summary>Append contributions to the supplied list.</summary>
+        /// <summary>Append contributions to the supplied list. Unlike the game, a null list throws.</summary>
         public int ReadContributions(List<Contribution> into)
         {
             if (record?.Corpse is byte[] frozen) return CreditLedger.Decode(frozen).Read(into);
@@ -124,14 +124,20 @@ namespace Volund.Testing
             return CreditSummary.Decode(record != null ? record.Published : _published,WorldTime).Read(into);
         }
         internal byte[] Frozen() => Kill == null ? null : CreditLedger.EncodeFrozen(Kill);
-        /// <summary>Register an owner health floor.</summary>
+        /// <summary>Register an owner health floor. Each peer asks <paramref name="applies"/> once for each creature object,
+        /// when the floor is registered (for creatures already loaded) or when the creature loads, and keeps the answer for
+        /// that object's loaded life, including after its ownership moves. A later change on the creature is not seen until
+        /// a floor on that peer is registered or disposed, or the creature loads again as a new object. After changing what
+        /// the predicate reads, dispose the floor and register it again.</summary>
         public IDisposable Floor(Source source, Predicate<object> applies, float minimum) => _floors.Add(source, applies, minimum);
 
         /// <summary>Supply the observed result of an effect application. Rejection preserves existing credit.</summary>
         public void ApplyEffect(int hash, long playerId, bool accepted)
             => ObserveEffect(hash,playerId,CreditEffectChange.HitAdd,accepted);
 
-        /// <summary>Attribute the observed native result. Poison compares its dose and remaining damage after application.</summary>
+        /// <summary>Attribute the observed native result. Poison compares its dose and remaining damage after application.
+        /// The kit keeps the 16 latest appliers and drops the oldest; the game first drops appliers of effects that are no
+        /// longer active.</summary>
         public void ObserveEffect(int hash,long playerId,CreditEffectChange change,bool present,float dose=0,float remaining=0)
         {
             var applier = StatusCredit.Applier(change,present,playerId,dose,remaining);
@@ -173,7 +179,7 @@ namespace Volund.Testing
             summary.Published(elapsed);
             return changed;
         }
-        /// <summary>Replace the owner memory with the latest complete snapshot received by the successor.</summary>
+        /// <summary>Rebuild the owner memory, as a new owner would, from the last published summary this kit holds.</summary>
         public void TransferToNewOwner()
         {
             _ledger = new CreditLedger();
@@ -214,7 +220,8 @@ namespace Volund.Testing
             _floors.Remember(this, s => ReferenceEquals(this,s) && Exists);
         }
 
-        /// <summary>Register a damage rule for one stage and return its removal handle.</summary>
+        /// <summary>Register a damage rule for one stage and return its removal handle. A second rule with the same source
+        /// at the same stage is ignored with a warning.</summary>
         public IDisposable Intercept(Source source, DamageStage stage, Func<DamageCause,float,DamageChange> rule) =>
             _rules.Add(source, stage, rule);
 

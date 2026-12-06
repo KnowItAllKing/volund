@@ -217,11 +217,13 @@ namespace Volund.Game
         public static FixedSurface Capture(Component subject, Vector3 direction, float gap, float tolerance, float alignment, bool trace) =>
             Capture(subject, direction, false, gap, tolerance, alignment, trace);
 
-        /// <summary>Reacquire a selected world point from the current collider of the subject.</summary>
+        /// <summary>Find a fixed contact within tolerance of a world point. Each enabled, non-trigger collider on the body's
+        /// own rigidbody casts one ray from its centre toward the point; the hit with the smallest gap wins. Then check
+        /// clearance to the contact.</summary>
         public static FixedSurface CaptureAt(Component subject, Vector3 point, float gap, float tolerance, float alignment) =>
             Capture(subject, point, true, gap, tolerance, alignment, false);
 
-        /// <summary>Reacquire the selected world point from the body's collider, optionally logging the checks.</summary>
+        /// <summary>As the other CaptureAt overload, optionally logging the checks.</summary>
         public static FixedSurface CaptureAt(Component subject, Vector3 point, float gap, float tolerance, float alignment, bool trace) =>
             Capture(subject, point, true, gap, tolerance, alignment, trace);
 
@@ -281,7 +283,8 @@ namespace Volund.Game
             return clear ? contact : null;
         }
 
-        /// <summary>Reconstruct a saved contact if the support and geometry can still be verified.</summary>
+        /// <summary>Reconstruct a saved contact if the support and geometry can still be verified. The body is not checked:
+        /// call TryError, and check the correction with Clear, before moving the body.</summary>
         public static FixedSurface Restore(Component subject, ZDOID id, Vector3 point, Vector3 normal,
             Vector3 localPoint, Vector3 localNormal, Vector3 bodyPoint, float tolerance, float alignment)
         {
@@ -334,7 +337,8 @@ namespace Volund.Game
             displacement = ToN(Point - _body.transform.TransformPoint(BodyPoint));
             return true;
         }
-        /// <summary>Whether the body can take the proposed world-space step without an obstruction.</summary>
+        /// <summary>Whether the body can take the proposed world-space step without an obstruction. A zero step returns true
+        /// without a query; use TryError to recheck the support.</summary>
         public bool Clear(N step) => Clear(step, false);
 
         private bool CharacterPathClear(Vector3 dir, float distance, bool trace)

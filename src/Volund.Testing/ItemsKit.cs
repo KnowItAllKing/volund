@@ -102,13 +102,17 @@ namespace Volund.Testing
                 _stacks.Add(stack);
                 return stack;
             }
-            /// <summary>Prepare a detached single item from the template and its record value.</summary>
+            /// <summary>Prepare a detached single item from the template and its record value. The template must not be null.
+            /// The copy keeps its custom data and gets value as its record, or loses it when value is null; a record of another
+            /// version returns UnknownVersion.</summary>
             public ItemResult PrepareReturn(ItemRecord schema, Stack template, string value, out ReturnedItem output)
             {
                 var detached = Copy(template,1);
                 return _session.Prepare(schema, detached, detached.CustomData, value, out output);
             }
-            /// <summary>Capture a reference to the stack using the supplied record schema.</summary>
+            /// <summary>Capture a reference to the stack using the supplied record schema. Stale, with no snapshot, when the
+            /// stack is not in this bag. Absent returns a snapshot that can add the record; UnknownVersion returns one that cannot
+            /// be edited. Capture works when Owned is false; a commit then returns ForeignOwner.</summary>
             public ItemResult Capture(ItemRecord schema, Stack stack, out ItemRef item) =>
                 _session.Capture(_storage, stack, schema, out item);
             /// <summary>Pass a complete item to another container or peer.</summary>
@@ -160,7 +164,9 @@ namespace Volund.Testing
                 return true;
             }
 
-            /// <summary>Take the requested units from a stack if its record permits splitting.</summary>
+            /// <summary>Take the requested units from a stack if its record permits splitting. Returns null unless the bag is
+            /// owned and holds the stack, count is from 1 to the stack's count minus 1, the bag has fewer stacks than cells, and
+            /// the suggested or next free cell lies inside the grid. The new stack goes to that cell.</summary>
             public Stack Split(Stack stack, int count)
             {
                 int cell = FreeCell();
@@ -204,7 +210,8 @@ namespace Volund.Testing
                 return true;
             }
 
-            /// <summary>Whether the records permit two dropped stacks to merge.</summary>
+            /// <summary>Whether the records permit two dropped stacks to merge: true when neither stack has a Volund item record,
+            /// or when their custom data is identical. No merge callback runs, and kind and capacity are not checked.</summary>
             public bool WorldMergeAllowed(Stack from,Stack to) => ItemSession.WorldMerge(from.CustomData,to.CustomData);
 
             /// <summary>Replace the stack while applying the registered upgrade data rules.</summary>
@@ -232,7 +239,7 @@ namespace Volund.Testing
             private static string Cell(Stack stack) => stack.Position.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",0";
             private static Stack Copy(Stack stack, int count) => new Stack { Count = count,
                 Kind = stack.Kind, Limit = stack.Limit, Position = stack.Position, CustomData = new Dictionary<string,string>(stack.CustomData) };
-            /// <summary>Serialize the stacks, cells and custom data for a simulated reload.</summary>
+            /// <summary>Serialize the stacks, cells and custom data for a simulated reload. Equipped state is not saved.</summary>
             public byte[] Save()
             {
                 using var stream = new MemoryStream();
@@ -249,7 +256,8 @@ namespace Volund.Testing
                 }
                 return stream.ToArray();
             }
-            /// <summary>Replace the bag contents from bytes produced by Save.</summary>
+            /// <summary>Replace the bag contents from bytes produced by Save. The stacks are new, unequipped instances with new
+            /// session identities: capture them again and equip them if needed. No events are raised.</summary>
             public void Load(byte[] bytes)
             {
                 _stacks.Clear();

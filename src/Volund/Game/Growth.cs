@@ -30,10 +30,11 @@ namespace Volund.Game
                 Hooks.Transpiler(service, D.GrowUpdate, AccessTools.Method(typeof(Growth), nameof(AnimalComparison))) != null;
         }
 
-        /// <summary>Actual growing duration for this planted seed, including native modifiers.</summary>
+        /// <summary>Actual growing duration for this planted seed, including native modifiers. Zero when it cannot be read.</summary>
         public static float PlantDuration(Plant plant) => plant && Installed && Api.IsUsable(ServiceNames.Growth) ? PlantTime.Call(plant) : 0;
 
-        /// <summary>Seconds credited on a loaded or unloaded object's world record.</summary>
+        /// <summary>Seconds credited on a loaded or unloaded object's world record. Zero when there is no credit or it
+        /// cannot be read.</summary>
         public static float Credit(ZDO data) => data != null && Api.IsUsable(ServiceNames.Growth) ? Read.Call(data, CreditKey, 0) : 0;
 
         /// <summary>Store a larger absolute credit on a locally simulated plant or juvenile.</summary>

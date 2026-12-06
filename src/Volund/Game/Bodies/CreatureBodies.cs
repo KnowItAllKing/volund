@@ -50,7 +50,8 @@ namespace Volund.Game
         internal static readonly GameField<ZSyncTransform, bool> SyncedOwner = Bind.Field<ZSyncTransform, bool>(D.SyncedOwner);
         internal static readonly GameField<ZSyncTransform, bool> SyncVelocity = Bind.Field<ZSyncTransform, bool>(D.SyncVelocity);
 
-        /// <summary>Checks whether vanilla has acquired this body's transform and can carry solved velocity.</summary>
+        /// <summary>Whether this machine owns the body and the game has taken over its transform sync. carriesVelocity reports,
+        /// independently, whether that sync carries velocity.</summary>
         public static bool HandoffReady(Character character, out bool carriesVelocity)
         {
             var sync = character?.GetComponent<ZSyncTransform>();

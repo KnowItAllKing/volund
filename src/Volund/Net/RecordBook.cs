@@ -16,7 +16,8 @@ namespace Volund
         public bool IsWorld => PlayerId == 0;
         /// <summary>The current world.</summary>
         public static RecordSubject World => default;
-        /// <summary>Select a character by its nonzero player ID.</summary>
+        /// <summary>Select a character by its nonzero player ID. Zero throws <see cref="ArgumentOutOfRangeException"/>: use
+        /// <see cref="World"/> for the world record.</summary>
         public static RecordSubject Character(long playerId) => playerId != 0 ? new RecordSubject(playerId) : throw new ArgumentOutOfRangeException(nameof(playerId));
         internal static RecordSubject From(long id) => new RecordSubject(id);
         /// <summary>Equal when both name the same player, or both the world.</summary>
@@ -42,7 +43,9 @@ namespace Volund
         public long Revision { get; }
         /// <summary>True for a stored record. A missing record has revision zero.</summary>
         public bool Exists => Revision > 0;
-        /// <summary>Independent copy of the bytes.</summary>
+        /// <summary>Independent copy of the bytes. Null in a default view, such as the one a failed read leaves. The view of a
+        /// missing record passed to a first change, and a removal delivered to <see cref="RecordScope.OwnChanged"/>, have an
+        /// empty array.</summary>
         public byte[] Bytes { get; }
         /// <summary>World that produced these bytes.</summary>
         public long WorldUid { get; }
@@ -53,13 +56,19 @@ namespace Volund
     /// <summary>Per-scope admission limits.</summary>
     public sealed class RecordOptions
     {
-        /// <summary>Largest consumer payload in bytes, up to 16384.</summary>
+        /// <summary>Largest payload a change of this scope may return, from 0 through 16,384 bytes; 0 allows only empty
+        /// payloads. Another value makes registration throw <see cref="ArgumentOutOfRangeException"/>. Records saved earlier
+        /// with larger payloads, up to 16,384 bytes, stay readable.</summary>
         public int MaxBytes { get; set; } = 16384;
         /// <summary>Allow clients to request this scope's world record.</summary>
         public bool WorldRecordPublic { get; set; }
-        /// <summary>Exact, case-sensitive latch keys that clients may request. Copied on registration. Default is empty.</summary>
+        /// <summary>Exact, case-sensitive latch keys that clients may request, each 1 to 64 UTF-8 bytes. Copied on
+        /// registration. Default is empty, and null counts as empty. A null, empty or longer entry makes registration throw
+        /// <see cref="ArgumentException"/>.</summary>
         public IReadOnlyList<string> ClientLatchKeys { get; set; } = Array.Empty<string>();
-        /// <summary>Case-sensitive key prefixes that clients may request, each 1 to 64 UTF-8 bytes. Copied on registration. Default is empty.</summary>
+        /// <summary>Case-sensitive key prefixes that clients may request, each 1 to 64 UTF-8 bytes. Copied on registration.
+        /// Default is empty, and null counts as empty. A null, empty or longer entry makes registration throw
+        /// <see cref="ArgumentException"/>.</summary>
         public IReadOnlyList<string> ClientLatchPrefixes { get; set; } = Array.Empty<string>();
     }
 
@@ -95,7 +104,9 @@ namespace Volund
         Released
     }
 
-    /// <summary>Latch state, holder player ID and the time a claim had left when the server answered.</summary>
+    /// <summary>Latch state, holder player ID and the time a claim had left when the server answered. Use answers that an
+    /// operation returned or delivered: a default value has state <see cref="LatchState.Latched"/> and holder
+    /// zero.</summary>
     public readonly struct LatchAnswer
     {
         internal LatchAnswer(LatchState state, long holder = 0, double remaining = 0, double expires = 0)

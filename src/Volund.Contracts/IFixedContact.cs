@@ -14,7 +14,8 @@ namespace Volund.Bodies
     {
         /// <summary>Recheck the captured surface and return the correction from the body point to the contact in metres.</summary>
         bool TryError(out Vector3 displacement);
-        /// <summary>Whether the body can take the proposed world-space step without an obstruction.</summary>
+        /// <summary>Whether the body can take the proposed world-space step without an obstruction. The game answers true for a
+        /// zero step without checking.</summary>
         bool Clear(Vector3 step);
     }
 }

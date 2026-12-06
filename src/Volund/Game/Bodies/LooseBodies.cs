@@ -20,7 +20,8 @@ namespace Volund.Game
         private static readonly GameField<ItemDrop.ItemData, int> Count = Bind.Field<ItemDrop.ItemData, int>(I.Stack);
         private static bool _running;
         private static long _rays, _overlaps, _sweeps;
-        /// <summary>Owned steps on which the body service evaluated a command.</summary>
+        /// <summary>Fixed steps on which the loose-body service handled an active lease, including steps on which the lease
+        /// ended or a gate blocked it before a command was evaluated.</summary>
         public static long StepCount { get; private set; }
         /// <summary>Elapsed Stopwatch ticks spent evaluating and applying those steps.</summary>
         public static long StepTicks { get; private set; }
@@ -31,7 +32,8 @@ namespace Volund.Game
         private static readonly List<Loose> Steps = new List<Loose>();
         /// <summary>Static support rays over evaluated steps.</summary>
         public static long SupportRays { get; private set; }
-        /// <summary>Corridor broadphase overlaps over evaluated steps.</summary>
+        /// <summary>Broadphase overlap queries during handled steps: corridor preparation and, when requested at claim,
+        /// character-contact checks.</summary>
         public static long Overlaps { get; private set; }
         /// <summary>Whether the loose-body service can accept work.</summary>
         public static bool Available => _running && !Callbacks.Guard.ShutdownPending &&
@@ -122,13 +124,16 @@ namespace Volund.Game
         public static bool IsClaimedBy(ItemDrop item, Source source) => item != null &&
             Held.TryGetValue(item, out var held) && held.Subject.IsClaimedBy(source);
 
-        /// <summary>Whether this source may acquire control of the owned drop.</summary>
+        /// <summary>Whether this source may acquire control of the owned drop. A true answer does not evaluate claim gates
+        /// or rule out a same-source duplicate.</summary>
         public static bool CanClaim(ItemDrop item, Source source) => Resolve(item)?.Subject.CanClaim(source) == true;
-        /// <summary>Request fixed-step control of the owned drop. Returns null if admission fails.</summary>
+        /// <summary>Request fixed-step control of the owned drop. Returns null if admission fails. The lease starts dormant:
+        /// call Activate on it before expecting fixed-step commands.</summary>
         public static BodyLease Claim(ItemDrop item, Source source, Func<BodyFrame, float, N> step, Action<MotionEnd> ended)
             => Claim(item, source, step, ended, false);
 
-        /// <summary>Optionally report actual shape overlaps with characters on non-colliding layers.</summary>
+        /// <summary>As the other Claim overload; optionally also report actual shape overlaps with characters on
+        /// non-colliding layers.</summary>
         public static BodyLease Claim(ItemDrop item, Source source, Func<BodyFrame, float, N> step, Action<MotionEnd> ended,
             bool observeCharacterOverlaps)
         {

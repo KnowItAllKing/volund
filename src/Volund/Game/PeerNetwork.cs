@@ -15,28 +15,33 @@ namespace Volund
     /// <summary>Connections in the current world. All operations run on the game thread.</summary>
     public static class Peers
     {
-        /// <summary>True on the world server, including a local host.</summary>
+        /// <summary>True on the world server, including a local host. False while the peer channel is unavailable.</summary>
         public static bool IsServer => Game.PeerNetwork.Instance.Available && Game.PeerNetwork.Instance.Protocol.IsServer;
-        /// <summary>Local session ID, or zero outside a world.</summary>
+        /// <summary>Local session ID, or zero outside a world or while the peer channel is unavailable.</summary>
         public static long Local => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Local : 0;
-        /// <summary>Direct connections that announced the matching channel protocol.</summary>
+        /// <summary>Direct connections that announced the matching channel protocol. Empty while the peer channel is unavailable.</summary>
         public static IReadOnlyList<long> Ready => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Ready : Array.Empty<long>();
-        /// <summary>True when this machine may send to <paramref name="peer"/> now, with its current connection: itself; a
-        /// direct connection that announced the matching protocol; on a client, another client only once the server has told
-        /// this client that client joined, a round trip after both are ready on the server. A send before then returns
-        /// <see cref="SendResult.NoPeerSupport"/>. False, with a default connection, when the peer channel is unavailable.</summary>
+        /// <summary>True when this machine may send to <paramref name="peer"/> now, with its current connection: itself (on a
+        /// client, once its server connection is ready); a direct connection that announced the matching protocol; on a
+        /// client, another client only once the server has told this client that client joined, a round trip after both are
+        /// ready on the server. A send to that client before then returns <see cref="SendResult.NoPeerSupport"/>, or
+        /// <see cref="SendResult.NotConnected"/> while this client has no server connection. False, with a default
+        /// connection, when the peer channel is unavailable.</summary>
         public static bool TryConnection(long peer, out PeerConnection connection)
         {
             connection = default;
             return Game.PeerNetwork.Instance.Available && Game.PeerNetwork.Instance.Protocol.TryConnection(peer, out connection);
         }
-        /// <summary>A connection became available for channels. Delivered during Volund Update.</summary>
+        /// <summary>A connection became available for channels: a direct connection, or on a client another client the
+        /// server announced. Delivered during Volund Update, so the connection may have left already; a send on it then
+        /// returns <see cref="SendResult.NotConnected"/>.</summary>
         public static event Action<PeerConnection> Joined
         {
             add => Game.PeerNetwork.Instance.Protocol.Listen(true, value, true);
             remove => Game.PeerNetwork.Instance.Protocol.Listen(true, value, false);
         }
-        /// <summary>A matching connection left.</summary>
+        /// <summary>A matching connection left, including another client the server reported gone. Delivered during Volund
+        /// Update.</summary>
         public static event Action<PeerConnection> Left
         {
             add => Game.PeerNetwork.Instance.Protocol.Listen(false, value, true);
@@ -47,7 +52,7 @@ namespace Volund
         /// and <see cref="PeerIdentity.ReportedCharacter"/> on a join, a death, a respawn or a relog. Delivered during Volund
         /// Update. Each ready connection is read once a second, so a change that lasts less than a second can be missed and
         /// only the latest identity is reported. A connection raises nothing until a reading has a non-zero
-        /// <c>ReportedPlayerId</c>; from then on every change is raised, including to 0 and back. So the first emission per
+        /// <c>ReportedPlayerId</c>; from then on every change a reading finds is raised, including to 0 and back. So the first emission per
         /// connection carries a non-zero sampled ID. A 0 means no character that the connection created and owns is
         /// currently reporting a non-zero ID: usually the player is between characters, but it also happens without a
         /// respawn when the character's ownership moves to another connection. While the ID is 0 the event can fire more
@@ -64,10 +69,11 @@ namespace Volund
             remove => Game.PeerNetwork.Instance.Protocol.ListenIdentity(value, false);
         }
         /// <summary>This machine's peer-channel counters since Volund loaded, read live with no allocation: the values the
-        /// self-check report records (which it writes at most once a minute when only they change). On a client, that
+        /// self-check report records (which it writes at most once a minute when only they change, and once more when Volund unloads). On a client, that
         /// client's own counts.</summary>
         public static PeerChannelCounters Counters => Game.PeerNetwork.Instance.Protocol.Counters;
-        /// <summary>Look up the socket identity and client reports for a live remote connection on the server.</summary>
+        /// <summary>Look up the socket identity and client reports for a live remote connection on the server. False on a
+        /// client, for this machine's own ID, and until the game has finished the connection's handshake.</summary>
         public static bool TryIdentify(long peer, out PeerIdentity who)
         {
             PeerIdentity value = default;
@@ -89,10 +95,13 @@ namespace Volund
         /// or <see cref="PeerConnection"/>. Never pass a routed call's sender because the game forwards it unchecked.
         /// The <see cref="IsAdmin(PeerConnection)"/> overload is safe against peer ID reuse.</summary>
         public static bool IsAdmin(long peer) => Game.PeerNetwork.Instance.IsAdmin(peer);
-        /// <summary>The admin answer for this connection while it is current on this machine: the host's own handle answers
-        /// for the host, a remote handle for that connection only.</summary>
+        /// <summary>The admin answer for this connection while it is current on this machine: the server's own handle
+        /// answers true, also on a dedicated server, where <see cref="IsAdmin(long)"/> answers false for its own ID; a
+        /// remote handle answers for that connection only.</summary>
         public static bool IsAdmin(PeerConnection connection) => Game.PeerNetwork.Instance.IsAdmin(connection);
-        /// <summary>Ask about this connection. The callback receives null after five real seconds without a reply.</summary>
+        /// <summary>Ask the server whether this machine is an admin. The callback runs on a later Volund update with the
+        /// answer, or with null when none came within five real seconds, the session changed or Volund shut down. On the
+        /// server the answer is true. <paramref name="answered"/> must not be null.</summary>
         public static void AskAdmin(Action<bool?> answered)
         {
             Api.Require(ServiceNames.PeerChannel);
@@ -109,13 +118,21 @@ namespace Volund
     /// <summary>Named byte channels. Register the same source and size on each participating machine.</summary>
     public static class Channels
     {
-        /// <summary>Open one channel for this source. Dispose before reusing its name.</summary>
+        /// <summary>Open one channel for this source. The channel is named by the source's GUID and name; priority is
+        /// ignored. Throws <see cref="System.ArgumentException"/> when that name is already open or too long for the
+        /// 512-byte channel key, and <see cref="System.ArgumentOutOfRangeException"/> when <paramref name="maxBytes"/> is
+        /// outside 0 to 8,192. Opened inside a Volund callback, it receives from when the callback returns. Dispose before
+        /// reusing its name.</summary>
         public static Channel Open(Source owner, int maxBytes, Action<ChannelMessage> received)
         {
             Api.Require(ServiceNames.PeerChannel);
             return Game.PeerNetwork.Instance.Protocol.Open(owner, maxBytes, received);
         }
-        /// <summary>Open one channel for this source with optional kept-send settings. Dispose before reusing its name.</summary>
+        /// <summary>Open one channel for this source with optional kept-send settings. The channel is named by the source's
+        /// GUID and name; priority is ignored. Throws <see cref="System.ArgumentException"/> when that name is already open
+        /// or too long for the 512-byte channel key, and <see cref="System.ArgumentOutOfRangeException"/> when
+        /// <paramref name="maxBytes"/> is outside 0 to 8,192. Opened inside a Volund callback, it receives from when the
+        /// callback returns. Dispose before reusing its name.</summary>
         public static Channel Open(Source owner, int maxBytes, Action<ChannelMessage> received, ChannelOptions options)
         {
             Api.Require(ServiceNames.PeerChannel);

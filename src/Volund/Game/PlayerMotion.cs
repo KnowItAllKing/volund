@@ -48,8 +48,8 @@ namespace Volund
             out MotionLease lease, Func<bool> tryPay = null) =>
             MotionDriver.TryStart(player, source, step, ended, out lease, tryPay);
 
-        /// <summary>Start a portable controller. Started carries a live lease. EndedImmediately was admitted
-        /// and its end notification already ran. Refused carries the admission reason.</summary>
+        /// <summary>Start a portable controller. Started carries a live lease. EndedImmediately was admitted and has already
+        /// ended; its end callback, if given, has run. Refused carries the admission reason.</summary>
         public static Contracts.StartResult<MotionLease> Start(Player player, Source source, Contracts.Step step,
             Action<MotionEnd> ended, Func<bool> tryPay = null) =>
             MotionDriver.Start(player, source, step, ended, tryPay);
@@ -133,6 +133,7 @@ namespace Volund
         /// False when the lease is not active, when called from inside a Volund callback (a step, a wind sample), or when
         /// the player cannot be read; a lease that may no longer hold the player is ended then (its end callback runs).
         /// <see cref="MotionFrame.Dt"/> is the fixed step.
+        /// The frame's contacts and wind stay valid only until the next measurement or physics step; copy what you keep.
         /// </summary>
         public bool TryMeasure(out MotionFrame frame) => MotionDriver.TryMeasure(this, out frame);
 
@@ -141,7 +142,8 @@ namespace Volund
         public void Dispose() => MotionDriver.Release(this);
     }
 
-    /// <summary>What a step asks for this tick. Create with <see cref="Walk"/>, <see cref="Drive"/> or <see cref="Finish"/>.</summary>
+    /// <summary>What a step asks for this tick. Create with <see cref="Walk"/>, <see cref="Drive"/> or
+    /// <see cref="Finish"/>; a default value acts as Finish.</summary>
     public readonly struct MotionCommand
     {
         /// <summary>Pass as <c>friction</c> to <see cref="Drive"/> to leave the game's own body friction for this tick.</summary>
@@ -263,8 +265,9 @@ namespace Volund
     }
 
     /// <summary>
-    /// Measurements for one step, taken in the game's walking or swimming branch after the preceding physics step
-    /// (contacts and velocity are that step's result). Read-only; valid only during the call it was passed to.
+    /// Measurements for one step or one <see cref="MotionLease.TryMeasure"/>, taken after the preceding physics step
+    /// (contacts and velocity are that step's result). Read-only. Contacts and wind share Volund's storage: in a step,
+    /// read them during the call; from TryMeasure, before the next measurement or physics step.
     /// </summary>
     public readonly struct MotionFrame
     {

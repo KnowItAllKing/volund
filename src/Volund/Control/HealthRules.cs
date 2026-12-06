@@ -13,7 +13,8 @@ namespace Volund
         FallBeforeShields
     }
 
-    /// <summary>Victim and attacker are Characters in game and test subjects off game. Kind uses the game's HitType name.</summary>
+    /// <summary>Victim and attacker are Characters in game and test subjects off game. Kind uses the game's HitType name.
+    /// A cause you construct holds whatever you pass.</summary>
     public readonly struct DamageCause
     {
         /// <summary>Character receiving the hit.</summary>
@@ -26,7 +27,8 @@ namespace Volund
         public readonly short ToolTier;
         /// <summary>Whether the native hit carries an attacker ID, including an unloaded attacker.</summary>
         public readonly bool HasAttacker;
-        /// <summary>Identity assigned on receipt and retained through corpse creation.</summary>
+        /// <summary>Identity assigned on receipt. The death record keeps it, and copies it to the corpse when this machine
+        /// owns the corpse.</summary>
         public readonly Guid HitId;
         /// <summary>Optional marker supplied with a direct hit.</summary>
         public readonly string Marker;
@@ -37,9 +39,10 @@ namespace Volund
         /// <summary>An attackerless hit outside a status tick.</summary>
         public bool IsEnvironmental => !HasAttacker && !IsStatusTick;
 
-        /// <summary>Skill carried by the hit, or empty.</summary>
+        /// <summary>Skill carried by the hit, or empty. Empty in the game whenever damage credit is unavailable. Null on a
+        /// default value.</summary>
         public readonly string Skill;
-        /// <summary>Player ID attributed by the owner, or zero.</summary>
+        /// <summary>Player ID attributed by the owner, or zero. Zero in the game whenever damage credit is unavailable.</summary>
         public readonly long CreditPlayerId;
 
         /// <summary>Create a cause for an off-game rule or test.</summary>
@@ -84,15 +87,21 @@ namespace Volund
             Payment = pay == null ? null : new Control.ConsumerFunc<bool>(pay);
         }
 
-        /// <summary>Pay from worn item records after the rule callback returns and ownership is rechecked.</summary>
+        /// <summary>Pay from worn item records after the rule callback returns, at Final or FallBeforeShields. Ignored at
+        /// BeforeResistance, when <paramref name="remaining"/> is not below the current amount, or when the edit does not
+        /// commit. Ownership is checked again before and after the commit.</summary>
         public static DamageChange PaidByEquipment(float remaining, EquipmentEdit edit) =>
             new DamageChange(remaining, null, equipment: edit ?? throw new ArgumentNullException(nameof(edit)));
 
         /// <summary>Leave the current amount for the next rule.</summary>
         public static DamageChange Keep => default;
-        /// <summary>Replace positive incoming damage with a finite nonnegative amount. Zero absorbs the hit.</summary>
+        /// <summary>Replace positive incoming damage with a finite nonnegative amount. Zero absorbs the hit. Any other
+        /// amount is ignored. After an earlier rule's debit was accepted for this hit, a replacement can only lower the damage.</summary>
         public static DamageChange Replace(float amount) => new DamageChange(amount, null);
-        /// <summary>At Final or FallBeforeShields, reduce damage after an accepted debit. An optional receipt reports whether the hit reached its write or was fully mitigated.</summary>
+        /// <summary>At Final or FallBeforeShields, reduce damage after an accepted debit. Ignored, without calling
+        /// <paramref name="pay"/>, at BeforeResistance or when <paramref name="remaining"/> is not below the current amount.
+        /// <paramref name="settled"/> runs only after an accepted debit and reports whether the hit reached its write or
+        /// was fully mitigated.</summary>
         public static DamageChange Paid(float remaining, Func<bool> pay, Action<bool> settled = null) =>
             new DamageChange(remaining, pay ?? throw new ArgumentNullException(nameof(pay)), settled);
     }

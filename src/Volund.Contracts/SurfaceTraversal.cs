@@ -17,7 +17,8 @@ namespace Volund.Contracts
         Dodge = 4,
         /// <summary>Build input.</summary>
         Build = 8,
-        /// <summary>Tool input.</summary>
+        /// <summary>Using an item on an interactable: the use-on action, and item use while hovering one. Item use from the
+        /// inventory is not blocked.</summary>
         Tool = 16,
         /// <summary>Interaction input.</summary>
         Interact = 32,
@@ -73,9 +74,11 @@ namespace Volund.Contracts
         /// <summary>Whether the last pivot clearance check permitted the camera to use the displayed head.</summary>
         bool CameraClear { get; }
         /// <summary>Place the boots at a world-space position in metres with outward unit normal and unit facing tangent.
-        /// Expiry is an absolute time in ZNet seconds, shared with observers.</summary>
+        /// Expiry is an absolute time in ZNet seconds after which observers stop showing the pose; this machine keeps
+        /// showing it until Clear or the end of the hold. The game ignores it inside a Volund callback.</summary>
         void Place(Vector3 feet, Vector3 normal, Vector3 facing, double expiry);
-        /// <summary>Drop the published pose and restore the rig. The hold and its input remain active for another Place.</summary>
+        /// <summary>Drop the published pose and restore the rig. The hold and its input remain active for another Place.
+        /// The game ignores it inside a Volund callback.</summary>
         void Clear();
     }
 
@@ -103,11 +106,13 @@ namespace Volund.Contracts
     {
         /// <summary>World-space capsule centre at the end of the standing route, in metres.</summary>
         Vector3 Destination { get; }
-        /// <summary>World height of the crossing leg of the route in metres.</summary>
+        /// <summary>World height of the crossing leg of the route in metres. A walk-on route has no crossing leg: this is
+        /// the capsule centre's height when the route was planned.</summary>
         float CrossingHeight { get; }
         /// <summary>Recheck ownership, fixed support and room to stand. Grounded means fresh native
         /// walkable contact on the selected collider, its fixed support group or the neighbouring terrain at a seam.
-        /// When only a character blocks the destination, the measured centre is still available.</summary>
+        /// When only a character blocks the destination, the measured centre is still available. A route from a read-only
+        /// survey always reports grounded false.</summary>
         bool Measure(out Vector3 center, out bool grounded);
         /// <summary>Sweep the current upright capsule along the proposed world-space displacement, in metres.</summary>
         bool ClearStep(Vector3 displacement);

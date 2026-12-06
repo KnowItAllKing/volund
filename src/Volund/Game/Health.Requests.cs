@@ -106,7 +106,8 @@ namespace Volund
             return ReceivedLedger(data);
         }
 
-        /// <summary>On the server, append the entries from a victim or corpse record, including in unloaded zones.</summary>
+        /// <summary>On the server, append the entries from a victim or corpse record, including in unloaded zones: full
+        /// entries for a corpse or a victim the server owns, otherwise the summary rows. Returns 0 for a null list.</summary>
         public static int ReadContributions(ObjectKey key, List<Contribution> into) => ServiceGate.Run(CreditService,
             "reading server contribution data", () =>
             {
@@ -161,7 +162,10 @@ namespace Volund
             return requests.Accept(owner, gate);
         }
 
-        /// <summary>Ask the loaded owner to submit a hit. The router returns one final answer within its five-second deadline.</summary>
+        /// <summary>Ask the loaded owner to submit a hit. <paramref name="answered"/> runs once, on a later Volund update,
+        /// with the final answer; with none by five seconds it gets <see cref="OwnerAnswerKind.NoAnswer"/> on the next
+        /// update. A refusal found on this machine (invalid hit or credit, or credit too large) is answered on the next
+        /// update. <paramref name="answered"/> must not be null.</summary>
         public static OwnerRequestTicket RequestHit(Character target, HitData hit, CreditTag credit, Action<OwnerAnswer> answered)
         {
             string refusal = null;

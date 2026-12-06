@@ -59,7 +59,10 @@ namespace Volund.Game
             return view && CreatureBodies.Valid.Call(view) ? CreatureBodies.ViewData.Call(view) : null;
         }
 
-        /// <inheritdoc/>
+        /// <summary>Place the boots at a world-space position in metres with outward unit normal and unit facing tangent.
+        /// Expiry is an absolute time in ZNet seconds: other players stop showing the pose after it, while this player keeps
+        /// showing it until Clear or the end of the frame. Ignored from inside a Volund callback, and when normal and facing
+        /// are not perpendicular unit vectors or expiry is not finite.</summary>
         public void Place(N feet, N normal, N tangent, double expiry)
         {
             try
@@ -153,7 +156,8 @@ namespace Volund.Game
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>Drop the published pose and restore the rig. The frame and its input remain active for another Place.
+        /// Ignored from inside a Volund callback.</summary>
         public void Clear()
         {
             if (IsActive && useVisual && !Callbacks.Guard.InCallback) ClearSafely();

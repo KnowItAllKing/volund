@@ -15,7 +15,8 @@ namespace Volund
         Fire,
         /// <summary>The game applied the hit's spirit channel.</summary>
         Spirit,
-        /// <summary>The game applied the hit's poison channel.</summary>
+        /// <summary>The game processed the hit's poison channel. Attribution moves only when this dose became the poison's
+        /// remaining damage; a weaker dose leaves it unchanged.</summary>
         Poison
     }
 }

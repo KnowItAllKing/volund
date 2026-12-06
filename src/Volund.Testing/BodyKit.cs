@@ -80,7 +80,8 @@ namespace Volund.Testing
         public int Stack { get => _adapter.Stack; set => _adapter.Stack = value; }
         /// <summary>Body whose leases and callbacks this kit drives.</summary>
         public BodySubject Subject { get; }
-        /// <summary>Request a lease on the scripted body using the supplied step and end callbacks.</summary>
+        /// <summary>Request a lease on the scripted body using the supplied step and end callbacks. The lease starts
+        /// dormant: activate it before ticking.</summary>
         public BodyLease Claim(Source source, System.Func<BodyFrame, float, Vector3> step, System.Action<MotionEnd> ended)
         {
             if (!_adapter.Held) _adapter.ClaimedStack = _adapter.Stack;
@@ -100,7 +101,8 @@ namespace Volund.Testing
         public int Writes => _adapter.Writes;
         /// <summary>Simulated velocity in world metres per second.</summary>
         public Vector3 Velocity => _adapter.Velocity;
-        /// <summary>Run one fixed step of the specified duration in seconds.</summary>
+        /// <summary>Run one fixed step of the specified duration in seconds. True means the step handled an active lease,
+        /// not that a velocity was written: check Writes or CommandsApplied.</summary>
         public bool Tick(float dt)
         {
             try { return Subject.FixedStep(dt); }

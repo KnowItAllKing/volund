@@ -29,7 +29,8 @@ namespace Volund
         ListenerEnded
     }
 
-    /// <summary>A final answer or a separate best-effort end notification.</summary>
+    /// <summary>A final answer or a separate best-effort end notification. A default value reads as Admitted, with an
+    /// empty RequestId and null Reply and Reason.</summary>
     public readonly struct OwnerAnswer
     {
         internal OwnerAnswer(Guid id, OwnerAnswerKind kind, long seen = 0, string reason = "", byte[] reply = null, PeerConnection connection = default)
@@ -59,9 +60,11 @@ namespace Volund
         internal readonly byte[] Reply;
         internal readonly string Reason;
         private OwnerVerdict(bool accept, byte[] reply, string reason) { Accepted = accept; Reply = reply; Reason = reason; }
-        /// <summary>Accept with up to 512 reply bytes.</summary>
+        /// <summary>Accept, with an optional reply of at most 512 bytes. A longer reply is not rejected here; the request is
+        /// then answered Refused with reason "Handler failed".</summary>
         public static OwnerVerdict Admit(byte[] reply = null) => new OwnerVerdict(true, reply, null);
-        /// <summary>Refuse with a reason of up to 512 UTF-8 bytes.</summary>
+        /// <summary>Refuse with a reason of at most 512 UTF-8 bytes; null sends an empty reason. A longer reason is not
+        /// rejected here; the request is then answered Refused with reason "Handler failed".</summary>
         public static OwnerVerdict Refuse(string reason) => new OwnerVerdict(false, null, reason);
     }
 
@@ -82,7 +85,7 @@ namespace Volund
         /// connection the request arrived on, or the host's own for its local requests. The default on a client owner,
         /// which has no connection of its own to another client; use <see cref="From"/> there.</summary>
         public PeerConnection Connection { get; }
-        /// <summary>World-session identifier.</summary>
+        /// <summary>Key of the target object, as given to <c>OwnerRequests.Send</c>.</summary>
         public ObjectKey Target { get; }
         /// <summary>Local Character, ItemDrop or testing incarnation.</summary>
         public object Body { get; }
@@ -105,7 +108,9 @@ namespace Volund
         }
         /// <summary>Request identifier.</summary>
         public Guid Id { get; }
-        /// <summary>Waiting for a final answer.</summary>
+        /// <summary>True until the final answer is decided. It turns false just before <c>answered</c> runs; inside a Volund
+        /// callback, <c>answered</c> runs when that callback returns. A request rejected during an outage stays pending until
+        /// it is answered Unavailable on the next update.</summary>
         public bool Pending { get; internal set; } = true;
         /// <summary>Finish a pending request as <see cref="OwnerAnswerKind.Unavailable"/> and drop its end listener.
         /// <c>answered</c> runs during this call, or when the current Volund callback returns. A request rejected during an

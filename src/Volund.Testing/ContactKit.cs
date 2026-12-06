@@ -16,7 +16,8 @@ namespace Volund.Testing
         private readonly ContactListeners _listeners;
         /// <summary>Create a contact dispatcher with no listeners.</summary>
         public ContactKit() { _listeners = new ContactListeners(_guard, _ => { }); }
-        /// <summary>Register a contact listener. Dispose the handle to stop listening.</summary>
+        /// <summary>Register a contact listener. Dispose the handle to stop listening. A second listener with the same
+        /// source is ignored, and the first stays installed.</summary>
         public IDisposable Watch(Source source, Action<PlayerBodyContact> callback) => _listeners.Add(source, callback);
         /// <summary>Report the beginning of a contact with the supplied relative speed.</summary>
         public void Enter(object other, float relativeSpeed) =>

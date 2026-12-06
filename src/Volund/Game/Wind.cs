@@ -82,7 +82,7 @@ namespace Volund
         /// already at the source's airborne speed and got no extra push.</summary>
         public int AirTicks { get; internal set; }
 
-        /// <summary>Removes the source; it stops pushing from the next tick.</summary>
+        /// <summary>Removes the source. It stops pushing at once; a sample already running still counts.</summary>
         public void Dispose() => Game.WindDriver.Remove(this);
     }
 
@@ -121,14 +121,16 @@ namespace Volund
         /// Scales the wind source <paramref name="wind"/> (its GUID and name) by <paramref name="factor"/> for
         /// <paramref name="player"/> only, on both paths: the game's own walking and a controller's frame. Default 1;
         /// several registrations on the same pair multiply; disposing the handle restores the rest. Other sources and
-        /// other players are untouched.
+        /// other players are untouched. Throws for a null or destroyed player, or an invalid owner or wind source.
         /// </summary>
         public static WindScale ScaleFor(Source owner, Player player, Source wind, float factor) =>
             Game.WindDriver.Scale(owner, player, wind, factor);
 
         /// <summary>
-        /// Sum of every active source at <paramref name="position"/> for <paramref name="player"/>, m/s² (no stance
-        /// factor). Zero from inside a Volund callback (a wind sample cannot sample wind) and while Volund is unloading.
+        /// Sum of every active source at <paramref name="position"/> for <paramref name="player"/>, m/s², with per-player
+        /// scaling and no stance factor. Volund passes <paramref name="player"/> to each sample as given, without checking
+        /// it. Zero while the wind service is unusable, from inside a Volund callback (a wind sample cannot sample wind) and
+        /// while Volund is unloading.
         /// </summary>
         public static Vector3 SampleAt(Player player, Vector3 position) => Game.WindDriver.SampleAt(player, position);
     }

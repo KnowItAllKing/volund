@@ -17,7 +17,7 @@ The last section maps each part of the game adapter that only a game can exercis
    - `TryApply(RecordSubject.Character(localPlayerId), g, _ => new byte[] { 7 })` returns `Applied`. `TryRead` returns bytes `{ 7 }` at revision 1.
    - `RequestOwn` answers on a later frame than the call, with bytes `{ 7 }`, revision 1 and `WorldUid == ZNet.instance.GetWorldUID()`.
    - After `ZNet.instance.Save(true)`, logout to the menu and a reload of the same world, `TryRead` returns `{ 7 }` at revision 1.
-   - In sector (255,255) the number of vehicles equals rows plus latches. Each is persistent, positioned exactly at Storage and owned by `ZDOMan.GetSessionID()` after the reload.
+   - In sector (255,255) the number of vehicles equals rows plus latches plus the store's one keeper. The run adds exactly one vehicle, the one for its own scope. Each is persistent, positioned exactly at Storage and owned by `ZDOMan.GetSessionID()` after the reload.
    - On a Steam host, the saved binding equals the host's Steam ID without the `Steam_` prefix: a second grant through the subject overload returns `Applied`, and a `Rebind` to `"Steam_" + id` followed by a grant returns `Refused`.
 
 2. **`records.local.no-save`**
@@ -67,7 +67,7 @@ The last section maps each part of the game adapter that only a game can exercis
      - The first record reads revision 3, the second reads its saved bytes, the third has no record.
      - The log has one `copies of` line per subject: `kept revision 3`, `kept one of 2 identical copies at revision N`, and `2 differing copies share revision N, so none is used`.
      - The log has one `"set aside 5 saved objects"` line, then five `set-aside object` lines whose base64 decodes to each object's saved bytes.
-     - Repeat with the objects saved in the reverse order. The same records load and the same lines appear.
+     - Repeat with the objects saved in the reverse order. The same records load, the same `copies of` lines appear, and the set-aside lines carry the same payloads, possibly in a different order and numbering within a subject.
      - After the next save the five set-aside objects are gone, and a restart logs none of these lines.
 
 9. **`server.records.restart`**
@@ -85,22 +85,22 @@ The last section maps each part of the game adapter that only a game can exercis
 12. **`server.records.own-read`**
     - `RequestOwn` returns the character's bytes.
     - `RequestWorld` returns bytes for a scope registered with `WorldRecordPublic = true`, and null for a scope without it.
-    - Change the client's reported account to trigger refusals. Six refused reads within ten seconds produce exactly one `"refused character access"` warning on the server.
+    - Rebind the server's record to a different account ID, then repeat six own reads from the original connection within ten seconds. Each returns null, and the server logs exactly one `"refused character access"` warning.
 
 13. **`server.records.forged-subject`**
     - On Steam, the client writes another player ID on its own character, where the server reads it. That ID already has a record bound to another account.
     - `RequestOwn` returns null. `TryApply(connection, ...)` returns `Refused` and its callback does not run. The bound record keeps its revision and bytes.
 
 14. **`server.latch.once`**
-    - The server registers the scope with `ClientLatchKeys = { "k", "k2", "k3", "k5", "k6", "k6r", "k7" }` and `ClientLatchPrefixes = { "race.", "hold." }`, and a second scope with `ClientLatchPrefixes = { "hold." }`.
+    - The server registers the scope with `ClientLatchKeys = { "k", "k2", "k3", "k5", "k6", "k6r", "k7", <64 ASCII "a"> }` and `ClientLatchPrefixes = { "race.", "hold." }`, a second scope with `ClientLatchPrefixes = { "hold." }`, and a third scope with `ClientLatchKeys = { "cap1", "cap2" }`.
     - `RequestLatch("k", 0)` returns `Latched`, then `AlreadyLatched` with the client's own player ID.
     - `RequestLatch("k2", 2)` returns `Claimed` with `RemainingSeconds` of 2 s at most, measured when the answer was made. `CommitLatch("k2")` returns `Latched`.
     - `RequestLatch("k3", 0.5f)` returns `Claimed`. `CommitLatch("k3")` sent 1 s later returns `Refused`.
-    - `RequestLatch("race.1", 0)` returns `Latched`. `"Race.1"`, `"other"` and a 65-byte key return `Refused`. A listed 64-byte key works.
+    - `RequestLatch("race.1", 0)` returns `Latched`. `"Race.1"`, `"other"` and a 65-byte key return `Refused`. The listed 64-byte key works.
     - `RequestLatch("k5", 1e30f)` returns `Claimed` with `RemainingSeconds` of at most 60. The server's `TryLatch("k5", 1)` returns `Busy` at 59 s and `Latched` at 61 s.
-    - The server's reservation. A client claims `k6` for 5 s, the server's `TryLatch("k6", 1)` returns `Busy`, and the client releases. 10 s later another client's `RequestLatch("k6", 30)` returns `Busy` with holder 0, and the server's `TryLatch("k6", 1)` returns `Latched`. A release shortens the reservation to the release plus 60 s: on `k6r` a client claims for 5 s, the server's `TryLatch` returns `Busy`, and the client releases at once; 60.5 s after the release answer, and less than 64.5 s after the claim was sent (so before the claim's own end plus 60 s), a client's `RequestLatch("k6r", 30)` returns `Claimed`. Were the reservation not shortened, that request would get `Busy` with holder 0. On `k7` (listed like `k6`): a client claims for 5 s, the server's `TryLatch` returns `Busy`, the server never asks again, and 66 s after the claim another client's `RequestLatch("k7", 30)` returns `Claimed` and its `CommitLatch` returns `Latched`.
+    - The server's reservation. A client claims `k6` for 5 s, the server's `TryLatch("k6", 1)` returns `Busy`, and the client releases. 10 s later the same client's `RequestLatch("k6", 30)` returns `Busy` with holder 0, and the server's `TryLatch("k6", 1)` returns `Latched`. A release shortens the reservation to the release plus 60 s: on `k6r` a client claims for 5 s, the server's `TryLatch` returns `Busy`, and the client releases at once; 60.5 s after the release answer, and less than 64.5 s after the claim was sent (so before the claim's own end plus 60 s), a client's `RequestLatch("k6r", 30)` returns `Claimed`. Were the reservation not shortened, that request would get `Busy` with holder 0. On `k7` (listed like `k6`): a client claims for 5 s, the server's `TryLatch` returns `Busy`, the server never asks again, and 66 s after the claim the same client's `RequestLatch("k7", 30)` returns `Claimed` and its `CommitLatch` returns `Latched`.
     - Sixteen concurrent claims on `hold.` keys, eight in each scope, return `Claimed`. The seventeenth returns `Refused`. After the client disconnects and rejoins, sixteen claims succeed again.
-    - With 4095 latches in a scope, one client latch succeeds and the next returns `Refused`.
+    - The server fills the third scope with 4095 latches. The client's `RequestLatch("cap1", 0)` then returns `Latched`, and `RequestLatch("cap2", 0)` returns `Refused`.
     - After a restart, `TryLatch("k", 9)` and `TryLatch("k2", 9)` return `AlreadyLatched` with the original holders.
 
 15. **`server.worldkeys.protect`**
@@ -123,6 +123,7 @@ The last section maps each part of the game adapter that only a game can exercis
     - Off-game on .NET 10 the comparison takes 22 ms for the unchanged save and 82 ms when every record changed, and the sweep about 27 ns per live object. Record the in-game numbers against the owner's budget.
 
 18. **`server.records.fail-closed`**
+    - Current coverage: the scenario runs on a dedicated server and exercises the sync, destroy and route faults of the second bullet. It then fails on purpose. The startup flag, the data and link faults, and the listen-host bullets below cannot yet be run.
     - Start with a test flag that makes one filter hook fail to install. `Api.GetStatus("server-records")` is disabled. `ServerRecords.Register` throws `ServiceUnavailableException`. The vehicle prefab is not registered. After a save of an untouched fixture world, the vehicle count and payloads are unchanged and no new vehicle exists.
     - Separately, make each installed filter throw once (the sync postfix, the destroy prefix, the route prefix, the data prefix and the link postfix). Each time: the affected send, notice, call, data or link omits every private ID; the next peer send runs; other services stay available; the fault is logged once; status is disabled; the next save still repairs a tampered record.
     - On a listen host after such a fault, return to the menu and load another world that holds records. A client near Storage receives no vehicle, and the prefab is registered.
@@ -133,7 +134,7 @@ The last section maps each part of the game adapter that only a game can exercis
     - **A host switching worlds.** Without any fault, load world one, return to the menu and load world two. A grant in world two followed by a save is present after a reload of world two, and world one's records are unchanged after a reload of world one. The save handler repairs only the world that is loaded.
 
 19. **`server.records.log-flood`**
-    - Prepare a save made with Volund's records disabled that holds 20,000 objects at Storage with the vehicle prefab and no fields, 20 vehicles with 60,000-byte undecodable payloads, and three pairs of latch objects for one key with different holders.
+    - Prepare a save made with Volund's records disabled that holds 20,000 objects at Storage with the vehicle prefab and no fields, 20 vehicles with 60,000-byte undecodable payloads, and three pairs of latch objects, each pair for its own key with two different holders.
     - Load it with Volund. Every line Volund writes for this load is printable ASCII, there are at most 1,000 such lines, and their total length is at most 1,048,576 characters.
     - The first line reads `set aside 20026 saved objects` (20,000 + 20 + 3 × 2). The last line reads `the log limit of 1048576 bytes and 1000 lines per world load was reached` with the number of lines left out. No line here is cut by the byte limit: the empty objects are listed first and use up the line limit with short lines.
     - Separately, load a save that holds only the 20 vehicles with 60,000-byte undecodable payloads. The first line reads `set aside 20 saved objects`. The payloads exceed the byte limit after a few whole lines: those lines carry each payload in full, the next ends `Cut at the per-load limit.` and carries a prefix of its payload, and the last line reads the log limit line with the number of lines left out. The total stays within 1,048,576 characters.

@@ -8,7 +8,7 @@ namespace Volund.Contracts
         /// <summary>The movement branch requested by the controller.</summary>
         public enum Kinds
         {
-            /// <summary>Default command.</summary>
+            /// <summary>Default command. Returned from a step, it ends the lease like Finish.</summary>
             None = 0,
             /// <summary>Let the native branch run.</summary>
             Walk,

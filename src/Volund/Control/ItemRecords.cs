@@ -46,9 +46,11 @@ namespace Volund
     {
         /// <summary>Transfer the record and its declared companion keys.</summary>
         Carry,
-        /// <summary>Veto the upgrade before unequipping or consuming ingredients.</summary>
+        /// <summary>Veto the upgrade before unequipping or consuming ingredients. Applies whenever the item carries this
+        /// record, in any version.</summary>
         Refuse,
-        /// <summary>Allow the upgrade and discard the recognized version of the record.</summary>
+        /// <summary>Allow the upgrade and discard the recognized version of the record with its companion keys. A record of
+        /// another version is carried.</summary>
         Drop
     }
 
@@ -96,7 +98,8 @@ namespace Volund
             return ItemResult.Ok;
         }
 
-        /// <summary>Release this schema and its subscriptions. Stored item data survives disposal.</summary>
+        /// <summary>Release this schema, its subscriptions and its fixed stats. Stored item data survives disposal. Call on
+        /// the session's thread; inside a Volund callback the release happens when the callback returns. Idempotent.</summary>
         public void Dispose() => Session.Guard.Defer(() =>
         {
             if (!Active) return;
@@ -107,7 +110,10 @@ namespace Volund
         });
     }
 
-    /// <summary>Changes observed on a locally owned inventory.</summary>
+    /// <summary>Changes observed on the local player's own inventory and equipment; in the game, containers raise no
+    /// events. Entered, Left, Equipped and Unequipped compare observations taken at Volund updates: a change undone
+    /// between two observations is not reported, and the first observation after a schema registers or the local player
+    /// changes can report Entered for items already there.</summary>
     public enum ItemEventKind
     {
         /// <summary>A recorded item appeared in the bag.</summary>
@@ -162,7 +168,9 @@ namespace Volund
     {
         internal ItemRecord Schema;
         internal object Template;
-        /// <summary>Return a distinct unit when native stack matching could discard its instance fields.</summary>
+        /// <summary>Return a distinct unit when native stack matching could discard its instance fields. When true, the
+        /// unit joins no stack: the commit needs an empty cell, or the cell of a second stack it consumes completely, and
+        /// returns Full otherwise.</summary>
         public bool RequireOwnSlot { get; set; }
         internal ReturnedItem() { }
     }
@@ -201,7 +209,9 @@ namespace Volund
             Values = (string[])values.Clone();
         }
 
-        /// <summary>Validate every equipped snapshot before publishing any record. Retry is harmless.</summary>
+        /// <summary>Validate every equipped snapshot before publishing any record. Retry is harmless. The snapshots must be
+        /// distinct, captured while equipped, still equipped and unchanged, and in the same locally owned inventory. A null
+        /// payload removes that record.</summary>
         public ItemResult Commit() => Items[0]?.Schema.Session.CommitEquipment(this) ?? ItemResult.Invalid;
     }
 
@@ -223,12 +233,23 @@ namespace Volund
         internal bool Enabled;
         internal ItemSession(CallbackGuard guard) { Guard = guard; }
         internal bool Ready => Thread.CurrentThread.ManagedThreadId == _thread && Enabled && (Health == null || Health.Usable) && !Guard.ShutdownPending;
-        /// <summary>Register a versioned record with the original callback signature.</summary>
+        /// <summary>Register a versioned record with the original callback signature, no companion keys and
+        /// <see cref="UpgradePolicy.Carry"/>. The rules of the full overload apply.</summary>
         public ItemResult Register(Source source,int version,out ItemRecord schema,Func<string,string,bool> merge,
             Func<string,int,bool> split,Func<string,string,bool> equip,Action<ItemEvent> events) =>
             Register(source,version,out schema,merge,split,equip,events,null,UpgradePolicy.Carry);
 
-        /// <summary>Register one schema. A merge accepts keeping the destination payload. A split accepts copying the payload to the requested count. Returning false from equip vetoes the attempt.</summary>
+        /// <summary>Register one schema on the session's thread, outside Volund callbacks (Busy there). Returns Invalid
+        /// unless <paramref name="source"/> is valid, <paramref name="version"/> is at least 1, no active schema has the same
+        /// plugin GUID and source name, and each companion key is nonempty, outside <c>volund.item/</c> and unclaimed by
+        /// another schema.
+        /// Merge receives the source and destination payloads; either is null when that stack has no record. Returning true
+        /// accepts keeping the destination payload. Without a merge callback, stacks merge only when their stored values are
+        /// identical. Split receives the payload and the number of units leaving the stack (split off, or consumed by a
+        /// partial Commit); returning true accepts copying the payload to them. Without a split callback, splits are allowed.
+        /// Equip receives the payload and a slot: the game passes <c>equip</c>, the kit the slot the test names. Returning
+        /// false from equip vetoes the attempt. A callback that throws vetoes too. Callbacks can run more than once per
+        /// operation.</summary>
         public ItemResult Register(Source source, int version, out ItemRecord schema, Func<string,string,bool> merge = null,
             Func<string,int,bool> split = null, Func<string,string,bool> equip = null, Action<ItemEvent> events = null, string[] ownedKeys = null, UpgradePolicy upgrade = UpgradePolicy.Carry)
         {
@@ -267,7 +288,10 @@ namespace Volund
 
         /// <summary>Override per-unit weight and final armour (including quality and world-level scaling)
         /// of every item with this prefab name. Registration lasts until the schema is disposed.
-        /// Returns Unusable if the optional stat hooks are unavailable. Item records remain independent.</summary>
+        /// Returns Unusable if the optional stat hooks are unavailable. Item records remain independent.
+        /// <paramref name="prefab"/> is the exact prefab object name; weight and armour must be finite and not negative
+        /// (Invalid). One active schema owns each name: another schema gets Refused, and the owner may replace its values.
+        /// Busy inside a Volund callback.</summary>
         public ItemResult SetFixedStats(ItemRecord schema, string prefab, float weight, float armour)
         {
             if (!FixedStatsEnabled || !Ready || schema?.Session != this || !schema.Active) return ItemResult.Unusable;
@@ -336,7 +360,13 @@ namespace Volund
             Commit(operation,first,value,second,secondValue,consume,returnTemplate,allowEquippedDestination,null,null);
 
         /// <summary>Replace one or two payloads (null removes a record), optionally consume from the second
-        /// stack and return one copy of a captured template. Operation ids are scoped to the provider session.</summary>
+        /// stack and return one copy of a captured template. Operation ids are scoped to the provider session.
+        /// <paramref name="operation"/> must not be empty; only a successful commit spends it. The snapshots must be of
+        /// distinct stacks in the same locally owned inventory; only <paramref name="first"/> may be equipped, and only with
+        /// <paramref name="allowEquippedDestination"/>. Each companion-key dictionary may hold only keys its operand's schema
+        /// claimed (Refused otherwise); a null value removes the key. Consuming is refused when the second stack carries
+        /// custom data other than its record and its schema's companion keys; consuming part of it also needs its split
+        /// callbacks' consent.</summary>
         public ItemResult Commit(Guid operation, ItemRef first, string value, ItemRef second = null,
             string secondValue = null, int consume = 0, ReturnedItem returnTemplate = null, bool allowEquippedDestination = false, Dictionary<string,string> firstKeys = null, Dictionary<string,string> secondKeys = null)
         {

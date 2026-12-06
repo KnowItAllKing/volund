@@ -43,7 +43,8 @@ namespace Volund.Testing
 
         /// <summary>Raw time with small backward corrections held.</summary>
         public double? Now => state.Now;
-        /// <summary>Fixture world time with this client's offset.</summary>
+        /// <summary>This machine's raw world time: the fixture's world time on the server, or this client's time with its
+        /// offset. Null until the machine is admitted.</summary>
         public double? RawNow => state.RawNow;
         /// <summary>Current environment's day length.</summary>
         public long? DayLength => state.DayLength;
@@ -53,28 +54,35 @@ namespace Volund.Testing
         public long? WorldUid => state.WorldUid;
         /// <summary>Whether time and identity are available and the day length is positive.</summary>
         public bool Ready => state.Ready;
-        /// <summary>Fires when combined readiness changes.</summary>
+        /// <summary>Fires on <see cref="Update"/> when combined readiness changes. A server restart delivers false to the
+        /// server's handlers and then starts a new session without them: subscribe again after the restart.</summary>
         public event Action<bool> ReadyChanged
         {
             add => state.Readiness.Add(value);
             remove => state.Readiness.Remove(value);
         }
-        /// <summary>Published times across a reported correction.</summary>
+        /// <summary>Published times across a reported correction. On the server, handlers do not carry over a server
+        /// restart.</summary>
         public event Action<(double Old, double New)> Jumped
         {
             add => state.Jumps.Add(value);
             remove => state.Jumps.Remove(value);
         }
-        /// <summary>Register a sleep limit on this machine.</summary>
+        /// <summary>Register a sleep limit on this machine. As in the game, only the server applies limits.</summary>
         public IDisposable Limit(Source owner, Func<double, double?> latestTarget) => limits.Add(owner, latestTarget);
 
-        /// <summary>Target after limit evaluation. During a callback it updates when that callback returns.</summary>
+        /// <summary>The target from the latest <see cref="SkipTarget"/>, after limits. Limits apply only on the server once it
+        /// has a time; otherwise this is the proposed target. Inside a callback, it holds the proposed target until that
+        /// callback returns. Null after a server restart.</summary>
         public double? LastSkipTarget { get; private set; }
-        /// <summary>Server skip or received local bed-sleep state. Null before admission.</summary>
+        /// <summary>The server's skip flag on the server, or the received local bed-sleep flag on a client. On a client, null
+        /// until it is admitted; on the server, never null.</summary>
         public bool? Active => machine == network.Server ? network.Skipping :
             machine.Connected && machine.HasPeerInfo ? machine.BedSleeping : null;
 
-        /// <summary>Evaluate a proposed target. Read LastSkipTarget after the callback for a deferred evaluation.</summary>
+        /// <summary>Evaluate a proposed target as the server does when a sleep skip starts, and return the result. On a
+        /// client, or before the server has a time, the target comes back unchanged. Inside a Volund callback the target also
+        /// comes back unchanged; read <see cref="LastSkipTarget"/> after the callback returns.</summary>
         public double SkipTarget(double target)
         {
             Evaluate(target, _ => { });
@@ -96,7 +104,8 @@ namespace Volund.Testing
             }
         }
 
-        /// <summary>Deliver queued clock events as a library update would, without advancing time.</summary>
+        /// <summary>Deliver queued clock events as a library update would, without advancing time. Events from a session
+        /// ended by a server restart come first.</summary>
         public void Update()
         {
             while (endedSessions.Count != 0) endedSessions.Dequeue().Deliver();

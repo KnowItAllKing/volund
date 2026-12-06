@@ -9,7 +9,8 @@ namespace Volund
         public object Player { get; }
         /// <summary>The character attached to the other rigidbody.</summary>
         public object Other { get; }
-        /// <summary>Magnitude of the relative velocity at collision entry, in metres per second.</summary>
+        /// <summary>Relative speed at entry, in metres per second: the physics collision's relative velocity for a collision
+        /// entry, or the difference of the two characters' velocities for an overlap entry.</summary>
         public float RelativeSpeed { get; }
         internal PlayerBodyContact(object player, object other, float speed)
         { Player = player; Other = other; RelativeSpeed = speed; }

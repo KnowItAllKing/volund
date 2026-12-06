@@ -73,14 +73,16 @@ namespace Volund
             }
         }
 
-        /// <summary>Request a hold. The payer supplies an atomic debit and its matching refund. The ticket leaves
-        /// <see cref="HoldTicket.Pending"/> (<see cref="HoldOutcomeKind.Committed"/> or <see cref="HoldOutcomeKind.Aborted"/>)
-        /// at most 3P + C after the request when no payment was taken, and at most S + 3P + C + 60 seconds after
-        /// payment, with S the requested seconds and P and C this scope's registered rules; an abort after payment
-        /// refunds once. These are upper bounds; a later release may only lower them. <paramref name="payload"/> is at
-        /// most 1,024 bytes: a null or larger payload returns a ticket already Aborted, and nothing is sent. A target that
-        /// already has an operation in any scope, paid or not, is refused before payment. Tickets live in memory only: if
-        /// the payer process crashes before settling a ticket, the ticket and its callbacks are lost.</summary>
+        /// <summary>Request a hold. The payer supplies an atomic debit and its matching refund. All three callbacks are
+        /// required (ArgumentNullException). When the request fails a local check, outcome runs before this method
+        /// returns. The ticket leaves <see cref="HoldTicket.Pending"/> (<see cref="HoldOutcomeKind.Committed"/> or
+        /// <see cref="HoldOutcomeKind.Aborted"/>) at most 3P + C after the request when no payment was taken, and at
+        /// most S + 3P + C + 60 seconds after payment, with S the requested seconds and P and C this scope's registered
+        /// rules; an abort after payment refunds once. These are upper bounds; a later release may only lower them.
+        /// <paramref name="payload"/> is at most 1,024 bytes: a null or larger payload returns a ticket already
+        /// Aborted, and nothing is sent. A target that already has an operation in any scope, paid or not, is refused
+        /// before payment. Tickets live in memory only: if the payer process crashes before settling a ticket, the
+        /// ticket and its callbacks are lost.</summary>
         public HoldTicket Request(ObjectKey target, byte[] payload, double seconds, Func<bool> tryPay,
             Action<HoldOutcome> refund, Action<HoldOutcome> outcome)
         {
@@ -104,7 +106,9 @@ namespace Volund
             return t;
         }
 
-        /// <summary>Release the requester's own operation, or any local server operation.</summary>
+        /// <summary>Release the requester's own operation, or any local server operation. On the server it ends at once. On a
+        /// requester, true means a release was sent for a ticket still known here: the outcome callback reports how it
+        /// settled.</summary>
         public bool Release(Guid holdId)
         {
             if (closing || disposed) return false;
@@ -119,7 +123,9 @@ namespace Volund
             return true;
         }
 
-        /// <summary>Append this scope's unexpired replicated snapshot and return the number appended.</summary>
+        /// <summary>Append this scope's unexpired replicated snapshot and return the number appended. Returns 0 when the body
+        /// is not loaded here or there is no server connection. The snapshot is this machine's replica: after a release it
+        /// can remain until the clear arrives or its deadline passes.</summary>
         public int Read(ObjectKey target, List<HoldObservation> into)
         {
             if (into == null) throw new ArgumentNullException(nameof(into));
@@ -136,7 +142,9 @@ namespace Volund
                     World.WorldUid, Peers.Server, World.WorldTime, out note);
         }
 
-        /// <summary>Ask for an early authoritative snapshot when a locally owned body carries a live note.</summary>
+        /// <summary>Ask for an early authoritative snapshot when a locally owned body carries a live note. True when the
+        /// request was sent or queued. The server answers only the body's current owner, for the current revision, at most
+        /// once per ResendSeconds.</summary>
         public bool Refresh(ObjectKey target)
         {
             if (!ReadNote(target, out var note) || World.Owner(target) != Peers.Local) return false;

@@ -14,7 +14,9 @@ namespace Volund
     /// </summary>
     public static class TestInput
     {
-        /// <summary>Sets (or with null clears) <paramref name="source"/>'s movement direction. False when the service is unusable.</summary>
+        /// <summary>Sets (or with null clears) <paramref name="source"/>'s movement direction. The direction is stored even
+        /// when the service is unusable; the call then returns false. Also false for an invalid source. Setting again with the
+        /// same GUID and name keeps the first priority; clear it and set it again to change priority.</summary>
         public static bool SetMoveDirection(Source source, Vector3? direction) => Game.TestInputDriver.Set(source, direction);
 
         /// <summary>The direction <paramref name="source"/> set, or null.</summary>

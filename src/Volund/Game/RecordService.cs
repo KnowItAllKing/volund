@@ -15,7 +15,11 @@ namespace Volund
     /// <summary>Server-authoritative progress saved with the current world.</summary>
     public static class ServerRecords
     {
-        /// <summary>Register a scope on every participating machine, on the game thread.</summary>
+        /// <summary>Register a scope on every participating machine, on the game thread. Null options use the defaults.
+        /// Throws <see cref="ServiceUnavailableException"/> while server records or the peer channel is unusable,
+        /// <see cref="ArgumentException"/> for an invalid source, a source with an open scope on this machine, or an invalid
+        /// client latch key or prefix, and <see cref="ArgumentOutOfRangeException"/> for an out-of-range
+        /// <see cref="RecordOptions.MaxBytes"/>.</summary>
         public static RecordScope Register(Source scope, RecordOptions options = null)
         {
             Api.Require(ServiceNames.ServerRecords);
@@ -26,7 +30,12 @@ namespace Volund
     /// <summary>Prefixes reserved for world-key changes originating on the server.</summary>
     public static class WorldKeys
     {
-        /// <summary>Protect a prefix until the registration is disposed.</summary>
+        /// <summary>Protect a prefix until the registration is disposed. Register on the server, on the game thread: the
+        /// server's registrations decide which incoming key changes it refuses. Throws
+        /// <see cref="ServiceUnavailableException"/> while server records is unusable, and <see cref="ArgumentException"/>
+        /// for an invalid owner or a null or blank prefix, or one containing a space.
+        /// Prefixes and incoming keys are lower-cased with the game thread's current culture each time; use prefixes of ASCII
+        /// letters other than I, digits and punctuation, or keep that culture unchanged while the registration is active.</summary>
         public static IDisposable Protect(Source owner, string prefix)
         {
             Api.Require(ServiceNames.ServerRecords);

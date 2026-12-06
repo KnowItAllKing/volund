@@ -53,9 +53,11 @@ namespace Volund
         /// <summary>Platform ID bound to the socket, or empty when unavailable.</summary>
         public string PlatformUser => platformUser ?? "";
         private readonly string platformUser;
-        /// <summary>ID used by the game's lists. Crossplay clients report this ID.</summary>
+        /// <summary>ID used by the game's lists. Crossplay clients report this ID. Empty for the host's own identity.</summary>
         public string ReportedPlatformUser { get; }
-        /// <summary>Transport backend. A refused Steam ticket-check request sends game error 8 before readiness; PlayFab authentication can still be pending.</summary>
+        /// <summary>Transport backend: Steam for a Steam socket when the game runs on Steam, PlayFab for a crossplay socket,
+        /// otherwise Other, as for the host's own identity. A refused Steam ticket-check request sends game error 8 before
+        /// readiness; PlayFab authentication can still be pending.</summary>
         public PeerBackend Backend { get; }
         /// <summary>Player ID reported on a character this connection created and that the server sees it as owning,
         /// or 0 if the server has no such reported character. With a stock Valheim 1.0.32 client, the ID starts at 0
@@ -83,7 +85,8 @@ namespace Volund
     /// <summary>The result of submitting a message to the local transport.</summary>
     public enum SendResult
     {
-        /// <summary>Submitted to the connection.</summary>
+        /// <summary>Submitted to the connection. From ToAll: every destination took it at once, which includes there
+        /// being no destination.</summary>
         Sent,
         /// <summary>Scheduled for the next update, or kept for transmission once outbound queue room returns.</summary>
         Queued,
@@ -92,9 +95,10 @@ namespace Volund
         /// <summary>The peer has not announced a matching version. On a client, also a send to another client before the server
         /// has told this client that client joined (see <c>Peers.Joined</c>).</summary>
         NoPeerSupport,
-        /// <summary>The channel limit was exceeded.</summary>
+        /// <summary>The payload is null or over the channel's limit, or a client's relayed frame would pass 8,128 bytes.</summary>
         TooLarge,
-        /// <summary>The sender's budget was exhausted.</summary>
+        /// <summary>A send limit was reached: room in the destination's socket queue on the server (a frame over 8,128
+        /// bytes never fits), the kept-frame budget, or the server's limit on frames to itself.</summary>
         RateLimited,
         /// <summary>The channel or requested operation is unavailable. Also returned while the peer-channel service is
         /// unusable (a fault or a test outage); frames that arrive meanwhile are dropped without notice or count.</summary>
@@ -170,7 +174,7 @@ namespace Volund
 
     /// <summary>
     /// This machine's peer-channel counters since Volund loaded, read live (<c>Peers.Counters</c>). The same values
-    /// reach the self-check report, which writes counter-only changes at most once a minute. On a client they are that
+    /// reach the self-check report, which writes counter-only changes at most once a minute, and once more when Volund unloads. On a client they are that
     /// client's own counts.
     /// </summary>
     public readonly struct PeerChannelCounters : IEquatable<PeerChannelCounters>
@@ -199,7 +203,7 @@ namespace Volund
         public long ChannelKeptDrops { get; }
         /// <summary>All kept frames sent later (<c>peerKeptSent</c>).</summary>
         public long KeptSent => LibraryKeptSent + ChannelKeptSent;
-        /// <summary>All kept frames dropped before transmission (<c>peerKeptDrops</c>).</summary>
+        /// <summary>All kept frames dropped before transmission, replacements not counted (<c>peerKeptDrops</c>).</summary>
         public long KeptDrops => LibraryKeptDrops + ChannelKeptDrops;
         /// <inheritdoc/>
         public bool Equals(PeerChannelCounters o) => RateDrops == o.RateDrops && RelayDrops == o.RelayDrops &&
@@ -217,12 +221,10 @@ namespace Volund
     }
 
     /// <summary>Optional settings when opening a channel. On the server, kept frames are retried on every Volund update
-    /// and also offered immediately before the game's world sync checks each peer's queue. There consumer channels'
-    /// frames may take at most 2,048 bytes a second of that peer's room (a 4,096-byte burst, and one frame over); the
-    /// library's own replies are exempt and held to their reserve. In the kit's model a consumer flooding a kept channel
-    /// with four 2,000-byte frames a frame lengthens a join's sync by 3 to 7% with this limit, against 19 to 28% without
-    /// it (tests <c>SyncFlushTests.ConsumerFramesBeforeTheSyncStayWithinTheirRate</c> and
-    /// <c>TheFlushLengthensTheSyncByLittleAtEachJoinSize</c>).</summary>
+    /// and also offered immediately before the game's world sync checks each peer's queue, unless that early offer
+    /// failed earlier in the session and was switched off. There consumer channels' frames may take at most 2,048
+    /// bytes a second of that peer's room (a 4,096-byte burst, and one frame over); the library's own replies are
+    /// exempt and held to their reserve.</summary>
     public sealed class ChannelOptions
     {
         /// <summary>Maximum allowed deadline in seconds for a kept server-to-client frame.</summary>
@@ -295,7 +297,8 @@ namespace Volund
             OnDropped = onDropped;
             OnSent = onSent;
         }
-        /// <summary>Send to the world server.</summary>
+        /// <summary>Send to the world server. On the server itself the frame is delivered on the next update and returns
+        /// <see cref="SendResult.Queued"/>, or <see cref="SendResult.RateLimited"/> past 200 frames or 64 KiB a second.</summary>
         public SendResult ToServer(byte[] payload) => Protocol.Send(this, Protocol.Server, payload);
         /// <summary>Send to a peer through the world server. Between clients, <see cref="SendResult.Sent"/> means the
         /// connection to the server accepted the frame; the server can still drop the relay without telling the sender.
@@ -336,16 +339,21 @@ namespace Volund
             Protocol.SendKept(this, connection, payload, keepSeconds, replaceKey, tag);
         internal SendResult ToPeerKept(PeerConnection connection, byte[] payload, double keepSeconds) =>
             Protocol.IsCurrent(connection) ? Protocol.Send(this, connection.Peer, payload, keepSeconds: keepSeconds) : SendResult.NotConnected;
-        /// <summary>Send from the server to each matching remote connection.</summary>
+        /// <summary>Send from the server to each ready remote connection. Returns <see cref="SendResult.Sent"/> when every
+        /// send went at once (also when there is no connection), <see cref="SendResult.Queued"/> when all went and some
+        /// were kept, <see cref="SendResult.Partial"/> when some failed, otherwise the first failure;
+        /// <see cref="SendResult.Unavailable"/> on a client.</summary>
         public SendResult ToAll(byte[] payload) => Protocol.Broadcast(this, payload);
-        /// <summary>Attempt all ready destinations and return each local submission result keyed by peer ID.</summary>
+        /// <summary>Attempt all ready destinations and return each local submission result keyed by peer ID. Returns as
+        /// <see cref="ToAll(byte[])"/> does.</summary>
         public SendResult ToAll(byte[] payload, out System.Collections.Generic.IReadOnlyDictionary<long, SendResult> destinations)
         {
             var results = new System.Collections.Generic.Dictionary<long, SendResult>();
             destinations = new System.Collections.ObjectModel.ReadOnlyDictionary<long, SendResult>(results);
             return Protocol.Broadcast(this, payload, results);
         }
-        /// <summary>Close this registration.</summary>
+        /// <summary>Close this registration. Its name can be opened again at once. Inside a Volund callback the close takes
+        /// effect when the callback returns.</summary>
         public void Dispose() => Protocol.Close(this);
     }
 }

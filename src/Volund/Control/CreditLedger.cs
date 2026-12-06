@@ -7,16 +7,17 @@ using Volund.Contracts;
 
 namespace Volund
 {
-    /// <summary>A player ID and consumer key supplied by the caller on the victim's owner.</summary>
+    /// <summary>A player ID and consumer key supplied with a hit: by the caller on the victim's owner, or for a
+    /// requested hit by the requesting machine, once a credit gate admits it.</summary>
     public readonly struct CreditTag : IEquatable<CreditTag>
     {
         /// <summary>Player to credit.</summary>
         public long PlayerId { get; }
         /// <summary>Consumer that submitted the credit.</summary>
         public Source Source { get; }
-        /// <summary>Consumer marker, up to 64 UTF-8 bytes.</summary>
+        /// <summary>Consumer marker. Submission accepts up to 64 UTF-8 bytes.</summary>
         public string Marker { get; }
-        /// <summary>Create an attribution tag. Submission validates its size before entering damage.</summary>
+        /// <summary>Create an attribution tag. A null marker becomes empty. Sizes are checked only on submission.</summary>
         public CreditTag(long playerId, Source source, string marker = null)
         { PlayerId = playerId; Source = source; Marker = marker ?? string.Empty; }
 
@@ -75,7 +76,8 @@ namespace Volund
         public float Damage { get; }
         /// <summary>Number of observations.</summary>
         public int Count { get; }
-        /// <summary>Inherited coarse total. Count is unknown (zero), and both times give the last whole world second.</summary>
+        /// <summary>A coarse row from the replicated summary: one per player and kind, damage rounded and capped at 65,535,
+        /// both times the last whole world second, Count 0, and no contributor, source key, marker or skill.</summary>
         public bool SummaryOnly { get; }
 
         internal Contribution(long player, ObjectKey key, ContributionKind kind, string source, string marker,
@@ -97,11 +99,12 @@ namespace Volund
         public int VictimPrefab { get; }
         /// <summary>Player ID from the victim record.</summary>
         public long VictimPlayerId { get; }
-        /// <summary>Level observed by the victim's owner at death.</summary>
+        /// <summary>Level observed by the victim's owner at death. Zero in a report from an older Volund.</summary>
         public int VictimLevel { get; }
-        /// <summary>Maximum hit points observed by the victim's owner at death. Zero if the observed maximum was non-finite.</summary>
+        /// <summary>Maximum hit points observed by the victim's owner at death. Zero if the observed maximum was non-finite
+        /// or the report came from an older Volund.</summary>
         public float VictimMaxHealth { get; }
-        /// <summary>Whether the victim's owner observed it as tamed at death.</summary>
+        /// <summary>Whether the victim's owner observed it as tamed at death. False in a report from an older Volund.</summary>
         public bool VictimTamed { get; }
         /// <summary>World seconds at death.</summary>
         public double At { get; }
@@ -109,7 +112,7 @@ namespace Volund
         public Vector3 Position { get; }
         /// <summary>The released health service's lethal hit.</summary>
         public LethalHit Lethal { get; }
-        /// <summary>False when delivery omitted a lethal marker outside its UTF-8 budget.</summary>
+        /// <summary>False when delivery omitted a lethal marker that was over its UTF-8 budget or not valid text.</summary>
         public bool LethalMarkerComplete { get; }
         /// <summary>Reporting connection on the server event, otherwise default.</summary>
         public PeerConnection ReportingConnection { get; }

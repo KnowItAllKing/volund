@@ -30,7 +30,7 @@ namespace Volund.Contracts
         public float MaxDisplayLagDegrees;
         /// <summary>Allow one lower rim ray on adjacent fixed, walkable ground within Skin of the
         /// plane. The centre and remaining rays must surround and prove the footing on the original
-        /// support. Defaults to false.</summary>
+        /// support. Needs a RayCount of at least six; with five it has no effect. Defaults to false.</summary>
         public bool AllowAdjacentGround;
         /// <summary>Full-speed travel in metres for this tick, used by Retrace and TryReturn. Rests farther
         /// than two strides away are approached one stride per tick. Zero keeps the original spacing.</summary>
@@ -43,7 +43,11 @@ namespace Volund.Contracts
     /// DisplayNormal is the clearance-checked presentation at the actual body.</summary>
     public interface IFittedFootprint
     {
-        /// <summary>Measure support and clearance over the disc for the proposed displacement. Return the fitted feet, normal and separation.</summary>
+        /// <summary>Measure support and clearance over the disc for the proposed displacement. Return the fitted feet, normal
+        /// and separation. Settings must be filled in: 5 to 9 rays; positive, finite radius and residual; a ray angle above 0
+        /// and below 90 degrees; positive skin; reach greater than skin; finite, non-negative display rates; and a display
+        /// lag from 0 to 90 degrees. Seconds must be finite and non-negative. Otherwise the result is Obstructed with
+        /// InvalidDimensions.</summary>
         SurfaceResult SampleFitted(Vector3 travel, in FittedFootprintSettings settings, float seconds,
             out Vector3 feet, out Vector3 normal, out float separation);
         /// <summary>Clearance-checked normal used for presentation at the actual body.</summary>
@@ -82,9 +86,11 @@ namespace Volund.Contracts
     /// A return travel (metres) still requires the usual fresh footprint and clearance checks.</summary>
     public interface ICommandedRestTrail
     {
-        /// <summary>Input associated with the most recently recorded walk.</summary>
+        /// <summary>Input recorded with the most recent rest in the trail.</summary>
         RestWalkCommand LastWalk { get; }
-        /// <summary>Associate the admitted walking step with its input.</summary>
+        /// <summary>Associate the admitted walking step with its input. Call after accepting the forecast and before the
+        /// actual sample that measures the new rest; that sample consumes it, and LastWalk shows it only if a new rest is
+        /// recorded. Ignored before the first fitted sample.</summary>
         void RecordWalk(RestWalkCommand command);
         /// <summary>Propose travel toward a recorded rest. The caller must check clearance again.</summary>
         bool TryReturn(in FittedFootprintSettings settings, out Vector3 travel);

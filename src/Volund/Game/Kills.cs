@@ -30,7 +30,12 @@ namespace Volund
                 ServiceState.Disabled, null, "Kill delivery is inactive."));
         }
 
-        /// <summary>On the server, one notice per recent kill ID, with the reporting connection.</summary>
+        /// <summary>On the server, one notice per kill ID, with the reporting connection in
+        /// <see cref="KillReport.ReportingConnection"/>. The same kill ID is not raised again within 30 minutes in this
+        /// session. The report is that connection's claim: the server does not check that the victim died, that the
+        /// connection owned it, or the contributors' player IDs, and the same death can be reported again under a new kill
+        /// ID. Reports beyond the server's rate limits are dropped, including a limit shared by all connections. Nothing is
+        /// raised on a client. Subscribing throws <see cref="ServiceUnavailableException"/> while kill delivery is inactive.</summary>
         public static event Action<KillReport> Reported
         {
             add => RequireDelivery().Listen(true, value, true);
@@ -42,7 +47,8 @@ namespace Volund
         /// about once a second. A held notice goes to its contributor once they are identified again within 60 s of the
         /// server forwarding the kill; one still unmatched then is dropped. A notice already sent can still arrive after a
         /// second connection starts reporting the same ID. The player ID is the client's own report, and the kill is the
-        /// victim owner's claim, which the server does not check. A notice can be lost, so grant nothing from it.</summary>
+        /// victim owner's claim, which the server does not check. A notice can be lost, so grant nothing from it.
+        /// Subscribing throws <see cref="ServiceUnavailableException"/> while kill delivery is inactive.</summary>
         public static event Action<KillReport> Credited
         {
             add => RequireDelivery().Listen(false, value, true);

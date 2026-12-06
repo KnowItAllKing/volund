@@ -52,15 +52,20 @@ namespace Volund
         public bool SuppressSpinWhileDriven { get; set; }
         /// <summary>Maximum simultaneous reservations and holds in this scope.</summary>
         public int MaxLiveHolds { get; set; } = 512;
-        /// <summary>Concurrent operations allowed for a payer in this scope.</summary>
+        /// <summary>Concurrent operations allowed for a payer in this scope. Ended operations count until the payer settles
+        /// them, for at most 60 seconds. The server also allows at most 4 per payer across all scopes.</summary>
         public int MaxPerPayer { get; set; } = 4;
-        /// <summary>Return a refusal reason, or null to offer the request to its owner.</summary>
+        /// <summary>Return a refusal reason, or null to offer the request to its owner. The payer sees "Refused" for a
+        /// reason over 256 UTF-8 bytes or with invalid UTF-16, and "Ineligible" for the text of HoldOutcome.PauseRefused.</summary>
         public abstract string ServerAdmit(HoldRequest request);
         /// <summary>Inspect the locally reserved body and capture restoration data.</summary>
         public abstract HoldPrepare OwnerPrepare(HoldRequest request, object body);
-        /// <summary>Validate the saved owner data on a newly claimed incarnation.</summary>
+        /// <summary>Validate the saved owner data on a newly claimed incarnation. Return false (or throw) to reject the hold on
+        /// that body: the server then ends the whole operation, refunding before commitment and keeping the charge after it.</summary>
         public abstract bool OwnerRestore(HoldSnapshot snapshot, object body);
-        /// <summary>Compute a world-space velocity for this owned physics step.</summary>
+        /// <summary>Compute a world-space velocity for this owned physics step. The owner calls it from the server's drive
+        /// grant, after payment and before the server commits; a call does not mean the hold will commit. Return a velocity
+        /// whose squared length is finite: an exception or a non-finite value faults the local body lease.</summary>
         public abstract Vector3 Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds);
     }
 
@@ -73,7 +78,8 @@ namespace Volund
         public Guid HoldId { get; }
         /// <summary>Session-local target key.</summary>
         public ObjectKey Target { get; }
-        /// <summary>Requester's reported identity on the server.</summary>
+        /// <summary>Requester's identity. In ServerAdmit, the server's record for the requesting peer. In OwnerPrepare, only the
+        /// peer ID and reported player ID are filled in.</summary>
         public PeerIdentity From { get; }
         /// <summary>Requested world seconds.</summary>
         public double Seconds { get; }
@@ -89,7 +95,8 @@ namespace Volund
         private HoldPrepare(byte[] data, string reason) { Data = data; Reason = reason; }
         /// <summary>Accept with at most 1024 bytes describing the original body or contact.</summary>
         public static HoldPrepare Ready(byte[] data = null) => new HoldPrepare(data ?? Array.Empty<byte>(), null);
-        /// <summary>Decline the reservation.</summary>
+        /// <summary>Decline the reservation. The payer sees "Refused" for a reason over 256 UTF-8 bytes or with invalid UTF-16,
+        /// and "Preparation refused" for the text of HoldOutcome.PauseRefused.</summary>
         public static HoldPrepare Refuse(string reason) => new HoldPrepare(null, reason);
     }
 

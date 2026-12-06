@@ -32,7 +32,8 @@ namespace Volund.Game
             public readonly float BaseRadius;
             /// <summary>Radius used for the deciding sweep in metres.</summary>
             public readonly float SweptRadius;
-            /// <summary>NaN for an overlap at the translated endpoint. Otherwise the native cast hit distance.</summary>
+            /// <summary>NaN when an overlap test found the blocker: at the translated endpoint, or at the start of a fitted
+            /// retry, which then reports zero Travel. Otherwise the native cast hit distance.</summary>
             public readonly float Distance;
             /// <summary>The sweep which made the final decision on this segment.</summary>
             public readonly string Pass;

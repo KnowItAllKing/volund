@@ -69,15 +69,18 @@ namespace Volund
 
         private RecordBook Book => closed ? null : endpoint.Book;
         private RecordBook.Ledger Ledger => Book?.For(scope);
-        /// <summary>True once this server has indexed the world's records. False before that, and for good once the scope
-        /// is disposed, by the mod or by the library after a records outage; a disposed scope never becomes ready again.
-        /// Read and write only while this is true: not ready is no answer about the data.</summary>
+        /// <summary>True once this server has indexed the world's records. False before that, always on a client, and for good
+        /// once the scope is disposed, by the mod or by the library after a records outage; a disposed scope never becomes ready
+        /// again. Check it before deciding from a server read or changing server memory: not ready is no answer about the data.
+        /// Client requests go to the server and do not depend on it.</summary>
         public bool Ready => Book != null;
-        /// <summary>A snapshot of the subjects with records on this server.</summary>
+        /// <summary>A snapshot of the subjects with records on this server. Empty while the scope is not ready: check
+        /// <see cref="Ready"/> before taking an empty snapshot as no records.</summary>
         public IEnumerable<RecordSubject> Subjects => Ledger?.Rows.Keys.Select(RecordSubject.From).ToArray() ?? Array.Empty<RecordSubject>();
 
         /// <summary>Read server memory. Each successful read owns its bytes. False means the record is absent only while
-        /// <see cref="Ready"/> is true at the same moment; a scope that is not ready returns false for every subject.
+        /// <see cref="Ready"/> is true at the same moment; a scope that is not ready returns false for every subject. On false,
+        /// <paramref name="view"/> is default and its bytes are null.
         /// This read finds a character's record by player ID alone and does not check the account it is bound to; to check
         /// a connection against that account, the account check the connection write makes, use
         /// <see cref="TryRead(PeerConnection, out RecordView)"/>.</summary>
@@ -106,7 +109,16 @@ namespace Volund
             return false;
         }
 
-        /// <summary>Apply a grant. A first character write needs a connected account. A bound record also accepts grants while offline.</summary>
+        /// <summary>Apply a grant. A first character write needs a connected account. A bound record also accepts grants while
+        /// offline, but a connection of another account reporting the character makes the write return
+        /// <see cref="RecordWrite.Refused"/>. A scope holds at most 4,096 records, its world record included.
+        /// <para>Call on the ready server, outside a change callback of this scope, with a non-null
+        /// <paramref name="change"/>; otherwise the call returns <see cref="RecordWrite.Refused"/>, even for a grant ID the
+        /// record remembers. Once the binding and the grant ID have been checked, <paramref name="change"/> runs at once with
+        /// the current record, or with revision zero and empty bytes for a first write, and returns the entire new payload. A
+        /// null result, one longer than <see cref="RecordOptions.MaxBytes"/>, an exception, or a scope or binding that changed
+        /// during the call gives <see cref="RecordWrite.Refused"/>. An applied write stores a copy of the bytes and remembers
+        /// the grant ID among the record's last 1,024.</para></summary>
         public RecordWrite TryApply(RecordSubject subject, Guid grantId, Func<RecordView, byte[]> change) =>
             Apply(subject, null, null, grantId, change);
 
@@ -139,7 +151,19 @@ namespace Volund
             return endpoint.Peers.IsCurrent(connection) && endpoint.Identify(connection.Peer, out who) && who.ReportedPlayerId != 0;
         }
 
-        /// <summary>Apply to the character reported by this particular live connection.</summary>
+        /// <summary>Apply to the character reported by this particular live connection.
+        /// <para>The connection must be current and identified on the ready server and report a nonzero player ID, and its
+        /// platform account must be the one the record is bound to (any account, for a character with no record). Otherwise
+        /// the call returns <see cref="RecordWrite.Refused"/> before <paramref name="change"/> runs. The connection and its
+        /// identity are checked again before the write is committed.</para>
+        /// <para>Call outside a change callback of this scope, with a non-null <paramref name="change"/>; otherwise the call
+        /// returns <see cref="RecordWrite.Refused"/>, even for a grant ID the record remembers. <paramref name="change"/> runs
+        /// at once with the current record, or with revision zero and empty bytes for a first write, and returns the entire new
+        /// payload. A null result, one longer than <see cref="RecordOptions.MaxBytes"/>, an exception, or a scope or binding
+        /// that changed during the call gives <see cref="RecordWrite.Refused"/>. An applied write stores a copy of the bytes
+        /// and remembers the grant ID among the record's last 1,024. A scope holds at most 4,096 records.</para>
+        /// <para>On a listen host, an exception from the game while reading the host's own player or account propagates to the
+        /// caller. A remote connection's lookup is handled as any peer-channel call.</para></summary>
         public RecordWrite TryApply(PeerConnection connection, Guid grantId, Func<RecordView, byte[]> change)
         {
             if (!Reporting(connection, out var who)) return RecordWrite.Refused;
@@ -156,7 +180,8 @@ namespace Volund
         /// <para>It writes nothing and emits no warning of its own; in particular, not the account-binding warning a refused
         /// write emits. A fault in the game's identity lookup is handled as it is for
         /// <see cref="TryApply(PeerConnection, Guid, Func{RecordView, byte[]})"/>: for a remote connection, as for any
-        /// peer-channel call, which disables the peer channel and reports the fault once.</para>
+        /// peer-channel call, which disables the peer channel and reports the fault once. On a listen host, an exception while
+        /// reading the host's own player or account propagates to the caller.</para>
         /// <para>No record is false. Such a character is unbound, and the next write to it binds whichever account writes
         /// first.</para>
         /// <para>The account is the socket-bound <see cref="PeerIdentity.PlatformUser"/> where the backend has one, and
@@ -184,7 +209,8 @@ namespace Volund
         /// connection of another account than the record's.</para>
         /// <para><paramref name="alreadyApplied"/> is true exactly when
         /// <see cref="TryApply(PeerConnection, Guid, Func{RecordView, byte[]})"/> with this connection, this grant ID and a
-        /// change, made in the same update, would answer <see cref="RecordWrite.AlreadyApplied"/> without running the change.
+        /// non-null change, made in the same update, would answer <see cref="RecordWrite.AlreadyApplied"/> without running the
+        /// change.
         /// The record remembers only its last 1,024 grants, so an evicted grant reads as not applied.</para>
         /// <para>It writes nothing and emits no warning of its own, as <see cref="TryRead(PeerConnection, out RecordView)"/>.
         /// <see cref="Remove"/> discards the record's grant history, and a record written again afterwards reports only the
@@ -271,7 +297,9 @@ namespace Volund
             return true;
         }
 
-        /// <summary>On the server, remove a record, its account binding and grant history. The next world save persists the removal.</summary>
+        /// <summary>On the server, remove a record, its account binding and grant history. The next world save persists the
+        /// removal. Returns false and changes nothing when the scope is not ready, the record is absent, or a change callback
+        /// of this scope is running.</summary>
         public bool Remove(RecordSubject subject)
         {
             long player = subject.PlayerId;
@@ -286,7 +314,13 @@ namespace Volund
         private bool ClientMayLatch(string key) =>
             clientLatchKeys.Contains(key) || clientLatchPrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal));
         internal static bool ValidKey(string key) => !string.IsNullOrEmpty(key) && key.Length <= 64 && Encoding.UTF8.GetByteCount(key) <= 64;
-        /// <summary>Commit a world latch unless another caller already holds or has claimed it.</summary>
+        /// <summary>Commit a world latch unless another caller already holds or has claimed it. Call on the ready server with a
+        /// nonzero holder ID and a key of 1 to 64 UTF-8 bytes, compared case-sensitively; otherwise
+        /// <see cref="LatchState.Refused"/>. A new latch is refused once the scope holds 4,096. A
+        /// <see cref="LatchState.Busy"/> answer reserves the key for the server until 60 seconds after the blocking claim ends
+        /// (or is released, or its client leaves); the claim can still commit meanwhile. A latch is kept in memory and written
+        /// to the world at the next save.
+        /// Use keys of well-formed text: a key containing an unpaired surrogate is not kept as written when the world is saved.</summary>
         public LatchAnswer TryLatch(string key, long holderPlayerId) => Latch(Op.Take, key, holderPlayerId, 0, "", 0, 0);
 
         private LatchAnswer Latch(Op op, string key, long player, long peer, string platform, long token, double ttl)
@@ -354,7 +388,9 @@ namespace Volund
             if (!endpoint.Peers.IsServer && (endpoint.Peers.Server == 0 || connection.Peer == endpoint.Peers.Server)) Reset();
         }
 
-        /// <summary>Stop serving requests. Stored records remain part of the world.</summary>
+        /// <summary>Stop serving requests. Stored records and latches remain part of the world. Before it returns, pending reads
+        /// get null, pending latch requests get <see cref="LatchState.NoAnswer"/>, and on the server this scope's claims and
+        /// reservations end.</summary>
         public void Dispose()
         {
             if (closed) return;

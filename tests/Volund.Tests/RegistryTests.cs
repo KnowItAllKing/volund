@@ -87,6 +87,18 @@ namespace Volund.Tests
         }
 
         [Fact]
+        public void StatusDamageEntriesAreOptionalForHealth()
+        {
+            foreach (var id in new[] { "health.split-fire", "health.split-spirit", "health.split-poison", "health.taken-rate",
+                "health.player-damage-rate", "health.game", "health.enemy-difficulty", "credit.manager", "credit.find-effect",
+                "credit.poison-left", "seman.hash-poison" })
+                Assert.Equal(NeedKind.Optional, Catalog.Main.Find(id).Needs.Single(n => n.Service == ServiceCatalog.Health).Kind);
+            var split = Assert.IsType<AssumptionDependency>(Catalog.Main.Find("health.assume.split"));
+            Assert.Equal("volund.health.split.part", split.Scenario);
+            Assert.Equal(469, Catalog.Main.Entries.Count);
+        }
+
+        [Fact]
         public void FixedContactDependenciesCannotTakeDownOrdinaryThrows()
         {
             var spin = Catalog.Main.Entries.Single(e => e.Id == "rigidbody.angular-velocity");

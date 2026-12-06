@@ -4,6 +4,7 @@ namespace Volund.Registry.Dependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.Health) };
         private static readonly Need[] FloorsOnly = { Need.Optional(ServiceCatalog.Health) };
+        private static readonly Need[] SplitOnly = { Need.Optional(ServiceCatalog.Health) };
 
         internal static readonly MethodDependency LoadedCharacters = Declare.Method("health.loaded-characters","Select floors for already loaded characters.",
             Assemblies.Valheim,"Character","GetAllCharacters",Scope.Static,"System.Collections.Generic.List<Character>",System.Array.Empty<string>(),FloorsOnly);
@@ -18,7 +19,7 @@ namespace Volund.Registry.Dependencies
             "bool", System.Array.Empty<string>(), Required);
 
         internal static readonly MethodDependency RpcDamage = Declare.Method("health.rpcdamage",
-            "Run the early rule on the receiving owner.", Assemblies.Valheim, "Character", "RPC_Damage", Scope.Instance, "void",
+            "Run the early and status-damage rules on the receiving owner.", Assemblies.Valheim, "Character", "RPC_Damage", Scope.Instance, "void",
             new[] { "long", "HitData" }, new[] { Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly MethodDependency Damage = Declare.Method("health.damage",
@@ -130,6 +131,32 @@ namespace Volund.Registry.Dependencies
         internal static readonly FieldDependency Channels = Declare.Field("health.channels",
             "Read the hit record.", Assemblies.Valheim, "HitData", "m_damage", Scope.Instance, "HitData+DamageTypes", Required);
 
+        internal static readonly FieldDependency SplitFire = Declare.Field("health.split-fire",
+            "Read and lower the fire part of a routed hit.", Assemblies.Valheim, "HitData+DamageTypes", "m_fire", Scope.Instance, "float", SplitOnly);
+
+        internal static readonly FieldDependency SplitSpirit = Declare.Field("health.split-spirit",
+            "Read and lower the spirit part of a routed hit.", Assemblies.Valheim, "HitData+DamageTypes", "m_spirit", Scope.Instance, "float", SplitOnly);
+
+        internal static readonly FieldDependency SplitPoison = Declare.Field("health.split-poison",
+            "Read and lower the poison part of a routed hit; locate the split.", Assemblies.Valheim, "HitData+DamageTypes", "m_poison",
+            Scope.Instance, "float", SplitOnly);
+
+        internal static readonly FieldDependency TakenRate = Declare.Field("health.taken-rate",
+            "Scale the split parts by a player victim's damage-taken rate.", Assemblies.Valheim, "Game", "m_localDamgeTakenRate",
+            Scope.Static, "float", SplitOnly);
+
+        internal static readonly FieldDependency PlayerDamageRate = Declare.Field("health.player-damage-rate",
+            "Scale the split parts by a creature victim's player damage rate.", Assemblies.Valheim, "Game", "m_playerDamageRate",
+            Scope.Static, "float", SplitOnly);
+
+        internal static readonly PropertyDependency GameInstance = Declare.Property("health.game",
+            "Find the game for the creature victim's difficulty scale.", Assemblies.Valheim, "Game", "instance", Scope.Static, "Game",
+            true, false, SplitOnly);
+
+        internal static readonly MethodDependency EnemyDifficulty = Declare.Method("health.enemy-difficulty",
+            "Scale the split parts by a creature victim's difficulty.", Assemblies.Valheim, "Game", "GetDifficultyDamageScaleEnemy",
+            Scope.Instance, "float", new[] { "UnityEngine.Vector3" }, SplitOnly);
+
         internal static readonly FieldDependency AttackerId = Declare.Field("health.attackerid",
             "Read the hit record.", Assemblies.Valheim, "HitData", "m_attacker", Scope.Instance, "ZDOID", Required);
 
@@ -141,6 +168,12 @@ namespace Volund.Registry.Dependencies
             "A decoded combat hit reaches the final HP subtraction once; periodic damage arrives on separate hits.",
             "Blocking precedes resistance, the scaled amount passes the threshold, and the owner subtracts that residual.",
             "volund.health.hit", new Dependency[] { RpcDamage, Apply, Stats, Wet, Burning, Smoke, Poison }, Required);
+
+        internal static readonly AssumptionDependency Split = Declare.Assumption("health.assume.split",
+            "The status-damage stage offers what the game splits off a routed hit, on the scale of its ticks.",
+            "After armour, the routed hit's fire, spirit and poison are what the game passes to the three Add calls, and their ticks apply ApplyDamage's taken rate.",
+            "volund.health.split.part", new Dependency[] { RpcDamage, Apply, Burning, Poison, CreditDependencies.FireDose,
+                CreditDependencies.SpiritDose, CreditDependencies.PoisonDose }, Required);
 
         internal static readonly AssumptionDependency CorpseRecord = Declare.Assumption("health.assume.corpse",
             "Death creates a networked corpse while the source victim is still readable.",

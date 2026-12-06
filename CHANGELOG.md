@@ -10,6 +10,7 @@
 ### Fixed
 
 - `Health.AcceptCredit` throws `ServiceUnavailableException` when called before Volund opens requested hits or after it closes them at shutdown. It threw a `NullReferenceException` there.
+- `IBodyPath.Clearance` on a loose body gathers obstacles again when `footprint + clearance` is wider than the margin of the step's earlier preparation, keeping that preparation's ends and depth. A player, boat, structure or solid beyond the earlier margin was missed and the landing reported clear.
 
 ## 0.7.1 (Valheim 1.0.32)
 

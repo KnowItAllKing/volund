@@ -100,11 +100,13 @@ namespace Volund.Game
             private int _count;
             private bool _prepared, _capturedSupport;
             private Bounds _region;
+            private CorridorGather _gathered;
             private Collider _support;
             private float _readyUntil;
             private bool _singleZone, _singleReady;
             public void Prepare(N start, N end, float margin, float depth)
             {
+                _gathered = new CorridorGather(start, end, margin, depth);
                 var a = Unity(start);
                 var b = Unity(end);
                 _region = new Bounds(a, Vector3.zero);
@@ -357,6 +359,8 @@ namespace Volund.Game
                 float radius = footprint + clearance;
                 if (!_prepared || !_region.Contains(Unity(p)) || !_region.Contains(Unity(landing)))
                     Prepare(p, landing, radius, 0);
+                else if (_gathered.TryWiden(radius, out var wider))
+                    Prepare(wider.Start, wider.End, wider.Margin, wider.Depth);
                 if (_count == _candidates.Length)
                 {
                     if (_trace != null) Trace(BodyObstacle.Solid, "clearance buffer full", null, TraceDistance(p));

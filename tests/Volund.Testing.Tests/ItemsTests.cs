@@ -224,5 +224,25 @@ namespace Volund.Testing.Tests
             var merged = Assert.Single(events);
             Assert.Equal((ItemEventKind.Merged,"1,0"),(merged.Kind,merged.Slot));
         }
+
+        [Fact]
+        public void EquippingOverAnotherStackRaisesUnequippedBeforeEquipped()
+        {
+            var events = new List<ItemEvent>();
+            kit.Session.Register(new Source("sample","watch"),1,out var watch,events: events.Add);
+            foreach (var stack in new[] { blade, stones })
+            {
+                bag.Capture(watch,stack,out var before);
+                kit.Session.Commit(Guid.NewGuid(),before,"worn");
+            }
+            bag.Capture(watch,blade,out var first);
+            bag.Capture(watch,stones,out var second);
+            Assert.True(bag.TryEquip(blade,"right"));
+            events.Clear();
+            Assert.True(bag.TryEquip(stones,"right"));
+            Assert.False(blade.Equipped);
+            Assert.Equal(new[] { (ItemEventKind.Unequipped,first.Identity,"right"),(ItemEventKind.Equipped,second.Identity,"right") },
+                events.Select(e => (e.Kind,e.Identity,e.Slot)).ToArray());
+        }
     }
 }

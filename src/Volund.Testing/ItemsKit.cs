@@ -132,7 +132,11 @@ namespace Volund.Testing
                 if (!Owned || !_stacks.Contains(stack) || !_session.MayEquip(stack.CustomData,slot,
                     schema => schema.Active && Owned && _stacks.Contains(stack))) return false;
                 var previous = Equipped(slot);
-                if (previous != null) previous.Equipped = false;
+                if (previous != null && previous != stack)
+                {
+                    previous.Equipped = false;
+                    _session.Notify(ItemEventKind.Unequipped,previous,previous.CustomData,slot);
+                }
                 stack.Slot = slot;
                 stack.Equipped = true;
                 _session.Notify(ItemEventKind.Equipped,stack,stack.CustomData,slot);

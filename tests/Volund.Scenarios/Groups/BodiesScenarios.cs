@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 using Bench.Harness;
 using UnityEngine;
+using Volund.Bodies;
 using Volund.Game;
 using Volund.Scenarios.Framework;
 
@@ -13,6 +14,7 @@ namespace Volund.Scenarios.Groups
     public sealed class BodiesScenarios : ScenarioGroup
     {
         private const string CapturePast = "volund.bodies.capture-past-body";
+        private const string WiderClearance = "volund.bodies.wider-clearance";
         private const string Item = "Stone";
         private const string Floor = "wood_floor";
         private const float Gap = .5f, Tolerance = .1f, Alignment = .5f;
@@ -23,6 +25,8 @@ namespace Volund.Scenarios.Groups
         private const float Drop = .5f;
         private const int StandSteps = 15;
         private const float Still = .1f;
+        private const float ClearanceHalf = 3.5f, FloorOffset = 2f, ItemFootprint = .1f, NarrowClearance = .1f, Beyond = .2f;
+        private const float NearestFloor = .6f, FarthestFloor = 1.6f;
 
         public override string Name => "bodies";
 
@@ -30,6 +34,8 @@ namespace Volund.Scenarios.Groups
         {
             r.Scenario(CapturePast, CapturePastBody, 90f);
             r.HostOnly(CapturePast, "spawns and inspects a local creature, a dropped item and a built piece");
+            r.Scenario(WiderClearance, WiderClearanceBody, 90f);
+            r.HostOnly(WiderClearance, "drops an item and builds a floor beside it");
             r.FixturePrefab(Creatures.Boar);
             r.FixturePrefab(Item);
             r.FixturePrefab(Floor);
@@ -158,6 +164,64 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
             }
         }
+
+        private static IEnumerator WiderClearanceBody(TestContext ctx)
+        {
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var spot = ClearSpot(ctx, "clearance", 210f, SpotStep, ClearanceHalf);
+                if (spot == null) yield break;
+                var item = ctx.SpawnPrefab(Item, spot.Value + Vector3.up * .3f);
+                if (item == null) yield break;
+                FixtureScenery.Track(ctx, item, Item);
+                var drop = item.GetComponent<ItemDrop>();
+                var itemBody = item.GetComponent<Rigidbody>();
+                if (drop == null || itemBody == null) { ctx.Fail($"fixture: the {Item} item has no ItemDrop or rigidbody"); yield break; }
+                bool rested = false;
+                yield return Rest(ctx, itemBody, ok => rested = ok);
+                if (!rested) yield break;
+
+                var floorAt = new Vector3(itemBody.position.x + FloorOffset, spot.Value.y + .2f, itemBody.position.z);
+                var floor = ctx.SpawnPrefab(Floor, floorAt);
+                if (floor == null) yield break;
+                FixtureScenery.Track(ctx, floor, Floor);
+                yield return Waits.FixedSteps(2);
+                var floorParts = floor.GetComponentsInChildren<Collider>().Where(c => c.enabled && !c.isTrigger).ToList();
+                if (floorParts.Count == 0) { ctx.Fail($"fixture: the {Floor} has no solid collider"); yield break; }
+
+                if (!LooseBodies.TryInspect(drop, out var control) || control.Path == null)
+                {
+                    ctx.Fail("fixture: the dropped item gives no path to inspect");
+                    yield break;
+                }
+                var center = Unity(control.Center);
+                float gap = floorParts.Min(c => Vector3.Distance(c.ClosestPoint(center), center));
+                ctx.Log(F("item centre {0}; floor at {1}, nearest floor collider {2:R} m from the item centre", center, floorAt, gap));
+                if (gap < NearestFloor || gap > FarthestFloor)
+                {
+                    ctx.Fail(F("fixture: the floor lies {0:R} m from the item, outside {1:0.##}-{2:0.##} m", gap, NearestFloor, FarthestFloor));
+                    yield break;
+                }
+                float wide = gap + Beyond - ItemFootprint;
+                ctx.AssertEqual(control.Path.Clearance(control.Center, control.Center, ItemFootprint, wide, default), BodyObstacle.Structure,
+                    "fixture: one wide clearance on a fresh frame sees the floor");
+
+                if (!LooseBodies.TryInspect(drop, out var frame) || frame.Path == null)
+                {
+                    ctx.Fail("fixture: the dropped item gives no second path to inspect");
+                    yield break;
+                }
+                var at = frame.Center;
+                ctx.AssertEqual(frame.Path.Clearance(at, at, ItemFootprint, NarrowClearance, default), BodyObstacle.None,
+                    "fixture: the narrow clearance reaches nothing");
+                ctx.AssertEqual(frame.Path.Clearance(at, at, ItemFootprint, wide, default), BodyObstacle.Structure,
+                    "a wider clearance after a narrow one on the same frame sees the floor");
+                ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
+            }
+        }
+
+        private static Vector3 Unity(System.Numerics.Vector3 v) => new Vector3(v.X, v.Y, v.Z);
 
         private static Vector3? ClearSpot(TestContext ctx, string what, float startDegrees, float stepDegrees, float half)
         {

@@ -1035,22 +1035,40 @@ namespace Volund.Scenarios.Groups
             UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None).FirstOrDefault(t => t && !before.Contains(t));
 
         private static ZDO s_watched;
-        private static readonly List<(double At, int FrameNumber, float Frame, byte[] Bytes)> s_writes = new List<(double, int, float, byte[])>();
-        private const double WriteInterval = 1.0, CheckInterval = 0.2, FrameJitter = 0.005;
+        private static readonly List<(double At, double Sweep, byte[] Bytes)> s_writes = new List<(double, double, byte[])>();
+        private static readonly List<double> s_sweeps = new List<double>();
+        private static readonly FieldInfo NextSweep = typeof(Health).GetField("nextSweep", BindingFlags.Static | BindingFlags.NonPublic);
+        private static double s_flushAt = double.NaN, s_nextSweepBefore;
+        private const double WriteInterval = 1.0;
 
         private static void SeeWrite(ZDO __instance, string name, byte[] bytes)
         {
             if (ReferenceEquals(__instance, s_watched) && name == SummaryKey)
-                s_writes.Add((Time.realtimeSinceStartupAsDouble, Time.frameCount, Time.unscaledDeltaTime, bytes == null ? null : (byte[])bytes.Clone()));
+                s_writes.Add((Time.realtimeSinceStartupAsDouble, s_flushAt, bytes == null ? null : (byte[])bytes.Clone()));
+        }
+
+        private static void BeforeFlush()
+        {
+            s_flushAt = Time.realtimeSinceStartupAsDouble;
+            s_nextSweepBefore = (double)NextSweep.GetValue(null);
+        }
+
+        private static void AfterFlush()
+        {
+            if ((double)NextSweep.GetValue(null) != s_nextSweepBefore) s_sweeps.Add(s_flushAt);
+            s_flushAt = double.NaN;
         }
 
         private static IDisposable WatchWrites(Scope scope, ZDO zdo)
         {
             var harmony = Probes(scope, "summary-writes");
             harmony.Patch(GameMethod(typeof(ZDO), nameof(ZDO.Set), typeof(string), typeof(byte[])), prefix: Method(nameof(SeeWrite)));
+            if (NextSweep == null) throw new MissingFieldException(nameof(Health), "nextSweep");
+            harmony.Patch(GameMethod(typeof(Health), "FlushCredit"), prefix: Method(nameof(BeforeFlush)), postfix: Method(nameof(AfterFlush)));
             s_writes.Clear();
+            s_sweeps.Clear();
             s_watched = zdo;
-            scope.Undo("summary write watch", () => { s_watched = null; s_writes.Clear(); });
+            scope.Undo("summary write watch", () => { s_watched = null; s_writes.Clear(); s_sweeps.Clear(); s_flushAt = double.NaN; });
             return null;
         }
 
@@ -1106,11 +1124,12 @@ namespace Volund.Scenarios.Groups
                 if (times.Count >= 2)
                 {
                     var (previous, lastWrite) = (s_writes[s_writes.Count - 2], s_writes[s_writes.Count - 1]);
-                    double gap = lastWrite.At - previous.At;
-                    ctx.Assert(gap <= WriteInterval + CheckInterval + lastWrite.Frame + FrameJitter,
-                        $"the last dirty value arrives {gap:0.###} s and {lastWrite.FrameNumber - previous.FrameNumber} frames after the preceding " +
-                        $"publication: due {WriteInterval:0.#} s after it, written at the next check, which comes at most {CheckInterval:0.#} s " +
-                        $"after the previous check plus its writing frame's {lastWrite.Frame:0.###} s, with {FrameJitter * 1000:0} ms for timing");
+                    double due = previous.At + WriteInterval;
+                    int missed = s_sweeps.Count(s => s >= due && !(s >= lastWrite.Sweep));
+                    ctx.Assert(!double.IsNaN(lastWrite.Sweep) && missed == 0,
+                        $"the last dirty value arrives {lastWrite.At - previous.At:0.###} s after the preceding publication, written by " +
+                        (double.IsNaN(lastWrite.Sweep) ? "no sweep" : $"the sweep {lastWrite.Sweep - due:0.###} s after it fell due") +
+                        $" ({WriteInterval:0.#} s after that publication); {missed} earlier sweeps after it fell due left it pending");
                 }
                 else if (times.Count == 1)
                     ctx.Assert(times[0] - first <= 1.2, "the only write came within 1.2 s");

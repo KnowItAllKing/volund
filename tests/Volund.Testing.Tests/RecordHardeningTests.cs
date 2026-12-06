@@ -522,6 +522,27 @@ public class RecordHardeningTests
     }
 
     [Fact]
+    public void AFullScopeStillReleasesALiveClaimAndFreesTheClaimantsSlot()
+    {
+        var kit = new NetKit(1);
+        Steps(kit);
+        var keys = Enumerable.Range(0, 17).Select(i => "k" + i).ToArray();
+        var server = kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = keys });
+        kit.Server.Records(new Source("second", "scope"), new RecordOptions { ClientLatchKeys = keys });
+        var full = kit.Clients[0].Records(Source);
+        var other = kit.Clients[0].Records(new Source("second", "scope"));
+        Assert.Equal(LatchState.Claimed, Latch(kit, full, keys[0], 30).State);
+        for (int i = 1; i < 16; i++) Assert.Equal(LatchState.Claimed, Latch(kit, other, keys[i], 30).State);
+        for (int i = 0; i < RecordScope.MaxLatches; i++) Assert.Equal(LatchState.Latched, server.TryLatch("s." + i, 1).State);
+        Assert.Equal(LatchState.Refused, Latch(kit, other, keys[16], 30).State);
+        LatchAnswer? released = null;
+        full.ReleaseLatch(keys[0], a => released = a);
+        Assert.True(kit.RunUntil(() => released.HasValue, 6));
+        Assert.Equal(LatchState.Released, released.Value.State);
+        Assert.Equal(LatchState.Claimed, Latch(kit, other, keys[16], 30).State);
+    }
+
+    [Fact]
     public void AClaimIsClampedToSixtySecondsAndCannotHoldOffTheServerLonger()
     {
         var kit = new NetKit(1);

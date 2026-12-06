@@ -13,6 +13,7 @@
 - `IBodyPath.Clearance` on a loose body gathers obstacles again when `footprint + clearance` is wider than the margin of the step's earlier preparation, keeping that preparation's ends and depth. A player, boat, structure or solid beyond the earlier margin was missed and the landing reported clear.
 - `IBodyPath.Clearance` on a loose body gives the plane exemption of a `BodyDeparture` only to the departing player. Another player in the column was exempted too and the landing reported clear; it now blocks with `BodyObstacle.Player` as it does without a departure.
 - `IStandingRoute.Measure` reports `grounded` on a terrain tile other than the destination's only when the two tiles share an edge at the player's contact and the ground is continuous across it, the seam test the footprint applies elsewhere. Any terrain tile counted before, so a controller could hand control back while the player stood on another tile.
+- `RecordScope.ReleaseLatch` releases a live claim in a scope that holds its 4,096 latches. The release was refused there, so the claim kept one of the connection's 16 claim slots until it expired or the client left.
 
 ## 0.7.1 (Valheim 1.0.32)
 

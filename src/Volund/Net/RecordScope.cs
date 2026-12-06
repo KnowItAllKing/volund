@@ -288,7 +288,7 @@ namespace Volund
             if (ledger == null || player == 0 || !ValidKey(key)) return new LatchAnswer(LatchState.Refused);
             if (peer != 0 && !ClientMayLatch(key)) return new LatchAnswer(LatchState.Refused);
             if (ledger.Latches.TryGetValue(key, out var latched)) return new LatchAnswer(LatchState.AlreadyLatched, latched.Holder);
-            if (ledger.Latches.Count >= MaxLatches) return new LatchAnswer(LatchState.Refused);
+            if (op != Op.Release && ledger.Latches.Count >= MaxLatches) return new LatchAnswer(LatchState.Refused);
             if (claims.TryGetValue(key, out var claim) && endpoint.Now >= claim.Until)
             {
                 claims.Remove(key);

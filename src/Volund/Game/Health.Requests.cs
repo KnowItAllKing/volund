@@ -150,7 +150,9 @@ namespace Volund
         {
             Api.Require(ServiceNames.OwnerRequests);
             Api.Require(CreditService);
-            return creditRequests.Accept(owner, gate);
+            var requests = creditRequests ?? throw new ServiceUnavailableException(new ServiceStatus(CreditService,
+                ServiceState.Disabled, null, "Requested hits are inactive."));
+            return requests.Accept(owner, gate);
         }
 
         /// <summary>Ask the loaded owner to submit a hit. The router returns one final answer within its five-second deadline.</summary>

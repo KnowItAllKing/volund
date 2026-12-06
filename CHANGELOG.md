@@ -7,6 +7,10 @@
 - `RecordScope.TryRead(connection, out view)` reads, on the server, the record of the character a live connection reports, only when that record is bound to the connection's account: the account check `TryApply(connection, …)` makes. It writes nothing and emits no warning of its own, not even the binding warning a refused write emits; a fault in the game's identity lookup is handled as it is for `TryApply(connection, …)`. `TryRead(subject)` still finds a record by player ID alone.
 - `RecordScope.TryRead(connection, grantId, out view, out alreadyApplied)` reads under exactly the conditions of `TryRead(connection, out view)` and also says whether the record has already applied that grant: `alreadyApplied` is true exactly when `TryApply(connection, grantId, …)` in the same update, outside a change callback of the same scope, would answer `AlreadyApplied`. A record remembers its last 1,024 grants, so an older grant reads as not applied. It writes nothing and emits no warning of its own.
 
+### Fixed
+
+- `Health.AcceptCredit` throws `ServiceUnavailableException` when called before Volund opens requested hits or after it closes them at shutdown. It threw a `NullReferenceException` there.
+
 ## 0.7.1 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven in a game. 0.7.1 adds one public member. It changes no message format, channel, record or hello.

@@ -128,9 +128,10 @@ namespace Volund.Testing
                 return true;
             }
             /// <summary>Replace a stack in this bag with a copy that keeps its session identity, count, kind, cell, limit,
-            /// custom data and equipment: an equipped stack is equipped again in the same slot, which consults the equip vetoes.
-            /// Snapshots captured before the move are stale: capture the returned stack again. No events, unless an equip veto
-            /// refuses the re-equip. The copy then ends unequipped, and Unequipped is raised for it.</summary>
+            /// custom data and equipment: an equipped stack is equipped again in the same slot. While items is usable and the
+            /// bag is owned, that consults the equip vetoes; otherwise it re-equips with no veto call, as the game's own equip
+            /// does then. Snapshots captured before the move are stale: capture the returned stack again. No events, unless an
+            /// equip veto refuses the re-equip. The copy then ends unequipped, and Unequipped is raised for it.</summary>
             public Stack Move(Stack stack)
             {
                 int index = _stacks.IndexOf(stack);

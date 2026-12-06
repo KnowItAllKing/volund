@@ -1035,12 +1035,13 @@ namespace Volund.Scenarios.Groups
             UnityEngine.Object.FindObjectsByType<TombStone>(FindObjectsSortMode.None).FirstOrDefault(t => t && !before.Contains(t));
 
         private static ZDO s_watched;
-        private static readonly List<(double At, byte[] Bytes)> s_writes = new List<(double, byte[])>();
+        private static readonly List<(double At, int FrameNumber, float Frame, byte[] Bytes)> s_writes = new List<(double, int, float, byte[])>();
+        private const double WriteInterval = 1.0, CheckInterval = 0.2, FrameJitter = 0.005;
 
         private static void SeeWrite(ZDO __instance, string name, byte[] bytes)
         {
             if (ReferenceEquals(__instance, s_watched) && name == SummaryKey)
-                s_writes.Add((Time.realtimeSinceStartupAsDouble, bytes == null ? null : (byte[])bytes.Clone()));
+                s_writes.Add((Time.realtimeSinceStartupAsDouble, Time.frameCount, Time.unscaledDeltaTime, bytes == null ? null : (byte[])bytes.Clone()));
         }
 
         private static IDisposable WatchWrites(Scope scope, ZDO zdo)
@@ -1103,7 +1104,14 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(times[i] - times[i - 1] >= 0.99, $"repeat writes {i - 1} and {i} are {times[i] - times[i - 1]:0.###} s apart, at most one a second");
                 ctx.Assert(times.Count > 0 && times[times.Count - 1] >= last, "the last dirty value was written after the last hit");
                 if (times.Count >= 2)
-                    ctx.Assert(times[times.Count - 1] - times[times.Count - 2] <= 1.2, "the last dirty value arrives within 1.2 s of the preceding publication");
+                {
+                    var (previous, lastWrite) = (s_writes[s_writes.Count - 2], s_writes[s_writes.Count - 1]);
+                    double gap = lastWrite.At - previous.At;
+                    ctx.Assert(gap <= WriteInterval + CheckInterval + lastWrite.Frame + FrameJitter,
+                        $"the last dirty value arrives {gap:0.###} s and {lastWrite.FrameNumber - previous.FrameNumber} frames after the preceding " +
+                        $"publication: due {WriteInterval:0.#} s after it, written at the next check, which comes at most {CheckInterval:0.#} s " +
+                        $"after the previous check plus its writing frame's {lastWrite.Frame:0.###} s, with {FrameJitter * 1000:0} ms for timing");
+                }
                 else if (times.Count == 1)
                     ctx.Assert(times[0] - first <= 1.2, "the only write came within 1.2 s");
                 var lastBytes = Summary(v);

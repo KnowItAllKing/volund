@@ -8,7 +8,6 @@ public class RecordAccountReadTests
     private static readonly Source Bond = new("example", "bond");
     private static readonly Source Lance = new("example", "lance");
 
-    // The server's current connection to each client, by peer ID.
     private sealed class World
     {
         internal readonly NetKit Kit;
@@ -28,7 +27,6 @@ public class RecordAccountReadTests
     private static void Steps(NetKit kit, int n = 8) { for (int i = 0; i < n; i++) kit.Step(); }
     private static RecordSubject Subject(KitMachine c) => RecordSubject.Character(c.ReportedPlayerId);
     private static RecordWrite Put(RecordScope s, PeerConnection c, byte value) => s.TryApply(c, Guid.NewGuid(), _ => new[] { value });
-    // A grant decided from one scope and written into another, as a consumer makes it.
     private static RecordWrite Guarded(RecordScope from, RecordScope into, PeerConnection c) =>
         from.TryRead(c, out _) ? into.TryApply(c, Guid.NewGuid(), _ => new byte[] { 1 }) : RecordWrite.Refused;
     private static void SameView(RecordView expected, RecordView actual)
@@ -48,7 +46,6 @@ public class RecordAccountReadTests
         Assert.Equal(0, view.WorldUid);
         Assert.Equal(0, view.Session);
     }
-    // A record's bound account and two of the connections reporting its character.
     private static (World W, RecordScope Scope, KitMachine A, KitMachine B) TwoAccountsOnOneCharacter()
     {
         var w = new World(2);
@@ -77,7 +74,6 @@ public class RecordAccountReadTests
         byConnection.Bytes[0] = 9;
         Assert.True(scope.TryRead(w.Of(a), out var again));
         Assert.Equal(new byte[] { 7 }, again.Bytes);
-        // Inside another scope's change callback, as the guarded write it serves.
         Assert.Equal(RecordWrite.Applied, other.TryApply(w.Of(a), Guid.NewGuid(), _ =>
         {
             Assert.True(scope.TryRead(w.Of(a), out var inside));
@@ -99,7 +95,6 @@ public class RecordAccountReadTests
         w.Kit.Disconnect(a);
         b.ReportedPlayerId = a.ReportedPlayerId;
         Assert.True(w.Kit.RunUntilServerHasCharacter(b));
-        // The subject read finds the bond whoever presents the character.
         Assert.True(bond.TryRead(character, out _));
         Unread(bond.TryRead(w.Of(b), out var view), view);
         Assert.Equal(RecordWrite.Refused, Guarded(bond, lance, w.Of(b)));
@@ -133,7 +128,6 @@ public class RecordAccountReadTests
         Assert.Equal(warnings, w.Warnings);
         w.Kit.SaveWorld();
         Assert.Equal(0, w.Kit.RecordVehicleCount);
-        // Unbound: the next write binds whoever writes it.
         Assert.Equal(RecordWrite.Applied, Put(scope, w.Of(a), 1));
         Assert.True(scope.TryRead(w.Of(a), out var bound));
         Assert.Equal(1, bound.Revision);
@@ -142,7 +136,6 @@ public class RecordAccountReadTests
     [Fact]
     public void ReadingAFreshEmptyScopeAddsNoLedgerToTheBook()
     {
-        // The book's key for each scope: the GUID's length, a slash, the GUID and the name.
         const string BondKey = "7/examplebond", LanceKey = "7/examplelance";
         var w = new World(1);
         var a = w[0];
@@ -160,7 +153,6 @@ public class RecordAccountReadTests
             return new byte[] { 1 };
         }));
         Assert.Null(book.Find(BondKey));
-        // The write made the other scope's ledger under the same spelling, so the key above is the right one.
         Assert.NotNull(book.Find(LanceKey));
         Assert.Same(book, w.Kit.Book);
     }
@@ -208,7 +200,6 @@ public class RecordAccountReadTests
         Assert.True(w.Kit.RunUntilServerHasCharacter(a));
         var second = w.Of(a);
         Assert.True(scope.TryRead(second, out _));
-        // The same peer ID on a new connection generation.
         w.Kit.Relog(a, a.Peer);
         Assert.True(w.Kit.RunUntilServerHasCharacter(a));
         var third = w.Of(a);
@@ -239,7 +230,6 @@ public class RecordAccountReadTests
         Assert.Equal(RecordWrite.Applied, Put(scope, w.Of(a), 1));
         Assert.True(scope.TryRead(w.Of(a), out _));
         Assert.Equal(RecordWrite.Applied, Put(scope, w.Of(a), 2));
-        // A socket-bound ID, where the backend has one, is the account instead of the reported one.
         a.PlatformUser = "reported-A";
         a.ReportedPlatformUser = "reported-other";
         Assert.True(scope.TryRead(w.Of(a), out _));
@@ -297,7 +287,6 @@ public class RecordAccountReadTests
         Assert.Equal(2, view.Revision);
         Assert.Equal(new byte[] { 6 }, view.Bytes);
         Assert.Equal(RecordWrite.AlreadyApplied, scope.TryApply(w.Of(a), grant, _ => throw new Exception("unexpected callback")));
-        // The same refusal made as a write does warn, so the count above can see one.
         Assert.Equal(RecordWrite.Refused, Put(scope, w.Of(b), 8));
         Assert.Equal(warnings + 1, w.Warnings);
     }
@@ -309,7 +298,6 @@ public class RecordAccountReadTests
     {
         var (w, scope, a, b) = TwoAccountsOnOneCharacter();
         var writer = otherWrites ? b : a;
-        // Read and write in the same update.
         bool read = scope.TryRead(w.Of(writer), out _);
         var write = Put(scope, w.Of(writer), 5);
         Assert.Equal(!otherWrites, read);
@@ -318,7 +306,6 @@ public class RecordAccountReadTests
         Assert.Equal(otherWrites ? 1 : 2, view.Revision);
         Assert.True(scope.TryRead(w.Of(a), out _));
         Assert.False(scope.TryRead(w.Of(b), out _));
-        // The subject write, unlike the connection write, refuses while two accounts present the character.
         Assert.Equal(RecordWrite.Refused, scope.TryApply(Subject(a), Guid.NewGuid(), _ => new byte[] { 6 }));
     }
 }

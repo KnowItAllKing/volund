@@ -47,7 +47,6 @@ public class RecordGrantReadTests
         return (read, applied);
     }
 
-    // The change declines, so the write answers without changing the record.
     private static RecordWrite Probe(RecordScope s, PeerConnection c, Guid grant, out bool ran)
     {
         bool called = false;
@@ -208,7 +207,6 @@ public class RecordGrantReadTests
     [Fact]
     public void ReadingAddsNoLedgerMarksNothingPushesNothingAndWarnsNothing()
     {
-        // The book's key for the scope: the GUID's length, a slash, the GUID and the name.
         const string BondKey = "7/examplebond";
         var w = new World(2);
         var a = w[0];

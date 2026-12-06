@@ -6,6 +6,7 @@ using UnityEngine;
 using Volund.Bodies;
 using Volund.Game;
 using Volund.Scenarios.Framework;
+using C = Volund.Contracts;
 
 [assembly: ScenarioGroup(typeof(Volund.Scenarios.Groups.BodiesScenarios))]
 
@@ -15,6 +16,7 @@ namespace Volund.Scenarios.Groups
     {
         private const string CapturePast = "volund.bodies.capture-past-body";
         private const string WiderClearance = "volund.bodies.wider-clearance";
+        private const string StandingSeam = "volund.bodies.standing-seam";
         private const string Item = "Stone";
         private const string Floor = "wood_floor";
         private const float Gap = .5f, Tolerance = .1f, Alignment = .5f;
@@ -27,6 +29,13 @@ namespace Volund.Scenarios.Groups
         private const float Still = .1f;
         private const float ClearanceHalf = 3.5f, FloorOffset = 2f, ItemFootprint = .1f, NarrowClearance = .1f, Beyond = .2f;
         private const float NearestFloor = .6f, FarthestFloor = 1.6f;
+        private const float RouteHalf = 1.5f, AimAhead = 1.2f, AimReach = 3f, RouteReach = 2.5f, BootWidth = .3f, RouteSkin = .1f;
+        private const float RouteAlignment = .5f, CornerHalf = .8f, WalkableMargin = .05f, Sky = 1000f;
+        private const float DiagonalStep = 4f, StandingHeight = 2f;
+        private const int DiagonalSteps = 12;
+        private static readonly int[][] DiagonalOffsets = Enumerable.Range(1, DiagonalSteps)
+            .SelectMany(i => Enumerable.Range(1, DiagonalSteps).Select(j => new[] { i, j }))
+            .OrderBy(p => p[0] * p[0] + p[1] * p[1]).ThenBy(p => p[0]).ToArray();
 
         public override string Name => "bodies";
 
@@ -36,6 +45,8 @@ namespace Volund.Scenarios.Groups
             r.HostOnly(CapturePast, "spawns and inspects a local creature, a dropped item and a built piece");
             r.Scenario(WiderClearance, WiderClearanceBody, 90f);
             r.HostOnly(WiderClearance, "drops an item and builds a floor beside it");
+            r.Scenario(StandingSeam, StandingSeamBody, 120f);
+            r.HostOnly(StandingSeam, "moves the local player between terrain tiles and measures its own standing route");
             r.FixturePrefab(Creatures.Boar);
             r.FixturePrefab(Item);
             r.FixturePrefab(Floor);
@@ -223,6 +234,113 @@ namespace Volund.Scenarios.Groups
 
         private static Vector3 Unity(System.Numerics.Vector3 v) => new Vector3(v.X, v.Y, v.Z);
 
+        private static IEnumerator StandingSeamBody(TestContext ctx)
+        {
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var spot = ClearSpot(ctx, "route", 330f, SpotStep, RouteHalf);
+                if (spot == null) yield break;
+                yield return ctx.TeleportTo(spot.Value);
+                if (ctx.Failed) yield break;
+                var player = Player.m_localPlayer;
+                if (player == null) { ctx.Fail("no local player"); yield break; }
+                bool standing = false;
+                yield return Stand(ctx, player, IsTerrain, "the player stands on terrain at the route spot", ok => standing = ok);
+                if (!standing) yield break;
+                var tile = player.GetLastGroundCollider();
+
+                var heading = Vector3.ProjectOnPlane(player.transform.forward, Vector3.up).normalized;
+                if (heading == Vector3.zero) heading = Vector3.forward;
+                var ahead = player.transform.position + heading * AimAhead;
+                if (!Physics.Raycast(ahead + Vector3.up * Above, Vector3.down, out var aimed, 2f * Above, Physics.DefaultRaycastLayers,
+                    QueryTriggerInteraction.Ignore) || aimed.collider != tile)
+                {
+                    ctx.Fail(F("fixture: the ground {0:0.##} m ahead of the player is not the tile under the player", AimAhead));
+                    yield break;
+                }
+                var footprint = FixedSurface.Aim(player, aimed.point, AimReach, RouteSkin, RouteAlignment, out var aimRefusal);
+                if (footprint == null) { ctx.Fail("fixture: aiming at the terrain ahead gave no footprint: " + aimRefusal); yield break; }
+                var sampled = footprint.Sample(default, new System.Numerics.Vector3(heading.x, heading.y, heading.z), RouteReach, BootWidth,
+                    RouteSkin, out _, out _, out _);
+                if (sampled != C.SurfaceResult.Clear)
+                {
+                    ctx.Fail(F("fixture: sampling the footing in place gave {0} ({1})", sampled, footprint.LastRefusal));
+                    yield break;
+                }
+                var route = footprint.FindWalkOnRoute(RouteSkin);
+                if (route == null) { ctx.Fail("fixture: no walk-on route on the terrain under the player: " + footprint.LastRefusal); yield break; }
+                var destination = Unity(route.Destination);
+                if (!Physics.Raycast(destination, Vector3.down, out var support, 2f * Above, Physics.DefaultRaycastLayers,
+                    QueryTriggerInteraction.Ignore) || support.collider != tile)
+                {
+                    ctx.Fail(F("fixture: the ground under the route's destination {0} is not the tile under the player", destination));
+                    yield break;
+                }
+                ctx.Log(F("route on {0}, bounds {1}; destination {2}", Named(tile), tile.bounds, destination));
+                ctx.Assert(MeasureGrounded(ctx, route, "on the support's own tile"),
+                    "standing on the support's own terrain tile, the route reports grounded");
+
+                var across = Diagonal(ctx, tile, footprint.WalkableNormalY);
+                if (across == null) yield break;
+                yield return ctx.TeleportTo(across.Value.point);
+                if (ctx.Failed) yield break;
+                standing = false;
+                yield return Stand(ctx, player, g => g == across.Value.collider, "the player stands on the diagonal terrain tile",
+                    ok => standing = ok);
+                if (!standing) yield break;
+                ctx.Assert(!MeasureGrounded(ctx, route, "on a tile that shares no edge with the support's"),
+                    "standing on a terrain tile that shares no edge with the support's tile, the route does not report grounded");
+                ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
+            }
+        }
+
+        private static bool MeasureGrounded(TestContext ctx, C.IStandingRoute route, string where)
+        {
+            bool clear = route.Measure(out var center, out bool grounded);
+            var refusal = (route as C.ISurfaceDiagnostics)?.LastRefusal;
+            ctx.Log(F("measure {0}: clear={1} grounded={2} refusal={3} centre={4}", where, clear, grounded, refusal, center));
+            ctx.Assert(refusal != null && refusal != C.SurfaceRefusal.Unavailable && refusal != C.SurfaceRefusal.SupportChanged &&
+                refusal != C.SurfaceRefusal.Wet, F("fixture: the measure {0} reached the ground test (refusal {1})", where, refusal));
+            return grounded;
+        }
+
+        private static RaycastHit? Diagonal(TestContext ctx, Collider tile, float walkable)
+        {
+            var box = tile.bounds;
+            int terrain = LayerMask.GetMask("terrain");
+            foreach (var offset in DiagonalOffsets)
+                for (int sx = -1; sx <= 1; sx += 2)
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        var at = new Vector3((sx > 0 ? box.max.x : box.min.x) + sx * DiagonalStep * offset[0], box.max.y + Above,
+                            (sz > 0 ? box.max.z : box.min.z) + sz * DiagonalStep * offset[1]);
+                        string why = null;
+                        if (!Physics.Raycast(at, Vector3.down, out var hit, Sky, terrain, QueryTriggerInteraction.Ignore))
+                            why = "nothing below";
+                        else if (!IsTerrain(hit.collider)) why = Named(hit.collider);
+                        else if (hit.collider == tile) why = "the support's own tile";
+                        else if (!Apart(box, hit.collider.bounds))
+                            why = F("a tile that may share an edge (bounds {0})", hit.collider.bounds);
+                        else if (hit.normal.y < walkable + WalkableMargin) why = F("too steep (normal {0})", hit.normal);
+                        else if (Floating.GetLiquidLevel(hit.point, 1f, LiquidType.All) is var level && level >= hit.point.y)
+                            why = F("under water (liquid level {0:0.##} above ground {1:0.##})", level, hit.point.y);
+                        else why = Occupant(hit.point, CornerHalf, Physics.DefaultRaycastLayers & ~terrain);
+                        if (why == null)
+                        {
+                            ctx.Log(F("diagonal spot {0} on {1}, bounds {2}", hit.point, Named(hit.collider), hit.collider.bounds));
+                            return hit;
+                        }
+                        ctx.Log(F("diagonal ({0},{1}) {2}: {3}", sx, sz, at, why));
+                    }
+            ctx.Fail(F("fixture: none of {0} spots lies on a usable terrain tile diagonal to the support's tile",
+                4 * DiagonalOffsets.Length));
+            return null;
+        }
+
+        private static bool Apart(Bounds a, Bounds b) =>
+            Mathf.Abs(b.center.x - a.center.x) >= .75f * a.size.x && Mathf.Abs(b.center.z - a.center.z) >= .75f * a.size.z;
+
         private static Vector3? ClearSpot(TestContext ctx, string what, float startDegrees, float stepDegrees, float half)
         {
             string last = null;
@@ -259,6 +377,14 @@ namespace Volund.Scenarios.Groups
                     height = Mathf.Max(height, hit.point.y);
                 }
             return null;
+        }
+
+        private static string Occupant(Vector3 ground, float half, int layers)
+        {
+            var space = new Vector3(half, StandingHeight / 2f, half);
+            var inside = Physics.OverlapBox(ground + Vector3.up * space.y, space, Quaternion.identity,
+                layers, QueryTriggerInteraction.Ignore);
+            return inside.Length == 0 ? null : F("{0} within {1:0.#} m above {2}", Named(inside[0]), StandingHeight, ground);
         }
 
         private static bool IsTerrain(Collider c) => c.GetComponentInParent<Heightmap>() != null;

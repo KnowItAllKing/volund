@@ -87,6 +87,7 @@ namespace Volund.Testing
         private readonly KitMachine machine;
         internal KitOwnerRequests(KitMachine machine) { this.machine = machine; Router = machine.OpenRequests(); }
         internal void Restart(KitMachine machine) => Router = machine.OpenRequests(Router);
+        internal void Reopen() => Router = machine.OpenRequests();
         /// <summary>Register a guarded handler. Throws <see cref="InvalidOperationException"/> while owner requests are stopped
         /// on this machine, as <c>OwnerRequests.Handle</c> does during an outage (there, <c>ServiceUnavailableException</c>).</summary>
         public IDisposable Handle(Source key, Func<OwnerRequest, OwnerVerdict> handler)

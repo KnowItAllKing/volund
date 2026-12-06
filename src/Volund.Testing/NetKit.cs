@@ -372,7 +372,7 @@ namespace Volund.Testing
             Holds.Service.ResetSession();
             kit.Retire(Holds.Service);
             Protocol = new PeerProtocol(new Adapter(this), guard, Version);
-            Requests = new KitOwnerRequests(this);
+            Requests.Reopen();
             Holds = new KitBodyHolds(this);
             Kills = OpenKills();
             HoldsStopped = RequestsStopped = false;

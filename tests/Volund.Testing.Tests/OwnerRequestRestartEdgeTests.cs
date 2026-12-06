@@ -182,4 +182,43 @@ public class OwnerRequestRestartEdgeTests
         Assert.Equal(OwnerAnswerKind.Admitted, Assert.Single(answers).Kind);
         Assert.Equal(6002, seen);
     }
+    [Fact]
+    public void RequestsCachedBeforeAServerRestartSendThroughTheCurrentRouter()
+    {
+        var k = World(1);
+        var client = k.Clients[0];
+        var cached = k.Server.Requests;
+        k.RestartServer();
+        Assert.True(k.RunUntil(() => client.Ready.Count > 0, 3));
+        var body = k.Spawn("mine", Vector3.Zero, client);
+        Assert.True(k.RunUntilServerHas(body));
+        k.RunUntil(() => false, 1.5f);
+        int runs = 0;
+        client.Requests.Handle(Key, _ => { runs++; return OwnerVerdict.Admit(); });
+
+        var answers = new List<OwnerAnswer>();
+        var t = cached.Send(Key, body.Key, Bytes, 3, answers.Add);
+        Assert.True(k.RunUntil(() => !t.Pending, 4), "A ticket sent through Requests cached before the restart stayed pending.");
+        Assert.Equal(OwnerAnswerKind.Admitted, Assert.Single(answers).Kind);
+        Assert.Equal(1, runs);
+    }
+
+    [Fact]
+    public void RequestsCachedBeforeAServerRestartHandleOnTheCurrentRouter()
+    {
+        var k = World(0);
+        var cached = k.Server.Requests;
+        k.RestartServer();
+        k.Step();
+        var body = k.Spawn("mine", Vector3.Zero, k.Server);
+        k.Step();
+        int runs = 0;
+        cached.Handle(Key, _ => { runs++; return OwnerVerdict.Admit(); });
+
+        var answers = new List<OwnerAnswer>();
+        var t = k.Server.Requests.Send(Key, body.Key, Bytes, 3, answers.Add);
+        Assert.True(k.RunUntil(() => !t.Pending, 4));
+        Assert.Equal(OwnerAnswerKind.Admitted, Assert.Single(answers).Kind);
+        Assert.Equal(1, runs);
+    }
 }

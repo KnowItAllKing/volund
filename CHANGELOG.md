@@ -14,6 +14,7 @@
 - `IBodyPath.Clearance` on a loose body gives the plane exemption of a `BodyDeparture` only to the departing player. Another player in the column was exempted too and the landing reported clear; it now blocks with `BodyObstacle.Player` as it does without a departure.
 - `IStandingRoute.Measure` reports `grounded` on a terrain tile other than the destination's only when the two tiles share an edge at the player's contact and the ground is continuous across it, the seam test the footprint applies elsewhere. Any terrain tile counted before, so a controller could hand control back while the player stood on another tile.
 - `RecordScope.ReleaseLatch` releases a live claim in a scope that holds its 4,096 latches. The release was refused there, so the claim kept one of the connection's 16 claim slots until it expired or the client left.
+- Testing kit: a `KitOwnerRequests` kept from before `NetKit.RestartServer` registers handlers on, and sends through, the restarted server's router, as the static `OwnerRequests` does in a game. Its handlers never ran and its tickets stayed pending.
 
 ## 0.7.1 (Valheim 1.0.32)
 

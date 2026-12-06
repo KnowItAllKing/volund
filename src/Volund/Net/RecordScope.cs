@@ -133,7 +133,6 @@ namespace Volund
                 who.ReportedPlayerId == subject.PlayerId && Platform(who) == platform;
         }
 
-        // The identity of a live connection that reports a character, as both connection overloads take it.
         private bool Reporting(PeerConnection connection, out PeerIdentity who)
         {
             who = default;

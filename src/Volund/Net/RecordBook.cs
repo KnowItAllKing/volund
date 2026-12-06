@@ -398,7 +398,6 @@ namespace Volund.Net
             return ledger;
         }
 
-        // The scope's ledger if it has one, without adding one: for reads that must leave the book as it was.
         internal Ledger Find(string scope) => scopes.TryGetValue(scope, out var ledger) ? ledger : null;
 
         internal bool Remove(string scope, long player, out Row row)

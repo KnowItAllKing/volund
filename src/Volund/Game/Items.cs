@@ -326,9 +326,7 @@ namespace Volund
         }
 
         private static readonly GameMethod<Func<Humanoid,D,bool,bool>> Equip = Bind.Method<Func<Humanoid,D,bool,bool>>(I.Equip);
-        private static Humanoid completingOwner;
-        private static D completingItem;
-        private static object completingAction;
+        private static readonly QueuedEquip Completing = new QueuedEquip();
 
         private static IEnumerable<CodeInstruction> QueueEquipEdge(IEnumerable<CodeInstruction> instructions)
         {
@@ -355,21 +353,13 @@ namespace Volund
 
         private static bool FinishQueuedEquip(Humanoid owner, D item, bool effects, object action)
         {
-            completingAction = action;
-            completingOwner = owner;
-            completingItem = item;
+            Completing.Begin(owner, item, action);
             try { return Equip.Call(owner, item, effects); }
-            finally { completingOwner = null; completingItem = null; completingAction = null; }
+            finally { Completing.End(); }
         }
 
         /// <summary>Consume the current native queue completion during admission to EquipItem.</summary>
-        public static bool TakeEquipCompletion(Humanoid owner, D item, object action)
-        {
-            if (action == null || item == null || !ReferenceEquals(completingOwner,owner) ||
-                !ReferenceEquals(completingItem,item) || !ReferenceEquals(completingAction,action)) return false;
-            completingItem = null;
-            return true;
-        }
+        public static bool TakeEquipCompletion(Humanoid owner, D item, object action) => Completing.Take(owner, item, action);
 
         private static void AfterEquipment(Humanoid __instance)
         {

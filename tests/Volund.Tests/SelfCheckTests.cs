@@ -6,14 +6,12 @@ using Volund.Registry;
 
 namespace Volund.Tests
 {
-    /// <summary>Tests that touch process-wide state (service states, resolved entries) run one at a time.</summary>
     [CollectionDefinition(Name, DisableParallelization = true)]
     public class SerialState
     {
         public const string Name = "serial state";
     }
 
-    /// <summary>The start-up self-check against the fixture game loaded for reflection, as in a running game.</summary>
     [Collection(SerialState.Name)]
     public class SelfCheckTests
     {
@@ -76,7 +74,6 @@ namespace Volund.Tests
             Assert.IsAssignableFrom<MethodInfo>(FixtureDependencies.UpdateWalking.Resolved);
             Assert.IsAssignableFrom<FieldInfo>(FixtureDependencies.Speed.Resolved);
             Assert.IsAssignableFrom<PropertyInfo>(FixtureDependencies.Count.Resolved);
-            // Data-side and behavioural entries wait for the game.
             Assert.Equal(EntryOutcome.Deferred, check.ResultFor(FixtureDependencies.Forward).Outcome);
             Assert.Equal(EntryOutcome.Deferred, check.ResultFor(FixtureDependencies.Rock).Outcome);
             Assert.Equal(EntryOutcome.AwaitingScenario, check.ResultFor(FixtureDependencies.WalkOnce).Outcome);
@@ -175,7 +172,7 @@ namespace Volund.Tests
             }
             Assert.Equal(ServiceState.Degraded, Api.GetState("walk"));
             Assert.True(Api.IsUsable("walk"));
-            Api.Require("walk"); // degraded is usable: no throw
+            Api.Require("walk");
             ServiceStatus changed = Assert.Single(seen);
             Assert.Equal("walk", changed.Service);
             Assert.False(Assert.Single(changed.Failures).Required);
@@ -240,7 +237,6 @@ namespace Volund.Tests
             var warnings = new List<string>();
             var check = new SelfCheck(catalog, _ => { }, warnings.Add);
             check.Run(new ThrowingView(), null);
-            // EntryChecker turns per-entry exceptions into Error results, so services fail closed per entry.
             Assert.All(new[] { "walk", "push", "extra" }, s => Assert.Equal(ServiceState.Disabled, Api.GetState(s)));
             Assert.Equal("error", Api.GetStatus("extra").Failures.First().Outcome);
         }
@@ -272,7 +268,6 @@ namespace Volund.Tests
         }
     }
 
-    /// <summary>The service boundary: faults, unknown names, misbehaving handlers.</summary>
     [Collection(SerialState.Name)]
     public class ServiceGateTests
     {
@@ -295,7 +290,6 @@ namespace Volund.Tests
             Assert.Equal(ServiceState.Disabled, Api.GetState("walk"));
             Assert.Equal(ServiceState.Available, Api.GetState("push"));
             Assert.Equal("faulted", Api.GetStatus("walk").Failures.Last().Outcome);
-            // Once disabled, operations are skipped and return the documented failure.
             Assert.False(ServiceGate.TryRun("walk", "again", () => { }));
             Assert.Equal(42, ServiceGate.Run("walk", "a hook", () => 7, 42));
             Assert.Throws<ServiceUnavailableException>(() => ServiceGate.Call("walk", "a call", () => 1));
@@ -335,7 +329,7 @@ namespace Volund.Tests
             try
             {
                 ServiceStates.Fault("push", "test", new Exception("x"));
-                Assert.Empty(after); // a fault is reported from the next frame's update, not from where it happened
+                Assert.Empty(after);
                 ServiceStates.Deliver();
             }
             finally
@@ -385,7 +379,7 @@ namespace Volund.Tests
             var calls = new List<string>();
             Action<ServiceStatus> unloads = s => { calls.Add("unloads " + s.Service); guard.RequestShutdown(() => calls.Add("teardown")); };
             Action<ServiceStatus> later = s => calls.Add("later " + s.Service);
-            Action<ServiceStatus> combined = unloads + later; // one subscription, two handlers
+            Action<ServiceStatus> combined = unloads + later;
             Api.StatusChanged += combined;
             try
             {
@@ -397,7 +391,7 @@ namespace Volund.Tests
             {
                 Api.StatusChanged -= combined;
                 guard.Reopen();
-                ServiceStates.Deliver(); // drain what was left queued
+                ServiceStates.Deliver();
             }
             Assert.Equal(new[] { "unloads push", "teardown" }, calls);
         }

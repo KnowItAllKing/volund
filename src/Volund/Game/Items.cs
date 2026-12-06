@@ -339,7 +339,6 @@ namespace Volund
                 var code = body[i];
                 if (code.Calls((MethodInfo)I.Equip.Resolved))
                 {
-                    // The same local that supplied m_item must authorize the hand assignment.
                     string load = i >= 3 ? body[i - 3].opcode.Name : "";
                     if ((load != "ldloc" && !load.StartsWith("ldloc.", StringComparison.Ordinal)) ||
                         !body[i - 2].LoadsField((FieldInfo)I.ActionItem.Resolved) || body[i - 1].opcode != OpCodes.Ldc_I4_1)
@@ -411,8 +410,6 @@ namespace Volund
             Emit(__state.Target == null ? ItemEventKind.Split : ItemEventKind.Merged,
                 __state.Target ?? B.At.Call(__instance,x,y), "inventory");
         }
-        // Vanilla has already checked radius, both owners, type, quality and capacity. Branch to
-        // its own next-collider label if consuming this particular source would discard a record.
         private static IEnumerable<CodeInstruction> WorldStack(IEnumerable<CodeInstruction> original)
         {
             var il = original.ToList();
@@ -470,8 +467,6 @@ namespace Volund
         }
         private static void EndCraft(Craft __state) => _craft = __state;
 
-        // Replace only the remove and factory calls inside the crafting method. A reserved
-        // original stays visible in its slot until the complete replacement is ready.
         private static IEnumerable<CodeInstruction> CraftEdges(IEnumerable<CodeInstruction> instructions)
         {
             int removes = 0, factories = 0, breaks = 0;
@@ -491,8 +486,6 @@ namespace Volund
                 }
                 else if (code.LoadsField((FieldInfo)I.BreakRefund.Resolved))
                 {
-                    // The upgrader explicitly destroyed the original. Do this once before
-                    // any vanilla ingredient refund, even when the refund fraction is zero.
                     if (breaks++ == 0) yield return new CodeInstruction(OpCodes.Call,PatchMethod(nameof(CompleteBreak)));
                 }
                 yield return code;
@@ -554,8 +547,6 @@ namespace Volund
         private static bool CustomFinder() => Harmony.GetPatchInfo((MethodInfo)I.FreeStack.Resolved)?.Owners.Count > 0;
         private static D[] Confirmed(Inventory bag,D source,D[] candidates)
         {
-            // A replacement finder can reserve cells without exposing its predicate. Only
-            // count a stack it positively selected; a false positive here can duplicate a drop.
             var found = B.Find.Call(bag,B.Name.Get(B.Shared.Get(source)),B.Quality.Get(source),B.World.Get(source));
             return found != null && Array.IndexOf(candidates,found) >= 0 ? new[]{found} : Array.Empty<D>();
         }
@@ -650,8 +641,6 @@ namespace Volund
                 if (B.Stack.Get(pair.Key) > pair.Value) Emit(ItemEventKind.Merged,pair.Key,"inventory");
         }
 
-        // Consume the allocation at vanilla's call site, after external lookup patches have
-        // finished. No per-unit callback can reverse an earlier admission halfway through a pickup.
         private static IEnumerable<CodeInstruction> AddEdges(IEnumerable<CodeInstruction> instructions)
         {
             int finds = 0;

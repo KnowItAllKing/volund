@@ -8,24 +8,8 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Game
 {
-    /// <summary>
-    /// The owner adapter behind <see cref="PlayerMotion"/>: the only code that writes the local player's body for a
-    /// controller. Hooks (client only): UpdateMotion prefix (authority and gates before the game picks a branch),
-    /// UpdateWalking and UpdateSwimming prefixes (one step per tick, in the branch actually taken), ApplyGroundForce
-    /// postfix (Walk drift, once), UpdateSinkingPlatform prefix (suppressed with the rest of a refused tick), and the
-    /// hand-over points (death, teleport, attach, sleep, destroy). A per-frame watchdog catches what physics no longer
-    /// reaches.
-    ///
-    /// Consumer callbacks (gates, payment, steps, wind samples, end notifications) are held in wrapper types and run only
-    /// through <see cref="Callbacks.Guard"/>: nothing re-enters, and releases, registration changes and unloading they
-    /// request are applied when they return. After every callback one decision (<see cref="MotionArbiter.Verify"/> with
-    /// <see cref="AuthorityFor"/>, and no pending shutdown) decides whether to go on; if not, one exit
-    /// (<c>ITickPort.Refuse</c>) writes nothing to the player and suppresses the game's branch and the rest of
-    /// UpdateMotion for that tick (the game passed its own ownership check before calling it).
-    /// </summary>
     internal static class MotionDriver
     {
-        // ------------------------------------------------------------------ bindings (resolved lazily from the registry)
 
         private static readonly GameStaticField<Player> s_localPlayer = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
         private static readonly GameField<Character, Rigidbody> s_body = Bind.Field<Character, Rigidbody>(MotionDependencies.Body);
@@ -88,12 +72,9 @@ namespace Volund.Game
         private static readonly GameField<Character, Animator> s_animator = Bind.Field<Character, Animator>(DiagnosticsDependencies.Animator);
         private static readonly GameField<Character, Rigidbody> s_lastAttachBody = Bind.Field<Character, Rigidbody>(MotionDependencies.LastAttachBody);
 
-        /// <summary>The game leaves the swimming branch once m_swimTimer reaches this (motion.assume.swim-exit-grace).</summary>
         private const float SwimExitSeconds = 0.5f;
 
         private const int MaxContacts = 32;
-
-        // ------------------------------------------------------------------ state (one controlled player at most)
 
         private static CallbackGuard Guard => Callbacks.Guard;
 
@@ -110,36 +91,23 @@ namespace Volund.Game
         private static bool s_landingHookInstalled;
         internal static bool HoldAvailable => s_usable && s_landingHookInstalled;
 
-        // The claim being admitted (read by Prepare and Install).
         private static Player s_admitPlayer;
         private static StepCallback s_admitStep;
 
-        /// <summary>The player a lease holds (null when none). Compared by reference in every hook.</summary>
         private static Player s_player;
         private static Rigidbody s_playerBody;
         private static CapsuleCollider s_playerCollider;
 
-        // ---- The body's hand-over state. Belongs to the body, not to a holder: survives pre-emption until the game
-        // ---- takes the player back. Only what the game never rewrites by itself is restored at exit (gravity, which it
-        // ---- sets only in its walking and swimming branches, and collision mode); friction and combine it sets again
-        // ---- on every step, so Volund just stops writing them. The slipping pose the game sets only in walking: a
-        // ---- sliding pose Volund left set is written back to its default (false) once when swimming takes over.
         private static bool s_gravityChanged, s_gravityBefore, s_gravityWritten;
         private static bool s_ccdChanged;
         private static CollisionDetectionMode s_ccdBefore;
         private const CollisionDetectionMode CcdOurs = CollisionDetectionMode.ContinuousDynamic;
-        /// <summary>The last write was a Drive: the game's walking velocity must be seeded when it takes over.</summary>
         private static bool s_bodyDrove;
-        /// <summary>The game's walking received a Walk drift its own velocity lacks: seed it at exit too.</summary>
         private static bool s_bodyDrifted;
-        /// <summary>The last Drive held the fall reference: the descent so far must be credited when the game judges falls again.</summary>
         private static bool s_bodyHeldFall;
-        /// <summary>Volund's last pose write set the slipping pose (a sliding Drive).</summary>
         private static bool s_slippingSet;
 
-        // ---- The current lease's own history (reset for each new lease).
         private static bool s_lastWasDrive;
-        /// <summary>The pose of the last Drive (meaningful while <see cref="s_lastWasDrive"/>).</summary>
         private static MotionPose s_lastPose;
         private static double s_lastDriveTime = -1;
         private static Vector3 s_lastCommand;
@@ -162,20 +130,16 @@ namespace Volund.Game
         }
         private static BodyMode s_lastBody;
 
-        // Walk drift for the current tick.
         private static Vector3 s_drift;
         private static double s_driftTime = -1;
 
-        // Contacts of the step after the last Drive.
         private static readonly MotionContact[] s_contacts = new MotionContact[MaxContacts];
         private static int s_contactCount;
         private static bool s_recording;
 
-        // A tick refused after a callback: the game's branch and the rest of UpdateMotion are skipped for this player.
         private static Character s_refused;
         private static double s_refusedTime = -1;
 
-        // Frame and command of the step in progress.
         private static FrameData s_frame;
         private static MotionCommand s_command;
         private static bool s_velocityWritten;
@@ -183,15 +147,8 @@ namespace Volund.Game
 
         private static int s_hashForward, s_hashSideway, s_hashTurn, s_hashInWater, s_hashFalling, s_hashOnGround, s_hashEncumbered,
             s_hashFlying, s_hashSlipping, s_hashSkating, s_hashSkateGliding, s_cutsceneTag;
-        // Animator parameters the in-game probe found missing are not written.
         private static bool s_wForward, s_wSideway, s_wTurn, s_wInWater, s_wFalling, s_wOnGround, s_wEncumbered, s_wFlying, s_wSlipping, s_wSkating, s_wSkateGliding;
 
-        // ------------------------------------------------------------------ lifecycle
-
-        /// <summary>
-        /// Installs the required client hooks together, then the optional landing hook for Hold.
-        /// Opens admission again when the plugin is recreated in the same session.
-        /// </summary>
         internal static void Install(bool headless)
         {
             s_arbiter.Reopen();
@@ -231,7 +188,7 @@ namespace Volund.Game
         {
             if (!HeldMomentum.CanObserveLanding(MotionDependencies.UpdateGroundContact.Resolved != null,
                 MotionDependencies.HasGroundContact.Resolved != null, MotionDependencies.GroundContactNormal.Resolved != null))
-                return false; // The self-check names each missing member.
+                return false;
             try
             {
                 s_hasGroundContact.Resolve();
@@ -246,11 +203,6 @@ namespace Volund.Game
                 Patch(nameof(UpdateGroundContactPrefix)), Priority.Last) != null;
         }
 
-        /// <summary>
-        /// Volund is unloading (applied by the guard once no callback runs; <see cref="CallbackGuard.ShutdownPending"/>
-        /// was already set, so every decision since has been false). Closes admission, ends any holder (its end callback
-        /// cannot claim), unsubscribes and drops every gate. The plugin removes the hooks right after.
-        /// </summary>
         internal static void ShutdownNow()
         {
             s_arbiter.Close();
@@ -263,7 +215,6 @@ namespace Volund.Game
             s_frame = default;
         }
 
-        /// <summary>Drops gates whose player object no longer exists, lease or not. Called every frame by the plugin.</summary>
         internal static void SweepRegistrations()
         {
             if (s_arbiter.Gates.Count == 0 || Guard.InCallback) return;
@@ -273,11 +224,6 @@ namespace Volund.Game
 
         internal static bool Gone(object subject) => subject is UnityEngine.Object o && o == null;
 
-        /// <summary>
-        /// The one check after every callback: provider open (the arbiter adds that), the player object alive, this
-        /// machine's own valid owned local player, not in a blocked state, its body present and not kinematic. Null
-        /// when Volund may go on; otherwise the end reason.
-        /// </summary>
         private static MotionEnd? AuthorityFor(object subject)
         {
             var p = subject as Player;
@@ -306,7 +252,6 @@ namespace Volund.Game
             if (!s_usable && s_arbiter.Active != null) Guard.Defer(() => s_arbiter.End(s_arbiter.Active, MotionEnd.Faulted));
         }
 
-        /// <summary>Disables the service after an exception in Volund's own motion code.</summary>
         internal static void Fault(string what, Exception e)
         {
             s_usable = false;
@@ -316,12 +261,9 @@ namespace Volund.Game
             }
             catch
             {
-                // Reporting must not throw into the game.
             }
             if (s_arbiter.Active != null) s_arbiter.End(s_arbiter.Active, MotionEnd.Faulted);
         }
-
-        // ------------------------------------------------------------------ public operations
 
         internal static bool TryStart(Player player, Source source, MotionStep step, Action<MotionEnd> ended, out MotionLease lease, Func<bool> tryPay)
         {
@@ -330,7 +272,6 @@ namespace Volund.Game
             return result.State != Contracts.StartState.Refused;
         }
 
-        /// <summary>Runs a compiled portable controller. Store the lease when State is Started.</summary>
         internal static Contracts.StartResult<MotionLease> Start(Player player, Source source, Contracts.Step step,
             Action<MotionEnd> ended, Func<bool> tryPay = null) =>
             StartCore(player, source, null, step, ended, tryPay);
@@ -369,7 +310,6 @@ namespace Volund.Game
             }
             catch (Exception e)
             {
-                // Only Prepare (checks, before payment) or Volund's own checks can get here: nothing was charged.
                 Fault("starting a motion lease", e);
                 return Refused(Contracts.Refusal.ServiceUnusable);
             }
@@ -378,7 +318,6 @@ namespace Volund.Game
                 s_admitPlayer = null;
                 s_admitStep = null;
             }
-            // Admitted and paid; it may already have ended during admission (its end callback has then run).
             var lease = (MotionLease)core.Payload;
             if (core.IsActive) VolundPlugin.LogInfo($"Volund motion: {source} holds the local player.");
             return new Contracts.StartResult<MotionLease>(core.IsActive ? Contracts.StartState.Started :
@@ -388,11 +327,6 @@ namespace Volund.Game
         private static Contracts.StartResult<MotionLease> Refused(Contracts.Refusal reason, string detail = null) =>
             new Contracts.StartResult<MotionLease>(Contracts.StartState.Refused, null, reason, detail);
 
-        /// <summary>
-        /// Before payment: checks only. Builds the handle and resolves every binding without invoking any game member
-        /// that could change something (the collider's material getter, for one, can create a material); changes nothing
-        /// in the game.
-        /// </summary>
         private static void Prepare(LeaseCore core)
         {
             core.Payload = new MotionLease(core, s_admitStep);
@@ -402,11 +336,6 @@ namespace Volund.Game
             RefreshParameterFlags();
         }
 
-        /// <summary>
-        /// After payment and the decision that follows it, with the lease active: takes the body (collision mode, contact
-        /// probe) if no earlier lease holds it, resolving the body now (the payment may have changed it), and starts the
-        /// new holder's history. A failure here ends the paid lease at once (Faulted).
-        /// </summary>
         private static void Install(LeaseCore core)
         {
             if (!ReferenceEquals(s_player, s_admitPlayer))
@@ -421,7 +350,6 @@ namespace Volund.Game
             s_contactCount = 0;
         }
 
-        /// <summary>Touches every binding once, so a missing member fails before payment and not halfway through a write.</summary>
         private static void ResolveBindings()
         {
             if (s_resolved) return;
@@ -435,8 +363,6 @@ namespace Volund.Game
             };
             GC.KeepAlive(touch);
             Player p = s_admitPlayer;
-            // Bound without being called: nothing here needs a value, and Unity's collider material getter can create
-            // and assign a private material on first access, which is a change made before payment.
             s_linearVelocity.Resolve();
             s_angularVelocity.Resolve();
             s_useGravity.Resolve();
@@ -469,16 +395,10 @@ namespace Volund.Game
 
         internal static Source Holder(Player player) => Controls(player) ? s_arbiter.Active.Source : default;
 
-        /// <summary>
-        /// True while a lease holds <paramref name="player"/> and its last command was a Drive in the low-slide pose
-        /// (the player-pose service reads this; it is false once the lease ends or a step is not a low-slide Drive).
-        /// </summary>
         internal static bool LowSlideHeld(Player player) => Controls(player) && s_lastWasDrive && (s_lastPose == MotionPose.LowSlide || s_lastPose == MotionPose.SupportedSlide);
 
-        /// <summary>The current controller supplies visual footing on a surface without a ground contact.</summary>
         internal static bool HasPoseSupport => s_lastWasDrive && s_lastPose == MotionPose.SupportedSlide;
 
-        /// <summary>True while some lease's last command was a low-slide Drive (whoever it holds).</summary>
         internal static bool LowSlideActive => s_arbiter.Active != null && s_lastWasDrive && (s_lastPose == MotionPose.LowSlide || s_lastPose == MotionPose.SupportedSlide);
 
         internal static string LastRefusal { get; private set; }
@@ -496,21 +416,16 @@ namespace Volund.Game
         internal static void RemoveGate(MotionGate gate)
         {
             if (gate == null) return;
-            gate.Gate.Removed = true; // never consulted again, even before the removal below applies
+            gate.Gate.Removed = true;
             Guard.Defer(() => s_arbiter.Gates.Remove(gate.Gate));
         }
 
-        /// <summary>A holder's release; from inside a callback it applies when the callback returns.</summary>
         internal static void Release(MotionLease lease)
         {
             if (lease == null) return;
             Guard.Defer(() => s_arbiter.End(lease.Core, MotionEnd.Released));
         }
 
-        /// <summary>
-        /// Measurements outside the physics tick. Never from inside a callback (no re-entrant sampling). The lease is
-        /// verified first and after every wind sample; a lease that may no longer hold the player is ended there.
-        /// </summary>
         internal static bool TryMeasure(MotionLease lease, out MotionFrame frame)
         {
             frame = default;
@@ -528,7 +443,6 @@ namespace Volund.Game
             }
         }
 
-        /// <summary>The measurement for <see cref="MotionArbiter.TryMeasure"/>, after the lease was verified (a destroyed player ends it there).</summary>
         private static readonly Func<LeaseCore, bool> s_measure = core =>
         {
             Player p = s_player;
@@ -536,7 +450,6 @@ namespace Volund.Game
             return Fill(p, s_isSwimming.Call(p) ? MotionBranch.Swimming : MotionBranch.Walking, Time.fixedDeltaTime, core);
         };
 
-        /// <summary>Per-frame watchdog: the check, then the gates, each followed by the check (including the last).</summary>
         internal static void Watchdog()
         {
             LeaseCore core = s_arbiter.Active;
@@ -551,7 +464,6 @@ namespace Volund.Game
             }
         }
 
-        /// <summary>This machine's own, valid, owned local player.</summary>
         internal static bool TryGroundVelocity(Player p, out Vector3 velocity)
         {
             velocity = Vector3.zero;
@@ -575,11 +487,6 @@ namespace Volund.Game
             return view != null && s_viewValid.Call(view) && s_viewOwner.Call(view);
         }
 
-        /// <summary>
-        /// Admission's question: every state that would end a lease, plus a cutscene animation that is current or being
-        /// transitioned into, read fresh from the animator (the game caches its own reading for a frame), so a claim the
-        /// next tick would end is refused instead (motion.assume.cutscene-tag).
-        /// </summary>
         private static string AdmissionBlocked(object subject)
         {
             var p = subject as Player;
@@ -597,7 +504,6 @@ namespace Volund.Game
             return null;
         }
 
-        /// <summary>Why no controller may move <paramref name="p"/> now, or null.</summary>
         private static string BlockedReason(Player p)
         {
             if (s_isDead.Call(p)) return "dead";
@@ -612,8 +518,6 @@ namespace Volund.Game
             return null;
         }
 
-        // ------------------------------------------------------------------ taking and handing back the body
-
         private static void TakeBody(Player player, Rigidbody body)
         {
             s_player = player;
@@ -625,8 +529,6 @@ namespace Volund.Game
             s_bodyHeldFall = false;
             s_slippingSet = false;
             s_ccdChanged = false;
-            // At controller speeds the body can move half a metre per step; discrete detection can pass through thin
-            // pieces. Continuous detection for as long as a controller holds the player.
             CollisionDetectionMode mode = s_ccd.Get(body);
             if (mode == CollisionDetectionMode.Discrete)
             {
@@ -668,22 +570,12 @@ namespace Volund.Game
             s_wSkateGliding = Usable(MotionDependencies.SkateGliding);
         }
 
-        /// <summary>False only for an animator parameter the in-game probe looked for and did not find.</summary>
         private static bool Usable(NamedKeyDependency d)
         {
             Checking.EntryResult r = VolundPlugin.Check?.ResultFor(d);
             return r == null || (r.Outcome != Checking.EntryOutcome.Missing && r.Outcome != Checking.EntryOutcome.Changed);
         }
 
-        /// <summary>
-        /// The arbiter's teardown. Pre-empted by a lease on the same player: the body and its hand-over state carry over.
-        /// Otherwise the game takes the player back: on a player this machine still owns, gravity and collision mode go
-        /// back to their earlier values if they still hold Volund's write, the game's walking velocity is seeded from the
-        /// body's after a Drive or an applied drift, and a fall the controller was judging is credited as height. On any
-        /// other (ownership moved, object gone) nothing is written. Friction and combine are the game's again on its next
-        /// step (it sets them every step); a sliding pose Volund set is written back to false once, since the game
-        /// sets that pose only in walking and would otherwise keep it through swimming.
-        /// </summary>
         private static void Teardown(LeaseCore core, MotionEnd reason, LeaseCore successor)
         {
             TraversalFrame.LeaseEnded(core, reason);
@@ -728,10 +620,6 @@ namespace Volund.Game
             }
         }
 
-        /// <summary>
-        /// The one default write for the slipping pose (false, what the game's walking writes when not slipping), only if
-        /// Volund's last pose write set it; the game's swimming never writes it (ref Character.cs:1858 is its only write).
-        /// </summary>
         private static void ClearSlipping(Player p)
         {
             if (!s_slippingSet) return;
@@ -740,7 +628,6 @@ namespace Volund.Game
             if (zanim != null && s_wSlipping) s_setBool.Call(zanim, s_hashSlipping, false);
         }
 
-        /// <summary>When the game judges falls again: the descent so far becomes height (only after a Drive that held the reference).</summary>
         private static void HandFallBack(Player p, Vector3 v)
         {
             if (!s_bodyHeldFall) return;
@@ -749,8 +636,6 @@ namespace Volund.Game
             float credit = v.y < 0f && g > 1e-4f ? v.y * v.y / (2f * g) : 0f;
             s_maxAirAltitude.Set(p, p.transform.position.y + credit);
         }
-
-        // ------------------------------------------------------------------ contacts
 
         internal static bool Recording(GameObject go) => s_recording && s_player != null && ReferenceEquals(s_player.gameObject, go);
 
@@ -761,9 +646,6 @@ namespace Volund.Game
 
         internal static Vector3 CenterOf(Player p) => s_centerPoint.Call(p);
 
-        // ------------------------------------------------------------------ hooks and the one exit
-
-        /// <summary>The game side of a tick for <see cref="TickFlow"/> (one instance; no per-tick allocation).</summary>
         private sealed class Port : ITickPort
         {
             internal Player Player;
@@ -788,7 +670,6 @@ namespace Volund.Game
             public void ApplyWalk() => MotionDriver.ApplyWalk(Player, s_command, Branch);
             public bool GameMayRun() => Player != null && !s_arbiter.Closed && AuthorityFor(Player) == null;
 
-            /// <summary>The one exit after a failed check: the game's branch and the rest of UpdateMotion are skipped this tick.</summary>
             public void Refuse()
             {
                 s_refused = Player;
@@ -800,11 +681,9 @@ namespace Volund.Game
 
         private static bool RefusedThisTick(Character c) => ReferenceEquals(c, s_refused) && s_refusedTime == Time.fixedTimeAsDouble;
 
-        /// <summary>The game's walking does not run for <paramref name="c"/> this tick: the tick was refused, or a controller drove it.</summary>
         internal static bool WalkingSkipped(Character c) =>
             RefusedThisTick(c) || (ReferenceEquals(c, s_player) && s_lastWasDrive && s_lastDriveTime == Time.fixedTimeAsDouble);
 
-        /// <summary>Refuses the rest of this tick for <paramref name="c"/> (the wind service's exit after a failed decision in walking).</summary>
         internal static void RefuseTick(Character c)
         {
             s_refused = c;
@@ -845,7 +724,6 @@ namespace Volund.Game
 
         private static bool UpdateSinkingPlatformPrefix(Character __instance) => !RefusedThisTick(__instance);
 
-        /// <summary>One step in the branch the game took (see <see cref="TickFlow.Branch"/>).</summary>
         private static bool Branch(Character instance, MotionBranch branch, float dt)
         {
             if (RefusedThisTick(instance)) return false;
@@ -864,7 +742,6 @@ namespace Volund.Game
             catch (Exception e)
             {
                 Fault("running a motion step", e);
-                // A Drive that failed after writing the velocity must not be followed by the game's own write this tick.
                 return !s_velocityWritten && TickFlow.AfterEnd(s_port);
             }
         }
@@ -874,7 +751,6 @@ namespace Volund.Game
             if (s_player == null || !ReferenceEquals(__instance, s_player)) return;
             if (s_driftTime != Time.fixedTimeAsDouble) return;
             vel += s_drift;
-            // Only a drift the game's walking actually received needs seeding at exit (swimming never calls this).
             if (s_drift.sqrMagnitude > 1e-8f) s_bodyDrifted = true;
         }
 
@@ -899,7 +775,6 @@ namespace Volund.Game
             LeaseCore core = s_arbiter.Active;
             if (core == null || !ReferenceEquals(core.Subject, player)) return;
             VolundPlugin.LogInfo($"Volund motion: {core.Source} ends: the player {what}.");
-            // From inside a callback (a step that kills or teleports the player) this applies when the callback returns.
             Guard.Defer(() =>
             {
                 try
@@ -913,16 +788,11 @@ namespace Volund.Game
             });
         }
 
-        // ------------------------------------------------------------------ measuring and writing
-
-        /// <summary>Takes the frame. Wind samples are consumer callbacks, each followed by the decision on <paramref name="core"/>; false when one failed.</summary>
         private static bool Fill(Player p, MotionBranch branch, float dt, LeaseCore core, bool inStep = false)
         {
             Rigidbody body = s_playerBody;
             ref FrameData d = ref s_frame;
             double now = Time.fixedTimeAsDouble;
-            // Outside the physics loop the step after the last write has always run; inside it, only once the clock
-            // has moved on from the write's tick.
             bool solved = s_lastDriveTime >= 0 && (!Time.inFixedTimeStep || now > s_lastDriveTime);
             d.Player = p;
             d.Dt = dt;
@@ -963,7 +833,6 @@ namespace Volund.Game
             d.Contacts = s_contacts;
             d.ContactCount = d.PreviousFresh ? s_contactCount : 0;
             d.WindSources = WindDriver.Buffer;
-            // The previous Drive's pose holds until this step's command: a low slide feels the crouched share of the wind.
             return WindDriver.Sample(p, d.Center, d.WindSources, s_arbiter.Decision, core, out d.Wind, out d.WindCount,
                 lowProfile: PlayerHoldsDriver.PoseUsable && LowSlideHeld(p));
         }
@@ -972,16 +841,12 @@ namespace Volund.Game
         {
             ReturnHeldVelocity(true);
             Vector3 v = s_linearVelocity.Get(s_playerBody);
-            // Back on the game's walking after driving (this holder's or the previous one's): start its wanted velocity
-            // from the real one so it eases in, and give a fall the controller judged back to the game.
             if (s_bodyDrove) s_currentVel.Set(p, new Vector3(v.x, 0f, v.z));
             HandFallBack(p, v);
-            // Walking writes the slipping pose itself this tick; swimming does not.
             if (branch == MotionBranch.Swimming) ClearSlipping(p);
             else s_slippingSet = false;
             s_bodyDrove = false;
             s_bodyDrifted = false;
-            // The game's own walking and swimming branches switch gravity back on themselves.
             s_gravityChanged = false;
             s_drift = c.Velocity;
             s_driftTime = Time.fixedTimeAsDouble;
@@ -996,15 +861,12 @@ namespace Volund.Game
             Rigidbody body = s_playerBody;
             Vector3 position = p.transform.position;
             bool controllerGravity = c.Body == BodyMode.ControllerGravity;
-            // Read everything the write needs first; the writes below cannot fail on a missing binding (all resolved
-            // before payment).
             if (!c.HoldsMomentum) ReturnHeldVelocity(true);
             Vector3 before = s_linearVelocity.Get(body);
             bool gravityNow = s_useGravity.Get(body);
             PhysicsMaterial material = c.Friction >= 0f && s_playerCollider != null ? s_material.Get(s_playerCollider) : null;
             ZSyncAnimation zanim = s_zanim.Get(p);
 
-            // Fall accounting first: leaving a held reference credits the descent so far.
             if (c.Fall == FallMode.Vanilla) HandFallBack(p, before);
             if (!s_gravityChanged)
             {
@@ -1018,8 +880,6 @@ namespace Volund.Game
             s_velocityWritten = true;
             if (material != null)
             {
-                // The game resets the material every step before its branch (motion.assume.friction-reset): this lasts
-                // one step and is never restored.
                 float f = Mathf.Clamp01(c.Friction);
                 s_staticFriction.Set(material, f);
                 s_dynamicFriction.Set(material, f);
@@ -1028,24 +888,17 @@ namespace Volund.Game
             s_angularVelocity.Set(body, Vector3.zero);
             if (c.Fall == FallMode.TrackControllerImpact)
             {
-                // Held at the current height while the controller judges impacts (motion.assume.landing-damage).
                 s_maxAirAltitude.Set(p, position.y);
                 s_bodyHeldFall = true;
             }
             else if (branch == MotionBranch.Swimming)
             {
-                // The swimming branch the Drive replaces resets the game's fall reference every step; keep doing that so
-                // a peak from before the water is not carried into a later fall.
                 s_maxAirAltitude.Set(p, position.y);
             }
-            // The ship-local standing anchor is kept only by the game's walking (ApplyGroundForce), which a Drive skips;
-            // drop it so the game takes a fresh one at release instead of pulling the player back to the old spot.
             if (MotionDependencies.LastAttachBody.Resolved != null) s_lastAttachBody.Set(p, null);
             bool carried = c.Pose == MotionPose.Coasting || c.Pose == MotionPose.Sliding || c.Pose == MotionPose.LowSlide || c.Pose == MotionPose.SupportedSlide;
             s_lastPose = c.Pose;
             s_currentVel.Set(p, carried ? new Vector3(c.Velocity.x, 0f, c.Velocity.z) : Vector3.zero);
-            // Out of swim depth a driven player is not swimming, whatever the game's grace timer says
-            // (motion.assume.swim-exit-grace).
             if (!s_frame.InSwimDepth)
             {
                 ref float timer = ref s_swimTimer.Ref(p);
@@ -1063,7 +916,6 @@ namespace Volund.Game
             s_recording = true;
         }
 
-        /// <summary>Facing and animator, as the skipped branch would leave them for a body with no walking speed.</summary>
         private static void Animate(Player p, ZSyncAnimation zanim, float dt, MotionPose pose, Vector3 position)
         {
             float turnTarget = 0f;
@@ -1096,12 +948,6 @@ namespace Volund.Game
         }
     }
 
-    /// <summary>
-    /// Records the controlled player's contacts during the physics step after each Drive (for the controller's next
-    /// frame). Added when a lease first takes the body and left there; idle unless a Drive is recording. Uses the
-    /// physics members declared in the registry (collision.*, contact-point.*, rigidbody.*, capsule-collider.*) and the
-    /// game's own ground test (motion.assume.ground-contact-rule); any failure disables the motion service.
-    /// </summary>
     internal sealed class MotionContactProbe : MonoBehaviour
     {
         private static readonly ContactPoint[] s_buffer = new ContactPoint[16];
@@ -1142,7 +988,6 @@ namespace Volund.Game
                         normal,
                         other != null ? other.GetPointVelocity(c.point) : Vector3.zero,
                         other != null && !other.isKinematic && other.mass > 0f && _body != null ? _body.mass / other.mass : 0f,
-                        // The game's own ground test (Character.OnCollisionStay).
                         Mathf.Abs(normal.y) > 0.1f && c.point.y - feet.y < radius && c.point.y < middle);
                     MotionDriver.AddContact(in contact);
                 }

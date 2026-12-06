@@ -4,7 +4,6 @@ using Xunit.Abstractions;
 
 namespace Volund.Tests;
 
-// The store's work at save start at the stated bounds: 4096 records of 16 KB with full grant histories.
 public class RecordSaveCostTests
 {
     private readonly ITestOutputHelper output;
@@ -18,7 +17,6 @@ public class RecordSaveCostTests
         private Action save;
         public event Action SaveStarted { add => save += value; remove => save -= value; }
         internal void Fire() => save?.Invoke();
-        // The world already holds the store's keeper, as any world saved since the keeper exists does.
         private readonly object keeper = new();
         public IEnumerable<(object Handle, string Scope, long Player, string Latch, byte[] Data)> Scan()
         {

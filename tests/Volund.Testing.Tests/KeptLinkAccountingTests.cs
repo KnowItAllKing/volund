@@ -4,8 +4,6 @@ using Volund.Net;
 
 namespace Volund.Tests;
 
-// A connection's kept-frame accounts after every frame is dropped at once, and the order of frames on one channel
-// when kept and unkept sends mix.
 public class KeptLinkAccountingTests
 {
     private static readonly Source First = new("mod.example", "accounts.a");
@@ -37,12 +35,8 @@ public class KeptLinkAccountingTests
         return p;
     }
 
-    // The last payload byte of each data frame the transport was handed, in order.
     private static byte[] Tails(QueueTransport t) => t.Sent.Where(s => s.Frame[0] == 2).Select(s => s.Frame[^1]).ToArray();
 
-    // Eight 8,000-byte frames on two channels fill the 65,536-byte budget of one connection (each channel may hold
-    // half); a ninth is refused. After every kept frame is dropped while the connection stays, the whole budget is
-    // free again.
     [Fact]
     public void DroppingEveryKeptFrameOfALiveConnectionFreesItsByteBudget()
     {
@@ -69,8 +63,6 @@ public class KeptLinkAccountingTests
         Fill();
     }
 
-    // Closing a channel drops its kept frames and takes them out of the count of kept frames at once; another
-    // channel's frame stays and goes out when room returns.
     [Fact]
     public void ClosingAChannelLeavesNoneOfItsFramesCountedAsKept()
     {
@@ -91,8 +83,6 @@ public class KeptLinkAccountingTests
         Assert.Equal(new byte[] { 7 }, Tails(t));
     }
 
-    // A library reply is kept behind an earlier kept reply of its channel to the same connection even when the queue
-    // has room again by the time it is sent, so the two arrive in the order they were made.
     [Fact]
     public void ALaterReplyWaitsBehindAnEarlierKeptReplyOfItsChannel()
     {
@@ -109,8 +99,6 @@ public class KeptLinkAccountingTests
         Assert.Equal(0, p.KeptCount);
     }
 
-    // A send that is not kept never overtakes a kept frame of its channel to the same connection: with room in the
-    // queue it is still refused, and counted, until the kept frame has gone. Another channel is not held back.
     [Fact]
     public void AnUnkeptSendIsRefusedWhileAKeptFrameOfItsChannelWaits()
     {

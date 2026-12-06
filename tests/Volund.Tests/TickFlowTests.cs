@@ -3,10 +3,6 @@ using Volund.Control;
 
 namespace Volund.Tests
 {
-    /// <summary>
-    /// The motion driver's prefixes, decided by <see cref="TickFlow"/>, with a fake game side: every consumer callback is
-    /// followed by the one check, and a failure writes nothing and refuses the tick (the game's branch is skipped).
-    /// </summary>
     public class TickFlowTests
     {
         private sealed class Body
@@ -14,10 +10,6 @@ namespace Volund.Tests
             internal bool Owned = true, Alive = true, Controllable = true;
         }
 
-        /// <summary>
-        /// The game side, faked. Wind samples and the step are consumer code: like the real port, it runs each through a
-        /// wrapper in the arbiter's guard, followed by the arbiter's decision, and stops sampling at the first failure.
-        /// </summary>
         private sealed class FakePort : ITickPort
         {
             internal readonly Body B;
@@ -97,7 +89,7 @@ namespace Volund.Tests
             var (a, body, port, lease, ends) = Rig();
             a.Gates.Add(S("gate"), Player, null, (p, c) => { body.Owned = false; return null; });
             bool prefix = TickFlow.BeforeMotion(a, lease, port);
-            Assert.False(prefix); // UpdateMotion is skipped: the game already passed its own owner check
+            Assert.False(prefix);
             Assert.True(port.Refused);
             Assert.Empty(port.Writes);
             Assert.Equal(new[] { "OwnershipLost" }, ends);
@@ -135,7 +127,7 @@ namespace Volund.Tests
             var a = new MotionArbiter((l, r, s) => { }, null) { Authority = s => body.Alive ? (MotionEnd?)null : MotionEnd.WorldLeft };
             a.TryStart(Player, S("holder"), r => body.Alive = false, null, out LeaseCore lease);
             var port = new FakePort(body) { Next = StepKind.Finish, Arbiter = a };
-            Assert.False(TickFlow.Branch(a, lease, port)); // the game's branch must not run for a destroyed player
+            Assert.False(TickFlow.Branch(a, lease, port));
             Assert.True(port.Refused);
             Assert.Empty(port.Writes);
             Assert.False(lease.IsActive);
@@ -155,8 +147,8 @@ namespace Volund.Tests
         public void AStepThatLetsGoIsAppliedWhenItReturnsAndNothingIsWritten()
         {
             var (a, _, port, lease, ends) = Rig();
-            port.OnStep = () => a.Guard.Defer(() => a.End(lease, MotionEnd.Released)); // what MotionLease.Dispose does
-            Assert.True(TickFlow.Branch(a, lease, port)); // ours, alive, controllable: the game walks
+            port.OnStep = () => a.Guard.Defer(() => a.End(lease, MotionEnd.Released));
+            Assert.True(TickFlow.Branch(a, lease, port));
             Assert.Empty(port.Writes);
             Assert.Equal(new[] { "Released" }, ends);
         }
@@ -168,7 +160,6 @@ namespace Volund.Tests
             var ends = new List<string>();
             Admission r = a.TryStart(Player, S("x"), e => ends.Add(e.ToString()), () =>
             {
-                // What unloading Volund does from inside a callback: deferred until the claim has returned.
                 a.Guard.Defer(() =>
                 {
                     a.Close();
@@ -229,7 +220,7 @@ namespace Volund.Tests
             Assert.Empty(port.Writes);
             Assert.Equal(new[] { "Faulted" }, ends);
             Assert.Single(warnings);
-            Assert.False(TickFlow.Branch(a, lease, port)); // ended: refused, never stepped again
+            Assert.False(TickFlow.Branch(a, lease, port));
             Assert.Single(ends);
         }
 
@@ -258,7 +249,7 @@ namespace Volund.Tests
                 a.Close();
                 if (a.Active != null) a.End(a.Active, MotionEnd.Faulted, "Volund is unloading");
             });
-            Assert.False(TickFlow.Branch(a, lease, port)); // not handed to the game's walking while unloading
+            Assert.False(TickFlow.Branch(a, lease, port));
             Assert.True(port.Refused);
             Assert.Empty(port.Writes);
             Assert.Equal(new[] { "Faulted" }, ends);
@@ -273,11 +264,11 @@ namespace Volund.Tests
             var outer = new ConsumerAction<int>(n =>
             {
                 bool go = inner.Call<object>(guard, n, null, null, out _);
-                Assert.False(go); // the shutdown is still deferred (the outer callback runs), but the decision sees it
+                Assert.False(go);
                 Assert.True(guard.InCallback);
             });
             guard.RequestShutdown(() => ran = true);
-            Assert.True(ran); // outside any callback it applies at once
+            Assert.True(ran);
             guard.Reopen();
             Assert.False(outer.Call<object>(guard, 0, null, null, out string error));
             Assert.Null(error);

@@ -4,7 +4,6 @@ using Volund.Contracts;
 
 namespace Volund.Control
 {
-    // Work on a copy until all bound calls succeed, then hand the buttons to native SetControls.
     internal struct TraversalButtons
     {
         internal bool Attack, AttackHold, Secondary, SecondaryHold, Block, BlockHold;

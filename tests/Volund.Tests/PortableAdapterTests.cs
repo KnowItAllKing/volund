@@ -24,7 +24,6 @@ public class PortableAdapterTests
     [Fact]
     public void CompiledGameAdapterPreservesEachVectorComponentBothWays()
     {
-        // Load only the managed value type and adapter, without initializing the plugin or Unity.
         string root = RegistryTests.RepoRoot();
         var context = new AssemblyLoadContext("portable-vector-test", isCollectible: true);
         try

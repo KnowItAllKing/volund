@@ -4,7 +4,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// What a kit body's frame reports: contacts as a creature's collision does, and the centre as the body moves.
 public class BodyKitFrameTests
 {
     private static readonly Source Lease = new("example.frames", "lease");

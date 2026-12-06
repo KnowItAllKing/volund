@@ -4,13 +4,6 @@ using Volund.Registry;
 
 namespace Volund.Checking
 {
-    /// <summary>
-    /// Turns entry results into per-service states. The rule: a service is <see cref="ServiceState.Disabled"/> when
-    /// any entry it requires failed, <see cref="ServiceState.Degraded"/> when only entries it uses optionally failed,
-    /// and <see cref="ServiceState.Available"/> otherwise. Entries not yet checkable (deferred probes, assumptions,
-    /// offline-unverifiable names) never count against a service. A failed entry affects only the services that list it,
-    /// and then, through <see cref="Follow"/>, the services that build on those (<see cref="ServiceCatalog.Links"/>).
-    /// </summary>
     internal static class ServiceStatusRules
     {
         internal static ServiceStatus Evaluate(Service service, IEnumerable<EntryResult> results)
@@ -35,14 +28,6 @@ namespace Volund.Checking
         internal static List<ServiceStatus> EvaluateAll(IEnumerable<Service> services, IReadOnlyList<EntryResult> results) =>
             services.Select(s => Evaluate(s, results)).ToList();
 
-        /// <summary>
-        /// Applies the service links to each service's own status. A service whose required dependency is not usable is
-        /// <see cref="ServiceState.Disabled"/>; one whose optional dependency is not usable is at most
-        /// <see cref="ServiceState.Degraded"/>; a dependency still <see cref="ServiceState.Pending"/> keeps a usable
-        /// dependent pending. Each such dependency adds one failure with outcome <c>dependency</c>, naming the service
-        /// and quoting its summary. Dependencies are resolved first, so a chain is followed to its end. Links naming a
-        /// service that is not in <paramref name="own"/> are ignored. Body holds need at least one usable body provider.
-        /// </summary>
         internal static List<ServiceStatus> Follow(IReadOnlyList<ServiceStatus> own, IReadOnlyList<ServiceLink> links)
         {
             if (links == null || links.Count == 0) return own.ToList();
@@ -70,7 +55,6 @@ namespace Volund.Checking
             if (unusable.Count == 0) return own;
             bool pending = unusable.Any(u => u.Status.State == ServiceState.Pending);
             bool IsBodyProvider(string service) => service == ServiceNames.Bodies || service == ServiceNames.LooseBodies;
-            // Both providers are useful independently. Losing both rules out every hold.
             bool noBodyProvider = own.Service == ServiceNames.BodyHolds &&
                 unusable.Count(u => IsBodyProvider(u.Status.Service) && u.Status.State != ServiceState.Pending) == 2;
             bool Required((ServiceLink Link, ServiceStatus Status) u) =>

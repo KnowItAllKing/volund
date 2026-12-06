@@ -5,10 +5,6 @@ using System.Linq;
 
 namespace Volund.Scenarios.Framework
 {
-    /// <summary>
-    /// Volund's runtime self-check report as a mod reads it: the JSON file at <see cref="Api.ReportPath"/>. Only the
-    /// fields the gates name are read: the role, the summary counts, each service's state and each entry's status.
-    /// </summary>
     public sealed class SelfCheckReport
     {
         public sealed class Entry
@@ -26,12 +22,10 @@ namespace Volund.Scenarios.Framework
         public IReadOnlyDictionary<string, string> Services { get; private set; }
         public IReadOnlyList<Entry> Entries { get; private set; }
 
-        /// <summary>A summary count by its JSON name (entries, ok, missing, changed, error, deferred, notApplicable, awaitingScenario); -1 when absent.</summary>
         public long Count(string name) => Summary.TryGetValue(name, out long n) ? n : -1;
 
         public Entry Find(string id) => Entries.FirstOrDefault(e => e.Id == id);
 
-        /// <summary>Reads the current report; null with <paramref name="problem"/> set when there is none or it is unreadable.</summary>
         public static SelfCheckReport Read(out string problem)
         {
             problem = null;
@@ -79,7 +73,6 @@ namespace Volund.Scenarios.Framework
             };
         }
 
-        /// <summary>The role named on Volund's latest "Volund self-check | role ..." line in this process's BepInEx log, or null.</summary>
         public static string RoleInLog(out string line)
         {
             line = LogFile.LastContaining("Volund self-check | role ");

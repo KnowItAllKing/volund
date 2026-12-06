@@ -12,7 +12,6 @@ namespace Volund.Net
     {
         PeerProtocol Peers { get; }
         RecordBook Book { get; }
-        // Every scope registered on this machine. Claims count against one shared limit per connection.
         IEnumerable<RecordScope> Scopes { get; }
         CallbackGuard Guard { get; }
         long World { get; }
@@ -39,8 +38,6 @@ namespace Volund
         private readonly Dictionary<string, Claim> claims = new Dictionary<string, Claim>();
         private readonly HashSet<string> clientLatchKeys;
         private readonly string[] clientLatchPrefixes;
-        // Keys the server's TryLatch met as claimed, and when each reservation lapses: the blocking claim's end plus
-        // MaxClaimSeconds. While reserved, a client gets Busy and the server's next TryLatch takes the key.
         private readonly Dictionary<string, double> serverWaiting = new Dictionary<string, double>();
         internal int ServerWaits => serverWaiting.Count;
         private double nextBindingWarning;
@@ -63,7 +60,6 @@ namespace Volund
             this.endpoint = endpoint;
             publicWorld = options.WorldRecordPublic;
             maxBytes = options.MaxBytes;
-            // Length-prefix the GUID so a slash in either source component stays unambiguous.
             scope = source.PluginGuid.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + source.PluginGuid + source.Name;
             using var hash = SHA256.Create();
             string channelName = Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(scope)));
@@ -224,9 +220,6 @@ namespace Volund
                 serverWaiting.Remove(key);
                 reservedUntil = 0;
             }
-            // A live claim gives every other caller Busy. When the server meets one, the key is reserved for the server
-            // until that claim ends plus MaxClaimSeconds: no client is told Claimed for it meanwhile, so the server's next
-            // TryLatch never ends a claim it granted, and a client re-claiming cannot hold the server off.
             if (claim != null && (op == Op.Take || claim.Peer != peer || claim.Player != player || claim.Platform != platform))
             {
                 if (peer == 0 && reservedUntil == 0) serverWaiting[key] = claim.Until + MaxClaimSeconds;
@@ -240,7 +233,6 @@ namespace Volund
                 if (!(ttl > 0) || double.IsInfinity(ttl)) return new LatchAnswer(LatchState.Refused);
                 if (claim == null)
                 {
-                    // Expired claims stop counting at once, before any scope removes them.
                     if (endpoint.Scopes.Sum(scope => scope.LiveClaims(peer, endpoint.Now)) >= MaxClaimsPerConnection)
                         return new LatchAnswer(LatchState.Refused);
                     claims.Add(key, claim = new Claim { Peer = peer, Player = player, Platform = platform, Token = token, Until = endpoint.Now + Math.Min(ttl, MaxClaimSeconds) });

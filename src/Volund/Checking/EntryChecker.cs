@@ -4,31 +4,20 @@ using Volund.Registry;
 
 namespace Volund.Checking
 {
-    /// <summary>Which check is running. Data-side entries (animator, prefab, environment) behave differently in each.</summary>
     internal enum CheckMode
     {
-        /// <summary>Volund's start-up self-check inside the running game.</summary>
         Runtime,
-        /// <summary>The command-line checker against assembly files.</summary>
         Offline,
     }
 
-    /// <summary>The verdict on one entry. Report spelling is in <see cref="EntryOutcomes.Name"/>.</summary>
     internal enum EntryOutcome
     {
-        /// <summary>Found, with the declared shape.</summary>
         Ok,
-        /// <summary>The assembly, type, member or key does not exist.</summary>
         Missing,
-        /// <summary>Something with that name exists, but its shape differs (signature, type, staticness, accessors).</summary>
         Changed,
-        /// <summary>Offline: only a running game can check this (data-side names, assumptions).</summary>
         UnverifiableOffline,
-        /// <summary>Runtime: a data-side probe that runs later (when a world loads or a player spawns).</summary>
         Deferred,
-        /// <summary>Runtime: an assumption, verified only by its scenario.</summary>
         AwaitingScenario,
-        /// <summary>The check itself failed (an exception while inspecting); treated as a failure.</summary>
         Error,
         NotApplicable,
     }
@@ -50,11 +39,9 @@ namespace Volund.Checking
             }
         }
 
-        /// <summary>Outcomes that count against the services needing the entry.</summary>
         internal static bool IsFailure(EntryOutcome o) => o == EntryOutcome.Missing || o == EntryOutcome.Changed || o == EntryOutcome.Error;
     }
 
-    /// <summary>The result of checking one entry.</summary>
     internal sealed class EntryResult
     {
         internal EntryResult(Dependency entry, EntryOutcome outcome, string found = null, string detail = null,
@@ -71,28 +58,19 @@ namespace Volund.Checking
         internal Dependency Entry { get; }
         internal EntryOutcome Outcome { get; }
 
-        /// <summary>What was found instead, in the same spelling as <see cref="Dependency.Expected"/>; null when nothing was.</summary>
         internal string Found { get; }
 
-        /// <summary>One sentence explaining the outcome.</summary>
         internal string Detail { get; }
 
-        /// <summary>Same-named members or types that exist, to show where the dependency may have moved.</summary>
         internal IReadOnlyList<string> Candidates { get; }
 
-        /// <summary>The matched member (MethodInfo/FieldInfo/PropertyInfo or Cecil definition) when Ok.</summary>
         internal object Native { get; }
 
-        /// <summary>Offline only: how the method body compares with the baseline. Null for non-methods or at runtime.</summary>
         internal BodyComparison Body { get; set; }
 
         internal bool IsFailure => EntryOutcomes.IsFailure(Outcome);
     }
 
-    /// <summary>
-    /// Compares one declared entry with what a metadata view shows. Shared by the runtime self-check and the offline
-    /// checker. Never throws: an exception while inspecting becomes an <see cref="EntryOutcome.Error"/> result.
-    /// </summary>
     internal static class EntryChecker
     {
         internal static EntryResult Check(Dependency entry, IMetadataView view, CheckMode mode)

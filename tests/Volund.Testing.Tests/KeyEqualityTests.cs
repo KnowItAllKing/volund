@@ -3,13 +3,8 @@ using Volund.Contracts;
 
 namespace Volund.Tests;
 
-/// <summary>
-/// The public structs that consumers and the library use as keys compare by value, hash well and look up without
-/// allocating. Measured on the test runtime (.NET); the in-game measurement is in docs/release-gates.md.
-/// </summary>
 public class KeyEqualityTests
 {
-    // The realistic case: a few creators, each with many objects numbered in sequence.
     private static List<ObjectKey> Keys(int creators, int perCreator)
     {
         var keys = new List<ObjectKey>();
@@ -43,7 +38,6 @@ public class KeyEqualityTests
         var keys = Keys(creators, perCreator);
         int distinct = keys.Select(k => k.GetHashCode()).Distinct().Count();
         Assert.True(distinct >= keys.Count * 999 / 1000, $"{distinct} distinct hashes for {keys.Count} keys");
-        // The low bits pick a dictionary bucket: they must spread too.
         int buckets = keys.Select(k => k.GetHashCode() & 4095).Distinct().Count();
         Assert.True(buckets >= Math.Min(4096, keys.Count) * 6 / 10, $"{buckets} of 4096 low-bit buckets used by {keys.Count} keys");
     }
@@ -62,10 +56,7 @@ public class KeyEqualityTests
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         timer.Stop();
         Assert.True(found > 0);
-        // 800,000 lookups: anything per lookup would be megabytes. A few bytes may come from the runtime's own
-        // recompilation of the loop.
         Assert.True(allocated <= 256, $"{allocated} bytes allocated over 800,000 lookups");
-        // 100,000 inserts and 800,000 probes. The old reflection-based equality took seconds for 5,000.
         Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"fill and probe took {timer.Elapsed}");
     }
 
@@ -145,8 +136,6 @@ public class KeyEqualityTests
     {
         var map = keys.ToDictionary(k => k, k => 1);
         int found = Count(map, keys);
-        // A collection can charge a whole allocation block to this thread. Sample three full windows of ten thousand
-        // lookups each; one allocation per lookup would cost every window far more than the bound.
         long best = long.MaxValue;
         for (int window = 0; window < 3; window++)
         {

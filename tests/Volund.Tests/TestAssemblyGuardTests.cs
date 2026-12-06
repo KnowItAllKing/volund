@@ -2,10 +2,6 @@ using Volund.Check;
 
 namespace Volund.Tests;
 
-/// <summary>
-/// The in-game scenario plugin and the test harness it builds against never ship: the release guard that
-/// scripts/package.sh runs over everything it stages refuses them, and refuses a shipped assembly that references them.
-/// </summary>
 public class TestAssemblyGuardTests
 {
     private const string HarnessSource = "namespace Bench.Harness { public static class TestRegistry { public static void Register(string name) { } } }";
@@ -75,7 +71,6 @@ public class TestAssemblyGuardTests
         Directory.CreateDirectory(Path.GetDirectoryName(harness));
         File.WriteAllBytes(harness, Fixture.CompileSource("Bench.Harness", HarnessSource, Array.Empty<string>()));
 
-        // Keeps the attribute the guard reads the plugin GUID from, and uses the harness so the reference is emitted.
         string source = """
             namespace BepInEx { public sealed class BepInPlugin : System.Attribute { public BepInPlugin(string guid, string name, string version) { } } }
             [BepInEx.BepInPlugin("example.shipped", "Shipped", "0.0.0")]

@@ -20,9 +20,6 @@ namespace Volund.Bodies
             };
         }
 
-        /// <summary>Acquires a dormant lease. Higher ranked sources preempt lower ranked ones.
-        /// The step runs only on owned fixed ticks after activation. End notifications run once.
-        /// Callbacks must never transfer ownership, unload the scene, or destroy the body synchronously.</summary>
         internal BodyLease Claim(Source source, Func<BodyFrame, float, Vector3> step, Action<MotionEnd> ended)
         {
             if (step == null) throw new ArgumentNullException(nameof(step));
@@ -66,8 +63,6 @@ namespace Volund.Bodies
             return lease.Enabled || !lease.PassiveReservation;
         }
 
-        // True consumes the vanilla locomotion branch. A failed post-callback decision consumes
-        // this tick too: resuming a branch chosen before the callback could write on a former owner.
         internal bool FixedStep(float dt)
         {
             var core = _claims.Active;
@@ -95,7 +90,6 @@ namespace Volund.Bodies
             if (_claims.Active != null) _claims.Verify(_claims.Active);
         }
 
-        // Ends the active lease: WorldLeft when the body or its world goes, Faulted when the provider failed.
         internal void Close(MotionEnd reason = MotionEnd.WorldLeft)
         {
             _claims.Close();
@@ -201,7 +195,10 @@ namespace Volund.Bodies
         /// <summary>Successful fixed-step velocity writes on this lease.</summary>
         public long CommandsApplied { get; internal set; }
 
-        /// <summary>Ends this lease once, deferred when called inside a callback.</summary>
+        /// <summary>Ends this lease once, deferred when called inside a callback. An end with no successor lease does not
+        /// write the body's rigidbody velocity. While the body adapter is still usable, on a living creature this machine owns
+        /// and the lease drove or paused, the walking velocity and move direction are set to zero and the AI path is cleared, so
+        /// its own movement starts again from rest.</summary>
         public void Dispose() => _claims.Guard.Defer(() => _claims.End(_core, MotionEnd.Released));
     }
 

@@ -30,7 +30,6 @@ public class SingleShotRefillTests
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
-        // Asked before its character reaches the server, a client is player 0: no own record, no latch.
         Assert.True(kit.RunUntilServerHasCharacter(client));
         KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
@@ -41,7 +40,6 @@ public class SingleShotRefillTests
         RecordView? view = new RecordView();
         scope.RequestOwn(v => { answered = true; view = v; });
 
-        // Must arrive once join refill drains (~1.5 s), well before the 5-second query timeout.
         Assert.True(kit.RunUntil(() => answered, 3.5f));
         Assert.Null(view);
         Assert.Equal(0, kit.Server.KeptDrops);
@@ -55,7 +53,6 @@ public class SingleShotRefillTests
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
-        // Asked before its character reaches the server, a client is player 0: no own record, no latch.
         Assert.True(kit.RunUntilServerHasCharacter(client));
         KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
@@ -82,7 +79,6 @@ public class SingleShotRefillTests
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
-        // Asked before its character reaches the server, a client is player 0: no own record, no latch.
         Assert.True(kit.RunUntilServerHasCharacter(client));
         KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
@@ -93,7 +89,6 @@ public class SingleShotRefillTests
         LatchAnswer? answer = null;
         scope.RequestLatch("gate", 10, a => answer = a);
 
-        // Must arrive once join refill drains (~1.5 s), well before the 5-second query timeout.
         Assert.True(kit.RunUntil(() => answer.HasValue, 3.5f));
         Assert.Equal(LatchState.Claimed, answer!.Value.State);
         Assert.Equal(client.ReportedPlayerId, answer.Value.Holder);
@@ -108,7 +103,6 @@ public class SingleShotRefillTests
         var kit = new NetKit(1, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var client = kit.Clients[0];
         for (int i = 0; i < 4; i++) kit.Step();
-        // Asked before its character reaches the server, a client is player 0: no own record, no latch.
         Assert.True(kit.RunUntilServerHasCharacter(client));
         KeptSendTests.Busy(kit, kit.Link(kit.Server, client));
 
@@ -118,7 +112,6 @@ public class SingleShotRefillTests
         using var second = kit.Server.Open(other, 64, _ => { }, new ChannelOptions { KeepSeconds = 30 });
         using var receiver = client.Open(source, 64, _ => { });
         using var receiver2 = client.Open(other, 64, _ => { });
-        // The whole per-connection budget, across two channels (one channel may hold half).
         for (int i = 0; i < 64; i++)
             Assert.Equal(SendResult.Queued, (i % 2 == 0 ? channel : second).ToPeer(client.Peer, One));
         Assert.Equal(SendResult.RateLimited, channel.ToPeer(client.Peer, One));
@@ -129,8 +122,6 @@ public class SingleShotRefillTests
         LatchAnswer? answer = null;
         scope.RequestLatch("gate", 10, value => answer = value);
         Assert.True(kit.RunUntil(() => answer.HasValue, 7));
-        // Other library services (owner identity publication) retry into the same full queue and are counted, so the
-        // refusal counter is not asserted here; a kept reply itself is never counted (see LibraryRepliesHaveASeparateFrameLimit).
         Assert.Equal(LatchState.Claimed, answer!.Value.State);
     }
 
@@ -139,7 +130,6 @@ public class SingleShotRefillTests
     [InlineData(SyncRefillMode.Instant)]
     public void HoldAbortedReplyFromAdmitAndEndSurvivesJoinRefill(SyncRefillMode mode)
     {
-        // Case 1: refusal in ServerAdmit (AbortRequest) during join refill preserves the refusal reason.
         var kit = new NetKit(2, options: new NetKitOptions { JoinSyncBytes = 30720, QueueDrainBytesPerSecond = 20480, SyncRefill = mode });
         var owner = kit.Clients[0];
         var payer = kit.Clients[1];
@@ -158,7 +148,6 @@ public class SingleShotRefillTests
 
         var outcomes = new List<HoldOutcome>();
         var ticket = payerScope.Request(body.Key, One, 5, () => true, _ => { }, outcomes.Add);
-        // Prevent payer from polling Request so only the server's single-shot Aborted can answer.
         kit.Step();
         kit.Link(payer, kit.Server).Hold();
 
@@ -167,7 +156,6 @@ public class SingleShotRefillTests
         Assert.Equal(HoldOutcomeKind.Aborted, outcome.Kind);
         Assert.Equal("custom refusal", outcome.Reason);
 
-        // Case 2: pre-payment decline in OwnerPrepare (End -> Aborted) during refill preserves the decline reason.
         kit.Link(payer, kit.Server).Release();
         serverRules.Admit = _ => null;
         var declineSource = new Source("example.refill", "holds-decline");
@@ -178,7 +166,6 @@ public class SingleShotRefillTests
         kit.Link(kit.Server, payer).StartSyncRefill(30720, 20480);
         var outcomes2 = new List<HoldOutcome>();
         var ticket2 = p2.Request(body.Key, One, 5, () => true, _ => { }, outcomes2.Add);
-        // Let the request reach the server and the offer/decline round-trip complete with owner.
         for (int i = 0; i < 6; i++) kit.Step();
         kit.Link(payer, kit.Server).Hold();
 
@@ -210,8 +197,6 @@ public class SingleShotRefillTests
         var outcomes = new List<HoldOutcome>();
         var ticket = payerScope.Request(body.Key, One, 10, () => { paid = true; return true; }, _ => { }, outcomes.Add);
         Assert.True(kit.RunUntil(() => paid, 2));
-        // Let Paid reach the server, then start world-sync refill on the server->payer link before owner's Started arrives,
-        // and hold payer->server so no Query retry can mask a lost Committed reply.
         kit.Step();
         kit.Link(payer, kit.Server).Hold();
         kit.Link(kit.Server, payer).StartSyncRefill(30720, 20480);
@@ -241,32 +226,25 @@ public class SingleShotRefillTests
         using var ownerHold = a.Holds.Register(HoldSource, new Rules());
         using var payerHold = b.Holds.Register(HoldSource, new Rules());
 
-        // Block outbound queues to both clients while triggering each retrying service.
         kit.Link(kit.Server, a).QueuedBytes = 10240;
         kit.Link(kit.Server, b).QueuedBytes = 10240;
 
-        // 1. Record push (retries in RecordScope outbox)
         Assert.Equal(RecordWrite.Applied, serverRecords.TryApply(RecordSubject.Character(a.ReportedPlayerId), Guid.NewGuid(), _ => new byte[] { 7 }));
-        // 2. Owner request (retries in OwnerRouter outbox)
         OwnerAnswer? ownerAnswer = null;
         b.Requests.Send(HoldSource, body.Key, One, 5, ans => ownerAnswer = ans);
-        // 3. Kill notice (retries in KillDelivery retries)
         var credited = new List<KillReport>();
         b.Kills.Credited += credited.Add;
         var victim = kit.Spawn("greydwarf", Vector3.Zero, a);
         Assert.True(kit.RunUntilServerHas(victim, 2));
         var inst = victim.Loaded(a);
         inst.Health.HitWithCredit("Hit", 100, new CreditTag(b.ReportedPlayerId, HoldSource, "finisher"));
-        // 4. Hold offer to owner (retries every 0.25 s in TickServer)
         var holdOutcomes = new List<HoldOutcome>();
         payerHold.Request(body.Key, One, 5, () => true, _ => { }, holdOutcomes.Add);
 
         for (int i = 0; i < 8; i++) kit.Step();
-        // None of these retrying services may place frames into PeerProtocol's kept buffer.
         Assert.Equal(0, kit.Server.Protocol.KeptCount);
         Assert.True(kit.Server.QueueRefusals > 0);
 
-        // Once queues open, all four recover via their own existing retry paths.
         kit.Link(kit.Server, a).QueuedBytes = 0;
         kit.Link(kit.Server, b).QueuedBytes = 0;
         Assert.True(kit.RunUntil(() => ownerAnswer.HasValue && credited.Count == 1 && holdOutcomes.Any(o => o.Kind == HoldOutcomeKind.Committed), 3));

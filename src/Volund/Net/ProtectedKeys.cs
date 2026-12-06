@@ -7,7 +7,6 @@ namespace Volund.Net
     internal sealed class ProtectedKeys
     {
         internal bool Incoming { get; private set; }
-        // A forwarded envelope contains only IDs supplied by that peer. Looking them up would disclose membership.
         internal bool AllowRoute<T>(T candidate, Func<T, bool> filterLocal) => Incoming || filterLocal(candidate);
         internal bool Enter(bool incoming)
         {

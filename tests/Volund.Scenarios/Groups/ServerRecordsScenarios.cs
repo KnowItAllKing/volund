@@ -18,14 +18,8 @@ using ValheimGame = global::Game;
 
 namespace Volund.Scenarios.Groups
 {
-    /// <summary>
-    /// Server-side records, world latches and protected world keys: the single-player and one-client rows of
-    /// docs/server-records-gates.md (two-client pair.* rows and the crossplay row are not written). Every game fact
-    /// a check rests on names its decompiled file and line (client build unless "server" is said).
-    /// </summary>
     public sealed class ServerRecordsScenarios : ScenarioGroup
     {
-        // ---------------------------------------------------------------- names and constants
 
         private const string ScopeGuid = "volund.test.records";
         private const string VehicleName = "volund_record_vehicle";
@@ -41,12 +35,9 @@ namespace Volund.Scenarios.Groups
         private const string PingRpc = "VolundRecordsTest_Ping";
         private const string VolundSource = "Volund";
 
-        // Storage sector (255,255) = 511 * 512 + 511, positioned at (16320, 0, 16320) (server ZoneSystem.cs:2982-3004).
         private static readonly Vector3 Storage = new Vector3(16320f, 0f, 16320f);
         private static readonly Vector3 FarOutside = new Vector3(1000000f, 0f, 1000000f);
-        // Adjacent to Storage in sector (254, 255): outside RecordBook.InStorage (x < 16288), inside NearSimulationDistance.
         private static readonly Vector3 NearStorage = new Vector3(16256f, 0f, 16320f);
-        // Inside sector (255, 255) (16288 <= x,z < 16352) but not equal to Storage.
         private static readonly Vector3 MisplacedInStorage = new Vector3(16300f, 0f, 16300f);
         private const int StorageSector = 511 * 512 + 511;
 
@@ -54,7 +45,6 @@ namespace Volund.Scenarios.Groups
         private static ProcessLog s_log;
         private static bool s_logInstalled;
 
-        // Game private members read for setup, observation and misbehaving-client fixtures (never Volund internals).
         private static readonly FieldInfo ZdoByIdField = Field(typeof(ZDOMan), "m_objectsByID");
         private static readonly FieldInfo ZdoBySectorField = Field(typeof(ZDOMan), "m_objectsBySector");
         private static readonly FieldInfo ZdoPeersField = Field(typeof(ZDOMan), "m_peers");
@@ -86,7 +76,6 @@ namespace Volund.Scenarios.Groups
         {
             EnsureLogListener();
 
-            // Rows 1-4: single player / local host.
             r.Scenario("volund.records.local", RecordsLocal, 180f);
             r.HostOnly("volund.records.local", "local host record save, reload and Steam binding");
             r.Scenario("volund.records.local.no-save", RecordsLocalNoSave, 180f);
@@ -96,7 +85,6 @@ namespace Volund.Scenarios.Groups
             r.Scenario("volund.latch.local", LatchLocal, 180f);
             r.HostOnly("volund.latch.local", "local host latch persistence across save and reload");
 
-            // Rows 5-20, 26-27: dedicated server (and host where the gate specifies).
             r.Explicit("volund.server.records.exclusion",
                 "the supported mod set (pack flavour) to verify CreateSyncList postfix ordering against third-party mods",
                 ServerExclusion, 360f);
@@ -115,16 +103,12 @@ namespace Volund.Scenarios.Groups
             r.ServerCheck("volund.server.records.restart", ServerRestart, 240f);
             r.RestartsServer("volund.server.records.restart");
 
-            // The game writes no chunk left without objects, and loads that chunk's last file again. These two rows
-            // show that removing the last record and changing a loaded one both survive a restart.
             r.ServerCheck("volund.server.records.remove-last", ServerRemoveLast, 300f);
             r.RestartsServer("volund.server.records.remove-last");
             r.ServerCheck("volund.server.records.update-loaded", ServerUpdateLoaded, 300f);
             r.RestartsServer("volund.server.records.update-loaded");
 
-            r.Explicit("volund.server.records.crash",
-                "restarting the server on the same throwaway world after quit_unsaved",
-                ServerCrash, 240f);
+            r.ServerCheck("volund.server.records.crash", ServerCrash, 300f);
             r.RestartsServer("volund.server.records.crash");
 
             r.Explicit("volund.server.records.backup",
@@ -172,12 +156,6 @@ namespace Volund.Scenarios.Groups
             r.EveryFrame("server records: routed key RPC, offline-grant job, large-world builder", Watch);
         }
 
-        // ---------------------------------------------------------------- process-wide log listener
-
-        /// <summary>
-        /// Captures Volund log lines and missing-prefab warnings for the vehicle hash from plugin registration onward
-        /// (including ServerLoadWorld on a dedicated server before any client joins). Touches no game state.
-        /// </summary>
         private sealed class ProcessLog : ILogListener
         {
             private readonly object gate = new object();
@@ -186,7 +164,6 @@ namespace Volund.Scenarios.Groups
             private readonly Stopwatch clock = Stopwatch.StartNew();
             private long seq;
 
-            // Load-log summary for the most recent world load (server-records: lines).
             private readonly List<string> recordLines = new List<string>();
             private bool recordLinesNonAscii;
             private long recordLinesTotalChars;
@@ -276,8 +253,6 @@ namespace Volund.Scenarios.Groups
             return true;
         }
 
-        // ---------------------------------------------------------------- helpers: scope keys, encoding, ZDOs
-
         private static Source ScopeSource(string name) => new Source(ScopeGuid, name);
 
         private static string EncodedScope(Source s) =>
@@ -290,10 +265,6 @@ namespace Volund.Scenarios.Groups
         private static bool BytesEqual(byte[] a, byte[] b) =>
             a != null && b != null && a.Length == b.Length && a.SequenceEqual(b);
 
-        /// <summary>
-        /// Encodes a valid v1 record blob matching RecordBook.Row.Encode / Decode (RecordBook.cs:153-208):
-        /// byte version=1, string platform, long revision, int count=min(1024, revision), count distinct 16-byte Guids, payload.
-        /// </summary>
         private static byte[] EncodeRecordBlob(string platform, long revision, byte[] payload, int seed = 1)
         {
             int count = (int)Math.Min(1024L, revision);
@@ -341,12 +312,10 @@ namespace Volund.Scenarios.Groups
                 : new List<ZDO>();
         }
 
-        // Record objects in storage, not counting the store's keeper, which keeps the storage chunk from emptying.
         private const string KeeperScope = "volund.keeper";
         private static List<ZDO> VehiclesInStorage() =>
             SectorList(StorageSector).Where(z => z != null && z.GetPrefab() == VehicleHash && z.GetString(ScopeKey, "") != KeeperScope).ToList();
 
-        /// <summary>Creates a persistent server ZDO cleanly (server ZDOMan.cs:719-735, server ZDO.cs:258-266).</summary>
         private static ZDO CreateServerZdo(Vector3 pos, int prefabHash, bool persistent = true, string tag = null)
         {
             var zdo = ZDOMan.instance.CreateNewZDO(pos, prefabHash);
@@ -360,7 +329,6 @@ namespace Volund.Scenarios.Groups
             return zdo;
         }
 
-        /// <summary>Builds a ZDO's serialized body without calling IncreaseDataRevision / ClientChanged (server ZDO.cs:587-595, 867-938).</summary>
         private static ZPackage SerializeForgedZdo(ZDOID id, int prefabHash, bool persistent,
             Action<ZDOID> setFields = null)
         {
@@ -382,7 +350,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>Wraps invalid-sector IDs and ZDO entries into a ZDOData packet (server ZDOMan.cs:1061-1174).</summary>
         private static ZPackage BuildZdoDataPacket(
             IEnumerable<ZDOID> invalidIds,
             IEnumerable<(ZDOID Id, ushort OwnerRev, uint DataRev, long Owner, Vector3 Pos, ZPackage Body)> entries)
@@ -407,7 +374,6 @@ namespace Volund.Scenarios.Groups
             return pkg;
         }
 
-        /// <summary>Builds a DestroyZDO ZPackage containing the given IDs (server ZDOMan.cs:978-985).</summary>
         private static ZPackage BuildDestroyPackage(IList<ZDOID> ids)
         {
             var pkg = new ZPackage();
@@ -416,7 +382,6 @@ namespace Volund.Scenarios.Groups
             return pkg;
         }
 
-        /// <summary>Sends a raw RoutedRPC envelope directly to the server peer (server ZRoutedRpc.cs:140-187).</summary>
         private static void SendRawRoutedRpc(long msgId, long sender, long targetPeer, ZDOID targetZdo, int methodHash, ZPackage parameters)
         {
             var data = new ZRoutedRpc.RoutedRPCData
@@ -469,8 +434,6 @@ namespace Volund.Scenarios.Groups
         }
 
 
-        // ---------------------------------------------------------------- server side: state, watchers and query
-
         private static readonly Dictionary<string, RecordScope> s_serverScopes =
             new Dictionary<string, RecordScope>(StringComparer.Ordinal);
         private static Channel s_connChannel;
@@ -511,7 +474,7 @@ namespace Volund.Scenarios.Groups
             internal string ScopeName;
             internal long OwnerPeer;
             internal int TargetObjects;
-            internal int Stage; // 0 = objects, 1 = save bg, 2 = latches, 3 = records, 4 = done
+            internal int Stage;
             internal int ObjectsCreated;
             internal int LatchesCreated;
             internal int RecordsCreated;
@@ -522,8 +485,6 @@ namespace Volund.Scenarios.Groups
 
         private static void Watch()
         {
-            // Register our single routed RPC once per ZRoutedRpc instance (server ZRoutedRpc.cs:215).
-            // Outside row 15 it does nothing because s_allowRoutedKeyRpc is false.
             var rpc = ZRoutedRpc.instance;
             if (rpc != null && !ReferenceEquals(rpc, s_routedRpcRegisteredOn) && Observe.IsServer)
             {
@@ -545,7 +506,6 @@ namespace Volund.Scenarios.Groups
         {
             var job = s_offlineJob;
             if (job == null || job.Done || !Observe.IsServer || ZNet.instance == null) return;
-            // Wait until the server has dropped the peer from both ZNet and Peers.Ready (server ZNet.cs:1628-1653).
             if (ZNet.instance.GetPeer(job.OldPeer) != null || Peers.Ready.Contains(job.OldPeer)) return;
             try
             {
@@ -591,7 +551,6 @@ namespace Volund.Scenarios.Groups
             {
                 if (job.Stage == 0)
                 {
-                    // Spread ordinary persistent ZDOs across 400 sectors (100..119, 100..119), far from spawn and Storage.
                     int prefab = OrdinaryPiece.GetStableHashCode();
                     int budget = 25000;
                     while (budget-- > 0 && ZDOMan.instance.NrOfObjects() < job.TargetObjects)
@@ -607,7 +566,6 @@ namespace Volund.Scenarios.Groups
                 }
                 if (job.Stage == 1)
                 {
-                    // Save the background objects once so their chunks are clean before measuring record saves.
                     ZNet.instance.Save(sync: true);
                     job.Stage = 2;
                     return;
@@ -644,8 +602,6 @@ namespace Volund.Scenarios.Groups
                         job.Done = true;
                         return;
                     }
-                    // The server reads a client's player ID from its character (Player.SetPlayerID, Player.cs:745-751). Forge it in
-                    // the server's copy only: with no revision change nothing syncs, and the finally restores it in this frame.
                     var character = peer.m_characterID;
                     if (character == ZDOID.None || ZDOMan.instance.GetZDO(character) == null)
                     {
@@ -658,7 +614,7 @@ namespace Volund.Scenarios.Groups
                     for (int b = 0; b < payload16k.Length; b++) payload16k[b] = (byte)(b * 31 + 7);
                     try
                     {
-                        int budget = 8; // 8 records x 1024 grants per frame keeps the server heartbeat alive.
+                        int budget = 8;
                         while (budget-- > 0 && job.RecordsCreated < 4096)
                         {
                             int idx = job.RecordsCreated++;
@@ -726,8 +682,6 @@ namespace Volund.Scenarios.Groups
         private static void BeforeSetDirtySector(ZDO zdo)
         {
             if (zdo == null || zdo.GetPrefab() != VehicleHash) return;
-            // One vehicle rewrite reaches SetDirtySector once per changed field plus Volund's own dirty call,
-            // so the row counts distinct vehicles and reports the raw calls separately.
             s_measureVehicleWrites++;
             s_measureVehicleIds.Add(zdo.m_uid);
         }
@@ -736,8 +690,6 @@ namespace Volund.Scenarios.Groups
         {
             if (!s_faultSyncArmed || __0?.m_peer == null || __0.m_peer.m_uid != s_faultSyncPeer) return;
             s_faultSyncArmed = false;
-            // Setting the candidate list to null triggers NullReferenceException inside Volund's FilterSync postfix,
-            // which catches it, logs once, faults server-records, and throws AbortRecordSend caught by EndSend.
             __1 = null;
         }
 
@@ -795,6 +747,7 @@ namespace Volund.Scenarios.Groups
                     case "build-large-poll" when args.Length == 1: return QueryBuildLargePoll(a);
                     case "fault-filter" when args.Length == 2: return QueryFaultFilter(sender, args[1], a);
                     case "cleanup-tagged" when args.Length == 2: return QueryCleanupTagged(args[1], a);
+                    case "count-tagged" when args.Length == 2: return QueryCountTagged(args[1], a);
                 }
             }
             catch (Exception e) { return $"{verb} threw {e.GetType().Name}: {e.Message}"; }
@@ -864,8 +817,6 @@ namespace Volund.Scenarios.Groups
         {
             if (!s_serverScopes.TryGetValue(scopeName, out var scope)) return $"scope '{scopeName}' not open";
             var subject = playerId == 0 ? RecordSubject.World : RecordSubject.Character(playerId);
-            // Forge the player ID on the asking client's character in the server's copy only (no revision change, so
-            // nothing syncs), as the server reads it there (Player.SetPlayerID, Player.cs:745-751), and restore it at once.
             ZNetPeer peer = synthPeer != 0 ? ZNet.instance.GetPeer(synthPeer) : null;
             var character = peer?.m_characterID ?? ZDOID.None;
             bool forge = playerId != 0 && character != ZDOID.None && ZDOMan.instance.GetZDO(character) != null;
@@ -917,14 +868,9 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        // The store's keeper as the library places it: the record prefab, exactly at Storage, persistent, keeper scope.
         private static bool IsKeeper(ZDO z) => z.GetPrefab() == VehicleHash && z.Persistent && z.GetPosition() == Storage &&
             z.GetString(ScopeKey, "") == KeeperScope;
 
-        // In one call, so nothing can change between them: a save, then every persistent object in the largest chunk that can
-        // hold the storage sector (64 x 64 sectors, as the game may merge sparse chunks). Counting after the save sees what
-        // the save itself saw, including anything a save-start handler added. Any occupant other than a correctly placed
-        // keeper keeps that chunk from emptying.
         private static string QuerySaveStorage(ServerAnswer a)
         {
             ZNet.instance.Save(sync: true);
@@ -989,8 +935,6 @@ namespace Volund.Scenarios.Groups
 
         private static string QuerySaveMeasured(ServerAnswer a)
         {
-            // Wrap ZNet.WorldSaveStarted (public static Action, server ZNet.cs:165, 1691) to time Volund's save-start
-            // handler directly, and observe PrepareSave + SetDirtySector with scoped patches removed in finally.
             var sw = new Stopwatch();
             var original = ZNet.WorldSaveStarted;
             s_measureVehicleWrites = 0;
@@ -1120,8 +1064,6 @@ namespace Volund.Scenarios.Groups
         {
             if (!TryParseZdoId(targetText, out var target)) return "invalid target ZDOID: " + targetText;
             var zdo = CreateServerZdo(new Vector3(x, y, z), OrdinaryPiece.GetStableHashCode(), persistent: true, tag: tag);
-            // ZDO.SetConnection serializes m_target via ZDOExtraData.GetData (server ZDO.cs:410-420, 869-929).
-            // Use Spawned rather than Portal so the portal chunk is not touched.
             zdo.SetConnection(ZDOExtraData.ConnectionType.Spawned, target);
             ZDOMan.instance.ForceSendZDO(zdo.m_uid);
             a.Put("id", FormatZdoId(zdo.m_uid));
@@ -1145,13 +1087,10 @@ namespace Volund.Scenarios.Groups
         {
             if (!TryParseZdoId(privateText, out var privId) || !TryParseZdoId(ordinaryText, out var ordId))
                 return "invalid ZDOID arguments";
-            // 1. Direct server-originated DestroyZDO naming both privateId and ordinaryId: FilterLocalRoute zeroes privId.
             var destroyPkg = BuildDestroyPackage(new[] { privId, ordId });
             ZRoutedRpc.instance.InvokeRoutedRPC(sender, "DestroyZDO", destroyPkg);
-            // 2. Server-originated routed call targeting privId (dropped) and ordId (delivered).
             ZRoutedRpc.instance.InvokeRoutedRPC(sender, privId, PingRpc, 101);
             ZRoutedRpc.instance.InvokeRoutedRPC(sender, ordId, PingRpc, 202);
-            // 3. Server-originated RequestZDO naming privId (dropped) and ordId (delivered).
             ZRoutedRpc.instance.InvokeRoutedRPC(sender, "RequestZDO", privId);
             ZRoutedRpc.instance.InvokeRoutedRPC(sender, "RequestZDO", ordId);
             a.Put("sent", true);
@@ -1163,7 +1102,6 @@ namespace Volund.Scenarios.Groups
             var info = Harmony.GetPatchInfo(CreateSyncListMethod);
             var postfixes = info?.Postfixes?.OrderByDescending(p => p.priority).ThenBy(p => p.index).ToList()
                 ?? new List<Patch>();
-            // In Harmony, lower priority numbers run AFTER higher priority numbers (Priority.Last == 0 < Priority.Normal == 400).
             var volund = postfixes.FirstOrDefault(p => p.owner != null && p.owner.StartsWith(Api.PluginGuid, StringComparison.Ordinal));
             var others = postfixes.Where(p => p != volund).Select(p => $"{p.owner}({p.priority})").ToList();
             bool isLast = volund != null && postfixes.Count > 0 && ReferenceEquals(postfixes[postfixes.Count - 1], volund);
@@ -1202,10 +1140,6 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        /// <summary>
-        /// Reads a saved chunk file (server ZDOMan.cs:502-527) using temporary ZDOs without changing ZDOID.m_loadID
-        /// or leaving entries in ZDOExtraData. Counts entries matching VehicleHash, Storage, or FixtureTag == tag.
-        /// </summary>
         private static void InspectChunkFile(string path, FileHelpers.FileSource source, string tag, out int total, out int matches)
         {
             total = 0;
@@ -1242,11 +1176,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        /// <summary>
-        /// Arms a one-shot ZNet.WorldSaveStarted subscriber that runs AFTER Volund's RecordService.Save sweep and
-        /// BEFORE ZDOMan.PrepareSave (server ZNet.cs:1691-1699), creating real persistent ZDOs as if saved with
-        /// Volund's records disabled. Removes itself after firing once (or on fixture release).
-        /// </summary>
         private static string QueryArmInject(string mode, string scopeName, string arg2, string arg3, ServerAnswer a)
         {
             ClearPendingInjector();
@@ -1301,17 +1230,16 @@ namespace Volund.Scenarios.Groups
                     (p2, EncodeRecordBlob(acct, 4, new byte[] { 44 }, seed: 23)),
                     (p3, EncodeRecordBlob(acct, 5, new byte[] { 55 }, seed: 24)),
                     (p3, EncodeRecordBlob(acct, 5, new byte[] { 56 }, seed: 25)),
-                    (p4, new byte[] { 255, 1, 2, 3 }), // undecodable (bad version byte 255)
+                    (p4, new byte[] { 255, 1, 2, 3 }),
                 };
                 if (mode == "conflicts-rev") items.Reverse();
                 foreach (var it in items) AddVehicle(Storage, encodedScope, it.Player, "", it.Data);
             }
             else if (mode == "flood-full")
             {
-                // 20,000 empty vehicles at Storage (no fields) + 20 vehicles with 60,000-byte undecodable payloads + 3 pairs of conflicting latches.
                 for (int i = 0; i < 20000; i++) AddVehicle(Storage, null, 0, null, null);
                 var bigBad = new byte[60000];
-                bigBad[0] = 255; // undecodable version
+                bigBad[0] = 255;
                 for (int i = 1; i < bigBad.Length; i++) bigBad[i] = (byte)((i * 17 + 3) & 0xFF);
                 for (int i = 0; i < 20; i++)
                 {
@@ -1435,6 +1363,10 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
+        private const int ReplyLineMax = 4096;
+        private static string ReplyLine(string line) =>
+            line.Length <= ReplyLineMax ? line : line.Substring(0, 256) + " ... (" + line.Length + " chars)";
+
         private static string QueryLoadLog(ServerAnswer a)
         {
             var (count, chars, nonAscii, sample) = s_log.SnapshotRecordLines();
@@ -1452,18 +1384,18 @@ namespace Volund.Scenarios.Groups
             a.Put("count", count)
                 .Put("chars", chars)
                 .Put("nonAscii", nonAscii)
-                .Put("first", sample.Count > 0 ? sample[0] : "")
-                .Put("last", sample.Count > 0 ? sample[sample.Count - 1] : "")
+                .Put("first", sample.Count > 0 ? ReplyLine(sample[0]) : "")
+                .Put("last", sample.Count > 0 ? ReplyLine(sample[sample.Count - 1]) : "")
                 .Put("setAsideCount", setAsideLines.Count)
                 .Put("copiesCount", copiesLines.Count)
                 .Put("cutCount", cutLines.Count)
-                .Put("cutLine", cutLines.Count > 0 ? cutLines[0] : "")
+                .Put("cutLine", cutLines.Count > 0 ? ReplyLine(cutLines[0]) : "")
                 .Put("cutDecodedLen", cutDecodedLen)
                 .Put("full60kCount", full60kCount)
                 .Put("hasMisplaced", sample.Any(l => l.Contains("misplaced or not persistent", StringComparison.Ordinal)))
-                .Put("copiesJoined", string.Join("\n", copiesLines));
+                .Put("copiesJoined", string.Join("\n", copiesLines.Select(ReplyLine)));
             for (int i = 0; i < Math.Min(setAsideLines.Count, 10); i++)
-                a.Put("sa" + i, setAsideLines[i]);
+                a.Put("sa" + i, ReplyLine(setAsideLines[i]));
             return null;
         }
 
@@ -1514,7 +1446,6 @@ namespace Volund.Scenarios.Groups
                 s_faultSyncArmed = true;
                 s_faultHarmony.Patch(CreateSyncListMethod,
                     prefix: new HarmonyMethod(typeof(ServerRecordsScenarios), nameof(FaultSyncPrefix)) { priority = Priority.First });
-                // Force a send so CreateSyncList + FilterSync + EndSend run promptly on the next sync tick.
                 var anyVehicle = VehiclesInStorage().FirstOrDefault();
                 if (anyVehicle != null) ZDOMan.instance.ForceSendZDO(sender, anyVehicle.m_uid);
                 a.Put("hold", ServerFixtures.Hold("fault sync patch", new Release(() =>
@@ -1530,8 +1461,6 @@ namespace Volund.Scenarios.Groups
                 var origList = DestroySendListField.GetValue(ZDOMan.instance);
                 try
                 {
-                    // Setting m_destroySendList to null makes Volund's FilterDestroyed throw NullReferenceException,
-                    // catch it, log once, fault server-records, and return false (skipping SendDestroyed).
                     DestroySendListField.SetValue(ZDOMan.instance, null);
                     SendDestroyedMethod.Invoke(ZDOMan.instance, null);
                 }
@@ -1544,8 +1473,6 @@ namespace Volund.Scenarios.Groups
             }
             if (which == "route")
             {
-                // Passing null RoutedRPCData on a server-local route makes Volund's FilterRoute/FilterLocalRoute throw,
-                // catch it, log once, fault server-records, and return false (dropping the route).
                 RouteRpcMethod.Invoke(ZRoutedRpc.instance, new object[] { null });
                 a.Put("triggered", true);
                 return null;
@@ -1572,6 +1499,18 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
+        private static string QueryCountTagged(string tag, ServerAnswer a)
+        {
+            int count = 0;
+            foreach (var id in ZDOExtraData.GetAllZDOIDsWithHash(ZDOExtraData.Type.String, FixtureTag.GetStableHashCode()))
+            {
+                var z = ZDOMan.instance.GetZDO(id);
+                if (z != null && z.GetString(FixtureTag, "") == tag) count++;
+            }
+            a.Put("count", count);
+            return null;
+        }
+
         private static IEnumerator RecoverLeftovers(List<string> actions, Action<string> fatal)
         {
             s_allowRoutedKeyRpc = false;
@@ -1583,8 +1522,6 @@ namespace Volund.Scenarios.Groups
                 actions.Add($"records: removed {n} tagged test fixture(s) left on the server");
         }
 
-
-        // ---------------------------------------------------------------- client side: shared helpers
 
         private static IEnumerator Ask(TestContext ctx, Action<ServerReply> got, params string[] args) =>
             s_query.Ask(ctx, args, got, 30f);
@@ -1647,12 +1584,6 @@ namespace Volund.Scenarios.Groups
             yield return Waits.Until(ctx, () => Peers.Ready.Count > 0, 15f, "rejoined server is peer-ready");
         }
 
-        /// <summary>
-        /// Single-player host reload of the harness's local test world (BodyHoldScenarios.ReloadHost pattern;
-        /// Game.cs:355-422, World.cs:184-206, FejdStartup.cs:1733-1738, 2945-2953). When <paramref name="saveOnLogout"/>
-        /// is false, calls Game.Shutdown(false) + SystemResourceManager.FastLoadScene directly because Game.Logout
-        /// overwrites its save parameter with EnoughDiskSpaceAvailable (Game.cs:360).
-        /// </summary>
         private static IEnumerator ReloadLocalHost(TestContext ctx, bool saveOnLogout)
         {
             var oldNet = ZNet.instance;
@@ -1673,8 +1604,6 @@ namespace Volund.Scenarios.Groups
             }
             else
             {
-                // Game.ContinueLogout(save: false, shouldExit: true, changeToStartScene: true) calls Shutdown(false)
-                // and FastLoadScene(m_startScene) without referencing SceneReference directly (Game.cs:372-390).
                 GameContinueLogoutMethod.Invoke(ValheimGame.instance, new object[] { false, true, true });
             }
 
@@ -1793,13 +1722,10 @@ namespace Volund.Scenarios.Groups
             gotClient(clientScope);
         }
 
-        // ---- Client scoped Harmony observers (installed only during one scenario, removed by Scope.Undo)
-
         private static Vector3? s_spoofRefPos;
         private static bool BeforeSendServerSyncPlayerData(ZNet __instance, ZNetPeer peer)
         {
             if (!s_spoofRefPos.HasValue || peer == null || peer.m_rpc == null) return true;
-            // Send the exact same wire format as ZNet.SendServerSyncPlayerData (ZNet.cs:1581-1593) with the reported position.
             var pkg = new ZPackage();
             pkg.Write(s_spoofRefPos.Value);
             pkg.Write((bool)NetPublicRefPosField.GetValue(__instance));
@@ -1818,7 +1744,6 @@ namespace Volund.Scenarios.Groups
         private static void BeforeClientRpcZdoData(ZPackage pkg)
         {
             if (s_seenZdoDataIds == null || pkg == null) return;
-            // Read from a copy so the game's RPC_ZDOData sees the original ZPackage untouched (ZDOMan.cs:1111-1175).
             var copy = new ZPackage(pkg.GetArray());
             int inv = copy.ReadInt();
             for (int i = 0; i < inv; i++) copy.ReadZDOID();
@@ -1848,15 +1773,12 @@ namespace Volund.Scenarios.Groups
             if (s_oracleIntercepted != null && s_oracleIntercepted.ContainsKey(data.m_msgID))
             {
                 s_oracleIntercepted[data.m_msgID] = paramBytes;
-                // Do not execute the echoed self-targeted DestroyZDO on our own client objects.
                 return false;
             }
             if (s_serverRoutedSeen != null)
                 s_serverRoutedSeen.Add((data.m_methodHash, data.m_targetZDO, paramBytes));
             return true;
         }
-
-        // ---------------------------------------------------------------- 1. records.local
 
         private static IEnumerator RecordsLocal(TestContext ctx)
         {
@@ -1881,7 +1803,6 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(BytesEqual(view.Bytes, new byte[] { 7 }), "TryRead bytes equal { 7 }");
                 ctx.AssertEqual(view.Revision, 1L, "TryRead revision is 1");
 
-                // RequestOwn must answer on a later frame than the call.
                 int callFrame = Time.frameCount;
                 bool answeredSync = false;
                 RecordView? own = null;
@@ -1899,7 +1820,6 @@ namespace Volund.Scenarios.Groups
                 }
             }
 
-            // Save, logout to menu and reload the same world.
             yield return ReloadLocalHost(ctx, saveOnLogout: true);
             if (ctx.Failed) yield break;
 
@@ -1911,7 +1831,6 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(BytesEqual(view.Bytes, new byte[] { 7 }), "reloaded bytes equal { 7 }");
                 ctx.AssertEqual(view.Revision, 1L, "reloaded revision is 1");
 
-                // Sector (255,255): vehicle count equals rows + latches (delta == 1); each persistent, at Storage, owned by session.
                 var vehicles = VehiclesInStorage();
                 ctx.AssertEqual(vehicles.Count, vehiclesBefore + 1, "vehicle count in sector (255,255) increased by 1 (rows + latches)");
                 string encScope = EncodedScope(source);
@@ -1925,7 +1844,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(v.GetOwner(), session, "every vehicle is owned by ZDOMan.GetSessionID() after reload");
                 }
 
-                // Steam host binding: saved binding equals Steam ID without the Steam_ prefix.
                 string rawUser = LocalSteamUserRaw();
                 ctx.Assert(rawUser.StartsWith("Steam_", StringComparison.Ordinal),
                     $"local host user '{rawUser}' is a Steam host with Steam_ prefix");
@@ -1939,15 +1857,12 @@ namespace Volund.Scenarios.Groups
                         "grant after Rebind to Steam_<id> returns Refused");
                 }
 
-                // Cleanup so vl_testworld stays clean.
                 rec.Remove(subject);
                 ZNet.instance.Save(sync: true);
             }
 
             CheckLocalLogsClean(ctx, logMark);
         }
-
-        // ---------------------------------------------------------------- 2. records.local.no-save
 
         private static IEnumerator RecordsLocalNoSave(TestContext ctx)
         {
@@ -1964,7 +1879,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(rec.TryApply(subject, Guid.NewGuid(), _ => new byte[] { 1 }), RecordWrite.Applied, "rev 1 applied");
                 ZNet.instance.Save(sync: true);
 
-                // Grant revision 2 and place an ordinary piece AFTER the last save.
                 ctx.AssertEqual(rec.TryApply(subject, Guid.NewGuid(), _ => new byte[] { 2 }), RecordWrite.Applied, "rev 2 applied");
                 ctx.Assert(rec.TryRead(subject, out var v2) && v2.Revision == 2, "rev 2 readable in memory before unsaved quit");
 
@@ -1979,7 +1893,6 @@ namespace Volund.Scenarios.Groups
                 ZDOMan.instance.SetDirtySector(pieceZdo);
             }
 
-            // Quit to menu WITHOUT saving, then reload.
             yield return ReloadLocalHost(ctx, saveOnLogout: false);
             if (ctx.Failed) yield break;
 
@@ -2003,8 +1916,6 @@ namespace Volund.Scenarios.Groups
 
             CheckLocalLogsClean(ctx, logMark);
         }
-
-        // ---------------------------------------------------------------- 3. records.local.host-connection
 
         private static IEnumerator RecordsLocalHostConnection(TestContext ctx)
         {
@@ -2047,15 +1958,11 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, logMark);
         }
 
-        // ---------------------------------------------------------------- 4. latch.local
-
         private static IEnumerator LatchLocal(TestContext ctx)
         {
             long logMark = s_log.Mark();
             long id = Player.m_localPlayer.GetPlayerID();
             long other = id + 1001L;
-            // Committed latches have no removal API; a unique per-run scope avoids colliding across runs and leaves
-            // one small vehicle in the local test world.
             var source = ScopeSource("latch-local-" + RunToken());
 
             using (var scope = Scope.Open(ctx))
@@ -2086,8 +1993,6 @@ namespace Volund.Scenarios.Groups
         }
 
 
-        // ---------------------------------------------------------------- 5. server.records.exclusion (explicit)
-
         private static IEnumerator ServerExclusion(TestContext ctx)
         {
             if (!HarnessMode.ClientOfServer) { ctx.Skip("needs a dedicated server"); yield break; }
@@ -2110,7 +2015,6 @@ namespace Volund.Scenarios.Groups
                 yield return OpenBoth(ctx, scope, held, scopeName, s => clientScope = s);
                 if (clientScope == null) yield break;
 
-                // Pass A: run once with exactly one record and no latch (Live with one private ID).
                 ctx.AssertEqual(initialVehicles, 0L,
                     "world starts with 0 existing vehicles so the 1-private-ID pass runs with exactly 1 record and 0 latches (use a fresh throwaway world)");
                 ServerReply applied = null;
@@ -2124,13 +2028,11 @@ namespace Volund.Scenarios.Groups
                 if (initialVehicles == 0L) ctx.AssertEqual(vehA?.Long("totalCount"), 1L, "Pass A: exactly 1 private vehicle exists");
                 yield return RunRefPosSweep(ctx, scope, "Pass A (1 record, 0 latches)", ZDOID.None);
 
-                // Pass B: add 1 latch + control object next to start + control object adjacent to Storage + link to private ID.
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("state"), "Latched", "Pass B: latch created"),
                     "latch", scopeName, "k", Observe.Text(playerId));
                 yield return Ask(ctx, _ => { }, "save");
                 yield return VerifyExclusionPass(ctx, scope, tag, "before restart");
 
-                // Check Harmony CreateSyncList postfix ordering on the server.
                 ServerReply order = null;
                 yield return Ask(ctx, r => order = r, "sync-order");
                 if (order != null)
@@ -2144,7 +2046,6 @@ namespace Volund.Scenarios.Groups
                 yield return ReleaseAll(ctx, held);
             }
 
-            // Repeat everything after a server restart.
             yield return RestartServer(ctx);
             if (ctx.Failed) yield break;
 
@@ -2183,7 +2084,6 @@ namespace Volund.Scenarios.Groups
             if (ids.Length == 0) yield break;
             string privId = ids[0];
 
-            // Control object in a zone next to the client's start (one 64 m zone east of home).
             Vector3 startAdj = ctx.HomePosition + new Vector3(64f, 0f, 0f);
             ServerReply c1 = null, c2 = null, lp = null, lc = null;
             yield return Ask(ctx, r => c1 = r, "create-obj", R(startAdj.x), R(startAdj.y), R(startAdj.z), tag);
@@ -2191,7 +2091,6 @@ namespace Volund.Scenarios.Groups
             if (c1 == null || c2 == null || !TryParseZdoId(c1.Text("id"), out var ctrlStartId) || !TryParseZdoId(c2.Text("id"), out var ctrlStorageId))
                 yield break;
 
-            // Ordinary object near client with a connection to a private ID, plus a positive control linked to ctrlStartId.
             Vector3 nearHome = ctx.HomePosition + new Vector3(4f, 0f, 0f);
             yield return Ask(ctx, r => lp = r, "link-obj", R(nearHome.x), R(nearHome.y), R(nearHome.z), privId, tag);
             yield return Ask(ctx, r => lc = r, "link-obj", R(nearHome.x + 2f), R(nearHome.y), R(nearHome.z), c1.Text("id"), tag);
@@ -2247,14 +2146,12 @@ namespace Volund.Scenarios.Groups
                     $"{label} {stepName}: server sees client-reported refPos {pos}", _ => { }, 10f);
                 yield return ctx.WaitRealtime(6f);
 
-                // Client ZDOMan checks: 0 vehicles and 0 objects with volund.records.scope.
                 var clientZdos = ObjectsById().Values.ToList();
                 int clientVehicles = clientZdos.Count(z => z != null && z.GetPrefab() == VehicleHash);
                 int clientScoped = clientZdos.Count(z => z != null && !string.IsNullOrEmpty(z.GetString(ScopeKey, "")));
                 ctx.AssertEqual(clientVehicles, 0, $"{label} {stepName}: client ZDOMan holds 0 vehicles");
                 ctx.AssertEqual(clientScoped, 0, $"{label} {stepName}: client ZDOMan holds 0 objects with {ScopeKey}");
 
-                // Server ZDOPeer checks: m_zdos, m_forceSend, m_invalidSector hold no private ID.
                 ServerReply pc = null;
                 yield return Ask(ctx, r => pc = r, "peer-check");
                 if (pc != null)
@@ -2275,8 +2172,6 @@ namespace Volund.Scenarios.Groups
             var serverPeer = ZNet.instance.GetServerPeer();
             if (serverPeer != null) SendServerSyncPlayerDataMethod.Invoke(ZNet.instance, new object[] { serverPeer });
         }
-
-        // ---------------------------------------------------------------- 6. server.records.request
 
         private static IEnumerator ServerRequest(TestContext ctx)
         {
@@ -2303,7 +2198,6 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, _ => { }, "latch", scopeName, "k", Observe.Text(playerId));
                 yield return Ask(ctx, _ => { }, "save");
 
-                // Control ordinary object outside active area so RequestZDO demonstrably brings it via ZDOData.
                 Vector3 farCtrl = new Vector3(12000f, 0f, 12000f);
                 ServerReply ctrl = null, veh = null;
                 yield return Ask(ctx, r => ctrl = r, "create-obj", R(farCtrl.x), R(farCtrl.y), R(farCtrl.z), tag);
@@ -2316,7 +2210,6 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(privateIds.Count >= 2, $"server handed client {privateIds.Count} private IDs (>= 2)");
                 var privateSet = new HashSet<ZDOID>(privateIds);
 
-                // Observe every incoming ZDOData entry on the client.
                 var harmony = new Harmony(ScenarioPlugin.Guid + ".records.request");
                 s_seenZdoDataIds = new List<ZDOID>();
                 scope.Undo("remove client ZDOData observer", () =>
@@ -2346,8 +2239,6 @@ namespace Volund.Scenarios.Groups
             yield return CheckServerLogsClean(ctx, serverMark);
             CheckLocalLogsClean(ctx, localMark);
         }
-
-        // ---------------------------------------------------------------- 7. server.records.tamper
 
         private static IEnumerator ServerTamper(TestContext ctx)
         {
@@ -2393,8 +2284,6 @@ namespace Volund.Scenarios.Groups
                 var vD = map0[playerD];
                 long dRevBefore = vD.DataRev;
 
-                // Client sends: DestroyZDO for A; higher-revision ZDOData (other pos/owner/payload + foreign field) for B;
-                // invalid-sector list naming C; plus a sentinel ordinary ZDO to prove server receipt.
                 long serverPeer = ServerPeer();
                 ZRoutedRpc.instance.InvokeRoutedRPC(serverPeer, "DestroyZDO", BuildDestroyPackage(new[] { vA.Id }));
 
@@ -2420,7 +2309,6 @@ namespace Volund.Scenarios.Groups
                     });
                 ZNet.instance.GetServerPeer().m_rpc.Invoke("ZDOData", zdoPkg);
 
-                // Wait until server processed the destroy for A and the ZDOData packet (sentinel present or A absent).
                 yield return AskPoll(ctx, new[] { "vehicles", encScope }, r =>
                 {
                     var cur = ParseVehicles(r, encScope);
@@ -2428,7 +2316,6 @@ namespace Volund.Scenarios.Groups
                 }, "server received client DestroyZDO for A", _ => { }, 10f);
                 yield return ctx.WaitRealtime(0.5f);
 
-                // At once: TryRead for A, B, C, D returns original bytes and revisions; D keeps DataRevision.
                 yield return AssertServerRead(ctx, scopeName, playerA, 1L, bytesA, "at once A");
                 yield return AssertServerRead(ctx, scopeName, playerB, 1L, bytesB, "at once B");
                 yield return AssertServerRead(ctx, scopeName, playerC, 1L, bytesC, "at once C");
@@ -2442,7 +2329,6 @@ namespace Volund.Scenarios.Groups
                         "before save, untouched record D keeps its DataRevision");
                 }
 
-                // Save: repairs A, B, C; leaves D untouched.
                 yield return Ask(ctx, _ => { }, "save");
                 ServerReply vehPost = null;
                 yield return Ask(ctx, r => vehPost = r, "vehicles", encScope);
@@ -2467,7 +2353,6 @@ namespace Volund.Scenarios.Groups
                         ctx.AssertEqual(dPost.DataRev, dRevBefore, "after save, untouched record D still keeps its DataRevision");
                 }
 
-                // A second unchanged save proves D's chunk is not in m_dirtyChunks when nothing in that chunk changed.
                 ServerReply m2 = null;
                 yield return Ask(ctx, r => m2 = r, "save-measured");
                 if (m2 != null)
@@ -2484,7 +2369,6 @@ namespace Volund.Scenarios.Groups
                 yield return ReleaseAll(ctx, held);
             }
 
-            // After a restart: TryRead returns the same bytes and revisions.
             yield return RestartServer(ctx);
             if (ctx.Failed) yield break;
 
@@ -2575,8 +2459,6 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(BytesEqual(Convert.FromBase64String(r.Text("bytes") ?? ""), expectedBytes), $"{label}: bytes match");
         }
 
-        // ---------------------------------------------------------------- 8. server.records.forged-vehicle (explicit)
-
         private static IEnumerator ServerForgedVehicle(TestContext ctx)
         {
             if (!HarnessMode.ClientOfServer) { ctx.Skip("needs a dedicated server"); yield break; }
@@ -2598,7 +2480,6 @@ namespace Volund.Scenarios.Groups
             string account = !string.IsNullOrEmpty(pc0.Text("platform")) ? pc0.Text("platform") : pc0.Text("reportedPlatform");
             int portalHash = (int)(st0.Long("portalHash") ?? 0L);
 
-            // ---- Sub-test 1: forged vehicle at Storage (rev 500) + invalid-sector -> sector 0; save & restart.
             var forged1 = new ZDOID(ZNet.GetUID(), 0xDD000001u);
             var blob500 = EncodeRecordBlob(account, 500L, new byte[] { 99, 88, 77 }, seed: 500);
             var body1 = SerializeForgedZdo(forged1, VehicleHash, persistent: true, id =>
@@ -2630,7 +2511,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(rd1?.Bool("found"), false, "sub-test 1: forged vehicle not read");
                 ctx.Assert(!(ll1?.Text("first") ?? "").Contains("set aside"), "sub-test 1: no 'set aside' line in load log");
 
-                // ---- Sub-test 2: forged latch at Storage; save & restart; TryLatch returns Latched for server's holder.
                 var forgedLatch = new ZDOID(ZNet.GetUID(), 0xDD000002u);
                 var latchBody = SerializeForgedZdo(forgedLatch, VehicleHash, persistent: true, id =>
                 {
@@ -2658,7 +2538,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(lr?.Text("state"), "Latched", "sub-test 2: TryLatch returns Latched for server's holder");
                 ctx.AssertEqual(lr?.Long("holder"), serverHolder, "sub-test 2: latch holder is server's holder");
 
-                // ---- Sub-test 3: real record + forged copy + undecodable copy + vehicle at (100,0,100) + ordinary prefab at Storage + portal at Storage.
                 yield return Ask(ctx, _ => { }, "apply", scopeName, Observe.Text(playerId),
                     Guid.NewGuid().ToString("D"), Convert.ToBase64String(new byte[] { 42 }));
                 var fCopy = new ZDOID(ZNet.GetUID(), 0xDD000003u);
@@ -2705,7 +2584,6 @@ namespace Volund.Scenarios.Groups
                 yield return ctx.WaitRealtime(0.5f);
                 yield return Ask(ctx, _ => { }, "save");
 
-                // Check sector-0 chunk file and portal chunk file hold no removed object after the save.
                 ServerReply ci = null;
                 yield return Ask(ctx, r => ci = r, "chunk-inspect", forgeTag);
                 if (ci != null)
@@ -2726,7 +2604,6 @@ namespace Volund.Scenarios.Groups
                 yield return AssertServerRead(ctx, scopeName, playerId, 1L, new byte[] { 42 }, "sub-test 3: real record intact after restart");
                 yield return Ask(ctx, _ => { }, "remove", scopeName, Observe.Text(playerId));
 
-                // ---- Sub-test 4: misplaced vehicle at (16300, 0, 16300) saved bypassing sweep -> logged 'misplaced or not persistent', removed next save.
                 yield return ReleaseAll(ctx, held);
             }
             yield return Ask(ctx, _ => { }, "arm-inject", "misplaced", conflictScopeName, Observe.Text(7300000000010L), account);
@@ -2751,7 +2628,6 @@ namespace Volund.Scenarios.Groups
             yield return Ask(ctx, r => llMisClean = r, "load-log");
             ctx.AssertEqual(llMisClean?.Long("count"), 0L, "sub-test 4: next save removed the misplaced vehicle");
 
-            // ---- Sub-test 5: duplicates & undecodable (forward order, then reverse order) + other scope loads.
             long basePlayer = 7300000000020L;
             using (var scope = Scope.Open(ctx))
             {
@@ -2808,7 +2684,6 @@ namespace Volund.Scenarios.Groups
                         ctx.Assert(actualBlobs.SequenceEqual(expectedBlobs),
                             $"{orderMode}: five set-aside base64 lines decode to the exact 5 saved byte arrays");
                     }
-                    // Save removes the 5 set-aside objects; remove kept records before reverse-order repeat.
                     yield return Ask(ctx, _ => { }, "save");
                     yield return ReleaseAll(ctx, held);
                 }
@@ -2819,7 +2694,6 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => llAfter = r, "load-log");
                 ctx.AssertEqual(llAfter?.Long("count"), 0L, $"{orderMode}: restart after save logs no set-aside lines");
 
-                // Clean kept subjects 1 & 2 before the reverse-order pass or final cleanup.
                 using (var scope = Scope.Open(ctx))
                 {
                     RecordScope c2 = null;
@@ -2843,13 +2717,6 @@ namespace Volund.Scenarios.Groups
             ctx.Fail("non-persistent vehicle at Storage (bullet 7): Valheim 1.0.32 ZDOMan.AddObjectsPerChunk skips non-persistent ZDOs (server ZDOMan.cs:1607, client ZDOMan.cs:1624), so a save made through the game cannot write a non-persistent vehicle without editing a save file");
         }
 
-        // ---------------------------------------------------------------- 9. server.records.restart
-
-        // ---------------------------------------------------------------- server.records.remove-last and update-loaded
-
-        // Write the world record, save and restart; remove it, save and restart; it stays removed. When the removal
-        // leaves no other record object in storage, this is the case where the storage chunk would otherwise not be
-        // written. With other records present the row cannot show that case, and ends skipped with the count.
         private static IEnumerator ServerRemoveLast(TestContext ctx)
         {
             var held = new List<string>();
@@ -2878,7 +2745,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(r?.Bool("ready"), true, "the scope is ready straight after the removal");
                     ctx.AssertEqual(r?.Bool("found"), false, "absent straight after the removal");
                 }, "read", scopeName, "0");
-                // The occupants are counted and the world saved in one server call, so nothing can slip in between.
                 yield return Ask(ctx, r =>
                 {
                     others = r?.Long("others") ?? -1;
@@ -2893,7 +2759,6 @@ namespace Volund.Scenarios.Groups
             using (var scope = Scope.Open(ctx))
             {
                 yield return OpenBoth(ctx, scope, held, scopeName, _ => { });
-                // Readiness and the read come back together: a false read from a scope that is not ready says nothing.
                 yield return Ask(ctx, r =>
                 {
                     ctx.AssertEqual(r?.Bool("ready"), true, "the scope is ready at the decisive read");
@@ -2902,12 +2767,10 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("keeperCount"), 1L, "one keeper after the restart"), "vehicles");
                 yield return ReleaseAll(ctx, held);
             }
-            // A resurrected row has already failed above. Only a passing run can be unobservable.
             if (!ctx.Failed && others != 0)
                 ctx.Skip($"not observable: {others} other persistent objects shared the storage chunk at the save, so it never emptied");
         }
 
-        // Write, save and restart; change the loaded record, save and restart; the change is there.
         private static IEnumerator ServerUpdateLoaded(TestContext ctx)
         {
             var held = new List<string>();
@@ -3006,16 +2869,28 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
-        // ---------------------------------------------------------------- 10. server.records.crash (explicit)
-
         private static IEnumerator ServerCrash(TestContext ctx)
         {
             if (!HarnessMode.ClientOfServer) { ctx.Skip("needs a dedicated server"); yield break; }
+            long localMark = s_log.Mark();
             var held = new List<string>();
             string token = RunToken();
             string scopeName = "crash-" + token;
-            string tag = "crash-piece-" + token;
+            string savedTag = "crash-saved-" + token;
+            string lostTag = "crash-lost-" + token;
             long playerId = Player.m_localPlayer.GetPlayerID();
+            byte[] saved = { 1 }, lost = { 2 };
+
+            ServerReply st0 = null;
+            yield return Ask(ctx, r => st0 = r, "status");
+            if (st0 == null) yield break;
+            if (st0.Bool("throwaway") != true)
+            {
+                ctx.Skip("not observable here: the server's world is not this run's throwaway (game-test-server.sh --throwaway-world)");
+                yield break;
+            }
+            long oldSession = st0.Long("session") ?? 0L;
+            long worldUid = st0.Long("worldUid") ?? 0L;
 
             using (var scope = Scope.Open(ctx))
             {
@@ -3023,25 +2898,83 @@ namespace Volund.Scenarios.Groups
                 yield return OpenBoth(ctx, scope, held, scopeName, s => cs = s);
                 if (cs != null)
                 {
-                    yield return Ask(ctx, _ => { }, "apply", scopeName, Observe.Text(playerId),
-                        Guid.NewGuid().ToString("D"), Convert.ToBase64String(new byte[] { 1 }));
-                    yield return Ask(ctx, _ => { }, "save");
-                    yield return Ask(ctx, _ => { }, "apply", scopeName, Observe.Text(playerId),
-                        Guid.NewGuid().ToString("D"), Convert.ToBase64String(new byte[] { 2 }));
-                    Vector3 pt = ctx.PointNearHome(5f, 30f);
-                    yield return Ask(ctx, _ => { }, "create-obj", R(pt.x), R(pt.y), R(pt.z), tag);
-                    // Clean up since we cannot restart the same throwaway world after quit_unsaved.
-                    yield return Ask(ctx, _ => { }, "remove", scopeName, Observe.Text(playerId));
-                    yield return Ask(ctx, _ => { }, "cleanup-tagged", tag);
-                    yield return Ask(ctx, _ => { }, "save");
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "revision 1 applied"),
+                        "apply", scopeName, Observe.Text(playerId), Guid.NewGuid().ToString("D"), Convert.ToBase64String(saved));
+                    Vector3 p1 = ctx.PointNearHome(5f, 30f);
+                    yield return Ask(ctx, _ => { }, "create-obj", R(p1.x), R(p1.y), R(p1.z), savedTag);
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("saved"), true, "the server saved"), "save");
+
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "revision 2 applied"),
+                        "apply", scopeName, Observe.Text(playerId), Guid.NewGuid().ToString("D"), Convert.ToBase64String(lost));
+                    Vector3 p2 = ctx.PointNearHome(5f, 60f);
+                    yield return Ask(ctx, _ => { }, "create-obj", R(p2.x), R(p2.y), R(p2.z), lostTag);
+                    yield return AssertServerRead(ctx, scopeName, playerId, 2L, lost, "before the unsaved quit");
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("count"), 1L, "the unsaved piece is on the server before the quit"),
+                        "count-tagged", lostTag);
                 }
                 yield return ReleaseAll(ctx, held);
             }
+            if (ctx.Failed) yield break;
 
-            ctx.Fail("Bench.Harness quit_unsaved ends a --bench-throwaway-world server without saving, but neither restarts it on that world nor allows reloading it (game-test-server.sh removes the throwaway world after exit, and HarnessPatches.ServerWorldSeed refuses an already-existing throwaway world when --bench-throwaway-world is passed)");
+            Run.ExpectDisconnect();
+            ServerLink.Reply quit = null;
+            yield return ServerLink.Query("quit_unsaved", new[] { "reopen" }, r => quit = r, 15f);
+            if (quit != null && !quit.Ok)
+            {
+                ctx.Fail("quit_unsaved reopen was refused: " + (quit.Error ?? "no message"));
+                yield break;
+            }
+            ctx.Log("quit_unsaved reopen: " + (quit == null ? "no reply (the server ended first)" : "accepted"));
+            string problem = null;
+            yield return AutoLoader.RejoinAfterLoss(e => problem = e, 240f);
+            if (problem != null)
+            {
+                ctx.Fail("rejoin after the reopen failed: " + problem);
+                yield break;
+            }
+            yield return Waits.Until(ctx, () => Peers.Ready.Count > 0, 15f, "reopened server is peer-ready");
+            if (ctx.Failed) yield break;
+
+            ServerReply st1 = null;
+            yield return Ask(ctx, r => st1 = r, "status");
+            if (st1 == null) yield break;
+            long newSession = st1.Long("session") ?? 0L;
+            ctx.Assert(newSession != oldSession, $"the reopened server has a new session ID ({newSession} != {oldSession})");
+            ctx.AssertEqual(st1.Long("worldUid"), worldUid, "the reopened server loaded the same world");
+            ctx.AssertEqual(st1.Bool("usable"), true, "server-records usable after the reopen");
+
+            using (var scope = Scope.Open(ctx))
+            {
+                RecordScope cs = null;
+                yield return OpenBoth(ctx, scope, held, scopeName, s => cs = s);
+                if (cs != null)
+                {
+                    yield return AssertServerRead(ctx, scopeName, playerId, 1L, saved, "after the reopen, the saved revision is current");
+                    RecordView? own = null;
+                    yield return RequestOwnAsync(ctx, cs, (v, _) => own = v);
+                    ctx.Assert(own.HasValue, "RequestOwn returns a view after the reopen");
+                    if (own.HasValue)
+                    {
+                        ctx.Assert(BytesEqual(own.Value.Bytes, saved), "RequestOwn returns the saved bytes");
+                        ctx.AssertEqual(own.Value.Revision, 1L, "RequestOwn returns the saved revision 1");
+                        ctx.AssertEqual(own.Value.WorldUid, worldUid, "WorldUid matches the world");
+                        ctx.AssertEqual(own.Value.Session, newSession, "Session equals the reopened server's session ID");
+                    }
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("count"), 1L, "the piece placed before the save is there after the reopen"),
+                        "count-tagged", savedTag);
+                    yield return Ask(ctx, r => ctx.AssertEqual(r?.Long("count"), 0L, "the piece placed after the save is absent after the reopen"),
+                        "count-tagged", lostTag);
+                    yield return Ask(ctx, _ => { }, "remove", scopeName, Observe.Text(playerId));
+                }
+                yield return Ask(ctx, _ => { }, "cleanup-tagged", savedTag);
+                yield return Ask(ctx, _ => { }, "cleanup-tagged", lostTag);
+                yield return Ask(ctx, _ => { }, "save");
+                yield return ReleaseAll(ctx, held);
+            }
+
+            yield return CheckServerLogsClean(ctx, 0L);
+            CheckLocalLogsClean(ctx, localMark);
         }
-
-        // ---------------------------------------------------------------- 11. server.records.backup (explicit)
 
         private static IEnumerator ServerBackup(TestContext ctx)
         {
@@ -3049,8 +2982,6 @@ namespace Volund.Scenarios.Groups
             ctx.Fail("no harness backup/restore action (C0's restore action) exists on the throwaway world in Bench.Harness");
             yield break;
         }
-
-        // ---------------------------------------------------------------- 12. server.records.own-read
 
         private static IEnumerator ServerOwnRead(TestContext ctx)
         {
@@ -3087,8 +3018,6 @@ namespace Volund.Scenarios.Groups
                 yield return RequestWorldAsync(ctx, privScope, v => privW = v);
                 ctx.Assert(!privW.HasValue, "RequestWorld returns null for WorldRecordPublic=false");
 
-                // Trigger binding refusal: on Steam PlatformUser comes from the socket, so Rebind triggers the same
-                // Bound(row.Platform, Platform(identity)) refusal path (RecordScope.cs:95-104).
                 ServerReply markReply = null;
                 yield return Ask(ctx, r => markReply = r, "status");
                 long warnMark = markReply?.Long("logMark") ?? serverMark;
@@ -3119,9 +3048,6 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
-        // ---------------------------------------------------------------- 13. server.records.forged-subject
-
-        // The local character's player ID. Player.SetPlayerID writes it once (Player.cs:745-751); a client can write again.
         private static ZDO LocalCharacter() => Player.m_localPlayer ? Player.m_localPlayer.GetComponent<ZNetView>()?.GetZDO() : null;
         private static long CharacterPlayerId() => LocalCharacter()?.GetLong(ZDOVars.s_playerID) ?? 0L;
         private static void SetCharacterPlayerId(long playerId) => LocalCharacter()?.Set(ZDOVars.s_playerID, playerId);
@@ -3147,7 +3073,6 @@ namespace Volund.Scenarios.Groups
 
             using (var scope = Scope.Open(ctx))
             {
-                // Always restore the real player ID on this client's character, which the server reads.
                 scope.Undo("restore the character's player ID", () =>
                 {
                     if (CharacterPlayerId() == victimPlayerId) SetCharacterPlayerId(realPlayerId);
@@ -3161,38 +3086,31 @@ namespace Volund.Scenarios.Groups
                 var ch = scope.Add("client conn channel", Channels.Open(ScopeSource(chName), 64, _ => { }));
                 if (cs == null) yield break;
 
-                // Seed victim's record and bind it to another Steam account.
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "victim record created"),
                     "apply-synth", scopeName, Observe.Text(victimPlayerId), Guid.NewGuid().ToString("D"), Convert.ToBase64String(victimBytes));
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Bool("ok"), true, "victim record bound to another account"),
                     "rebind", scopeName, Observe.Text(victimPlayerId), "76561199999999998");
 
-                // A misbehaving client writes the victim's player ID on its own character; the server reads it there.
                 SetCharacterPlayerId(victimPlayerId);
                 yield return AskPoll(ctx, new[] { "peer-check" }, r => r.Long("reportedPlayer") == victimPlayerId,
                     "server sees client reporting victim player ID", _ => { }, 10f);
 
-                // Send a frame on our channel so server captures the live PeerConnection handle.
                 ch.ToServer(new byte[] { 1 });
                 yield return AskPoll(ctx, new[] { "conn-seen" }, r => r.Bool("valid") == true,
                     "server captured live PeerConnection", _ => { }, 10f);
 
-                // RequestOwn must return null.
                 RecordView? own = new RecordView();
                 yield return RequestOwnAsync(ctx, cs, (v, _) => own = v);
                 ctx.Assert(!own.HasValue, "RequestOwn returns null when reporting another account's bound player ID");
 
-                // TryApply(connection, ...) must return Refused and not run its callback.
                 ServerReply appConn = null;
                 yield return Ask(ctx, r => appConn = r, "apply-conn", scopeName,
                     Guid.NewGuid().ToString("D"), Convert.ToBase64String(new byte[] { 99 }));
                 ctx.AssertEqual(appConn?.Text("result"), "Refused", "TryApply(connection, ...) returns Refused");
                 ctx.AssertEqual(appConn?.Bool("ran"), false, "TryApply(connection, ...) callback does not run");
 
-                // Bound record keeps its revision and bytes.
                 yield return AssertServerRead(ctx, scopeName, victimPlayerId, 1L, victimBytes, "bound victim record unchanged");
 
-                // Restore the real player ID and verify before removing victim record.
                 SetCharacterPlayerId(realPlayerId);
                 yield return AskPoll(ctx, new[] { "peer-check" }, r => r.Long("reportedPlayer") == realPlayerId,
                     "server sees restored client player ID", _ => { }, 10f);
@@ -3205,10 +3123,6 @@ namespace Volund.Scenarios.Groups
         }
 
 
-        // ---------------------------------------------------------------- server.records.connection-grant
-
-        // Nothing forged: the server grants to the character this connection reports, whose player ID it reads from the
-        // client's own character (Player.SetPlayerID, Player.cs:745-751), and the client reads that record back.
         private static IEnumerator ServerConnectionGrant(TestContext ctx)
         {
             long localMark = s_log.Mark();
@@ -3261,8 +3175,6 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
-        // ---------------------------------------------------------------- 14. server.latch.once
-
         private static IEnumerator ServerLatchOnce(TestContext ctx)
         {
             long localMark = s_log.Mark();
@@ -3288,7 +3200,6 @@ namespace Volund.Scenarios.Groups
                 yield return OpenBoth(ctx, scope, held, s3Name, s => s3 = s, keysCsv: "cap1,cap2");
                 if (s1 == null || s2 == null || s3 == null) yield break;
 
-                // 1. Immediate latch "k" -> Latched, then AlreadyLatched with own player ID.
                 LatchAnswer ans = default;
                 yield return RequestLatchAsync(ctx, s1, "k", 0f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Latched, "RequestLatch('k', 0) returns Latched");
@@ -3297,7 +3208,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(ans.State, LatchState.AlreadyLatched, "second RequestLatch('k', 0) returns AlreadyLatched");
                 ctx.AssertEqual(ans.Holder, myPlayer, "second RequestLatch('k', 0) reports client's player ID");
 
-                // 2. Claim "k2" for 2 s -> Claimed (LatchAnswer exposes RemainingSeconds, not Until: RecordBook.cs:116), then Commit -> Latched.
                 yield return RequestLatchAsync(ctx, s1, "k2", 2f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Claimed, "RequestLatch('k2', 2) returns Claimed");
                 ctx.Assert(ans.RemainingSeconds > 0.5 && ans.RemainingSeconds <= 2.001,
@@ -3305,14 +3215,12 @@ namespace Volund.Scenarios.Groups
                 yield return CommitLatchAsync(ctx, s1, "k2", a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Latched, "CommitLatch('k2') returns Latched");
 
-                // 3. Claim "k3" for 0.5 s -> Claimed; Commit 1 s later -> Refused.
                 yield return RequestLatchAsync(ctx, s1, "k3", 0.5f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Claimed, "RequestLatch('k3', 0.5f) returns Claimed");
                 yield return ctx.WaitRealtime(1.1f);
                 yield return CommitLatchAsync(ctx, s1, "k3", a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Refused, "CommitLatch('k3') after expiry returns Refused");
 
-                // 4. Prefix, case sensitivity, unlisted key, 65-byte key, listed 64-byte key.
                 yield return RequestLatchAsync(ctx, s1, "race.1", 0f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Latched, "RequestLatch('race.1', 0) returns Latched");
                 yield return RequestLatchAsync(ctx, s1, "Race.1", 0f, a => ans = a);
@@ -3324,8 +3232,6 @@ namespace Volund.Scenarios.Groups
                 yield return RequestLatchAsync(ctx, s1, key64, 0f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Latched, "listed 64-byte key returns Latched");
 
-                // 5. Claim cap at 60 s: RequestLatch("k5", 1e30f) -> Claimed with RemainingSeconds <= 60;
-                //    server TryLatch("k5", 1) -> Busy at 59 s, Latched at 61 s.
                 float k5At = Time.realtimeSinceStartup;
                 yield return RequestLatchAsync(ctx, s1, "k5", 1e30f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Claimed, "RequestLatch('k5', 1e30f) returns Claimed");
@@ -3341,12 +3247,6 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => k5Take = r, "latch", s1Name, "k5", "1");
                 ctx.AssertEqual(k5Take?.Text("state"), "Latched", "server TryLatch('k5', 1) returns Latched at ~61 s");
 
-                // 6. Server's reservation on k6: claim 5 s, server TryLatch -> Busy, client releases;
-                //    10 s later RequestLatch("k6", 30) -> Busy with holder 0, server TryLatch -> Latched.
-                //    A release ends the claim, so it shortens the reservation to the release plus 60 s; without that the
-                //    reservation would run to the claim's own end plus 60 s. k6r tells the two apart: the same claim and
-                //    release, then a client claim after the release plus 60 s and well before the claim's end plus 60 s
-                //    gets Claimed. Its check runs during step 7's wait.
                 yield return RequestLatchAsync(ctx, s1, "k6", 5f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Claimed, "k6 claimed for 5 s");
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("state"), "Busy", "server TryLatch('k6', 1) returns Busy"),
@@ -3360,7 +3260,6 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("state"), "Latched", "server TryLatch('k6', 1) takes reserved k6"),
                     "latch", s1Name, "k6", "1");
 
-                // Sent before the claim, so the claim's end is at least 5 s after this on every clock.
                 float k6rAt = Time.realtimeSinceStartup;
                 yield return RequestLatchAsync(ctx, s1, "k6r", 5f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Claimed, "k6r claimed for 5 s");
@@ -3368,18 +3267,13 @@ namespace Volund.Scenarios.Groups
                     "latch", s1Name, "k6r", "1");
                 yield return ReleaseLatchAsync(ctx, s1, "k6r", a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Released, "k6r released by client");
-                // Received after the server's release, so the shortened reservation ends at the latest 60 s after this.
                 float k6rReleased = Time.realtimeSinceStartup;
 
-                // 7. Server reservation expiry on k7: claim 5 s, server TryLatch -> Busy, server never asks again;
-                //    66 s after claim, RequestLatch("k7", 30) -> Claimed, CommitLatch -> Latched.
                 float k7At = Time.realtimeSinceStartup;
                 yield return RequestLatchAsync(ctx, s1, "k7", 5f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Claimed, "k7 claimed for 5 s");
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("state"), "Busy", "server TryLatch('k7', 1) returns Busy"),
                     "latch", s1Name, "k7", "1");
-                // k6r, from step 6: 60.5 s after the release the shortened reservation has lapsed, while the claim's own
-                // end plus 60 s is still ahead (checked below, with the round trip): a client claim gets Claimed.
                 float k6rCheck = k6rReleased + 60.5f;
                 float waitK6r = k6rCheck - Time.realtimeSinceStartup;
                 if (waitK6r > 0f) yield return ctx.WaitRealtime(waitK6r);
@@ -3403,7 +3297,6 @@ namespace Volund.Scenarios.Groups
                 yield return CommitLatchAsync(ctx, s1, "k7", a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Latched, "CommitLatch('k7') returns Latched");
 
-                // 8. Sixteen concurrent claims across s1 and s2 (8 each) -> Claimed; 17th -> Refused.
                 for (int i = 0; i < 8; i++)
                 {
                     yield return RequestLatchAsync(ctx, s1, "hold.a" + i, 30f, a => ans = a);
@@ -3417,7 +3310,6 @@ namespace Volund.Scenarios.Groups
                 yield return RequestLatchAsync(ctx, s1, "hold.a8", 30f, a => ans = a);
                 ctx.AssertEqual(ans.State, LatchState.Refused, "17th concurrent claim across scopes returns Refused");
 
-                // Disconnect and rejoin: all 16 claims released on disconnect, so 16 claims succeed again.
                 s1.Dispose();
                 s2.Dispose();
                 yield return RejoinServer(ctx);
@@ -3442,7 +3334,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(ans.State, LatchState.Claimed, $"after rejoin, s2 claim #{i + 1} succeeds");
                 }
 
-                // 9. 4095 latches in s3: one client latch succeeds, the next returns Refused.
                 ServerReply bulk = null;
                 yield return Ask(ctx, r => bulk = r, "latch-bulk", s3Name, "b.", "4095", "1");
                 ctx.AssertEqual(bulk?.Long("latched"), 4095L, "server filled 4095 latches in s3");
@@ -3455,7 +3346,6 @@ namespace Volund.Scenarios.Groups
                 yield return ReleaseAll(ctx, held);
             }
 
-            // 10. After a restart, TryLatch("k", 9) and TryLatch("k2", 9) return AlreadyLatched with original holders.
             yield return RestartServer(ctx);
             if (ctx.Failed) yield break;
 
@@ -3477,15 +3367,12 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
-        // ---------------------------------------------------------------- 15. server.worldkeys.protect
-
         private static IEnumerator ServerWorldKeysProtect(TestContext ctx)
         {
             long localMark = s_log.Mark();
 
             if (!HarnessMode.ClientOfServer)
             {
-                // Local host side: repeat the server-side changes with the host player making them.
                 ctx.Assert(Observe.IsServer, "local host is the server");
                 using (var scope = Scope.Open(ctx))
                 {
@@ -3521,7 +3408,6 @@ namespace Volund.Scenarios.Groups
                 if (pHold != null && pHold.Has("hold")) held.Add(pHold.Text("hold"));
                 if (rHold != null && rHold.Has("hold")) held.Add(rHold.Text("hold"));
 
-                // Client SetGlobalKey("VolundTest.a 1") is absent on both server and client after 2 s.
                 ZoneSystem.instance.SetGlobalKey("VolundTest.a 1");
                 yield return ctx.WaitRealtime(2.2f);
                 ctx.Assert(!ZoneSystem.instance.GetGlobalKey("volundtest.a"), "client protected key 'VolundTest.a 1' absent on client");
@@ -3529,28 +3415,24 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => hasA = r, "key-op", "has", "volundtest.a");
                 ctx.AssertEqual(hasA?.Bool("has"), false, "client protected key 'VolundTest.a 1' absent on server");
 
-                // Client SetGlobalKey("plain.a") is present on both.
                 ZoneSystem.instance.SetGlobalKey("plain.a");
                 yield return Waits.Until(ctx, () => ZoneSystem.instance.GetGlobalKey("plain.a"), 5f,
                     "client unprotected key 'plain.a' present on client");
                 yield return AskPoll(ctx, new[] { "key-op", "has", "plain.a" }, r => r.Bool("has") == true,
                     "client unprotected key 'plain.a' present on server", _ => { }, 5f);
 
-                // Server's own SetGlobalKey("volundtest.b") is present on both.
                 yield return Ask(ctx, _ => { }, "key-op", "set", "volundtest.b");
                 yield return Waits.Until(ctx, () => ZoneSystem.instance.GetGlobalKey("volundtest.b"), 5f,
                     "server SetGlobalKey('volundtest.b') present on client");
                 yield return AskPoll(ctx, new[] { "key-op", "has", "volundtest.b" }, r => r.Bool("has") == true,
                     "server SetGlobalKey('volundtest.b') present on server", _ => { }, 5f);
 
-                // Server SetGlobalKey inside a routed call handler triggered by the client (tests EnterLocalRoute).
                 ZRoutedRpc.instance.InvokeRoutedRPC(RoutedKeyRpc, "volundtest.c");
                 yield return Waits.Until(ctx, () => ZoneSystem.instance.GetGlobalKey("volundtest.c"), 5f,
                     "server SetGlobalKey('volundtest.c') inside client-triggered routed RPC present on client");
                 yield return AskPoll(ctx, new[] { "key-op", "has", "volundtest.c" }, r => r.Bool("has") == true,
                     "server SetGlobalKey('volundtest.c') inside client-triggered routed RPC present on server", _ => { }, 5f);
 
-                // Client RemoveGlobalKey("volundtest.b") leaves it present.
                 ZoneSystem.instance.RemoveGlobalKey("volundtest.b");
                 yield return ctx.WaitRealtime(2.2f);
                 ctx.Assert(ZoneSystem.instance.GetGlobalKey("volundtest.b"), "client RemoveGlobalKey('volundtest.b') leaves it present on client");
@@ -3558,14 +3440,12 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => stillB = r, "key-op", "has", "volundtest.b");
                 ctx.AssertEqual(stillB?.Bool("has"), true, "client RemoveGlobalKey('volundtest.b') leaves it present on server");
 
-                // Server's removal removes it.
                 yield return Ask(ctx, _ => { }, "key-op", "remove", "volundtest.b");
                 yield return Waits.Until(ctx, () => !ZoneSystem.instance.GetGlobalKey("volundtest.b"), 5f,
                     "server RemoveGlobalKey('volundtest.b') removes it on client");
                 yield return AskPoll(ctx, new[] { "key-op", "has", "volundtest.b" }, r => r.Bool("has") == false,
                     "server RemoveGlobalKey('volundtest.b') removes it on server", _ => { }, 5f);
 
-                // Clean up remaining keys.
                 yield return Ask(ctx, _ => { }, "key-op", "remove", "plain.a");
                 yield return Ask(ctx, _ => { }, "key-op", "remove", "volundtest.c");
                 yield return ReleaseAll(ctx, held);
@@ -3574,8 +3454,6 @@ namespace Volund.Scenarios.Groups
             yield return CheckServerLogsClean(ctx, serverMark);
             CheckLocalLogsClean(ctx, localMark);
         }
-
-        // ---------------------------------------------------------------- 16. server.records.oracle
 
         private static IEnumerator ServerOracle(TestContext ctx)
         {
@@ -3620,7 +3498,6 @@ namespace Volund.Scenarios.Groups
                     .Select(s => TryParseZdoId(s, out var id) ? id : ZDOID.None).Where(id => !id.IsNone()).ToList();
                 var unusedId = new ZDOID(9999999L, 77777u);
 
-                // Install scoped client observer on ZRoutedRpc.RPC_RoutedRPC.
                 var harmony = new Harmony(ScenarioPlugin.Guid + ".records.oracle");
                 var expected = new Dictionary<long, byte[]>();
                 s_oracleIntercepted = new Dictionary<long, byte[]>();
@@ -3641,7 +3518,6 @@ namespace Volund.Scenarios.Groups
                 int requestHash = "RequestZDO".GetStableHashCode();
                 int pingHash = PingRpc.GetStableHashCode();
 
-                // Part 1: 3 routed calls targeted at itself (private ID, ordinary ID, unused ID).
                 var targets = new[] { (privA, new byte[] { 1, 2, 3, 4 }), (ordId, new byte[] { 5, 6, 7, 8 }), (unusedId, new byte[] { 9, 10, 11, 12 }) };
                 for (int i = 0; i < targets.Length; i++)
                 {
@@ -3653,7 +3529,6 @@ namespace Volund.Scenarios.Groups
                     SendRawRoutedRpc(msgId, myPeer, myPeer, targets[i].Item1, oracleHash, p);
                 }
 
-                // Part 2: 3 DestroyZDO lists targeted at itself, each naming 1000 candidate IDs including every private ID.
                 for (int k = 0; k < 3; k++)
                 {
                     long msgId = msgBase + 10 + k;
@@ -3676,7 +3551,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(BytesEqual(s_oracleIntercepted[kv.Key], kv.Value),
                         $"forwarded routed call msgId={kv.Key} returned byte-for-byte identical parameters");
 
-                // Part 3a: server-originated DestroyZDO via ZDOMan.DestroyZDO on record A + control ordinary object.
                 s_serverRoutedSeen.Clear();
                 yield return Ask(ctx, _ => { }, "destroy-zdo", FormatZdoId(privA));
                 yield return Ask(ctx, _ => { }, "destroy-zdo", FormatZdoId(ord2Id));
@@ -3685,7 +3559,6 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Never(ctx, () => s_serverRoutedSeen.Any(e => e.MethodHash == destroyHash && DestroyParamsContain(e.Params, privA)),
                     3f, "server-originated DestroyZDO for private record A never reaches client");
 
-                // Part 3b: direct server-originated DestroyZDO (zeroes privateB), routed target privateB (dropped), RequestZDO privateB (dropped).
                 s_serverRoutedSeen.Clear();
                 yield return Ask(ctx, _ => { }, "send-server-routes", FormatZdoId(privB), FormatZdoId(ordId));
                 yield return Waits.Until(ctx, () =>
@@ -3699,12 +3572,10 @@ namespace Volund.Scenarios.Groups
                     s_serverRoutedSeen.Any(e => e.MethodHash == requestHash && RequestParamEquals(e.Params, privB)),
                     3f, "server-originated DestroyZDO zeroes privateB, and server routed call / RequestZDO for privateB are dropped");
 
-                // Verify the direct DestroyZDO packet specifically contained ZDOID.None where privB was placed.
                 var directDestroy = s_serverRoutedSeen.FirstOrDefault(e => e.MethodHash == destroyHash && DestroyParamsContain(e.Params, ordId));
                 ctx.Assert(directDestroy.Params != null && DestroyParamsContain(directDestroy.Params, ZDOID.None),
                     "server-originated DestroyZDO replaced private ID with ZDOID.None");
 
-                // Repair A via save, then clean up A, B and ordinary fixtures.
                 yield return Ask(ctx, _ => { }, "save");
                 yield return Ask(ctx, _ => { }, "remove", scopeName, Observe.Text(playerA));
                 yield return Ask(ctx, _ => { }, "remove", scopeName, Observe.Text(playerB));
@@ -3743,8 +3614,6 @@ namespace Volund.Scenarios.Groups
             catch { return false; }
         }
 
-        // ---------------------------------------------------------------- 17. server.records.save-cost (explicit)
-
         private static IEnumerator ServerSaveCost(TestContext ctx)
         {
             if (!HarnessMode.ClientOfServer) { ctx.Skip("needs a dedicated server"); yield break; }
@@ -3782,13 +3651,11 @@ namespace Volund.Scenarios.Groups
                 if (ctx.Failed) yield break;
                 long samplePlayer = built.Long("samplePlayer") ?? 0L;
 
-                // 1. First save.
                 ServerReply sFirst = null;
                 yield return Ask(ctx, r => sFirst = r, "save-measured");
                 if (sFirst != null)
                     ctx.Log($"save-cost first save: {sFirst.Double("ms"):F2} ms, writes={sFirst.Long("writes")}, chunkBytes={sFirst.Long("chunkBytes")}");
 
-                // 2. Unchanged save -> writes 0 vehicles.
                 ServerReply sUnchanged = null;
                 yield return Ask(ctx, r => sUnchanged = r, "save-measured");
                 if (sUnchanged != null)
@@ -3797,7 +3664,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(sUnchanged.Long("writes"), 0L, "unchanged save writes no vehicle");
                 }
 
-                // 3. One-grant save -> writes exactly 1 vehicle.
                 var updated = new byte[16384];
                 updated[0] = 0xAB;
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "one-grant applied"),
@@ -3810,7 +3676,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(sOneGrant.Long("writes"), 1L, "one-grant save writes exactly one vehicle");
                 }
 
-                // 4. One-tamper save (DestroyZDO from scenario 7) -> writes 1 vehicle and repairs it.
                 ServerReply veh = null;
                 yield return Ask(ctx, r => veh = r, "vehicles", encScope, Observe.Text(samplePlayer));
                 var map = veh != null ? ParseVehicles(veh, encScope) : new Dictionary<long, VehicleInfo>();
@@ -3839,8 +3704,6 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
-        // ---------------------------------------------------------------- 18. server.records.fail-closed (explicit)
-
         private static IEnumerator ServerFailClosed(TestContext ctx)
         {
             if (!HarnessMode.ClientOfServer) { ctx.Skip("needs a dedicated server"); yield break; }
@@ -3851,7 +3714,6 @@ namespace Volund.Scenarios.Groups
             string encScope = EncodedScope(ScopeSource(scopeName));
             long playerId = Player.m_localPlayer.GetPlayerID();
 
-            // Exercise the 3 server filters that can be made to throw without library reflection (each in its own restart).
             foreach (string filter in new[] { "sync", "destroy", "route" })
             {
                 using (var scope = Scope.Open(ctx))
@@ -3874,7 +3736,6 @@ namespace Volund.Scenarios.Groups
                     yield return Ask(ctx, r => faulted = r, "fault-filter", filter);
                     if (faulted != null && faulted.Has("hold")) held.Add(faulted.Text("hold"));
 
-                    // Wait for status to report Disabled.
                     yield return AskPoll(ctx, new[] { "status" }, r => r.Bool("usable") == false,
                         $"filter '{filter}' fault disables server-records", _ => { }, 10f);
 
@@ -3889,7 +3750,6 @@ namespace Volund.Scenarios.Groups
                     }
                     ctx.AssertEqual(logAfter?.Long("matchCount"), 1L, $"filter '{filter}': fault is logged once");
 
-                    // Client must still hold 0 vehicles, and next peer send still works (control object replicates).
                     int clientVehicles = ObjectsById().Values.Count(z => z != null && z.GetPrefab() == VehicleHash);
                     ctx.AssertEqual(clientVehicles, 0, $"filter '{filter}': affected send omitted every private ID");
                     Vector3 near = ctx.HomePosition + new Vector3(5f, 0f, 0f);
@@ -3899,7 +3759,6 @@ namespace Volund.Scenarios.Groups
                         yield return Waits.Until(ctx, () => ZDOMan.instance.GetZDO(ctrlId) != null, 10f,
                             $"filter '{filter}': next peer send runs normally");
 
-                    // Even after the filter fault, the next save still repairs a tampered record (RecordService.cs:221-222).
                     if (map.TryGetValue(playerId, out var vInfo))
                     {
                         ZRoutedRpc.instance.InvokeRoutedRPC(ServerPeer(), "DestroyZDO", BuildDestroyPackage(new[] { vInfo.Id }));
@@ -3915,12 +3774,10 @@ namespace Volund.Scenarios.Groups
                     yield return ReleaseAll(ctx, held);
                 }
 
-                // Restart to restore healthy server-records before the next filter or cleanup.
                 yield return RestartServer(ctx);
                 if (ctx.Failed) yield break;
             }
 
-            // Clean up test record in the healthy restarted server.
             using (var scope = Scope.Open(ctx))
             {
                 RecordScope cs = null;
@@ -3937,8 +3794,6 @@ namespace Volund.Scenarios.Groups
                 "(3) no listen host with a remote client exists in Bench.Harness for bullets 3-4; " +
                 "(4) bench.toml has no [names] second_world for host world switching (bullet 5)");
         }
-
-        // ---------------------------------------------------------------- 19. server.records.log-flood
 
         private static IEnumerator ServerLogFlood(TestContext ctx)
         {
@@ -3958,7 +3813,6 @@ namespace Volund.Scenarios.Groups
                 yield return ReleaseAll(ctx, held);
             }
 
-            // Part 1: 20,000 empty vehicles + 20 x 60,000-byte undecodable + 3 pairs (6) conflicting latches = 20,026 set aside.
             yield return Ask(ctx, _ => { }, "arm-inject", "flood-full", floodScope, "0", "");
             yield return RestartServer(ctx);
             if (ctx.Failed) yield break;
@@ -3991,7 +3845,6 @@ namespace Volund.Scenarios.Groups
             yield return Ask(ctx, r => llClean1 = r, "load-log");
             ctx.AssertEqual(llClean1?.Long("count"), 0L, "Part 1: next save removed all 20,026 set-aside objects");
 
-            // Part 2: only the 20 vehicles with 60,000-byte undecodable payloads -> hits byte limit.
             yield return Ask(ctx, _ => { }, "arm-inject", "flood-20x60k", floodScope, "0", "");
             yield return RestartServer(ctx);
             if (ctx.Failed) yield break;
@@ -4033,16 +3886,12 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
-        // ---------------------------------------------------------------- 20. server.records.world-version (explicit)
-
         private static IEnumerator ServerWorldVersion(TestContext ctx)
         {
             if (!HarnessMode.ClientOfServer) { ctx.Skip("needs a dedicated server"); yield break; }
             ctx.Fail("Valheim 1.0.32 ZDOMan.SaveChunk (server ZDOMan.cs:287) always writes world version 42; producing a save whose chunk header carries an earlier Version.World requires a prepared save or editing a save file, which the harness does not support");
             yield break;
         }
-
-        // ---------------------------------------------------------------- 26. server.records.offline-grant
 
         private static IEnumerator ServerOfflineGrant(TestContext ctx)
         {
@@ -4070,7 +3919,6 @@ namespace Volund.Scenarios.Groups
                 var ch = scope.Add("offline conn channel", Channels.Open(ScopeSource(chName), 64, _ => { }));
                 if (cs == null) yield break;
 
-                // Write { 7 } at revision 1 and verify client can read it.
                 yield return Ask(ctx, r => ctx.AssertEqual(r?.Text("result"), "Applied", "rev 1 applied"),
                     "apply", scopeName, Observe.Text(myPlayer), Guid.NewGuid().ToString("D"), Convert.ToBase64String(new byte[] { 7 }));
                 RecordView? own1 = null;
@@ -4078,20 +3926,17 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(own1.HasValue && own1.Value.Exists && own1.Value.Revision == 1 && BytesEqual(own1.Value.Bytes, new byte[] { 7 }),
                     "connected client reads { 7 } at revision 1");
 
-                // Send a frame so server captures this connection's PeerConnection handle, then arm offline-grant job.
                 ch.ToServer(new byte[] { 1 });
                 yield return AskPoll(ctx, new[] { "conn-seen" }, r => r.Bool("valid") == true,
                     "server captured PeerConnection before disconnect", _ => { }, 10f);
                 yield return Ask(ctx, _ => { }, "arm-offline", scopeName, Observe.Text(myPlayer), Observe.Text(unboundPlayer),
                     Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"));
 
-                // Disconnect and rejoin: server drops old peer and executes the offline grants while client is at the menu.
                 cs.Dispose();
                 ch.Dispose();
                 yield return RejoinServer(ctx);
                 if (ctx.Failed) yield break;
 
-                // Poll offline job completion on the server.
                 ServerReply off = null;
                 yield return AskPoll(ctx, new[] { "offline-result" }, r => r.Bool("done") == true,
                     "server executed offline grants after peer disconnected", r => off = r, 15f);
@@ -4109,7 +3954,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(off.Bool("unboundCallbackRan"), false, "unbound offline character callback did not run");
                 }
 
-                // Reconnected with same account & character: RequestOwn returns Exists==true, { 8 }, rev 2.
                 var cs2 = scope.Add("rejoined offline scope", ServerRecords.Register(ScopeSource(scopeName)));
                 RecordView? own2 = null;
                 yield return RequestOwnAsync(ctx, cs2, (v, _) => own2 = v);
@@ -4128,8 +3972,6 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
-        // ---------------------------------------------------------------- 27. server.records.remove (explicit)
-
         private static IEnumerator ServerRemove(TestContext ctx)
         {
             long localMark = s_log.Mark();
@@ -4145,7 +3987,6 @@ namespace Volund.Scenarios.Groups
             long worldUid = ZNet.instance.GetWorldUID();
             long session = dedicated ? ServerPeer() : ZDOMan.GetSessionID();
 
-            // ---- Part 1: save rev 2 + latch; Remove twice -> true, false; OwnChanged once; RequestOwn null; save & restart.
             using (var scope = Scope.Open(ctx))
             {
                 RecordScope clientScope = null;
@@ -4177,7 +4018,6 @@ namespace Volund.Scenarios.Groups
                     ZNet.instance.Save(sync: true);
                 }
 
-                // Wait until client's OwnChanged settles past rev 2 before subscribing for the removal check.
                 yield return ctx.WaitRealtime(0.5f);
                 var changes = new List<RecordView>();
                 scope.Subscribe("OwnChanged listener",
@@ -4225,7 +4065,6 @@ namespace Volund.Scenarios.Groups
                 }
             }
 
-            // Save and restart / reload the world.
             if (dedicated) yield return RestartServer(ctx);
             else yield return ReloadLocalHost(ctx, saveOnLogout: true);
             if (ctx.Failed) yield break;
@@ -4261,7 +4100,6 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(lat.Holder, myPlayer, "after reload latch holder is unchanged");
                 }
 
-                // ---- Part 2: remove rev 2 record and reapply one of its old grant IDs before the next update.
                 var oldGrant = Guid.NewGuid();
                 var secondGrant = Guid.NewGuid();
                 if (dedicated)

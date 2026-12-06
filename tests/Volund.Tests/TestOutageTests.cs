@@ -160,8 +160,6 @@ namespace Volund.Tests
             Assert.DoesNotContain(after.Failures, f => f.EntryId == "test-outage");
         }
 
-        // The self-check report records the real check results and genuine faults, never an injected outage: not while
-        // the outage is active, and so not after it ends either. The log lines stay the record of test use.
         [Fact]
         public void TheSelfCheckReportNeverRecordsATestOutage()
         {
@@ -222,7 +220,6 @@ namespace Volund.Tests
             Assert.DoesNotContain("injected", json);
         }
 
-        // The injection follows the service links and notifies exactly as a genuine fault does.
         [Fact]
         public void AnInjectionChangesAndNotifiesExactlyLikeAGenuineFault()
         {
@@ -273,7 +270,6 @@ namespace Volund.Tests
             Assert.Single(lines, l => l.Contains("test outage (probe, by example.tests) for wind ended"));
         }
 
-        // Every state change is in effect before its log line is written, for genuine faults and degradations as for outages.
         [Fact]
         public void AGenuineFaultIsAlreadyInEffectWhenItsLogLineIsWritten()
         {
@@ -292,7 +288,6 @@ namespace Volund.Tests
             Assert.Equal(ServiceState.Degraded, observed);
         }
 
-        // A degradation adds its failure but never lowers a worse state found by the check.
         [Fact]
         public void ADegradationOverADisabledCheckKeepsTheServiceDisabled()
         {
@@ -317,8 +312,6 @@ namespace Volund.Tests
             Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Wind));
         }
 
-        // Each time a service stops being usable counts once, also when it follows a service it builds on; ending the
-        // outage does not take the count back. A runtime object built before is stale even if no update saw the outage.
         [Fact]
         public void EachInterruptionCountsOnceIncludingAFollowedOne()
         {

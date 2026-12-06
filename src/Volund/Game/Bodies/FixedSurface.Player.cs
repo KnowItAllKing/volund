@@ -130,16 +130,12 @@ namespace Volund.Game
             public Vector3 AimPoint => aimedPatch.Point;
             /// <summary>Outward normal of the selected support in world coordinates.</summary>
             public Vector3 Up => _patch.Normal;
-            // A rock's cells share a view. Terrain tiles have separate Heightmaps: only join
-            // independent fixed hits when the two surface planes meet at their actual tile edge.
             private bool Connected(Component a, Collider ca, Vector3 pa, Vector3 na,
                 Component b, Collider cb, Vector3 pb, Vector3 nb, float skin)
             {
                 if (a == b) return true;
                 if (!(a is Heightmap) || !(b is Heightmap)) return false;
                 if (!Facet(ca, pa, na).Joins(Facet(cb, pb, nb), skin, out var edge)) return false;
-                // The original hits may lie on triangles away from the tile edge. Verify both
-                // actual lips within the skin, even if their extrapolated planes would meet.
                 var seam = V(edge);
                 bool EdgeHit(Collider tile, out RaycastHit hit)
                 {
@@ -286,8 +282,6 @@ namespace Volund.Game
                 }
             }
 
-            // A single inflated sweep for a facet turn can intersect the floor under the toes.
-            // Split the rotation so even the furthest point on the capsule turns by at most the skin per segment.
             private R CheckTurn(Vector3 foot, Vector3 normal, float h, float r, float skin)
             {
                 return SweepTurn(checkedFoot, checkedNormal, foot, normal, h, r, skin);
@@ -298,7 +292,6 @@ namespace Volund.Game
             {
                 float angle = Vector3.Angle(fromNormal, normal) * Mathf.Deg2Rad;
                 float lever = 2 * h - r + skin;
-                // Refuse before any cast if full coverage would exceed the per-turn budget.
                 int count = SurfaceFit.TurnSegments(angle, lever, skin);
                 if (count == 0) return R.TurnBudget;
                 var axis = fromNormal;
@@ -379,8 +372,6 @@ namespace Volund.Game
                 SweepLimitDegrees = SurfaceFit.SweepLimit(2 * h - r + skin, skin);
                 var step = V(travel);
                 var to = bounds.center + step;
-                // The actual and proposed feet for one step must be projected along the same ray,
-                // including at a seam where the new contact has a different normal.
                 var axis = travel == default ? (checkedNormal == default ? Up : checkedNormal) : checkedAxis;
                 var across = Vector3.Cross(axis, V(heading)).normalized * (width * .5f);
                 var reason = SupportAt(to, axis, reach, R.NoSupport, out var middle);
@@ -416,8 +407,6 @@ namespace Volund.Game
                 var head = sole + n * (2 * (h - r));
                 if (step.sqrMagnitude > 0)
                 {
-                    // Sweep from the actual checked pose. A parallel ledge across a gap can have
-                    // exactly the same normal. It cannot advance the displayed feet across the gap.
                     if (Mathf.Abs(Vector3.Dot(foot - checkedFoot, checkedNormal)) > skin) return RefuseSample(R.FootDiscontinuity);
                     reason = CheckTurn(foot, n, h, r, skin);
                     if (reason != R.None) return RefuseSample(reason, SurfaceResult.Obstructed);

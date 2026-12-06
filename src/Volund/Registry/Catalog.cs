@@ -7,7 +7,6 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Registry
 {
-    /// <summary>The services Volund offers. Each dependency declares which of these need it.</summary>
     internal static class ServiceCatalog
     {
         internal static readonly Service ServerRecords = new Service(ServiceNames.ServerRecords, "World-backed character progress and latches.");
@@ -55,11 +54,6 @@ namespace Volund.Registry
 
         internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, AdminListGuard, OwnerRequests, WorldClock, DamageCredit, ServerRecords, BodyHolds };
 
-        /// <summary>
-        /// Every service that builds on another service, in one place. A dependent's status follows its dependencies,
-        /// at start-up, in the offline checker and after a fault in mid-session; its registry entries list only what
-        /// its own code reaches beyond them (held by <c>volund-check coverage</c>). Must stay acyclic.
-        /// </summary>
         internal static IReadOnlyList<ServiceLink> Links { get; } = new[]
         {
             ServiceLink.Requires(OwnerRequests, PeerChannel, "requests and answers travel on the peer channel"),
@@ -73,14 +67,8 @@ namespace Volund.Registry
         };
     }
 
-    /// <summary>
-    /// The dependency registry: every declared dependency on the game, gathered from the declaration classes. Built
-    /// once; invalid declarations (duplicate ids, bad ids, no service, unknown watch targets) throw at build time and
-    /// fail the unit tests, never a player's game.
-    /// </summary>
     internal sealed class Catalog
     {
-        /// <summary>Every class holding real declarations. Add a new class here when adding a service's dependencies.</summary>
         internal static readonly Type[] DeclarationClasses =
         {
             typeof(GrowthDependencies),
@@ -107,7 +95,6 @@ namespace Volund.Registry
 
         private static Catalog s_main;
 
-        /// <summary>The real registry.</summary>
         internal static Catalog Main => s_main ?? (s_main = Build(ServiceCatalog.All, ServiceCatalog.Links, DeclarationClasses));
 
         private static readonly Regex s_idPattern = new Regex("^[a-z0-9]+([.-][a-z0-9]+)*$");
@@ -120,16 +107,11 @@ namespace Volund.Registry
         }
 
         internal IReadOnlyList<Service> Services { get; }
-        /// <summary>Which services build on which (see <see cref="ServiceCatalog.Links"/>).</summary>
         internal IReadOnlyList<ServiceLink> Links { get; }
         internal IReadOnlyList<Dependency> Entries { get; }
 
         internal Dependency Find(string id) => Entries.FirstOrDefault(e => e.Id == id);
 
-        /// <summary>
-        /// Collects every <c>static readonly Dependency</c> field of the given classes, in declaration order, and
-        /// validates them. Also used by tests to build a registry for a synthetic game.
-        /// </summary>
         internal static Catalog Build(IReadOnlyList<Service> services, params Type[] declarationClasses) =>
             Build(services, Array.Empty<ServiceLink>(), declarationClasses);
 
@@ -164,7 +146,6 @@ namespace Volund.Registry
             if (links.GroupBy(l => (l.Dependent, l.Dependency)).Any(g => g.Count() > 1)) problems.Add("a service link is declared twice.");
             foreach (Service s in services)
             {
-                // Depth-first walk: a link chain that returns to its start is a cycle.
                 var stack = new Stack<(Service At, int Depth)>();
                 stack.Push((s, 0));
                 while (stack.Count > 0)

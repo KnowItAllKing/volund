@@ -44,7 +44,7 @@ public class CreditTests
         Assert.False(kit.RecordContribution(new CreditTag(10, Source)));
         kit.Advance(1);
         kit.TransferToNewOwner();
-        Assert.Null(kit.Kill); // The frozen report is owner memory until copied to a corpse.
+        Assert.Null(kit.Kill);
         var restored = CreditLedger.Decode(CreditLedger.EncodeFrozen(report)).Report(report.Lethal);
         Assert.Equal(report.KillId,restored.KillId);
         Assert.Equal(report.Contributions.ToArray(),restored.Contributions.ToArray());

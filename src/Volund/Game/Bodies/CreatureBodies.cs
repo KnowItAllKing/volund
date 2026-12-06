@@ -75,7 +75,11 @@ namespace Volund.Game
                          Hooks.Postfix(ServiceCatalog.Bodies, D.BaseTick, type.GetMethod(nameof(Decision), flags)) != null;
         }
 
-        /// <summary>Checks ownership, dynamic state and source rank before a reservation.</summary>
+        /// <summary>Checks ownership, dynamic state and source rank before a reservation. False while the creature is dead,
+        /// attacking, kinematic, in liquid, flying, attached or sleeping, or its AI is not a <c>MonsterAI</c>. At the next
+        /// authority check, a held claim ends with <see cref="MotionEnd.Blocked"/> if one of these conditions persists, the
+        /// creature is still owned here and the service is still usable. A true answer does not evaluate claim gates or rule
+        /// out a same-source duplicate.</summary>
         public static bool CanClaim(Character character, Source source) => Resolve(character)?.Subject.CanClaim(source) == true;
 
         /// <summary>Measures the owned body without reserving or mutating it.</summary>
@@ -89,7 +93,7 @@ namespace Volund.Game
         }
 
         /// <summary>Ranks and installs a dormant claim. Activate the returned lease to begin fixed-step
-        /// commands. A null result means the creature is unavailable or a claim outranks this source.
+        /// commands. A null result means the creature is unavailable (see <see cref="CanClaim"/>) or a claim outranks this source.
         /// Callbacks must not synchronously transfer ownership, unload a zone, or destroy a body.
         /// The enclosing game method has already checked ownership when it enters locomotion.</summary>
         public static BodyLease Claim(Character character, Source source, Func<BodyFrame, float, NVector> step, Action<MotionEnd> ended)
@@ -212,7 +216,6 @@ namespace Volund.Game
             {
                 get
                 {
-                    // An outage of the service is a fault, not a change of owner.
                     if (!Api.IsUsable(ServiceNames.Bodies)) return MotionEnd.Faulted;
                     if (!Owns) return MotionEnd.OwnershipLost;
                     if (AI == null || CreatureBodies.AI.Call(_character) != AI || Kinematic.Get(_body) || Dead.Call(_character) ||
@@ -249,9 +252,8 @@ namespace Volund.Game
 
             public void Write(NVector velocity)
             {
-                // PhysX applies gravity after locomotion. Compensate just for this step so the lease
-                // never leaves an altered gravity flag behind on loss of ownership.
                 var v = new Vector3(velocity.X, velocity.Y, velocity.Z);
+                // PhysX adds gravity after this write; cancelling it for one step leaves no altered gravity flag behind if ownership is lost.
                 if (UsesGravity.Get(_body)) AddForce.Call(_body, -Gravity.Get(), ForceMode.Acceleration);
                 Move.Set(_character, Vector3.zero);
                 Velocity.Set(_body, v);

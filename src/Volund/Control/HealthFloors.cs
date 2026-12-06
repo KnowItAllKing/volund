@@ -50,8 +50,6 @@ namespace Volund.Control
             {
                 if (floor.Disposed) return;
                 if (entries.Snapshot.Any(e => e.Source.SameKey(owner))) { warn("Duplicate health floor " + owner); return; }
-                // A predicate can itself deal damage. Publish this registration only when the
-                // existing subjects have answers; such damage still uses the previous set.
                 selecting = true;
                 try
                 {
@@ -126,7 +124,6 @@ namespace Volund.Control
         internal void RetryPending()
         {
             if (guard.InCallback || guard.ShutdownPending) return;
-            // An attempt that fails again waits for a later update.
             for (int count = retries.Count; count > 0 && retries.Count > 0; count--)
             {
                 var item = retries.Dequeue();

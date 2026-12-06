@@ -57,10 +57,12 @@ namespace Volund
         public string ReportedPlatformUser { get; }
         /// <summary>Transport backend. A refused Steam ticket-check request sends game error 8 before readiness; PlayFab authentication can still be pending.</summary>
         public PeerBackend Backend { get; }
-        /// <summary>Player ID on the character this connection owns on the server, else 0. It is 0 from a join until the
-        /// character arrives, and after a death from the dead character's removal (about 10 s) until the new one
-        /// arrives; until that removal the dead character still gives the old ID. Written by the client: reported, not
-        /// authority.</summary>
+        /// <summary>Player ID reported on a character this connection created and that the server sees it as owning,
+        /// or 0 if the server has no such reported character. With a stock Valheim 1.0.32 client, the ID starts at 0
+        /// until the server receives the character. After death the old ID can remain for about 10 seconds. The ID
+        /// returns to 0 when the server loses the old character or the client clears its reported key, and stays 0
+        /// until the server receives the replacement. Modified clients can change those timings. The client supplies
+        /// the player ID, so treat it as a report.</summary>
         public long ReportedPlayerId { get; }
         /// <summary>Last character key reported by this client.</summary>
         public ObjectKey ReportedCharacter { get; }
@@ -94,7 +96,8 @@ namespace Volund
         TooLarge,
         /// <summary>The sender's budget was exhausted.</summary>
         RateLimited,
-        /// <summary>The channel or requested operation is unavailable.</summary>
+        /// <summary>The channel or requested operation is unavailable. Also returned while the peer-channel service is
+        /// unusable (a fault or a test outage); frames that arrive meanwhile are dropped without notice or count.</summary>
         Unavailable,
         /// <summary>Some broadcast destinations accepted the frame and others failed.</summary>
         Partial,

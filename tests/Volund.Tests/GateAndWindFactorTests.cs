@@ -3,7 +3,6 @@ using Volund.Control;
 
 namespace Volund.Tests
 {
-    /// <summary>Third-party claim gates (checked before payment and every tick) and per-player wind factors.</summary>
     public class GateAndWindFactorTests
     {
         private static readonly object Player = new object();
@@ -157,8 +156,6 @@ namespace Volund.Tests
             }
         }
 
-        // ------------------------------------------------------------------ gates as third-party code
-
         [Fact]
         public void AGateThatTakesOwnershipAwayOnTheClaimRefusesItWithNothingPaid()
         {
@@ -182,7 +179,6 @@ namespace Volund.Tests
             rig.Arbiter.Authority = s => owned ? (MotionEnd?)null : MotionEnd.OwnershipLost;
             var (_, lease, _) = rig.Claim(Glide);
             rig.Arbiter.Gates.Add(Armour, Player, null, (p, c) => { asked++; owned = false; return null; });
-            // The gate allows; the decision right after the callback (without asking the gate again) ends the lease.
             Assert.False(rig.Arbiter.CheckGates(lease));
             Assert.False(rig.Arbiter.Verify(lease));
             Assert.Equal(1, asked);
@@ -217,8 +213,8 @@ namespace Volund.Tests
                 return null;
             });
             rig.Arbiter.CheckGates(lease);
-            Assert.Equal(Admission.Busy, nested); // no callback can claim...
-            Assert.False(rig.Arbiter.Verify(lease)); // ...and the lease it ended cannot write
+            Assert.Equal(Admission.Busy, nested);
+            Assert.False(rig.Arbiter.Verify(lease));
         }
 
         [Fact]
@@ -253,8 +249,6 @@ namespace Volund.Tests
             Assert.Single(rig.Log, l => l == "glide ended OwnershipLost");
         }
 
-        // ------------------------------------------------------------------ a decision after every callback
-
         [Fact]
         public void AdmissionDecidesAfterEachGateSoALaterGateIsNotAskedOnceOwnershipIsGone()
         {
@@ -279,7 +273,7 @@ namespace Volund.Tests
             rig.Arbiter.Gates.Add(Armour, Player, null, (p, c) =>
             {
                 rig.Arbiter.Guard.RequestShutdown(() => { shutDown = true; rig.Arbiter.Close(); });
-                Assert.True(rig.Arbiter.Guard.ShutdownPending); // visible at once, before the unload itself runs
+                Assert.True(rig.Arbiter.Guard.ShutdownPending);
                 Assert.False(shutDown);
                 return null;
             });
@@ -295,7 +289,6 @@ namespace Volund.Tests
         [Fact]
         public void AnAllowingGateThatRemovesItselfAndTakesOwnershipStillEndsTheHolder()
         {
-            // The watchdog's path: the decision follows the last gate too, even when no gate remains afterwards.
             var rig = new Rig();
             bool owned = true;
             rig.Arbiter.Authority = s => owned ? (MotionEnd?)null : MotionEnd.OwnershipLost;
@@ -366,8 +359,6 @@ namespace Volund.Tests
             Assert.Null(lease);
         }
 
-        // ------------------------------------------------------------------ unload
-
         [Fact]
         public void UnloadWithNoHolderClosesAdmission()
         {
@@ -389,8 +380,6 @@ namespace Volund.Tests
             Assert.Equal(Admission.Closed, again);
             Assert.Null(rig.Arbiter.Active);
         }
-
-        // ------------------------------------------------------------------ wind factors
 
         private static readonly Source Gust = S("mod.s", "gust");
         private static readonly Source Breeze = S("mod.s", "breeze");
@@ -441,7 +430,6 @@ namespace Volund.Tests
             f.Add(Armour, Player, Gust, 0.15f);
             Assert.Equal(1f, f.FactorFor(Player, Breeze));
             Assert.Equal(1f, f.FactorFor(Other, Gust));
-            // Matched by GUID and name; the priority on the key is irrelevant.
             Assert.Equal(0.15f, f.FactorFor(Player, S("mod.s", "gust", 3)), 5);
         }
     }

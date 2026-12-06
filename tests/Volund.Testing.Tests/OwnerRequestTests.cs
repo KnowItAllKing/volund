@@ -107,7 +107,6 @@ public class OwnerRequestTests
         k.Step(.001f);
         Assert.Equal(OwnerAnswerKind.RateLimited, Assert.Single(answers).Kind);
         Assert.All(tickets, t => { Assert.True(t.Pending); t.Cancel(); Assert.False(t.Pending); });
-        // A body the caller owns takes the local path: the server need not know it.
         o = k.Spawn("body", default, c);
         for (int i = 8; i < 20; i++) Assert.Equal(OwnerAnswerKind.Refused, Send(k, c, o).Kind);
         Assert.Equal(OwnerAnswerKind.RateLimited, Send(k, c, o).Kind);

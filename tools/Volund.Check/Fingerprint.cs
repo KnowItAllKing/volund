@@ -11,13 +11,6 @@ using Volund.Checking;
 
 namespace Volund.Check
 {
-    /// <summary>
-    /// Fingerprints a method body: SHA-256 over a normalised listing of its IL (opcodes; operands as canonical member
-    /// names, literal values and instruction indices instead of metadata tokens or offsets; locals; exception
-    /// handlers), plus the sorted list of members it references. Stable across recompiles of unchanged code, so a
-    /// different hash means the code changed. Compiler-generated names have their numbers masked, so renumbered
-    /// lambdas alone do not count as a change. Only hashes and member names are stored, never the body itself.
-    /// </summary>
     internal static class Fingerprint
     {
         private static readonly Regex s_generated = new Regex(@"[^\s:(),]*<[^\s:(),]*");
@@ -85,7 +78,6 @@ namespace Volund.Check
             }
         }
 
-        /// <summary>Compares a current fingerprint with the baseline's.</summary>
         internal static BodyComparison Compare(MethodFingerprint baseline, MethodFingerprint current, bool recorded)
         {
             var c = new BodyComparison { Baseline = baseline, Current = current };

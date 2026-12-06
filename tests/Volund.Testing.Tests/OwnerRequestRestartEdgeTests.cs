@@ -5,7 +5,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Edge cases of owner-router restart across session changes, in-flight offers and routes, repeated outages and identities.
 public class OwnerRequestRestartEdgeTests
 {
     private static readonly Source Key = new("fixture", "edge");
@@ -47,12 +46,9 @@ public class OwnerRequestRestartEdgeTests
         var body = k.Spawn("mine", Vector3.Zero, client);
         Assert.True(k.RunUntilServerHas(body));
         client.Requests.Handle(Key, _ => OwnerVerdict.Admit());
-        // Advance client's identity revision to 2 by changing its reported player ID once.
         client.ReportedPlayerId = 5001;
         k.RunUntil(() => false, 1.5f);
 
-        // Stop requests, change reported player ID and switch to a new server session (whose initial revision is 1),
-        // then restart requests: stale identityRevision (2) from the old session must not carry over and block revision 1.
         client.StopRequests();
         client.ReportedPlayerId = 5002;
         k.RestartServer();
@@ -81,7 +77,6 @@ public class OwnerRequestRestartEdgeTests
         Assert.True(k.RunUntilServerHas(o));
         owner.Requests.Handle(Key, _ => OwnerVerdict.Admit());
 
-        // Hold owner->server so Check is sent and the offer stays open in offers without reaching Execute.
         var fromOwner = k.Link(owner, k.Server);
         fromOwner.Hold();
         caller.Requests.Send(Key, o.Key, Bytes, 5, _ => { });
@@ -112,7 +107,6 @@ public class OwnerRequestRestartEdgeTests
         int runs = 0;
         owner.Requests.Handle(Key, _ => { runs++; return OwnerVerdict.Admit(); });
 
-        // Hold server->caller so Start enters routes and stays in flight (not yet in callers.Finished).
         var toCaller = k.Link(k.Server, caller);
         toCaller.Hold();
         caller.Requests.Send(Key, o.Key, Bytes, 5, _ => { });
@@ -170,11 +164,9 @@ public class OwnerRequestRestartEdgeTests
         var first = k.Spawn("c1", Vector3.Zero, client);
         var second = k.Spawn("c2", Vector3.One, client);
         Assert.True(k.RunUntilServerHas(first) && k.RunUntilServerHas(second));
-        // Advance identity revision to 2 and let the client acknowledge it.
         client.ReportedPlayerId = 6001;
         k.RunUntil(() => false, 1.5f);
 
-        // Restart the server's owner router, then change the client's reported player ID again.
         k.Server.StopRequests();
         k.Step();
         k.Server.StartRequests();

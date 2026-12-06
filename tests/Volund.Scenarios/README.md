@@ -1,5 +1,7 @@
 # Volund in-game scenarios
 
+The bench this README names is the maintainers' own and is not published; "Running the in-game scenarios" in [CONTRIBUTING.md](../../CONTRIBUTING.md) says what a setup of your own must do.
+
 A test-only BepInEx plugin that checks Volund inside a running game and on a dedicated server. It registers scenarios
 with an external test harness, **which is not part of this repository**: without it this project does not build and
 the scenarios cannot run. Everything else in the repository builds and tests without it.
@@ -61,13 +63,25 @@ Rules the registrar enforces:
 
 - A scenario's name is `volund.` followed by its name in the gate document. A name starting `volund.server.` is a
   server check (it runs only on a client joined to the dedicated test server), and a server check's name starts so.
-- A row that needs something the harness does not offer is registered with `Explicit(name, missing, body)`: it runs
-  only when named, and logs what it needs.
-- A row that joins a server with a different plugin set (a server without Volund: `server.clock.vanilla`,
-  `credit.vanilla-server`) is written in full and registered with `Explicit`, its missing part given as
-  `"mixed flavours"`. The harness pairs a client flavour with another server flavour when the manifest allows the pair
-  (`[server] pairs`); `bench.toml` declares no flavour without Volund and no pair yet. That server runs neither Volund
-  nor this plugin, so such a scenario asks it none of this plugin's queries.
+- A row that needs something the harness does not offer is registered with `Explicit(name, missing, body)`, and logs
+  what it needs. The bench runs it when it is named exactly, or when the selector names its own group: a prefix of its
+  name that reaches at least its group, such as `volund.server.channel` for `volund.server.channel.vanilla-peer`
+  (harness `TestRegistry.cs:144-152`). It never runs on `all` or on a shorter prefix such as `volund.server`. A group
+  run therefore starts every explicit row of the group, and each such row must stand on its own there.
+- A row that joins a server without Volund (`server.clock.vanilla`, `credit.vanilla-server`) runs against
+  `bench.toml`'s server flavour `peer`: BepInEx, the bench's preloader and its harness, no plugin of this project. The
+  manifest pairs it with the `lib` client (`[server] pairs`), and the run is
+  `game-test-server.sh <row> --flavour peer`. That server runs neither Volund nor this plugin, so such a scenario asks
+  it only the harness's own queries. It is not an unmodified game: the harness is there, patching the game's clock
+  writers to observe them and answering its queries. Each such row starts with `VolundFreeServer.Require`, which asks
+  the server's harness (`info`) for its plugin under test and skips the row unless it is none, so broad selections on
+  the usual servers and in single player skip it.
+- A row that needs a client without Volund (`server.channel.vanilla-peer`, half 1) stays `Explicit`: the bench's test
+  client always runs this plugin, which needs Volund, and the plugin under test, and a run has one client. The row's
+  other half, a client announcing another protocol version, is its own explicit row,
+  `server.channel.protocol-mismatch`, which needs a second protocol build and is not run. Neither can pass on this
+  bench, so both skip at their first line however they are selected, a `volund.server.channel` group run included;
+  their checks are kept, unregistered, for a run that has the second client or build.
 - A row that puts a Volund service into an outage (`Volund.TestOutages`, client or host only) is registered with
   `WithTestOutages(name, body)`: an ordinary scenario in a game started with `--volund-test-outages`, explicit-only
   (naming the argument) otherwise. The bench passes the argument when the flavour's `test_args` name it; `bench.toml`
@@ -84,6 +98,7 @@ Rules the registrar enforces:
 | `Waits` | `Until` (a condition, with a real-time limit, reporting whether it held), `Never` (nothing happens for a window), `WorldSeconds`, `FixedSteps`. |
 | `Creatures` | `Spawn` a test creature, tracked as a fixture, with its AI off by default so it neither moves nor attacks. |
 | `Hits`, `DamageLog` | A melee hit filled as an attack fills it, landed through `Character.Damage`; the game's own report of each applied hit. |
+| `HeldDeath` | The local player's death with the respawn held (a `Game.FindSpawnPoint` prefix), so the server reads ID 0 for the connection until `Release`; the scope removes the hold, the death's ragdoll, tombstone and pin, and restores skills. |
 | `Observe` | Game state read the game's way: world time, role, server or client. |
 | `ServerQuery` | `Registrar.Query` gives a typed query: the handler fills a `ServerAnswer`; `Ask` gives a `ServerReply` whose typed reads fail the scenario on a missing value. In single player the host is the server and the handler runs in-process, so one scenario serves both modes. |
 | `ServerFixtures` | A registration made on the server for a scenario (`Hold`, then `Release`). Anything left is released before the next scenario and listed in the recovery's actions. |

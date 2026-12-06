@@ -280,7 +280,6 @@ namespace Volund
             return ItemResult.Ok;
         }
 
-        /// <summary>Read the current per-unit weight and base armour of a fixed-stat prefab.</summary>
         internal bool TryFixedStats(string prefab, out float weight, out float armour)
         {
             weight = armour = 0;
@@ -421,7 +420,6 @@ namespace Volund
             if (secondExtra != null) secondData.EnsureCapacity(checked(secondData.Count + secondExtra.Length + 1));
             var firstWire = Encode(first, firstData, value);
             var secondWire = second == null ? null : Encode(second, secondData, secondValue);
-            // Resolve bindings, reserve capacity, and validate once more after staging any displaced unit.
             first.Bag.PrepareCommit(returned != null);
             result = Check(first,allowEquippedDestination);
             if (result != ItemResult.Ok) return result;
@@ -440,7 +438,6 @@ namespace Volund
             if (secondExtra != null) foreach (var p in secondExtra) Publish(secondData,p.Key,p.Value);
             if (mergeTarget != null) first.Bag.SetCount(mergeTarget, mergeCount - (mergeTarget == second?.Item ? consume : 0) + 1);
             if (returned != null) first.Bag.Insert(returned);
-            // Once observers can see the new state the receipt is final, even if an observer throws.
             try { first.Bag.Changed(); }
             catch (Exception e) { Health?.Fault(e); }
             return ItemResult.Ok;

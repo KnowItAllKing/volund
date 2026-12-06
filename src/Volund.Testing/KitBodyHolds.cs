@@ -29,7 +29,6 @@ namespace Volund.Testing
                 Present(((KitInstance)body).Motion.Claim(source, step, null));
             public byte[] Read(ObjectKey key, string name) =>
                 Present(machine.kit.Find(key)?.DataSeenBy(machine, name));
-            // With the world gone (WorldGone), every member that needs one fails the step, as a game call would.
             private T Present<T>(T value) => machine.WorldGone ? throw new InvalidOperationException("No world is loaded.") : value;
             public void Write(object body, string name, byte[] bytes)
             {
@@ -54,7 +53,6 @@ namespace Volund.Testing
         internal HoldService OpenHolds(HoldService previous = null) => new HoldService(new HoldWorld(this), Protocol, guard, previous);
         /// <summary>True between <see cref="StopHolds"/> and <see cref="StartHolds"/>.</summary>
         public bool HoldsStopped { get; private set; }
-        // For tests of a client with no world loaded (the main menu): the hold world's world members throw.
         internal bool WorldGone { get; set; }
         /// <summary>Do what the plugin does when body holds have an outage on this machine alone, as
         /// <c>Volund.TestOutages</c> causes in a game: the hold service closes and delivers its endings at once, and

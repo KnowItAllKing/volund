@@ -10,7 +10,6 @@ namespace Volund.Tests;
 [Collection(SerialState.Name)]
 public class SyncFlushWiringTests
 {
-    // PeerNetwork.SyncFlush static initializer must wire ServiceGate.Degrader, not ServiceStates.Fault.
     [Fact]
     public void PeerNetworkSyncFlushUsesDegraderNotFault()
     {
@@ -27,7 +26,6 @@ public class SyncFlushWiringTests
         Assert.DoesNotContain(calls, c => c.Contains("ServiceStates::Fault"));
     }
 
-    // net.object-sync and net.object-sync-peer must be Required by peer-channel.
     [Fact]
     public void ObjectSyncDependenciesAreRequiredByPeerChannel()
     {
@@ -35,7 +33,6 @@ public class SyncFlushWiringTests
         Assert.Contains(ServiceCatalog.PeerChannel, NetDependencies.SyncPeer.RequiredBy);
     }
 
-    // A genuine fault in one service while another has an active test outage must NOT write the outage into the report.
     [Fact]
     public void GenuineFaultDuringTestOutageDoesNotWriteOutageToReport()
     {

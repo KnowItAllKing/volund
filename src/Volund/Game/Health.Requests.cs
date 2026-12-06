@@ -26,15 +26,12 @@ namespace Volund
             private readonly GameField<HitData,UnityEngine.Collider> hitCollider = Bind.Field<HitData,UnityEngine.Collider>(D.HitCollider);
             private readonly GameField<HitData,short> weakSpot = Bind.Field<HitData,short>(D.HitWeakSpot);
 
-            // The index Character.Damage would resolve on the requester's own instance; -1 without one.
             private short Resolve(Character target, HitData hit)
             {
                 var view = target != null ? View.Get(target) : null;
                 return view && Valid.Call(view) ? findWeakSpot.Call(target, hitCollider.Get(hit)) : (short)-1;
             }
 
-            // Give the decoded hit the owner instance's collider for the carried index, so the owner's Character.Damage
-            // resolves the same weak spot; no collider when this instance has none there.
             private void Restore(Character body, HitData hit)
             {
                 var spot = WeakSpots.At(weakSpots.Get(body), weakSpot.Get(hit));
@@ -139,7 +136,6 @@ namespace Volund
             OwnerNetwork.Router.Register(CreditRequests.Key,creditRequests);
         }
 
-        // A fresh owner router after an outage takes the same requested-hit operation, with the gates registered on it.
         internal static void ReopenRequests(OwnerRouter router)
         {
             if (creditRequests != null) router.Register(CreditRequests.Key, creditRequests);

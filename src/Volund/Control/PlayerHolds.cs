@@ -3,14 +3,15 @@ using System.Collections.Generic;
 
 namespace Volund
 {
-    /// <summary>Why a speed handle or crouch claim stopped applying.</summary>
+    /// <summary>Why a speed handle, crouch claim or pose hold (<c>SuppressSneak</c>, <c>ClaimJump</c>) stopped applying.</summary>
     public enum HoldEnd
     {
         /// <summary>The consumer disposed it.</summary>
         Released = 0,
         /// <summary>The player it was taken on is gone or is no longer the local player (death, logout, respawn).</summary>
         PlayerChanged = 1,
-        /// <summary>The service faulted; the game's own behaviour applies again.</summary>
+        /// <summary>The service faulted or is out, for example in a test outage; the game's own behaviour applies again. A
+        /// player-pose outage ends crouch claims and pose holds; a player-speed outage ends speed handles.</summary>
         ServiceFault = 2,
         /// <summary>Volund is shutting down.</summary>
         Shutdown = 3,
@@ -19,13 +20,6 @@ namespace Volund
 
 namespace Volund.Control
 {
-    /// <summary>
-    /// The speed factors held on players. Pure: the game driver and the test kit share it. Factors compose by
-    /// multiplication, and the product is clamped to [0, <see cref="MaxProduct"/>]: any zero factor gives 0, otherwise the
-    /// product is formed as a sum of logarithms, so it stays finite and exact to the cap for every accepted set (no
-    /// intermediate overflow to infinity, no infinity times zero). A factor must be finite and non-negative; an invalid
-    /// one is refused, never applied.
-    /// </summary>
     internal sealed class SpeedFactors
     {
         internal const float MaxProduct = 4f;
@@ -44,7 +38,6 @@ namespace Volund.Control
 
         internal int Count => _entries.Count;
 
-        /// <summary>Holds a factor on <paramref name="player"/>. Null when the source or factor is invalid.</summary>
         internal Entry Add(object player, Source source, float factor)
         {
             if (player == null || !source.IsValid || !Valid(factor)) return null;
@@ -53,7 +46,6 @@ namespace Volund.Control
             return e;
         }
 
-        /// <summary>Changes a held factor. False (and unchanged) when the entry ended or the factor is invalid.</summary>
         internal bool Set(Entry e, float factor)
         {
             if (e == null || e.Ended.HasValue || !Valid(factor)) return false;
@@ -68,7 +60,6 @@ namespace Volund.Control
             _entries.Remove(e);
         }
 
-        /// <summary>Ends every entry not held on <paramref name="current"/> (the local player changed or is gone).</summary>
         internal void EndOthers(object current)
         {
             for (int i = _entries.Count - 1; i >= 0; i--)
@@ -80,10 +71,6 @@ namespace Volund.Control
             for (int i = _entries.Count - 1; i >= 0; i--) End(_entries[i], reason);
         }
 
-        /// <summary>
-        /// The factor applied to <paramref name="player"/>'s native jog and sprint speed: the product of its held factors,
-        /// clamped; 1 with none, and 1 while <paramref name="suspended"/> (a motion lease holds the player).
-        /// </summary>
         internal float Product(object player, bool suspended)
         {
             if (suspended) return 1f;
@@ -102,13 +89,8 @@ namespace Volund.Control
         }
     }
 
-    /// <summary>
-    /// Claims on a player's crouch key. Pure: the game driver and the test kit share it. While any claim is held the
-    /// game's crouch toggle (sneaking) is held off, and every crouch press goes to the best-ranked claim only.
-    /// </summary>
     internal sealed class CrouchClaims
     {
-        /// <summary>Presses kept for a claim that is not drained: the oldest goes first beyond this.</summary>
         internal const int PressCapacity = 8;
 
         internal sealed class Entry
@@ -116,7 +98,6 @@ namespace Volund.Control
             internal object Player;
             internal Source Source;
             internal bool WasLatched;
-            /// <summary>Each delivered press, with whether the player was on the ground at that moment.</summary>
             internal readonly Queue<bool> Presses = new Queue<bool>();
             internal HoldEnd? Ended;
         }
@@ -138,10 +119,6 @@ namespace Volund.Control
             return false;
         }
 
-        /// <summary>
-        /// One crouch press on <paramref name="player"/>, with whether it was on the ground at the press: delivered to its
-        /// best-ranked claim. False with no claim.
-        /// </summary>
         internal bool Press(object player, bool grounded)
         {
             foreach (var e in _entries.Snapshot)
@@ -154,7 +131,6 @@ namespace Volund.Control
             return false;
         }
 
-        /// <summary>The oldest undelivered press and whether the player was grounded then. False when none.</summary>
         internal bool TryTake(Entry e, out bool grounded)
         {
             grounded = false;
@@ -182,10 +158,6 @@ namespace Volund.Control
         }
     }
 
-    /// <summary>
-    /// Plain holds on a player with no value (sneak suppression, the jump claim). Pure: the game driver and the test kit
-    /// share it.
-    /// </summary>
     internal sealed class PlayerFlags
     {
         internal sealed class Entry

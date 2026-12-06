@@ -2,8 +2,6 @@ using System.Numerics;
 
 namespace Volund.Bodies
 {
-    // A completed step can land a few millimetres off its swept endpoint. Keep the
-    // original world centres: a recovered measurement must never advance the anchor.
     internal sealed class FootingHistory<T> where T : struct
     {
         internal struct Proof

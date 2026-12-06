@@ -120,8 +120,6 @@ namespace Volund.Game
                 var middle = discHits[0];
                 if (refusal != R.None)
                 {
-                    // History can add a stationary hold only. A changed witness gets a fresh measurement
-                    // above, and a failed proposed step never draws on (or supplies) a remembered pose.
                     if (!pose.MayRetain(refusal) || !SameRestContacts(s)) return RefuseSample(refusal);
                     retained = true;
                     foot = V(rest.Foot);

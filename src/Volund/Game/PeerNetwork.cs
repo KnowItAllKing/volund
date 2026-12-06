@@ -42,6 +42,27 @@ namespace Volund
             add => Game.PeerNetwork.Instance.Protocol.Listen(false, value, true);
             remove => Game.PeerNetwork.Instance.Protocol.Listen(false, value, false);
         }
+        /// <summary>On the server, a ready remote connection's identity changed: the values <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/>
+        /// gives now differ from the last ones raised for that connection, in practice <see cref="PeerIdentity.ReportedPlayerId"/>
+        /// and <see cref="PeerIdentity.ReportedCharacter"/> on a join, a death, a respawn or a relog. Delivered during Volund
+        /// Update. Each ready connection is read once a second, so a change that lasts less than a second can be missed and
+        /// only the latest identity is reported. A connection raises nothing until a reading has a non-zero
+        /// <c>ReportedPlayerId</c>; from then on every change is raised, including to 0 and back. So the first emission per
+        /// connection carries a non-zero sampled ID. A 0 means no character that the connection created and owns is
+        /// currently reporting a non-zero ID: usually the player is between characters, but it also happens without a
+        /// respawn when the character's ownership moves to another connection. While the ID is 0 the event can fire more
+        /// than once, because the character's key can arrive before its ID; treat every event with ID 0 the same way.
+        /// Nothing is raised on a client, at <see cref="Left"/>, or for a connection that has left. A subscriber sees
+        /// nothing for a connection already ready when it subscribed until that connection's next change, so when
+        /// subscribing read <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/> once for each connection in
+        /// <see cref="Ready"/> and take those with a non-zero <c>ReportedPlayerId</c>. That read can overlap an emission,
+        /// so a subscriber can see the same identity twice: make the handling safe to repeat. A subscriber that joins
+        /// after a connection's first emission can get a 0 as its first event for that connection.</summary>
+        public static event Action<PeerConnection, PeerIdentity> IdentityChanged
+        {
+            add => Game.PeerNetwork.Instance.Protocol.ListenIdentity(value, true);
+            remove => Game.PeerNetwork.Instance.Protocol.ListenIdentity(value, false);
+        }
         /// <summary>This machine's peer-channel counters since Volund loaded, read live with no allocation: the values the
         /// self-check report records (which it writes at most once a minute when only they change). On a client, that
         /// client's own counts.</summary>
@@ -118,7 +139,6 @@ namespace Volund.Game
 
     }
 
-    // A hot unload can remove the plugin component before its next Update.
     internal sealed class PeerQueryCancellation : UnityEngine.MonoBehaviour
     {
         internal PeerProtocol Protocol;
@@ -129,7 +149,7 @@ namespace Volund.Game
         }
     }
 
-    internal sealed class PeerNetwork : IPeerTransport
+    internal sealed class PeerNetwork : IPeerTransport, IPeerIdentities
     {
         internal static PeerNetwork Instance { get; private set; } = new PeerNetwork();
         internal readonly PeerProtocol Protocol;
@@ -181,10 +201,6 @@ namespace Volund.Game
                 typeof(PeerNetwork).GetMethod(nameof(BeforeObjectSync), BindingFlags.NonPublic | BindingFlags.Static));
         }
 
-        // Kept frames go out immediately before world sync checks a peer's queue (ZDOMan.SendZDOs), so they take room
-        // ahead of the sync in the same frame. Unity sets no order between ZNet.Update and the plugin's Update, and with
-        // the sync first a kept frame could otherwise find the queue refilled on every frame it had room. On a client
-        // nothing is ever kept, so the body reads one counter and returns.
         private static readonly GameField<ZDOMan.ZDOPeer, ZNetPeer> SyncPeer = Bind.Field<ZDOMan.ZDOPeer, ZNetPeer>(D.SyncPeer);
         private static readonly GameField<ZNetPeer, long> SyncPeerId = Bind.Field<ZNetPeer, long>(BodyDependencies.PeerId);
         private static readonly Func<ZDOMan.ZDOPeer, long> PeerOf = p => SyncPeerId.Get(SyncPeer.Get(p));
@@ -220,7 +236,6 @@ namespace Volund.Game
                 bool isServer = server.Call(world);
                 Protocol.Server = BodyPeers.Server(world, isServer);
                 var list = peers.Call(world);
-                // No copy or closure per frame: only departed connections are collected.
                 departed.Clear();
                 foreach (var pair in connected)
                 {
@@ -280,7 +295,8 @@ namespace Volund.Game
             return true;
         }
 
-        // Subject grants use native connections, including peers that have yet to announce Volund.
+        bool IPeerIdentities.Identify(long peer, out PeerIdentity who) => Peers.TryIdentify(peer, out who);
+
         internal PeerIdentity[] ConnectedCharacters() =>
             ServiceGate.Run(ServiceNames.PeerChannel, "reading connected character identities", () =>
             {
@@ -297,15 +313,12 @@ namespace Volund.Game
             var steam = transport as ZSteamSocket;
             var kind = steam != null && backend.Get() == steamBackend.Get() ? PeerBackend.Steam :
                 transport is ZPlayFabSocket ? PeerBackend.PlayFab : PeerBackend.Other;
-            // The ID on the character this connection owns, else 0 (Player.SetPlayerID). ZNetPeer.m_playerID is not read:
-            // only the "PlayerID" call sets it, which no 1.0.32 client sends, and it takes any number.
             BodyPeers.Identify(net.Get(), id.Get(p), out _, out long reported);
             return new PeerIdentity(id.Get(p), steam == null ? "" : steamHost.Call(steam), gameUser, kind, reported, Key(character.Get(p)));
         }
 
         private bool InServerWorld => Protocol.IsServer && world != null && ReferenceEquals(net.Get(), world);
 
-        // The game admits no joining peer whose ID equals the server's or a live connection's (ZNet.RPC_PeerInfo, IsConnected).
         private ZNetPeer FindReady(long number) => InServerWorld
             ? peers.Call(world).Find(candidate => id.Get(candidate) == number && ready.Call(candidate))
             : null;
@@ -319,7 +332,6 @@ namespace Volund.Game
             return connection == null ? 0 : queueSize.Call(socket.Get(connection));
         }, int.MaxValue);
 
-        // A remote connection's answer, behind Peers.IsAdmin and the server's reply to AskAdmin. Never the host's own.
         public bool Admin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>
         {
             var connection = FindReady(peer);
@@ -327,7 +339,6 @@ namespace Volund.Game
                 connection != null && admin.Call(world, host.Call(socket.Get(connection))));
         }, false);
 
-        // The host answers for itself only on its own server world.
         public bool HostAdmin() => ServiceGate.Run(ServiceNames.PeerChannel, "checking host admin", () => InServerWorld, false);
 
         internal bool IsAdmin(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking peer admin", () =>

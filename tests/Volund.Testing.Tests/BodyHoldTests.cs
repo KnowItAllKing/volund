@@ -83,8 +83,6 @@ public partial class BodyHoldTests
         }
     }
 
-    // As in the game, a body a client spawns reaches the server only through a later object send, after the request
-    // already on the socket: a hold requested in the frame the body was spawned is refused before any payment.
     [Fact]
     public void AHoldRequestedInTheFrameItsBodyWasSpawnedIsRefusedBeforePayment()
     {
@@ -102,7 +100,6 @@ public partial class BodyHoldTests
         var outcome = Assert.Single(outcomes);
         Assert.Equal((HoldOutcomeKind.Aborted, "No connected body owner"), (outcome.Kind, outcome.Reason));
         Assert.Equal((0, 0), (debits, refunds));
-        // Once the server has the body, the same request starts.
         Assert.True(kit.RunUntilServerHas(body));
         scope.Request(body.Key, new byte[] { 1 }, 5, () => { debits++; return true; }, _ => refunds++, outcomes.Add);
         Assert.True(kit.RunUntil(() => outcomes.Count == 2, 5));
@@ -463,8 +460,6 @@ public partial class BodyHoldTests
     private static void TransferLeavingFormerViewStale(Setup s)
     {
         Assert.True(s.Kit.RunUntil(() => s.Body.DataSeenBy(s.Payer, HoldNote.Name) != null, 1));
-        // Let the old driver move before and after the claim. Its newer position
-        // records are in transit throughout the fence, independently of hold RPCs.
         s.Kit.OwnerSyncDelay = 20;
         var position = s.Body.PositionSeenBy(s.Owner);
         s.O.Velocity = s.P.Velocity = Vector3.UnitX;
@@ -474,7 +469,6 @@ public partial class BodyHoldTests
         s.Kit.OwnerSyncDelay = 0;
         s.Kit.Handoff(s.Body, s.Payer);
         s.Kit.OwnerSyncDelay = 20;
-        // The claim reaches the server after the link's delay, whatever it is.
         Assert.True(s.Kit.RunUntil(() => s.Body.OwnerSeenBy(s.Kit.Server) == s.Payer.Peer, 1));
         Assert.Equal(s.Owner.Peer, s.Body.OwnerSeenBy(s.Owner));
         Assert.Equal(s.Payer.Peer, s.Body.OwnerSeenBy(s.Payer));

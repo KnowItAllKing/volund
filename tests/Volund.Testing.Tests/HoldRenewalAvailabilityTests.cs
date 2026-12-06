@@ -7,7 +7,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Hold renewal delivery must stop immediately once the hold world is unavailable (an outage or fault before Update closes it).
 public partial class BodyHoldTests
 {
     private sealed class ToggleHoldWorld : IHoldWorld
@@ -46,7 +45,6 @@ public partial class BodyHoldTests
         var serverScope = kit.Server.Holds.Register(Source, new Rules());
         var payerScope = payer.Holds.Register(Source, new Rules());
 
-        // Replace owner's HoldService with one backed by ToggleHoldWorld so we can drop World.Available without disconnecting PeerProtocol.
         var baseWorld = owner.Holds.Service.World;
         var guard = owner.Holds.Service.Guard;
         owner.StopHolds();
@@ -64,12 +62,10 @@ public partial class BodyHoldTests
         }
         Assert.Equal(new[] { HoldOutcomeKind.Committed }, outcomes);
 
-        // Now mark the hold world unavailable (simulating a BodyHolds outage before HoldNetwork.Update closes the service).
         toggle.IsAvailable = false;
         toggle.WorldUidReads = toggle.OwnerReads = toggle.Writes = 0;
         int stepsAtOutage = ownerRules.Steps;
 
-        // Advance the kit so the server sends renewal batches on holds.renew.1 while ownerService.Update does not run.
         kit.RunUntil(() => false, 1.2f);
         Assert.Equal((0, 0, 0), (toggle.WorldUidReads, toggle.OwnerReads, toggle.Writes));
         Assert.Equal(stepsAtOutage, ownerRules.Steps);

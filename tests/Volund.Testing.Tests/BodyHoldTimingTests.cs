@@ -59,7 +59,6 @@ public partial class BodyHoldTests
         Assert.True(s.Kit.RunUntil(() => s.Debits > 0, 1));
         s.Kit.Link(s.Kit.Server, s.Payer).Hold();
         s.Kit.Link(s.Payer, s.Kit.Server).Hold();
-        // Paid was already queued. Release its direction just long enough for the server to accept it.
         s.Kit.Link(s.Payer, s.Kit.Server).Release();
         Assert.True(s.Kit.RunUntil(() => s.O.Steps > 0, 1));
         s.Kit.Link(s.Payer, s.Kit.Server).Hold();
@@ -274,7 +273,6 @@ public partial class BodyHoldTests
         bool ConfirmationSent() => s.Kit.Trace.Skip(before).Any(e => e.Kind == "send" && e.To == s.Owner.Peer &&
             (requestFull ? Message(e)?.Op == HoldOp.Live : IsRenewal(e)));
         Assert.True(s.Kit.RunUntil(ConfirmationSent, .6f));
-        // The confirmation keeps its arrival time. Later traffic, including revocation, takes longer.
         down.Delay = 6;
         TransferLeavingFormerViewStale(s);
         s.Kit.RunUntil(() => false, 1.3f);

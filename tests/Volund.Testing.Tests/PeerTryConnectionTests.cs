@@ -3,7 +3,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// The check behind Peers.TryConnection: may this machine send to that peer now, and with which connection.
 public class PeerTryConnectionTests
 {
     private static readonly Source Probe = new("example.peers", "try");

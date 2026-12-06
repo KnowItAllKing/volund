@@ -71,7 +71,6 @@ public class OwnerDeliveryTests
         var events = new List<OwnerAnswerKind>();
         var t = c.Requests.Send(Key, o.Key, Array.Empty<byte>(), 3, a => events.Add(a.Kind), a => events.Add(a.Kind));
         Assert.True(k.RunUntil(() => request != null, 1));
-        // Reorder the final response relative to the following end notification.
         k.Link(k.Server, c).Reorder = .8;
         k.Step();
         k.Link(k.Server, c).Reorder = 0;

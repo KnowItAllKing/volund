@@ -38,7 +38,6 @@ namespace Volund
 
 namespace Volund.Net
 {
-    // The version is part of the ZDO field name. The target is the containing ZDO.
     internal static class HoldNote
     {
         internal const string Name = "hold-note.v1";

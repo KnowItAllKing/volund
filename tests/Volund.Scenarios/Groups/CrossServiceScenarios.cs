@@ -26,7 +26,6 @@ namespace Volund.Scenarios.Groups
         private const string ParityMissing = "mixed flavours for credit off and a second Volund reader";
         private const string Fighter = "Greydwarf";
         private const string Building = "wood_floor";
-        // The field names are the on-wire format described in the gate and guide.
         private const string SummaryField = "volund.health.summary.v1";
         private const string HoldField = "volund.body.hold-note.v1";
         private const string ParityStage = "volund.scenarios.parity-stage";
@@ -65,9 +64,6 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator Ready(TestContext ctx)
         {
-            // ZNet.GetServerPeer (ZNet.cs:2870), m_socket (ZNetPeer.cs:9) and GetSendQueueSize
-            // (ZSteamSocket.cs:342-360). Let initial world sync drain before sending direct frames
-            // (dedicated ZDOMan.cs:1043-1106).
             yield return Waits.Until(ctx, () => Peers.Ready.Count == 1 &&
                 ZNet.instance.GetServerPeer()?.m_socket?.GetSendQueueSize() < 2048, 30f, "server announced and client send queue drained");
         }
@@ -159,7 +155,6 @@ namespace Volund.Scenarios.Groups
             internal void Tick()
             {
                 if (Complete || Time.frameCount < earliestFrame) return;
-                // LastValue is the preceding completed profiler frame.
                 frames++;
                 ms += Time.unscaledDeltaTime * 1000;
                 if (gc.Valid) bytes += gc.LastValue;
@@ -241,12 +236,9 @@ namespace Volund.Scenarios.Groups
 
         private static IEnumerator SpawnFight(TestContext ctx, Scope scope, List<Character> creatures)
         {
-            // CharacterDrop.cs:31,62-69 and Ragdoll.cs:132-140 read this fixture's drops.
-            // Player.cs:4469-4477 and Character.cs:2268-2310,2431-2479 govern damage. The floor
-            // keeps the test character alive while leaving normal incoming hits in the workload.
             Player player = ctx.Player;
             float hp = player.GetHealth();
-            scope.Undo("player health", () => { if (player) player.SetHealth(hp); }); // Character.cs:3020-3031
+            scope.Undo("player health", () => { if (player) player.SetHealth(hp); });
             scope.Add("test player survival floor", Health.Floor(new Source("volund.scenarios", "all.survive"),
                 subject => ReferenceEquals(subject, player), 1f));
             for (int i = 0; i < 10; i++)
@@ -265,9 +257,6 @@ namespace Volund.Scenarios.Groups
 
         private static void TrackDeaths(Scope scope, IEnumerable<Character> fixtures)
         {
-            // Character.OnDeath creates effects before destroying the networked victim (Character.cs:2970-3012).
-            // Character.cs:2969-2991 passes the spawned ragdoll to OnRagdollCreated.
-            // A separate observer records the ragdoll returned for each fixture so scenery recovery can remove it.
             var victims = new HashSet<Character>(fixtures);
             var ragdolls = new List<ZNetView>();
             s_death = (character, ragdoll) => { if (victims.Contains(character)) ragdolls.Add(ragdoll); };
@@ -334,11 +323,9 @@ namespace Volund.Scenarios.Groups
                 if (started == null) yield break;
                 var sendResults = new Dictionary<SendResult, int>();
                 var oneByte = new byte[1];
-                // Each native round is observed on the server, independently of this client telemetry.
                 double start = Now;
                 float nextLog = 0;
                 int sent = 0, hits = 0, killed = 0;
-                // Gaps between drive steps are measured from here, against the frame intervals of the same span.
                 client.Rules.LongestGap = 0;
                 double lastFrame = Now, longestFrame = 0;
                 while (sent < 1500 || Now - start < 30)
@@ -359,8 +346,6 @@ namespace Volund.Scenarios.Groups
                         Strike(ctx, creatures[hits], 1f);
                         hits++;
                     }
-                    // Keep the held bodies and all request targets live until the last request was sent.
-                    // The three other kills occur during the fight and leave seven live request targets.
                     if (killed < 3 && elapsed >= 22 + killed * 2)
                     {
                         Strike(ctx, creatures[7 + killed], 10000f);
@@ -379,12 +364,6 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(sent, 1500, "the consumer channel was exercised at 50 calls per second for 30 seconds");
                 ctx.AssertEqual(killed, 3, "three lethal fixture hits during the fight");
                 ctx.Log($"record pushes received during the workload {pushes}");
-                // Renewals keep a held creature's lease from lapsing: the server renews every R (ResendSeconds, 0.5 s),
-                // and C >= 2R + 1 covers one lost renewal plus the age of the echoed probe (guide, Time and capacity; owner
-                // cap, guarantee 2). Drive is therefore continuous: one Step per fixed step in game time. In real time a
-                // frame delays the fixed steps due within it to its end, so consecutive steps are at most the longest frame
-                // interval plus one fixed step apart. The margin is 10 ms for timer resolution. A lapsed lease would show as
-                // a gap of a round trip or more (drop, refresh, full grant, restore), and the old check allowed up to C.
                 double allowedGap = longestFrame + Time.fixedDeltaTime + .01;
                 ctx.Log($"longest drive gap {client.Rules.LongestGap:R} s, longest frame {longestFrame:R} s, allowed {allowedGap:R} s");
                 ctx.Assert(client.Rules.LongestGap <= allowedGap &&
@@ -401,7 +380,6 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(own.HasValue && own.Value.Revision == 60 &&
                     own.Value.Bytes.SequenceEqual(RecordPayload(60)), "RequestOwn returned the whole last revision");
 
-                // Let frames still on the way reach the server's live counters (Peers.Counters).
                 yield return ctx.WaitRealtime(3f);
                 ServerReply result = null;
                 yield return Ask(ctx, r => result = r, "busy-result");
@@ -422,7 +400,7 @@ namespace Volund.Scenarios.Groups
                         ctx.AssertEqual(result.Long("kills" + i), 1L, $"one Kills.Reported for {keys[i]}");
                         ctx.AssertEqual(credited.Count(report => report.Victim == keys[i] &&
                             report.Contributions.Any(c => c.PlayerId == ctx.Player.GetPlayerID())), 1,
-                            $"one Kills.Credited for this player and {keys[i]}"); // Player.cs:754-759
+                            $"one Kills.Credited for this player and {keys[i]}");
                     }
                 }
                 yield return ServerFixtures.Release(ctx, prepared.Text("id"));
@@ -444,8 +422,6 @@ namespace Volund.Scenarios.Groups
                 yield return Ask(ctx, r => prepared = r, "parity");
                 if (prepared == null) yield break;
 
-                // Place fixture floors while the creatures are active. Record accepted snapshots and
-                // server GC/frame time before retrieving any samples from the server.
                 for (int i = 0; i < 10; i++)
                 {
                     GameObject floor = ctx.SpawnPrefab(Building, Creatures.Beside(ctx, 8f, 36f * i));
@@ -455,10 +431,7 @@ namespace Volund.Scenarios.Groups
                     yield return ctx.WaitRealtime(.5f);
                 }
 
-                // A controlled same-ZDO omission over the actual client-to-server receive path.
-                // TCData is the native terrain byte-array key (TerrainComp.cs:218,250; ZDOVars.cs:29).
-                // Use opaque test bytes on this creature so no world terrain is edited.
-                ZDO data = creatures[0].GetComponent<ZNetView>().GetZDO(); // ZNetView.cs:253-256
+                ZDO data = creatures[0].GetComponent<ZNetView>().GetZDO();
                 ObjectKey key = Peers.KeyOf(creatures[0]);
                 byte[] terrain = { 84, 67, 12, 0, 211, 31 };
                 data.Set(ZDOVars.s_TCData, terrain);
@@ -471,8 +444,6 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(first.Bool("summary") == true, "server physically holds the earlier live summary");
                     ctx.AssertEqual(first.Text("terrain"), Convert.ToBase64String(terrain), "server initially holds the terrain field");
                 }
-                // Omit both fields in the next snapshot. RemoveByteArray changes local storage.
-                // Set the stage to advance DataRevision and queue a send (ZDO.cs:402-416,832-835).
                 data.RemoveByteArray(SummaryField.GetStableHashCode());
                 data.RemoveByteArray(ZDOVars.s_TCData);
                 data.Set(ParityStage, 2);
@@ -564,8 +535,6 @@ namespace Volund.Scenarios.Groups
             return bytes;
         }
 
-        // Read live in the server process (Peers.Counters), not from the report file, which writes counter-only changes
-        // at most once a minute.
         private static (long Rate, long Relay) ReadDrops()
         {
             var counters = Peers.Counters;
@@ -589,9 +558,6 @@ namespace Volund.Scenarios.Groups
                 int keyCount = verb == "busy" ? 10 : 0;
                 if (args.Length != 1 + 2 * keyCount) return $"expected {keyCount} fixture keys";
                 var keys = Enumerable.Range(0, keyCount).Select(i => ReadKey(args, 1 + i * 2)).ToArray();
-                // The dedicated process tracks objects and their owners in ZDOMan rather than
-                // requiring a loaded body (dedicated Game.cs:667-675, ZNetScene.cs:360-367,
-                // ZDOMan.cs:939-961,1141-1166).
                 if (keys.Any(key => Lookup(key)?.GetOwner() != sender)) return "the server has not seen every client-owned fixture";
                 var peer = ZNet.instance.GetPeer(sender);
                 if (peer == null || !peer.IsReady()) return "no ready client for cross-service run";
@@ -628,8 +594,6 @@ namespace Volund.Scenarios.Groups
                         answer.Put("stage", 0L);
                         return null;
                     }
-                    // Read physical byte-array storage, independent of Volund's summary reader.
-                    // Dedicated ZDO.cs:737-745 and ZDOExtraData.cs:377-388 expose these stored fields.
                     var terrain = data.GetByteArray(ZDOVars.s_TCData);
                     answer.Put("stage", data.GetInt(ParityStage)).Put("summary", data.GetByteArray(SummaryField) != null)
                         .Put("terrain", terrain == null ? "" : Convert.ToBase64String(terrain))
@@ -701,9 +665,6 @@ namespace Volund.Scenarios.Groups
                     if (mode == "idle") return;
                     observation = Patch("world-sync", typeof(ZRpc), nameof(ZRpc.Invoke), prefix: nameof(SeeSend),
                         arguments: new[] { typeof(string), typeof(object[]) });
-                    // Receipt records the sender's revisions (dedicated ZDOMan.cs:1144-1166).
-                    // ShouldSend (45-56) will usually suppress the echo to the sole owner.
-                    // Measure that owner's replication on the upstream rounds as well.
                     receiveRounds = Patch("world-sync-receive", typeof(ZDOMan), "RPC_ZDOData", postfix: nameof(SeeIncomingRound));
                     endpoints.Holds.OperationEnded += HoldEnded;
                     for (int i = 0; i < 3; i++)
@@ -722,7 +683,7 @@ namespace Volund.Scenarios.Groups
                 if (!Peers.TryIdentify(Sender, out var who) || who.ReportedPlayerId == 0 || !endpoints.Records.Ready)
                     throw new InvalidOperationException("server has no ready record scope and reported player ID");
                 own = RecordSubject.Character(who.ReportedPlayerId);
-                playerKey = peer.m_characterID; // ZNetPeer.cs:21; ZNet.cs:2108-2117 receives the character ID.
+                playerKey = peer.m_characterID;
                 baseline = ReadDrops();
                 start = Now;
             }
@@ -784,10 +745,6 @@ namespace Volund.Scenarios.Groups
             {
                 if (disposed || Error != null || !ReferenceEquals(rpc, peer.m_rpc) || Now < start || Now >= start + 30) return;
 
-                // Dedicated ZDOMan.cs:1063-1106 builds the packet, then immediately invokes ZDOData.
-                // Read a copy of the packet. For outgoing data these are the live fields just
-                // written by Serialize (dedicated ZDO.cs:867-937). For incoming data the accepted
-                // updates have already taken effect (dedicated ZDOMan.cs:1144-1166).
                 var read = new ZPackage(packet.GetArray());
                 int invalid = read.ReadInt();
                 for (int i = 0; i < invalid; i++) read.ReadZDOID();
@@ -809,8 +766,6 @@ namespace Volund.Scenarios.Groups
                     int summary = zdo.GetByteArray(SummaryField)?.Length ?? 0;
                     int fields = (hold > 0 ? 1 : 0) + (summary > 0 ? 1 : 0);
                     if (fields == 0) continue;
-                    // ZDODataHelper.cs:57-70, ZPackage.cs:213-223 (a 1- or 2-byte count)
-                    // plus an int key and length for every byte-array field.
                     int without = arrays.Count - fields;
                     int sizeDelta = CountBytes(arrays.Count) - CountBytes(without);
                     int summaryBudget = isPlayer ? 19 : 131;
@@ -839,7 +794,6 @@ namespace Volund.Scenarios.Groups
                 if (endpoints == null) return;
                 endpoints.Holds.OperationEnded -= HoldEnded;
                 foreach (var hold in holds) endpoints.Holds.Release(hold.Id);
-                // A successful grant creates a persistent record. Delete it before disposing the scope.
                 try
                 {
                     if (grants > 0 && !endpoints.Records.Remove(own))
@@ -873,8 +827,6 @@ namespace Volund.Scenarios.Groups
             public void Dispose() => harmony.UnpatchSelf();
         }
 
-        // Only accepted data revisions reach Deserialize in RPC_ZDOData
-        // (dedicated ZDOMan.cs:1149-1166). The parity sample does no work here besides counting.
         private static void SeeReceive(bool __runOriginal)
         {
             if (__runOriginal && s_server?.Sample is FrameSample sample && !sample.Complete) s_server.Accepted++;

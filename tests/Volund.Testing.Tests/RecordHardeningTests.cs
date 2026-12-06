@@ -5,7 +5,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Foreign record objects, client latch limits, the host's own character and change-detected saves.
 public class RecordHardeningTests
 {
     private static readonly Source Source = new("example", "progress");
@@ -22,8 +21,6 @@ public class RecordHardeningTests
         return row.Encode();
     }
 
-    // A client's object messages can create any prefab and fields at any position, and invalidate its sector list.
-    // The client writes its own copy and the server applies the data when it arrives.
     private static KitObject Forge(NetKit kit, KitMachine by, long player, string latch, byte[] payload)
     {
         var forged = kit.Spawn(Vehicle, Storage, by);
@@ -124,7 +121,6 @@ public class RecordHardeningTests
         private Action save;
         public event Action SaveStarted { add => save += value; remove => save -= value; }
         internal void Fire() => save?.Invoke();
-        // The world already holds the store's keeper, as any world saved since the keeper exists does.
         internal readonly object Keeper = new();
         public IEnumerable<(object Handle, string Scope, long Player, string Latch, byte[] Data)> Scan()
         {
@@ -142,7 +138,6 @@ public class RecordHardeningTests
         public object Stamp(object handle) => (Revisions.GetValueOrDefault(handle), payloads.GetValueOrDefault(handle));
     }
 
-    // Every branch of the duplicate rule, in three listing orders. Contents alone decide the outcome.
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -190,7 +185,6 @@ public class RecordHardeningTests
         Assert.Single(dumped, w => w.Contains("(undecodable)") && w.Contains("player 45") && w.Contains("base64 /w==."));
         Assert.Single(dumped, w => w.Contains("player 42") && w.Contains("base64 " + Convert.ToBase64String(older) + "."));
         var kept = new HashSet<object>(fake.Reowned);
-        // The store also owns its keeper, which is never a row.
         Assert.True(kept.Remove(fake.Keeper));
         Assert.Equal(4, kept.Count);
         fake.Fire();
@@ -301,7 +295,6 @@ public class RecordHardeningTests
         fake.Fire();
         Assert.Empty(fake.Writes);
         var ledger = book.For(Scope);
-        // A grant changes only its own row.
         ledger.Rows[3].Bytes = new byte[] { 33 };
         ledger.Rows[3].Revision++;
         fake.Fire();
@@ -311,7 +304,6 @@ public class RecordHardeningTests
         fake.Writes.Clear();
         fake.Fire();
         Assert.Empty(fake.Writes);
-        // A peer or the game touched one vehicle, and another mod edited one saved array in place.
         fake.Touch(handles[5]);
         fake.Touch(latch);
         var image = fake.Saved[6].Data;
@@ -345,7 +337,6 @@ public class RecordHardeningTests
         Assert.Equal(LatchState.Latched, s.TryLatch("gate", 5).State);
         kit.SaveWorld();
         var vehicles = Enumerable.Range(0, 2).Select(kit.RecordVehicle).ToArray();
-        // Every rewrite encodes the scope field again, so its array identity shows whether a vehicle was rewritten.
         var scopes = vehicles.Select(v => v.Data["scope"]).ToArray();
         kit.SaveWorld();
         Assert.Equal(scopes, vehicles.Select(v => v.Data["scope"]));
@@ -359,9 +350,7 @@ public class RecordHardeningTests
             case "transient": target.Persistent = false; break;
             case "sector": target.IndexedPosition = Vector3.Zero; break;
             case "payload": target.Data["payload"][^1] = 9; break;
-            // ZDOExtraData.Set directly replaces the array without a revision.
             case "array": target.Data["payload"] = target.Data["payload"].Select(b => (byte)(b ^ 1)).ToArray(); break;
-            // A server-side mod writing through the object API raises the data revision.
             case "field": kit.SetData(target, kit.Server, "extra", new byte[] { 1 }); break;
         }
         kit.SaveWorld();

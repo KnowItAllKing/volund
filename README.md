@@ -24,7 +24,8 @@ Install the same Volund on the server and on every client. On a server without V
 
 | Volund | Valheim | Unity | BepInExPack_Valheim | Contract major | Status |
 |---|---|---|---|---|---|
-| 0.7.0 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Current |
+| 0.7.1 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Current |
+| 0.7.0 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Superseded by 0.7.1 |
 | 0.6.0 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Superseded by 0.7.0 |
 
 See the [compatibility history](docs/compatibility.md) to find the release for your game version.
@@ -91,6 +92,8 @@ dotnet build Volund.slnx -c Release
 dotnet test Volund.slnx -c Release --no-build
 scripts/volund-check.sh coverage
 ```
+
+To run the in-game scenarios, see "Running the in-game scenarios" in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Projects that vendor the registry also need both role baselines (including explicit `no-body` records) for coverage and the divergence list for server checks.
 

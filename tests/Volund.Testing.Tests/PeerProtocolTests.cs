@@ -35,7 +35,6 @@ public class PeerProtocolTests
         public void Warn(string error) => Warnings.Add(error);
     }
 
-    // A local handle belongs to one session: a reconnect or world switch ends it, and it is never current without a server.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -133,7 +132,7 @@ public class PeerProtocolTests
     {
         var kit = new NetKit(1);
         var down = kit.Link(kit.Server, kit.Clients[0]);
-        down.Disconnected = true; // discards the in-flight server Hello
+        down.Disconnected = true;
         down.Disconnected = false;
         for (int i = 0; i < 6; i++) kit.Step();
         Assert.Single(kit.Server.Ready);
@@ -596,7 +595,6 @@ public class PeerProtocolTests
             Assert.Equal(SendResult.Queued, channel.ToPeerKept(connection, One, 5));
         Assert.Equal(SendResult.RateLimited, channel.ToPeerKept(connection, One, 5));
 
-        // The connection's 64 frames, across two channels: one channel may hold half.
         using var second = protocol.Open(new Source("mod.example", "second"), 64, _ => { }, new ChannelOptions { KeepSeconds = 5 });
         for (int i = 0; i < 64; i++)
             Assert.Equal(SendResult.Queued, (i % 2 == 0 ? channel : second).ToPeer(connection, One));
@@ -664,7 +662,6 @@ public class PeerProtocolTests
     }
 }
 
-// The library decides "this machine" by its own handles: a remote connection's ask is answered for that connection.
 public class PeerIdClaimTests
 {
     private sealed class Transport : IPeerTransport
@@ -681,14 +678,13 @@ public class PeerIdClaimTests
         public void Warn(string error) => Warnings.Add(error);
     }
 
-    // The reply to a remote AskAdmin is that remote connection's answer; only the server's own ask is the host's.
     [Fact]
     public void ARemoteAskIsAnsweredForThatConnectionAndOnlyTheHostsOwnAskForTheHost()
     {
         var t = new Transport();
         var server = new PeerProtocol(t, new CallbackGuard(_ => { })) { Local = 1, Server = 1 };
         server.Connect(5);
-        var ask = new byte[9]; ask[0] = 5; // Kind.Ask
+        var ask = new byte[9]; ask[0] = 5;
         System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(ask.AsSpan(1), 3);
         var hello = new byte[9];
         System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(hello.AsSpan(1), PeerProtocol.Version);
@@ -702,7 +698,6 @@ public class PeerIdClaimTests
         Assert.Equal(new bool?[] { true }, answers);
     }
 
-    // An admin answer by handle is that connection's, and the server's own handle is the host's.
     [Fact]
     public void AnAdminAnswerByHandleIsForThatConnectionOnly()
     {

@@ -15,7 +15,6 @@ namespace Volund.Testing
             Health = machine.CreateHealth(record);
             Motion = machine.CreateBody(record.BodyKind);
             Motion.Owned = record.OwnerSeenBy(machine) == machine.Peer;
-            // The frame reports where this machine sees the object, from the moment the instance exists.
             Motion.Center = record.PositionSeenBy(machine) ?? record.Position;
         }
         /// <summary>Owner health and attribution for this simulated incarnation.</summary>
@@ -99,7 +98,6 @@ namespace Volund.Testing
         private sealed class HealthReplica(KitMachine machine, KitObject record) : HealthKit.Record
         {
             internal override double Elapsed => machine.kit.Elapsed;
-            // The game's owner takes over expiry when Health.State opens the exact ledger.
             internal override void UseOwnerLedger() => record.ReceivedSummaryExpiry.Remove(machine);
             protected override byte[] Read(string key) => record.DataSeenBy(machine,key);
             protected override void Write(string key, byte[] bytes)
@@ -157,7 +155,6 @@ namespace Volund.Testing
 
     public sealed partial class NetKit
     {
-        // ObjectKey has no hash of its own. The default one reads only the user ID, which every record object shares.
         private readonly Dictionary<ObjectKey, KitObject> objects = new(KeyComparer.Instance);
         private sealed class KeyComparer : IEqualityComparer<ObjectKey>
         {
@@ -207,7 +204,6 @@ namespace Volund.Testing
             }
             else
             {
-                // ZDOMan.CreateNewZDO, both builds: the creating peer's object reaches the server in a later SendZDOs.
                 record.Views[owner] = initial;
                 QueueOwner(record, owner, Server);
             }
@@ -274,7 +270,6 @@ namespace Volund.Testing
         public void SetPosition(KitObject record, KitMachine writer, Vector3 position)
         {
             var view = OwnedView(record, writer);
-            // ZDO.InternalSetPosition and IncreaseDataRevision, both builds 488-499 and 587-595.
             if (Moved(view.Position, position)) Publish(record, writer, view.WithData(position, view.Fields));
         }
 
@@ -283,8 +278,6 @@ namespace Volund.Testing
         {
             if (value == null) throw new ArgumentNullException(nameof(value));
             var view = OwnedView(record, writer);
-            // Each fixture write supplies a new array. ZDOHelper.InitAndSet compares array identity
-            // (client 143-159, dedicated 158-174), so equal bytes can still advance the revision.
             var fields = new Dictionary<string, byte[]>(view.Fields) { [key] = (byte[])value.Clone() };
             if (key == HealthKit.Record.SummaryKey) record.ReceivedSummaryExpiry.Remove(writer);
             Publish(record, writer, view.WithData(view.Position, fields));
@@ -301,8 +294,6 @@ namespace Volund.Testing
             var fields = new Dictionary<string, byte[]>(view.Fields);
             fields.Remove(key);
             if (key == HealthKit.Record.SummaryKey) record.ReceivedSummaryExpiry.Remove(machine);
-            // ZDO.Remove (both 837-840) only erases local data. An owner can publish the change
-            // by calling IncreaseDataRevision (both 587-595).
             if (publish && view.Owner == machine.Peer) Publish(record, machine, view.WithData(view.Position, fields));
             else record.Views[machine] = new KitObject.View(view.Revision, view.Owner, view.DataRevision, view.Position, fields);
             if (machine == Server) record.Data.Remove(key);
@@ -336,8 +327,6 @@ namespace Volund.Testing
                 {
                     if (prior.Fields != null) foreach (var key in prior.Fields.Keys)
                         if (!view.Fields.ContainsKey(key)) record.Data.Remove(key);
-                    // Setting one key leaves every other key's array in place, as ZDOExtraData does, so only the data
-                    // revision shows that something else changed.
                     foreach (var pair in view.Fields)
                     {
                         if (prior.Fields != null && prior.Fields.TryGetValue(pair.Key, out var before) && ReferenceEquals(before, pair.Value) &&
@@ -355,7 +344,6 @@ namespace Volund.Testing
 
         private void QueueOwner(KitObject record, KitMachine from, KitMachine to)
         {
-            // The server's sync filter keeps the store's own record objects off every client, whatever its position.
             if (bookVehicles.Contains(record)) return;
             if (from == Server && !InSyncArea(to, record)) return;
             if (!record.Views.TryGetValue(from, out var view)) return;
@@ -374,8 +362,6 @@ namespace Volund.Testing
 
         private void SyncOwners()
         {
-            // CreateSyncList selects ordinary updates by the receiving peer's reference sector:
-            // ZDOMan client 1264-1292, dedicated 1247-1275. A peer entering range needs the current record.
             var busyNear = new HashSet<KitMachine>();
             foreach (var client in Clients.Where(c => c.Connected))
             {
@@ -398,7 +384,6 @@ namespace Volund.Testing
                 if (u.Due > Elapsed || link.Held) continue;
                 if (!u.InTransit)
                 {
-                    // SendZDOs yields to queued traffic, client 1060-1072, dedicated 1043-1055.
                     if (link.Disconnected || link.QueuedBytes > 8192 || Draw() < link.Loss)
                     { u.Due = Elapsed + .05; continue; }
                     if (u.From.Version != 0 && u.View.Fields.TryGetValue(Volund.Net.HoldNote.Name, out var outgoingNote) &&
@@ -414,8 +399,6 @@ namespace Volund.Testing
                     if (u.Due > Elapsed) continue;
                 }
                 updates.Remove(u);
-                // RPC_ZDOData: client 1160-1183, dedicated 1143-1166. Newer data replaces the
-                // whole view, even with an older owner revision. Otherwise only a newer owner applies.
                 var received = u.View;
                 bool ownerMoved = false;
                 bool newData = !u.Record.Views.TryGetValue(u.To, out seen) || received.DataRevision > seen.DataRevision;
@@ -442,8 +425,6 @@ namespace Volund.Testing
             }
         }
 
-        // HoldNetwork's Deserialize prefix clears its field before the vanilla reader
-        // merges the remaining byte fields. The world-load sweep removes saved notes.
         private static KitObject.View WithoutNote(KitObject.View view)
         {
             if (!view.Fields.ContainsKey(Volund.Net.HoldNote.Name)) return view;
@@ -472,13 +453,10 @@ namespace Volund.Testing
             uint revision = incoming.DataRevision;
             ownerMoved = incoming.Owner == receiver.Peer && Moved(seen.Position, incoming.Position);
             if (ownerMoved) revision++;
-            // Deserialize reads the keys present in the packet. Omitted byte-array keys remain:
-            // ZDO 975-1009, ZDODataHelper 70-83 and BinarySearchDictionary.Reserve 243-249 on both builds.
             var fields = incoming.Fields;
             if (seen.Fields.Keys.Any(key => !fields.ContainsKey(key)))
             {
                 fields = new Dictionary<string, byte[]>(seen.Fields);
-                // Volund removes its old live-summary key before native deserialization.
                 if (receiver.Version != 0)
                 {
                     fields.Remove(HealthKit.Record.SummaryKey);
@@ -504,7 +482,6 @@ namespace Volund.Testing
         {
             CheckMachine(on);
             CheckRecord(record);
-            // ZNetScene.RemoveObjects, both builds, lines 300-318.
             var body = record.Loaded(on);
             if (body == null) return;
             record.Instances.Remove(on);
@@ -549,7 +526,6 @@ namespace Volund.Testing
                     body.Health.Position = record.PositionSeenBy(pair.Key) ?? default;
                     body.Health.Advance(seconds);
                     int before = body.Motion.Writes;
-                    // The frame reports where this machine sees the object, as a game reports the body's centre.
                     if (record.Views.TryGetValue(pair.Key, out var seen)) body.Motion.Center = seen.Position;
                     body.Motion.Tick(seconds);
                     if (body.Motion.Writes != before)
@@ -557,7 +533,6 @@ namespace Volund.Testing
                         Drive(pair.Key, body);
                         var position = record.Views[pair.Key].Position;
                         SetPosition(record, pair.Key, position + body.Motion.Velocity * seconds);
-                        // The next frame is measured where the owner now sees the body.
                         if (record.Views.TryGetValue(pair.Key, out var moved)) body.Motion.Center = moved.Position;
                     }
                 }
@@ -578,7 +553,6 @@ namespace Volund.Testing
         }
         private void RestartObjects()
         {
-            // ZDO.Load (client line 1321) assigns a fresh ID. Ownership is not saved.
             foreach (var record in objects.Values)
             {
                 foreach (var replica in record.Instances.Values) Retire(replica);
@@ -631,7 +605,6 @@ namespace Volund.Testing
             sweepTimer += seconds;
             if (sweepTimer <= 2) return;
             sweepTimer = 0;
-            // ZDOMan.ReleaseZDOS/ReleaseNearbyZDOS: client 924-978, dedicated 907-961.
             var peers = new[] { Server }.Concat(Clients.Where(c => c.Connected).OrderBy(c => c.JoinOrder)).ToArray();
             foreach (var candidate in peers)
             foreach (var record in objects.Values)
@@ -647,10 +620,8 @@ namespace Volund.Testing
         private static int Sector(float x) => (int)Math.Floor(((double)x + 32) / 64);
         private bool InSearch(KitMachine peer, KitObject record)
         {
-            // ZDOMan.FindSectorObjects 1194ff and ZoneSystem.ZonesWithinRadius.
             int sx = Sector(peer.ReferencePosition.X), sz = Sector(peer.ReferencePosition.Z);
             int index = SectorIndex(Sector(record.IndexedPosition.X), Sector(record.IndexedPosition.Z));
-            // ZoneSystem.SectorToIndex maps every out-of-grid sector to the same bucket.
             double radius = NearDistance + (record.Distant ? .8 : .5);
             for (int x = -NearDistance; x <= NearDistance; x++)
             for (int z = -NearDistance; z <= NearDistance; z++)
@@ -660,9 +631,6 @@ namespace Volund.Testing
         }
         private bool InSyncArea(KitMachine client, KitObject record, bool nearOnly = false)
         {
-            // ZDOMan.FindSectorObjects: client 1194-1262, dedicated 1177-1245. Ordinary records
-            // use near sectors; distant records also use the far ring. Both builds' SimulationDistance
-            // presets add two far sectors. ZoneSystem.ZonesWithinRadius uses +0.5 near and +0.8 far.
             int near = client.SyncNearDistance ?? NearDistance;
             bool classic = client.SyncClassicDistance ?? ClassicDistance;
             bool distant = record.Distant && !nearOnly;
@@ -675,7 +643,6 @@ namespace Volund.Testing
                 (classic || (double)i * i + (double)j * j < radius * radius);
             if (Matches(dx, dz)) return true;
             if (SectorIndex(x, z) != 0) return false;
-            // All out-of-grid sectors share the zero bucket with the first in-grid sector.
             for (int i = -limit; i <= limit; i++)
                 for (int j = -limit; j <= limit; j++)
                     if (Matches(i, j) && SectorIndex(sx + i, sz + j) == 0) return true;
@@ -685,7 +652,6 @@ namespace Volund.Testing
             (z + 256) * 512 + x + 256;
         private bool InArea(KitMachine peer, Vector3 point)
         {
-            // ZNetScene.PointInsideActiveArea 390-412 on both builds.
             float x = point.X - Sector(peer.ReferencePosition.X) * 64f;
             float z = point.Z - Sector(peer.ReferencePosition.Z) * 64f;
             return Math.Max(Math.Abs(x), Math.Abs(z)) <= (NearDistance == 1 ? 64 : 96) &&

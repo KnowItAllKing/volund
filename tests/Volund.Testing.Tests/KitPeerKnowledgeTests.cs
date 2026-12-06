@@ -6,7 +6,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// What a machine may send to, and the public outage switches of the kit.
 public class KitPeerKnowledgeTests
 {
     private static readonly Source Probe = new("example.peers", "probe");
@@ -19,8 +18,6 @@ public class KitPeerKnowledgeTests
         public override Vector3 Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds) => Vector3.Zero;
     }
 
-    // Ready on the server is not enough for a client-to-client send: the sender must first hear from the server that the
-    // other client joined. Knows turns true exactly when the send stops returning NoPeerSupport.
     [Fact]
     public void AClientKnowsAnotherClientOnlyAfterTheServerSaysItJoined()
     {
@@ -63,7 +60,6 @@ public class KitPeerKnowledgeTests
         Assert.True(kit.RunUntil(() => received == 1, 2));
     }
 
-    // Registrations made before a stop are gone after the start: the same names register again.
     [Fact]
     public void TheOutageSwitchesStartTheServicesAfresh()
     {

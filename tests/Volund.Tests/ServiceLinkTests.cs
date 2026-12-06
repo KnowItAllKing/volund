@@ -3,10 +3,6 @@ using Volund.Registry;
 
 namespace Volund.Tests
 {
-    /// <summary>
-    /// Services that build on other services: the links are declared once, status follows them the same way at start-up,
-    /// in the offline checker and after a fault in mid-session, and each change is logged once with its cause.
-    /// </summary>
     [Collection(SerialState.Name)]
     public class ServiceLinkTests
     {
@@ -77,7 +73,6 @@ namespace Volund.Tests
         public void OneBrokenPeerChannelEntryTakesItsDependentsWithItOffline()
         {
             Catalog catalog = Catalog.Main;
-            // An entry only the peer channel's own code uses.
             var results = catalog.Entries.Select(e => e.Id == "net.rpc-register"
                 ? new EntryResult(e, EntryOutcome.Missing, detail: "not found")
                 : new EntryResult(e, EntryOutcome.Ok)).ToList();
@@ -128,7 +123,6 @@ namespace Volund.Tests
             finally { ServiceStates.Reset(ServiceCatalog.All.Select(s => s.Id)); }
         }
 
-        // A provider still waiting for its deferred probe is not down: holds wait with it rather than disable.
         [Fact]
         public void HoldsStayPendingWhileOneProviderIsPendingAndTheOtherDisabled()
         {
@@ -180,8 +174,6 @@ namespace Volund.Tests
             Assert.True(Assert.Single(clock.Failures).Required);
         }
 
-        // The peer channel reads the local player only to answer admin for its own number: without it the channel is
-        // degraded, not disabled.
         [Fact]
         public void ThePeerChannelOnlyDegradesWithoutTheLocalPlayer()
         {
@@ -191,8 +183,6 @@ namespace Volund.Tests
             Assert.False(Assert.Single(channel.Failures).Required);
         }
 
-        // The real credit-on-health link: health.rpcdamage is reached by credit's own code and listed for both,
-        // health.damage is listed for health only, so only the link can take credit down with it.
         [Theory]
         [InlineData("health.rpcdamage")]
         [InlineData("health.damage")]
@@ -213,7 +203,6 @@ namespace Volund.Tests
             Assert.Equal(ServiceState.Available, states[ServiceNames.OwnerRequests].State);
         }
 
-        // An entry only health's floors use degrades health, which stays usable, so damage credit is untouched.
         [Fact]
         public void AnEntryOnlyFloorsUseLeavesDamageCreditAsHealthsStateImplies()
         {
@@ -287,7 +276,6 @@ namespace Volund.Tests
                 Assert.True(health.IsUsable);
                 DependencyFailure f = Assert.Single(health.Failures);
                 Assert.Equal(("health.floor", false, "faulted"), (f.EntryId, f.Required, f.Outcome));
-                // Credit requires health; a degraded health is still usable, so credit is unaffected.
                 Assert.Equal(ServiceState.Available, Api.GetState(ServiceNames.DamageCredit));
                 Assert.Single(lines);
             }

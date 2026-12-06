@@ -4,8 +4,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// A disposed scope drains before it closes. Until it has, IsClosing is true and registering the same source again is
-// refused with a message that says so, leaving nothing behind. The window is bounded in each role, also with no server.
 public partial class BodyHoldTests
 {
     private static void RefusedWhileClosing(KitMachine machine)
@@ -22,8 +20,6 @@ public partial class BodyHoldTests
         Assert.Equal((scopes, channels, longest), (service.ScopeCount, machine.Protocol.ChannelCount, service.LongestConfirm));
     }
 
-    // On the server: an ended operation's clear waits for the owner's acknowledgement. With the acknowledgement held
-    // back, the scope closes max(MaxSeconds, C) after the dispose, and then the source registers again.
     [Fact]
     public void AServerScopeClosesOnceItsClearsLapseAndThenRegistersAgain()
     {
@@ -34,17 +30,14 @@ public partial class BodyHoldTests
         s.ServerScope.Dispose();
         RefusedWhileClosing(s.Kit.Server);
         Assert.True(s.Kit.RunUntil(() => !s.Kit.Server.Holds.IsClosing(Source), 62));
-        // max(MaxSeconds, C) at the defaults: 60 seconds.
         Assert.InRange(s.Kit.Elapsed - disposed, 59.9, 60.1);
         var again = s.Kit.Server.Holds.Register(Source, new Rules());
         Assert.False(s.Kit.Server.Holds.IsClosing(Source));
-        // A live scope for the same source is refused as a duplicate, with nothing left behind either.
         var duplicate = Assert.Throws<ArgumentException>(() => s.Kit.Server.Holds.Register(Source, new Rules()));
         Assert.Contains("is already registered on this machine", duplicate.Message);
         again.Dispose();
     }
 
-    // With the owner's acknowledgement arriving, the server scope closes in about a round trip.
     [Fact]
     public void AServerScopeClosesInARoundTripWhenTheClearIsAcknowledged()
     {
@@ -58,8 +51,6 @@ public partial class BodyHoldTests
         s.Kit.Server.Holds.Register(Source, new Rules());
     }
 
-    // On a payer: a ticket the server has not answered keeps the scope closing until its bound, 3P + C for an unpaid
-    // request; then the source registers again.
     [Fact]
     public void APayerScopeClosesOnceItsTicketsEndAndThenRegistersAgain()
     {
@@ -76,9 +67,6 @@ public partial class BodyHoldTests
         s.Payer.Holds.Register(Source, new Rules());
     }
 
-    // A committed ticket whose server connection is gone, here with no world loaded at all: it ends locally as Ended,
-    // charge kept, once the hold must have ended on the server (the world seconds it had left at commit plus C), and no
-    // world member is touched on the way. A late answer from the server after that changes nothing.
     [Fact]
     public void ACommittedTicketWithNoServerEndsAtItsBoundWithTheChargeKept()
     {
@@ -108,8 +96,6 @@ public partial class BodyHoldTests
         Assert.Equal((1, 0), (s.Debits, s.Refunds));
     }
 
-    // Joining a server with a different peer ID before that bound: the old server is gone for good, so the ticket ends
-    // at once, charge kept. (The kit's restarted server takes a new peer ID.)
     [Fact]
     public void ACommittedTicketEndsAtOnceOnJoiningADifferentServer()
     {
@@ -123,8 +109,6 @@ public partial class BodyHoldTests
         Assert.Equal((1, 0), (s.Debits, s.Refunds));
     }
 
-    // A payer scope disposed while it holds a committed ticket and has no server: it closes within the same bound, and
-    // IsClosing turns false then. This is the path a consumer's session change takes.
     [Fact]
     public void APayerScopeDisposedWithNoServerClosesWithinTheCommittedBound()
     {
@@ -143,7 +127,6 @@ public partial class BodyHoldTests
         s.Payer.Holds.Register(Source, new Rules());
     }
 
-    // A rejoin to the same server before the bound leaves the decision to the server's answer, as before.
     [Fact]
     public void ACommittedTicketRejoiningTheSameServerHearsTheServer()
     {
@@ -157,8 +140,6 @@ public partial class BodyHoldTests
         Assert.NotEqual("Server connection ended", s.Results[1].Reason);
         Assert.Equal((1, 0), (s.Debits, s.Refunds));
     }
-    // Connected to the same server, whose scope has closed without the payer hearing its ending: the server answers
-    // nothing for that hold any more, so the committed ticket ends one confirmation after the no-server bound, charge kept.
     [Fact]
     public void ACommittedTicketEndsWhenItsServerNoLongerAnswers()
     {

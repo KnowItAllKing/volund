@@ -4,8 +4,6 @@ using System.IO;
 
 namespace Volund.Control
 {
-    // Rows stay in observation order. A common player table lets a burn refer to the hitter
-    // without repeating their 64-bit ID. Player index zero means anonymous.
     internal sealed class CreditSummary
     {
         internal const string Key = "volund.health.summary.v1";
@@ -42,7 +40,6 @@ namespace Volund.Control
             rows.Add((player, kind, Second(now), Math.Min(ushort.MaxValue, damage)));
             if (rows.Count > 5)
             {
-                // Evict the oldest second row for a player before evicting anyone's only row.
                 int oldest = 0;
                 for (int candidate = 0; candidate < rows.Count; candidate++)
                 {

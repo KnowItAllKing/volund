@@ -4,10 +4,6 @@ using System.Text;
 
 namespace Volund.Checking
 {
-    /// <summary>
-    /// A minimal JSON writer (Volund targets netstandard2.1, which has no JSON library), producing indented output
-    /// so reports diff well. Write values in order; the writer inserts commas.
-    /// </summary>
     internal sealed class JsonWriter
     {
         private readonly StringBuilder _sb = new StringBuilder();

@@ -19,7 +19,6 @@ namespace Volund.Testing
             internal bool Integrate;
             internal int Contacts;
             internal Vector3 ContactPoint, Steepest;
-            // As in a game, only a creature's frame reports contacts; an item's never does.
             internal virtual bool ReportsContacts => true;
             public MotionEnd? Authority => !Owned || !Present ? MotionEnd.OwnershipLost :
                 Path != null && Stack != 1 ? MotionEnd.Blocked : null;
@@ -96,7 +95,6 @@ namespace Volund.Testing
             try { return Subject.FixedStep(dt); }
             finally
             {
-                // A game's physics moves the body at the velocity written; a driven body gets no engine gravity.
                 if (_adapter.Integrate) _adapter.Center += _adapter.Velocity * dt;
                 _adapter.Contacts = 0;
             }
@@ -117,7 +115,6 @@ namespace Volund.Testing
         /// counted.</summary>
         public void AddContact(Vector3 point, Vector3 normal)
         {
-            // As a creature's collision hook, which counts nothing while this machine does not own a present body.
             if (!_adapter.Owned || !_adapter.Present) return;
             if (_adapter.Contacts++ > 0 && normal.Y >= _adapter.Steepest.Y) return;
             _adapter.ContactPoint = point;

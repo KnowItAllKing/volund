@@ -8,13 +8,6 @@ using Volund.Registry;
 
 namespace Volund.Check
 {
-    /// <summary>
-    /// Keeps the registry honest: scans a built Volund.dll for game access that bypasses it. Violations are
-    /// (1) any direct reference to a member of a game assembly (names starting with <c>assembly_</c>); Volund must
-    /// reach game members only through registry bindings, which use reflection on resolved entries; (2) Harmony
-    /// patch attributes anywhere; (3) Harmony patch calls outside <c>Volund.Game.Hooks</c>, the registry-driven
-    /// installer. Type references (generic arguments, casts) are allowed: a type is not a member.
-    /// </summary>
     internal static class Coverage
     {
         internal const string InstallerType = "Volund.Game.Hooks";
@@ -24,13 +17,10 @@ namespace Volund.Check
             "Patch", "PatchAll", "PatchAllUncategorized", "PatchCategory", "CreateClassProcessor", "CreateProcessor", "CreateReversePatcher",
         };
 
-        // Exact IL caller signatures, each with the ownership bindings it may load. An exception here never waives
-        // the registry rule. The record store's one caller binds creating, clearing and re-owning its own vehicles.
         private static readonly Dictionary<string, HashSet<string>> OwnershipCallers = new Dictionary<string, HashSet<string>>
         {
             ["System.Void Volund.Game.RecordService::.cctor()"] = new HashSet<string> { "RecordDependencies.Reown", "RecordDependencies.Create", "RecordDependencies.ClearFields" },
         };
-        // Each bound ownership delegate of the store and the only method that may read it.
         private static readonly Dictionary<string, string> RecordDelegates = new Dictionary<string, string>
         {
             ["Owner"] = "System.Void Volund.Game.RecordService::Reown(System.Object)",
@@ -49,7 +39,7 @@ namespace Volund.Check
             internal string Where;
             internal string What;
             internal string Rule;
-            internal string Declared; // registry entry id, when the member is declared
+            internal string Declared;
         }
 
         private static HashSet<string> Helpers(IEnumerable<string> directories)
@@ -140,12 +130,9 @@ namespace Volund.Check
             return found;
         }
 
-        // Installing a prefix on Player.UpdatePlacement does not invoke the target.
         private static bool PatchTarget(Instruction field)
         {
             var next = field.Next;
-            // The stack already holds the service and this target. Two simple loads
-            // place the MethodInfo and priority directly above it for the installer.
             if (field.OpCode == OpCodes.Ldsfld && next?.OpCode.Code is Code.Ldloc or Code.Ldloc_S or Code.Ldloc_0 or Code.Ldloc_1 or Code.Ldloc_2 or Code.Ldloc_3 &&
                 next.Next?.OpCode.Code is Code.Ldc_I4 or Code.Ldc_I4_S or Code.Ldc_I4_0 or Code.Ldc_I4_1 &&
                 next.Next.Next?.OpCode == OpCodes.Call && next.Next.Next.Operand is MethodReference patch &&
@@ -191,10 +178,8 @@ namespace Volund.Check
         }
     }
 
-    /// <summary>Refuses to package a Volund build whose plugin GUID is still the placeholder.</summary>
     internal static class ReleaseGuard
     {
-        /// <summary>Null when the GUID may ship; otherwise the reason it may not.</summary>
         internal static string Evaluate(string guid)
         {
             if (string.IsNullOrWhiteSpace(guid)) return "the plugin GUID is empty.";
@@ -204,7 +189,6 @@ namespace Volund.Check
             return null;
         }
 
-        /// <summary>Reads the GUID from the BepInPlugin attribute of a built DLL; null when there is none.</summary>
         internal static string ReadGuid(string dll)
         {
             using AssemblyDefinition a = AssemblyDefinition.ReadAssembly(dll, new ReaderParameters { InMemory = true });

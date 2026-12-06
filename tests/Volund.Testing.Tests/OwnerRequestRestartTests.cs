@@ -5,9 +5,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// The owner router stops on one machine (an outage there) and starts afresh, as the plugin does once owner requests are
-// usable again. Handlers from before are gone; a handler registered again under the same key never runs a request the
-// stopped router already took, and the library's requested-hit operation is registered again.
 public class OwnerRequestRestartTests
 {
     private static readonly Source Key = new("fixture", "drive");
@@ -36,7 +33,6 @@ public class OwnerRequestRestartTests
         machine.StartRequests();
     }
 
-    // Owner-request frames the kit carried, oldest first, with sender and receiver.
     private static IEnumerable<(KitTrace Trace, OwnerWire Wire)> Wires(NetKit k, int from = 0)
     {
         foreach (var e in k.Trace.Skip(from))
@@ -51,9 +47,6 @@ public class OwnerRequestRestartTests
         }
     }
 
-    // The owner stops after its handler admitted a request. A late copy of that request's offer reaches the fresh router:
-    // it is not taken up, and the request itself, by any path, is refused as a repeat. A new request runs the handler
-    // registered again under the same key, and a requested hit still reaches the gate registered before the stop.
     [Fact]
     public void AnOwnerRestartNeverRunsARequestItAlreadyTook()
     {
@@ -94,8 +87,6 @@ public class OwnerRequestRestartTests
         Assert.Equal(1, gated);
     }
 
-    // A client stops with a request in flight: its ticket is answered Unavailable once and a late final answer for it is
-    // ignored. Its fresh router keeps the identity the server stamped, so a request to a body it owns runs at once.
     [Fact]
     public void ACallerRestartAnswersItsTicketsOnceAndKeepsItsStampedIdentity()
     {
@@ -128,8 +119,6 @@ public class OwnerRequestRestartTests
         Assert.Equal(OwnerAnswerKind.Admitted, Send(k, client, remote).Kind);
     }
 
-    // The server stops after routing a request. A late copy of the caller's start reaches the fresh router: it is not
-    // routed again. New requests route as before.
     [Fact]
     public void AServerRestartNeverRoutesAStartItAlreadyTook()
     {

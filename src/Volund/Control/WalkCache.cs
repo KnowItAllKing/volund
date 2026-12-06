@@ -2,15 +2,8 @@ using System;
 
 namespace Volund.Control
 {
-    /// <summary>
-    /// Walking wind's samples: taken in the game's walking prefix (each sample consumer code, followed by its decision)
-    /// and applied by the postfix of the same tick. The sampled values stay with the source snapshot they were taken
-    /// for: a registration that grows the scratch storage during sampling allocates a new array and never touches the
-    /// one a cache holds, so no tick loses its wind. Game-free.
-    /// </summary>
     internal sealed class WalkCache<TSubject, TSource, TValue> where TSubject : class where TValue : struct
     {
-        /// <summary>One source's sample: the decision after it, and the value (default when there is none).</summary>
         internal delegate bool SampleOne(TSource source, out TValue value);
 
         private TValue[] _scratch = Array.Empty<TValue>();
@@ -19,16 +12,11 @@ namespace Volund.Control
         private TSource[] _sources;
         private TValue[] _values;
 
-        /// <summary>
-        /// Grows the scratch storage to hold <paramref name="count"/> samples (at registration, never per tick). Always a
-        /// new array, so samples already cached keep theirs.
-        /// </summary>
         internal void EnsureCapacity(int count)
         {
             if (_scratch.Length < count) _scratch = new TValue[count];
         }
 
-        /// <summary>Drops whatever is cached.</summary>
         internal void Invalidate()
         {
             _for = null;
@@ -36,12 +24,6 @@ namespace Volund.Control
             _values = null;
         }
 
-        /// <summary>
-        /// Samples every source of <paramref name="sources"/> (a snapshot) in order, the decision after each. True: the
-        /// samples are cached for <paramref name="subject"/> at <paramref name="time"/> (with no storage for them yet, a
-        /// registration racing its resize, nothing is cached and the game walks without wind). False: a decision failed,
-        /// later sources were not sampled and nothing is cached (refuse the walking update).
-        /// </summary>
         internal bool Sample(TSubject subject, double time, TSource[] sources, SampleOne sample)
         {
             Invalidate();
@@ -60,10 +42,6 @@ namespace Volund.Control
             return true;
         }
 
-        /// <summary>
-        /// The samples cached for <paramref name="subject"/> at <paramref name="time"/>, once (taking them clears the cache).
-        /// False, and the cache untouched, when there are none for that subject and time.
-        /// </summary>
         internal bool Take(TSubject subject, double time, out TSource[] sources, out TValue[] values)
         {
             sources = _sources;
@@ -73,11 +51,6 @@ namespace Volund.Control
             return true;
         }
 
-        /// <summary>
-        /// After a fault in Volund's own sampling: no wind this tick, and the game's walking runs when
-        /// <paramref name="mayWalk"/> says the player may still be handed to it (ownership and no pending shutdown; not the
-        /// service's usable flag, which the fault has just cleared).
-        /// </summary>
         internal bool AfterFault(Func<TSubject, bool> mayWalk, TSubject subject)
         {
             Invalidate();

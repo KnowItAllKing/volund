@@ -96,8 +96,6 @@ namespace Volund.Game
             _alignment = alignment;
         }
 
-        // ZoneSystem spawns network children separately and disables the corresponding templates
-        // in the proxy copy. Room geometry stays parented to its dungeon generator.
         private static Component Layout(Collider c, ZNetView view)
         {
             var location = c.GetComponentInParent<Location>();
@@ -122,18 +120,13 @@ namespace Volund.Game
             return null;
         }
 
-        // A location interaction may change other objects while leaving the support itself fixed.
-        // A stand's displayed item and a boss stone's switchable effect are separate children.
         private static string LocationRejection(Collider c)
         {
             if (c.GetComponentInParent<IDestructible>() != null) return "destructible location part";
             if (c.GetComponentInParent<Animator>() || c.GetComponentInParent<Animation>()) return "animated location part";
-            // A consumer may inspect geometry before the next world probe tick.
             VolundPlugin.CompleteWorldTypes(inspectingLocation: true);
             foreach (var script in c.GetComponentsInParent<Behaviour>(true))
             {
-                // The temple rock and waystone fade their LOD renderers. The location
-                // instance also holds its loaded asset. Neither changes a collider.
                 if (script && LocationComponents.Allows(script.GetType())) continue;
                 if (script is ZNetView || script is LocationProxy || script is Location || script is Room ||
                     script is DungeonGenerator || script is SnapToGround || script is TerrainModifier) continue;
@@ -210,11 +203,17 @@ namespace Volund.Game
                 $"distance={hit.distance:R} point={hit.point:F5} normal={hit.normal:F5} fixed={FixedRejection(hit, out _, out _, out _) ?? "accepted"}");
         }
 
-        /// <summary>Find a fixed surface within the gap along the given direction and check clearance to the contact.</summary>
+        /// <summary>Find a fixed surface within the gap along the given direction and check clearance to the contact.
+        /// Each enabled, non-trigger collider attached to the subject's own rigidbody casts one ray; a trigger, or a collider
+        /// on a separate child rigidbody, casts none. Each ray takes its nearest hit without a rigidbody, so a corpse, dropped
+        /// item or limb in front of fixed ground within the gap is skipped. Across colliders the smallest gap wins. A built
+        /// piece without a rigidbody is refused when it is the winning hit; a piece that carries a rigidbody, such as a
+        /// modded kinematic one, is skipped like any rigidbody hit.</summary>
         public static FixedSurface Capture(Component subject, Vector3 direction, float gap, float tolerance, float alignment) =>
             Capture(subject, direction, false, gap, tolerance, alignment, false);
 
-        /// <summary>Find a fixed surface within the gap along the given direction and check clearance to the contact.</summary>
+        /// <summary>Find a fixed surface within the gap along the given direction and check clearance to the contact,
+        /// skipping hits with a rigidbody as the other overload does.</summary>
         public static FixedSurface Capture(Component subject, Vector3 direction, float gap, float tolerance, float alignment, bool trace) =>
             Capture(subject, direction, false, gap, tolerance, alignment, trace);
 
@@ -233,7 +232,7 @@ namespace Volund.Game
             var rb = subject.GetComponent<Rigidbody>();
             if (rb == null) { if (trace) Log("subject has no rigidbody"); return null; }
             RaycastHit best = default;
-            float bestGap = float.PositiveInfinity;
+            var choice = new FixedCapture();
             Vector3 bodyPoint = default;
             foreach (var part in subject.GetComponentsInChildren<Collider>())
             {
@@ -252,24 +251,26 @@ namespace Volund.Game
                     Log($"part={part.name} ray origin={part.bounds.center:F5} extents={part.bounds.extents:F5} direction={direction:F5} length={length:R} mask={Physics.DefaultRaycastLayers} hits={hits.Length}");
                     foreach (var hit in hits.OrderBy(h => h.distance)) LogHit(hit, rb);
                 }
-                float nearest = float.PositiveInfinity;
-                RaycastHit first = default;
-                foreach (var hit in hits)
-                    if (hit.rigidbody != rb && hit.distance < nearest) { nearest = hit.distance; first = hit; }
-                if (first.collider == null) continue;
+                var candidates = new FixedCapture.Hit[hits.Length];
+                for (int i = 0; i < hits.Length; i++)
+                    candidates[i] = new FixedCapture.Hit(hits[i].distance, hits[i].rigidbody != null, hits[i].rigidbody == rb);
+                int index = FixedCapture.First(candidates);
+                if (index < 0) { if (trace) Log($"part={part.name} no hit without a rigidbody"); continue; }
+                var first = hits[index];
                 Vector3 onBody = BodyWorld.Closest.Call(part, first.point);
                 float distance = Vector3.Distance(onBody, first.point);
-                bool skip = distance > gap || distance >= bestGap || worldPoint && Vector3.Distance(first.point, aim) > tolerance;
+                float previous = choice.Gap;
+                bool skip = worldPoint && Vector3.Distance(first.point, aim) > tolerance || !choice.Closer(distance, gap);
                 if (trace) Log($"nearest={first.collider.name}#{first.collider.GetInstanceID()} onBody={onBody:F5} gap={distance:R}/{gap:R} " +
-                    $"previousBest={bestGap:R} aimError={Vector3.Distance(first.point, aim):R} consider={!skip}");
+                    $"previousBest={previous:R} aimError={Vector3.Distance(first.point, aim):R} consider={!skip}");
                 if (skip) continue;
-                bestGap = distance;
                 best = first;
                 bodyPoint = rb.transform.InverseTransformPoint(onBody);
             }
             var reason = FixedRejection(best, out var view, out var id, out var group);
             if (reason != null) { if (trace) Log($"capture rejected: {reason}"); return null; }
             var contact = new FixedSurface(rb, best, view, id, group, bodyPoint, tolerance, alignment);
+            if (!contact.TryError(out _)) { if (trace) Log("capture rejected: first recheck refused the contact"); return null; }
             bool clear = contact.Clear(ToN(best.point - rb.transform.TransformPoint(bodyPoint)), trace);
             if (trace && subject is Character character)
             {
@@ -336,8 +337,6 @@ namespace Volund.Game
         /// <summary>Whether the body can take the proposed world-space step without an obstruction.</summary>
         public bool Clear(N step) => Clear(step, false);
 
-        // The body collision matrix can suppress a character layer. Sweep each part's bounds
-        // against just those two layers as well, including when the native shape sweep is empty.
         private bool CharacterPathClear(Vector3 dir, float distance, bool trace)
         {
             _body.GetComponentsInChildren(false, _sweepParts);
@@ -383,7 +382,6 @@ namespace Volund.Game
                 bool fixedHit = FixedRejection(h, out _, out _, out var group) == null;
                 bool related = selected || fixedHit && _supportGroup && group == _supportGroup;
                 bool standing = fixedHit && standingOn && standingOn == c;
-                // Initial overlap hits can report the reverse cast direction in place of a face normal.
                 float normalDot = h.distance > 0 ? Mathf.Min(floorDot, Vector3.Dot(dir, h.normal)) : floorDot;
                 var verdict = sweep.Check(distance, h.distance, selected, related, standing, normalDot);
                 if (trace) { LogHit(h, _body); Log($"clearance={verdict}"); }

@@ -4,10 +4,6 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Tests
 {
-    /// <summary>
-    /// The player controller lacks four creature-only parameters. Writes to absent parameters have no effect,
-    /// so their absence on the player should leave motion available.
-    /// </summary>
     public class AnimatorProbeRulesTests
     {
         private static NamedKeyDependency Player(string key) =>

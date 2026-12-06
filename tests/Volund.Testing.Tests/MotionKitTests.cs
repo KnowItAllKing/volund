@@ -4,7 +4,6 @@ using Volund.Testing;
 
 namespace Volund.Testing.Tests
 {
-    /// <summary>The kit applies commands as the contract says and runs Volund's own claim rules.</summary>
     public class MotionKitTests
     {
         private static readonly Source A = new Source("mod.a", "a");
@@ -31,7 +30,7 @@ namespace Volund.Testing.Tests
             MotionKit kit2 = Airborne();
             kit2.TryStart(A, (in KitFrame f) => KitCommand.Drive(new Vector3(0f, 5f, 0f), BodyMode.EngineGravity, KitCommand.GameFriction, FallMode.Vanilla, MotionPose.Airborne), _ => { }, out _);
             kit2.Step();
-            Assert.Equal(5f - 20f * 0.02f, kit2.Player.Velocity.Y, 3); // gravity added by the engine after the commanded velocity
+            Assert.Equal(5f - 20f * 0.02f, kit2.Player.Velocity.Y, 3);
         }
 
         [Theory]
@@ -67,13 +66,11 @@ namespace Volund.Testing.Tests
                 Assert.True(kit.TryStart(High, DriveUp, _ => { }, out _));
             else
             {
-                // A consumer that requests Hold again on a displaced frame hands back to native.
                 kit.Step();
                 Assert.True(frames[^1].HoldDisplaced);
                 Assert.Equal(incoming + push, frames[^1].Velocity);
             }
             Assert.False(lease.IsActive);
-            // The end callback sees the handback before native air control changes the velocity.
             Assert.Equal(incoming + push, handedBack);
         }
 
@@ -127,9 +124,9 @@ namespace Volund.Testing.Tests
         }
 
         [Theory]
-        [InlineData(false, 6f, -9f)] // No native ground flag, even with a fall peak and a contact normal.
-        [InlineData(true, 0f, -9f)] // A resting contact has no fall to consume.
-        [InlineData(true, .8f, -9f)] // The native landing test is strictly greater than 0.8 m.
+        [InlineData(false, 6f, -9f)]
+        [InlineData(true, 0f, -9f)]
+        [InlineData(true, .8f, -9f)]
         [InlineData(true, 6f, 0f)]
         public void NativeLandingDecidesTheMomentumAvailableInsideALandingCallback(bool ground, float fall, float expected)
         {
@@ -139,7 +136,7 @@ namespace Volund.Testing.Tests
             kit.TryStart(A, (in KitFrame f) => KitCommand.Hold(), _ => { }, out var lease);
             kit.Step();
             kit.ObserveGroundContact(ground, fall, Vector3.UnitY);
-            lease.Dispose(); // Native landing or damage listeners can release before the next motion step.
+            lease.Dispose();
             Assert.Equal(new Vector3(2, expected, 1), kit.Player.Velocity);
         }
 
@@ -153,7 +150,7 @@ namespace Volund.Testing.Tests
             kit.World.GroundHeight = null;
             Assert.True(kit.TryStart(A, DriveUp, _ => { }, out var lease));
             kit.Step();
-            Assert.True(lease.TryMeasure(out var frame) && frame.OnGround); // native grace
+            Assert.True(lease.TryMeasure(out var frame) && frame.OnGround);
             Assert.False(kit.TryGroundVelocity(out _));
         }
 
@@ -188,7 +185,7 @@ namespace Volund.Testing.Tests
             Assert.Equal(1, frames[1].ContactCount);
             Assert.Equal(Vector3.UnitY, frames[1].ContactAt(0).Normal);
             Assert.True(frames[1].ContactAt(0).Ground);
-            Assert.Equal(0f, frames[1].Velocity.Y); // the ground stopped it
+            Assert.Equal(0f, frames[1].Velocity.Y);
         }
 
         [Fact]
@@ -202,7 +199,7 @@ namespace Volund.Testing.Tests
             Assert.Equal(new[] { MotionEnd.Released }, ends);
             Assert.False(kit.Controls);
             Assert.Equal(3, steps);
-            Assert.True(kit.Player.UseGravity); // gravity back after a controller-gravity Drive
+            Assert.True(kit.Player.UseGravity);
         }
 
         [Fact]
@@ -296,7 +293,7 @@ namespace Volund.Testing.Tests
             Vector3 before = kit.Player.Velocity;
             kit.Step();
             Assert.Equal(new[] { MotionEnd.Faulted }, ends);
-            Assert.Equal(before.Y - 20f * 0.02f, kit.Player.Velocity.Y, 3); // nothing written: the Drive was refused
+            Assert.Equal(before.Y - 20f * 0.02f, kit.Player.Velocity.Y, 3);
             Assert.False(kit.TryStart(A, DriveUp, _ => { }, out _));
         }
 
@@ -333,8 +330,8 @@ namespace Volund.Testing.Tests
                 return KitCommand.Drive(Vector3.Zero, BodyMode.ControllerGravity, 0f, FallMode.Vanilla, pose);
             }, _ => { }, out KitLease lease);
             kit.Step(3);
-            Assert.Equal(6f, seen[0].X, 3); // no low-slide Drive yet: full wind
-            float low = poseService ? 4f * 0.5f + 2f * 0.25f : 6f; // without the service the pose is Coasting
+            Assert.Equal(6f, seen[0].X, 3);
+            float low = poseService ? 4f * 0.5f + 2f * 0.25f : 6f;
             Assert.Equal(low, seen[1].X, 3);
             Assert.Equal(low, seen[2].X, 3);
             lease.Dispose();
@@ -358,7 +355,7 @@ namespace Volund.Testing.Tests
             var walker = new MotionKit();
             walker.AddWind(gust, p => new Vector3(4f, 0f, 0f), new KitWindResponse(0.5f, 1f, 0f, 0.5f));
             walker.Step(2);
-            Assert.Equal(2f, walker.Player.Velocity.X, 3); // ground drift: push × GroundSeconds, no easing
+            Assert.Equal(2f, walker.Player.Velocity.X, 3);
         }
     }
 }

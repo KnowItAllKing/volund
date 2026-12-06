@@ -3,7 +3,6 @@ using Volund.Control;
 
 namespace Volund.Tests;
 
-// MotionArbiter forwards Authority's end reason on Verify and post-payment invalid admission, with Closed taking precedence.
 public class MotionAuthorityReasonTests
 {
     private static readonly object Subject = new();
@@ -32,7 +31,6 @@ public class MotionAuthorityReasonTests
     {
         MotionEnd? observed = null;
         var arbiter = new MotionArbiter(null, null) { Authority = _ => MotionEnd.OwnershipLost };
-        // Admit while Authority returns null, then flip both Closed and Authority.
         bool allow = true;
         arbiter.Authority = _ => allow ? null : MotionEnd.OwnershipLost;
         Assert.Equal(Admission.Admitted, arbiter.TryStart(Subject, S("a"), r => observed = r, null, out var lease));

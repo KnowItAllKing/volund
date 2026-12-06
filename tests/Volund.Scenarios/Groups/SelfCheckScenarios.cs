@@ -9,12 +9,6 @@ using Volund.Scenarios.Framework;
 
 namespace Volund.Scenarios.Groups
 {
-    /// <summary>
-    /// The scenario parts of the client and server self-check gate in docs/releasing.md: the self-check report and service
-    /// states read as a mod reads them (the public API and the report file), on a client or host and, through a server
-    /// query, on the dedicated server; and one creature hit on the test character with health available. The rest of
-    /// the gate (boot runs, compare-live, the offline entry counts) is the tester's: see README.md.
-    /// </summary>
     public sealed class SelfCheckScenarios : ScenarioGroup
     {
         private const string AssetHolder = "body.location-asset-holder";
@@ -22,7 +16,6 @@ namespace Volund.Scenarios.Groups
 
         private static ServerQuery s_report;
 
-        // The dedicated server's reading before its first client joined, refreshed each second until then.
         private static ServerReading s_beforeJoin;
         private static float s_nextReading;
         private static int s_zoneSystemFrame = -1;
@@ -40,13 +33,6 @@ namespace Volund.Scenarios.Groups
             r.EveryFrame("dedicated server before its first client", WatchServerBeforeJoin);
         }
 
-        // ---------------------------------------------------------------- client or host
-
-        /// <summary>
-        /// releasing.md, gate steps 2 and 4: role client (joined) or host (single player), zero deferred, no entry missing,
-        /// changed or in error, every entry ok or awaiting a scenario, the asset-holder entry ok with its resolved-at line
-        /// kept, health available, and the report's role agreeing with the log's.
-        /// </summary>
         private static IEnumerator Report(TestContext ctx)
         {
             string expected = HarnessMode.ClientOfServer ? "client" : "host";
@@ -55,8 +41,6 @@ namespace Volund.Scenarios.Groups
             SelfCheckReport report = null;
             string problem = null;
             float nextRead = 0f;
-            // Volund classifies the role once the local player has spawned, and finishes deferred probes later still
-            // (src/Volund/Game/Probes.cs), rewriting the report each time: read it twice a second until both are done.
             yield return Waits.Until(ctx, () =>
             {
                 if (Time.realtimeSinceStartup < nextRead) return false;
@@ -81,16 +65,11 @@ namespace Volund.Scenarios.Groups
             AssertAssetHolder(ctx, report.Find(AssetHolder)?.Status, LogFile.LastContaining(AssetHolder + " resolved at"));
 
             string logRole = null, line = null;
-            // BepInEx flushes its log file every two seconds (BepInEx DiskLogListener): wait for the line.
             yield return Waits.Until(ctx, () => (logRole = SelfCheckReport.RoleInLog(out line)) == report.Role, 10f,
                 $"the latest 'Volund self-check' line in {LogFile.RelativePath} names role {report.Role}");
             ctx.Log("log: " + (line ?? "(none)"));
         }
 
-        /// <summary>
-        /// releasing.md, gate step 2: a creature hits the client-owned test character once; one HP loss, no health hook
-        /// fault in the log, and the report lists health as available.
-        /// </summary>
         private static IEnumerator CreatureHit(TestContext ctx)
         {
             using (var scope = Scope.Open(ctx))
@@ -113,7 +92,6 @@ namespace Volund.Scenarios.Groups
 
                 yield return Waits.Until(ctx, () => damage.Count > 0, 5f, "the creature's hit is applied to the test character");
                 if (damage.Count == 0) yield break;
-                // One hit was sent: a second HP loss in the next second would be the library applying it twice.
                 yield return Waits.Never(ctx, () => damage.Count > 1, 1f, "no second HP loss follows");
 
                 var hit = damage.Entries[0];
@@ -134,14 +112,6 @@ namespace Volund.Scenarios.Groups
             }
         }
 
-        // ---------------------------------------------------------------- dedicated server
-
-        /// <summary>
-        /// releasing.md, gate step 1, read on the dedicated server as it was before the first client joined: role dedicated
-        /// server, no entry deferred, missing, changed or in error, every not-applicable entry an animator parameter with
-        /// the dedicated-server detail, every service available, the asset-holder entry ok with its line kept, and the
-        /// report's role agreeing with the log's.
-        /// </summary>
         private static IEnumerator ServerReport(TestContext ctx)
         {
             ServerReply reply = null;
@@ -187,11 +157,6 @@ namespace Volund.Scenarios.Groups
             };
         }
 
-        /// <summary>
-        /// On a dedicated server: once its world has started (a frame after ZoneSystem exists: ZoneSystem.Start logs
-        /// "Zonesystem Start", ZoneSystem.cs:685-687) and while no peer is connected (ZNet.GetPeers, ZNet.cs:2898), keep
-        /// the latest reading, once a second; the first peer freezes it.
-        /// </summary>
         private static void WatchServerBeforeJoin()
         {
             if (s_joined || !Observe.IsDedicated) return;
@@ -236,15 +201,12 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        // ---------------------------------------------------------------- shared
-
         private static void AssertNoFailedEntries(TestContext ctx, SelfCheckReport report)
         {
             foreach (string count in new[] { "deferred", "missing", "changed", "error" })
                 ctx.AssertEqual(report.Count(count), 0L, $"{count} entries");
         }
 
-        /// <summary>The asset-holder entry is ok; its resolved-at line is kept in the scenario's log, with where it resolved.</summary>
         private static void AssertAssetHolder(TestContext ctx, string status, string line)
         {
             ctx.AssertEqual(status, "ok", $"the {AssetHolder} entry");

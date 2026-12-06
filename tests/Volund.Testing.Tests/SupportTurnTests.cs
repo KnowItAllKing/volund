@@ -11,8 +11,6 @@ public class SupportTurnTests
     private static Vector3 Axis(float degrees) => Vector3.Transform(Vector3.UnitZ,
         Quaternion.CreateFromAxisAngle(Vector3.UnitY, degrees * MathF.PI / 180));
 
-    // A cylindrical rock behind the foot. Its nearest point on every swept capsule in
-    // this setup is on the path of the rounded sole (the remainder extends away from it).
     private static bool HitsRock(Vector3 sole, Vector3 travel, float radius, float z)
     {
         var center = Vector3.UnitZ * z;
@@ -35,7 +33,7 @@ public class SupportTurnTests
             Assert.True(radius > BodyRadius + .01f);
             return TurnContactsKit.Support;
         };
-        var end = Axis(faceDegrees - 5); // The displayed body trails the measured face by five degrees.
+        var end = Axis(faceDegrees - 5);
         Assert.Equal(SurfaceRefusal.None, kit.CheckDisplayTurn(default, Axis(-5), new(.012f, 0, 0), end, Skin));
         Assert.True(paddedContacts > 0);
     }

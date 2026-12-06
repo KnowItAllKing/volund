@@ -130,13 +130,6 @@ namespace Volund
 
 namespace Volund.Game
 {
-    /// <summary>
-    /// The wind service. Walking: an UpdateWalking prefix samples every source for the local player before the game's
-    /// walking starts, each sample through its wrapper and followed by the decision (Volund open, the player still this
-    /// machine's own); a failed decision refuses the walking update. The ApplyGroundForce postfix of the same tick then
-    /// applies only what the prefix cached (no consumer code runs there). Frames: <see cref="Sample{TState}"/>, with the
-    /// caller's decision after each source.
-    /// </summary>
     internal static class WindDriver
     {
         private static readonly GameStaticField<Player> s_localPlayer = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
@@ -164,7 +157,6 @@ namespace Volund.Game
             ServiceStates.Changed += OnStatusChanged;
             s_usable = Api.IsUsable(ServiceNames.Wind);
             if (headless || !s_usable) return;
-            // After the motion service's prefix (normal priority), so a tick it refused or drove is not sampled again.
             s_walkingHook = Hooks.Prefix(ServiceCatalog.Wind, MotionDependencies.UpdateWalking,
                 AccessTools.Method(typeof(WindDriver), nameof(UpdateWalkingPrefix)), Priority.Low);
             s_groundForceHook = s_walkingHook == null ? null : Hooks.Postfix(ServiceCatalog.Wind, MotionDependencies.ApplyGroundForce,
@@ -198,7 +190,6 @@ namespace Volund.Game
                 VolundPlugin.LogInfo($"Volund wind: source {source} registered.");
                 return handle;
             }
-            // From inside a callback (another source's sample, a step): added when it returns, unless unloading by then.
             Guard.DeferRegistration(() =>
             {
                 if (!handle.IsActive || s_closed) return;
@@ -216,20 +207,14 @@ namespace Volund.Game
 
         private static readonly WindFactors s_factors = new WindFactors();
 
-        /// <summary>One slot per registered source, resized when registrations change (never per tick).</summary>
         internal static WindContribution[] Buffer { get; private set; } = new WindContribution[0];
 
         private static void ResizeBuffer()
         {
             if (Buffer.Length != s_sources.Count) Buffer = new WindContribution[s_sources.Count];
-            // The walking path's scratch storage grows here, never during a physics tick (a new array: a cached one keeps its samples).
             s_walk.EnsureCapacity(s_sources.Count);
         }
 
-        /// <summary>
-        /// Drops per-player factors whose player object no longer exists, whether or not it ever held a lease. Runs
-        /// every frame from the plugin, independently of the motion service; one length test when there are none.
-        /// </summary>
         internal static void SweepRegistrations()
         {
             if (s_factors.Count == 0 || Guard.InCallback) return;
@@ -237,10 +222,6 @@ namespace Volund.Game
             if (removed > 0) VolundPlugin.LogInfo($"Volund wind: {removed} per-player factor(s) dropped with their player.");
         }
 
-        /// <summary>
-        /// Provider unload (applied by the guard after any running callback): no more sampling; every source handle is
-        /// switched off and the source set emptied; every per-player factor goes.
-        /// </summary>
         internal static void ShutdownNow()
         {
             s_closed = true;
@@ -281,17 +262,6 @@ namespace Volund.Game
             });
         }
 
-        /// <summary>
-        /// Samples every active source at <paramref name="position"/>, each through its wrapper and followed by the
-        /// decision (<paramref name="decide"/> on <paramref name="state"/>, and no pending shutdown). Writes each
-        /// contribution into <paramref name="into"/> (when given, as far as it holds); <paramref name="count"/> is how
-        /// many were written. Stops at the first failed decision and returns false (later sources are not called).
-        /// </summary>
-        /// <remarks>
-        /// With <paramref name="lowProfile"/> (a driven player in <see cref="MotionPose.LowSlide"/>) each contribution
-        /// is scaled by its source's <see cref="WindResponse.CrouchFactor"/>, as walking does for a crouching player: the
-        /// low slide presents the crouched profile to the wind, although the player is not sneaking.
-        /// </remarks>
         internal static bool Sample<TState>(Player player, Vector3 position, WindContribution[] into, Func<TState, bool> decide, TState state,
             out Vector3 sum, out int count, bool lowProfile = false)
         {
@@ -316,7 +286,6 @@ namespace Volund.Game
             return go;
         }
 
-        /// <summary>The public sum (<see cref="Wind.SampleAt"/>): never from inside a callback; zero when a decision stops it.</summary>
         internal static Vector3 SampleAt(Player player, Vector3 position)
         {
             if (Guard.InCallback || Guard.ShutdownPending) return Vector3.zero;
@@ -335,21 +304,15 @@ namespace Volund.Game
             return go;
         }
 
-        // ------------------------------------------------------------------ walking: sampled in the prefix, applied in the postfix
-
-        /// <summary>The walking response per source (drift on the ground, push in the air), sampled by the prefix, kept with its snapshot.</summary>
         private static readonly WalkCache<Player, RankedSet<WindSource>.Entry, Vector3> s_walk = new WalkCache<Player, RankedSet<WindSource>.Entry, Vector3>();
         private static bool s_walkCrouching, s_walkOnGround;
 
-        // The tick being sampled, for the cached sample delegate (no allocation per tick).
         private static Player s_ctxPlayer;
         private static Vector3 s_ctxCenter;
         private static bool s_ctxCalm;
 
-        /// <summary>The decision after each walking sample: the wind service open and the player still this machine's own.</summary>
         private static readonly Func<Player, bool> s_walkDecide = p => s_usable && !s_closed && MotionDriver.Writable(p);
 
-        /// <summary>After a fault in Volund's own sampling: the game walks (without wind) for a player still this machine's own.</summary>
         private static readonly Func<Player, bool> s_mayWalkAfterFault = p => !Guard.ShutdownPending && !s_closed && MotionDriver.Writable(p);
 
         private static readonly WalkCache<Player, RankedSet<WindSource>.Entry, Vector3>.SampleOne s_sampleOne =
@@ -368,13 +331,11 @@ namespace Volund.Game
             s_walk.Invalidate();
             if (s_sources.Count == 0 || !s_usable || s_closed) return true;
             if (!ReferenceEquals(__instance, s_localPlayer.Get())) return true;
-            // The motion service refused this tick or a controller drove it: the game's walking does not run.
             if (MotionDriver.WalkingSkipped(__instance)) return true;
             var p = (Player)__instance;
             try
             {
                 s_ctxPlayer = p;
-                // Calm only where no wind source can mean a push; whether a ship's deck is exposed is the source's to say.
                 s_ctxCalm = s_isTeleporting.Call(p) || s_isAttached.Call(p) || s_inIntro.Call(p);
                 s_ctxCenter = s_centerPoint.Call(p);
                 s_walkCrouching = s_isCrouching.Call(p);
@@ -391,7 +352,6 @@ namespace Volund.Game
             {
                 s_ctxPlayer = null;
             }
-            // A sample left the player in a state the game's walking must not run in: refuse the update.
             MotionDriver.RefuseTick(__instance);
             return false;
         }
@@ -412,7 +372,6 @@ namespace Volund.Game
             }
         }
 
-        /// <summary>Applies what the prefix sampled (no consumer code runs here).</summary>
         private static void ApplyCached(Player p, RankedSet<WindSource>.Entry[] sources, Vector3[] pushes, ref Vector3 velocity)
         {
             float dt = Time.fixedDeltaTime;
@@ -443,7 +402,6 @@ namespace Volund.Game
                 if (push == Vector3.zero || onGround) continue;
                 Rigidbody body = s_body.Get(p);
                 if (body == null) continue;
-                // Airborne: the game leaves the body's momentum alone, so push it directly, up to the air drift speed.
                 w.AirTicks++;
                 float a = push.magnitude;
                 Vector3 dir = push / a;

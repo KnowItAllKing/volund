@@ -99,7 +99,7 @@ public class NetKitTests
         var frame = Convert.FromBase64String(kit.Trace.Last().Data);
         System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(frame.AsSpan(1), b.Peer);
         kit.Transmit(a, kit.Server.Peer, frame.ToArray());
-        frame[0] = 4; // Only a server can send a stamped delivery.
+        frame[0] = 4;
         kit.Transmit(a, kit.Server.Peer, frame);
         kit.Step();
         Assert.Equal(2, messages.Count);
@@ -184,7 +184,6 @@ public class NetKitTests
         Assert.Equal(new bool?[] { false, true, null }, answers);
     }
 
-    // An unguarded server may hold an admin list a client sent it, so no remote connection is an admin then.
     [Fact]
     public void WithoutTheAdminListGuardNoRemoteConnectionIsAnAdmin()
     {

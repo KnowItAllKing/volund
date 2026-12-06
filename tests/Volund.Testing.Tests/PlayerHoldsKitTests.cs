@@ -32,11 +32,11 @@ namespace Volund.Testing.Tests
         }
 
         [Theory]
-        [InlineData(float.MaxValue, float.MaxValue, 0f, 0f)]          // overflow, then zero: zero, never NaN
-        [InlineData(float.MaxValue, float.MaxValue, 1e-38f, 4f)]       // above the cap after the small factor too
-        [InlineData(float.MaxValue, 1e-38f, 1f, 3.40282347f)]          // exact below the cap, no intermediate infinity
-        [InlineData(1e-30f, 1e-30f, 1e-30f, 0f)]                       // underflow to zero, finite
-        [InlineData(float.Epsilon, float.MaxValue, 1f, 4.7683713e-07f)] // the smallest positive factor, exact
+        [InlineData(float.MaxValue, float.MaxValue, 0f, 0f)]
+        [InlineData(float.MaxValue, float.MaxValue, 1e-38f, 4f)]
+        [InlineData(float.MaxValue, 1e-38f, 1f, 3.40282347f)]
+        [InlineData(1e-30f, 1e-30f, 1e-30f, 0f)]
+        [InlineData(float.Epsilon, float.MaxValue, 1f, 4.7683713e-07f)]
         public void ExtremeFactorsComposeToAFiniteCappedProduct(float x, float y, float z, float expected)
         {
             var kit = new PlayerHoldsKit();
@@ -120,7 +120,7 @@ namespace Volund.Testing.Tests
             kit.PressCrouch();
             Assert.False(kit.Latched);
             Assert.True(claim.TryTakePress(out bool first));
-            Assert.False(first); // airborne at the press, whatever the state when it is read
+            Assert.False(first);
             Assert.True(claim.TryTakePress(out bool second));
             Assert.True(second);
             Assert.False(claim.TryTakePress(out _));
@@ -143,8 +143,8 @@ namespace Volund.Testing.Tests
             int n = 0;
             bool last = false;
             while (claim.TryTakePress(out bool grounded)) { n++; last = grounded; }
-            Assert.Equal(8, n);      // bounded: the oldest went first
-            Assert.False(last);      // the newest press (i = 99, airborne) is kept
+            Assert.Equal(8, n);
+            Assert.False(last);
         }
 
         [Fact]
@@ -185,7 +185,7 @@ namespace Volund.Testing.Tests
             using var sneak = kit.SuppressSneak(A);
             var jump = kit.ClaimJump(A);
             Assert.False(kit.Sneaking(nativeCrouch: true));
-            Assert.Equal("jump", kit.PressGuardJump()); // before any Drive: the claim is taken at admission
+            Assert.Equal("jump", kit.PressGuardJump());
             jump.Dispose();
             Assert.Equal("dodge", kit.PressGuardJump());
             Assert.False(kit.Sneaking(nativeCrouch: true));

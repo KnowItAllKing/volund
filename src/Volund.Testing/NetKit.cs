@@ -163,10 +163,6 @@ namespace Volund.Testing
             }
         }
 
-        // Game mode. Valheim 1.0.32; line numbers are client decompile / dedicated server decompile.
-        // ZSteamSocket.GetSendQueueSize (342 / 346) adds m_cbSentUnackedReliable (357 / 361): a sent byte stays in the
-        // queue until acknowledged. RegisterGlobalCallbacks (79, 82-83 / 79, 82-83) fixes SendRateMin and SendRateMax
-        // at 153,600 B/s.
         private const int PacketBytes = 1200;
         private readonly Queue<(double At, int Bytes)> unsent = new Queue<(double, int)>();
         private readonly Queue<(double At, int Bytes)> unacked = new Queue<(double, int)>();
@@ -193,7 +189,6 @@ namespace Volund.Testing
             unsentBytes += bytes;
         }
 
-        // Adds bytes the server sent on this socket. Returns the earliest arrival time for a frame in the game mode.
         internal double AddSent(int bytes)
         {
             if (!Game)
@@ -207,7 +202,6 @@ namespace Volund.Testing
             return Math.Max(wireFree, now) + unsentBytes / drainBytesPerSecond + kit.RoundTrip / 2;
         }
 
-        // Sends unsent bytes at the send rate in packets and removes acknowledged ones, up to the given kit time.
         internal void AdvanceSocket(double now)
         {
             if (!Game || drainBytesPerSecond <= 0) return;
@@ -228,20 +222,13 @@ namespace Volund.Testing
             while (unacked.Count > 0 && unacked.Peek().At <= now) queuedBytes -= unacked.Dequeue().Bytes;
         }
 
-        // ZDOMan.SendZDOs (1060-1126 / 1043-1109), called with flush false.
         internal void SyncCheck(double at)
         {
-            // CreateSyncList finds nothing to send once the backlog is gone (1073-1076 / 1056-1059).
             if (syncBacklogBytes <= 0) return;
             SyncChecks++;
-            // No send above 10,240 bytes (1063 / 1046), nor with less than 2,048 bytes of room (1067-1068 / 1050-1051):
-            // so a send only at or below 8,192.
             if (queuedBytes > SyncRefillTarget) return;
             int room = SyncRefillTarget - queuedBytes;
             if (room < SyncMinimumRoom) return;
-            // The package starts with the invalid-sector count (4 bytes) and writes objects while its size is at most
-            // the room, testing before each object (1099 / 1082): it can pass the room by one whole object. Then the
-            // terminating ZDOID (12 bytes) and the RPC's method hash and package length (8 bytes, ZRpc.Invoke).
             int size = 4, taken = 0;
             while (size <= room && taken < syncBacklogBytes)
             {
@@ -251,7 +238,6 @@ namespace Volund.Testing
             }
             syncBacklogBytes -= taken;
             SyncPackages++;
-            // m_rpc.Invoke("ZDOData") (1123 / 1106) queues the package on the socket.
             Enqueue(at, size + 12 + 8);
         }
 
@@ -262,7 +248,6 @@ namespace Volund.Testing
             QueuedBytes += add;
             syncBacklogBytes -= add;
         }
-        // The instant mode: refills the moment the queue reaches 8,192 and drains with no acknowledgement delay.
         internal void AdvanceQueue(float seconds)
         {
             if (Game || drainBytesPerSecond <= 0 && syncBacklogBytes <= 0) return;
@@ -331,8 +316,9 @@ namespace Volund.Testing
     /// <summary>One endpoint running the production peer protocol.</summary>
     public sealed partial class KitMachine
     {
-        private sealed class Adapter : IPeerTransport
+        private sealed class Adapter : IPeerTransport, IPeerIdentities
         {
+            public bool Identify(long peer, out PeerIdentity who) => machine.TryIdentify(peer, out who);
             private readonly KitMachine machine;
             internal Adapter(KitMachine machine) { this.machine = machine; }
             public double Now => machine.kit.Elapsed;
@@ -403,6 +389,15 @@ namespace Volund.Testing
         {
             add => Protocol.Listen(false, value, true);
             remove => Protocol.Listen(false, value, false);
+        }
+        /// <summary>On the server, as <c>Peers.IdentityChanged</c>: a ready client's <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/>
+        /// read once a second and raised on this machine's update when it differs from the last one raised, nothing for a
+        /// connection until its player ID has been non-zero once. Here the player ID changes as the client's character
+        /// arrives, respawns (<see cref="NetKit.Respawn"/>) or relogs.</summary>
+        public event Action<PeerConnection, PeerIdentity> IdentityChanged
+        {
+            add => Protocol.ListenIdentity(value, true);
+            remove => Protocol.ListenIdentity(value, false);
         }
         /// <summary>Excess relays dropped for their destinations.</summary>
         public long RelayDrops => Protocol.RelayDrops;
@@ -524,7 +519,6 @@ namespace Volund.Testing
         {
             var other = kit.Clients.FirstOrDefault(c => c.Connected && c.Peer == peer);
             if (this != kit.Server || other == null) { identity = default; return false; }
-            // PeerNetwork.Identify: the player ID on the character this connection owns, else 0.
             identity = new PeerIdentity(peer, other.PlatformUser, other.ReportedPlatformUser,
                 other.Backend, other.ServerCharacterPlayerId, other.ReportedCharacter);
             return true;
@@ -657,10 +651,8 @@ namespace Volund.Testing
         private readonly int syncPeers;
         private readonly bool libraryFirst;
         private double syncCarry, deferredFrame = -1;
-        // The server's hook before the object sync's per-peer check (PeerNetwork.BeforeObjectSync in the game).
         private readonly ObjectSyncFlush syncFlush = new ObjectSyncFlush(null);
         private static readonly Func<KitMachine, long> SyncPeerOf = client => client.Peer;
-        // Tests switch the hook off to show the lock-out it prevents.
         internal bool SyncFlushOff { get; set; }
         private float syncTimer;
         private int nextSyncPeer = -1;
@@ -682,8 +674,6 @@ namespace Volund.Testing
         private void RestartFromSave()
         {
             var online = Clients.Where(c => c.Connected).ToArray();
-            // The process ends: kept frames go with the session, as PeerNetwork.Stop -> PeerProtocol.Shutdown -> Reset
-            // drops them in the game, before the clients' connections are seen to close.
             Server.Protocol.DropAllKept(KeptDropReason.SessionEnded);
             foreach (var c in online) Disconnect(c);
             Server.CloseRecordScopes();
@@ -754,7 +744,6 @@ namespace Volund.Testing
             RoundTripJitter = options.RoundTripJitterSeconds;
             clockRandom = random = unchecked((uint)seed);
             Server = new KitMachine(this, nextPeer, options.ServerVersion) { Connected = true };
-            // Dedicated Game.FixedUpdate, line 674, pins the reference position outside the world.
             if (DedicatedServer) Server.ReferencePosition = new System.Numerics.Vector3(1000000, 0, 1000000);
             Server.Clock.Observe();
             Server.Protocol.Local = Server.Protocol.Server = Server.Peer;
@@ -812,7 +801,6 @@ namespace Volund.Testing
             client.CharacterGone = false;
             client.ForgetHealthMemory();
             foreach (var record in objects.Values.Where(o => o.Loaded(client) != null).ToArray()) Unload(client, record);
-            // ZDOMan.RemoveOrphanNonPersistentZDOS: client 1458-1470, dedicated 1441-1453.
             foreach (var record in objects.Values.Where(o => !o.Persistent && o.OwnerSeenBy(Server) != Server.Peer &&
                 !Clients.Any(c => c.Connected && c.Peer == o.OwnerSeenBy(Server))).ToArray()) DestroyRecord(record);
             updates.RemoveAll(u => u.From == client || u.To == client);
@@ -843,7 +831,6 @@ namespace Volund.Testing
             {
                 down.QueuedBytes = 0;
                 down.StartSyncRefill(joinSyncBytes, queueDrainBytesPerSecond);
-                // ZRoutedRpc.RouteRPC and ZRpc.Invoke queue on the socket with no size check.
                 if (joinRoutedBytes > 0) down.AddSent(joinRoutedBytes);
             }
             foreach (var record in objects.Values) QueueOwner(record, Server, client);
@@ -996,7 +983,6 @@ namespace Volund.Testing
             if (guardViolation) throw new InvalidOperationException("A handler ran outside the callback guard.");
         }
 
-        // Let a replacement connection finish its handshake before the next service update.
         internal void StepTransport(float seconds = .02f)
         {
             if (!(seconds > 0) || float.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
@@ -1033,9 +1019,6 @@ namespace Volund.Testing
             }
         }
 
-        // Runs the server frames that fall in this step, each after the sockets have advanced to its time. The library
-        // updates at the end of the step: by default after the frame that ends there, so a check in that frame goes
-        // first; with LibraryUpdatesFirst that frame's check runs after the library's update.
         private void AdvanceWorldSync(float seconds)
         {
             syncCarry += seconds;
@@ -1052,11 +1035,6 @@ namespace Volund.Testing
                 if (client.Connected) Link(Server, client).AdvanceSocket(Elapsed);
         }
 
-        // ZNet.Update (1248 / 1199) calls ZDOMan.Update (1260 / 1211) every frame, which calls SendZDOToPeers2 (871 / 854).
-        // SendZDOToPeers2 (889-914 / 872-897): the timer counts every frame; while no peer is due it waits for the timer to
-        // pass 0.05 s (898 / 881, strictly greater), resets it and returns; then it checks one peer per frame in list
-        // order. A cycle is the N check frames plus the frames until the timer, counted from its reset, passes 0.05 s:
-        // max(3, N + 1) frames at 50 fps.
         private void SyncFrame(double at)
         {
             int real = 0;
@@ -1073,13 +1051,9 @@ namespace Volund.Testing
                 }
                 return;
             }
-            // ZDOMan.AddPeer appends, so peers without a kit machine (joined earlier) come first, then clients by join.
             if (nextSyncPeer >= extra && nextSyncPeer < count)
             {
                 var client = Clients.Where(c => c.Connected).OrderBy(c => c.JoinOrder).ElementAt(nextSyncPeer - extra);
-                // The server's prefix on SendZDOs offers this peer's kept frames first, so they take queue room ahead of
-                // the check in the same frame. Only where the kit models the socket (a send rate): a fixed queue does not
-                // count sent bytes, so a second flush in the same step would see room the game's queue no longer has.
                 var down = Link(Server, client);
                 if (!SyncFlushOff && down.DrainBytesPerSecond > 0) syncFlush.Before(Server.Protocol, SyncPeerOf, client);
                 down.SyncCheck(at);

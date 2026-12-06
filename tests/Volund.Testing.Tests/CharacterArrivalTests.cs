@@ -4,8 +4,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// The server reads a client's player ID from that client's character, which reaches it in world sync some time after
-// the client joins or respawns. Until then the connection is identified with player ID 0.
 public class CharacterArrivalTests
 {
     private static readonly Source Source = new("example.arrival", "records");
@@ -52,7 +50,6 @@ public class CharacterArrivalTests
         Assert.Equal(client.ReportedPlayerId, Reported(kit, client));
     }
 
-    // The old character's removal travels on the same link: while it is held, the server still reads the old ID.
     [Fact]
     public void ARespawnBehindAHeldLinkKeepsTheOldCharacter()
     {
@@ -74,7 +71,6 @@ public class CharacterArrivalTests
         Assert.Equal(first + 7, Reported(kit, client));
     }
 
-    // Death, the respawn screen and a respawn: the connection stays identified; only its player ID reads 0.
     [Fact]
     public void ADeadClientIsStillIdentifiedUntilItsNewCharacterArrives()
     {
@@ -108,7 +104,6 @@ public class CharacterArrivalTests
         Assert.Equal(first + 7, Reported(kit, client));
     }
 
-    // No 1.0.32 client sends "PlayerID", and the server never reads its field: without an owned character the ID is 0.
     [Fact]
     public void ThePlayerIdCallChangesNothing()
     {
@@ -148,7 +143,6 @@ public class CharacterArrivalTests
         Assert.Equal(player, Reported(kit, client));
     }
 
-    // Every record path refuses or answers "missing" for player 0, and answers for the player once the character is in.
     [Fact]
     public void RecordPathsWaitForTheCharacter()
     {
@@ -171,8 +165,6 @@ public class CharacterArrivalTests
         Assert.Equal(LatchState.Claimed, Latch(kit, scope));
     }
 
-    // The server pushes a record when it changes, not when its player's character arrives. A client told "missing"
-    // during the window is not told otherwise: it asks again.
     [Fact]
     public void AMissingAnswerFromTheWindowIsNotCorrectedByAPush()
     {

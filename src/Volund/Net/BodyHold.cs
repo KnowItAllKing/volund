@@ -146,7 +146,9 @@ namespace Volund
         public Guid HoldId { get; }
         /// <summary>Operation status.</summary>
         public HoldOutcomeKind Kind { get; }
-        /// <summary>Reason supplied by the server or local requester.</summary>
+        /// <summary>Reason supplied by the server or local requester. When this machine's hold service stops, its open
+        /// tickets end with "Body hold service stopped", or "Scope closed during payment" for one whose payment callback
+        /// was running. Decide on <see cref="Kind"/>, not on the text.</summary>
         public string Reason { get; }
         /// <summary>Original expiry, or zero before commitment.</summary>
         public double Deadline { get; }
@@ -184,8 +186,9 @@ namespace Volund
         /// start receipt, and the server's reply to the payer is <see cref="HoldOutcomeKind.Ended"/>. False when it ended
         /// before that point: the reply is <see cref="HoldOutcomeKind.Aborted"/>, and a payer that had paid is refunded.
         /// This is the server's decision, and the payer applies it when that reply arrives. When the server's own hold service
-        /// stops or its session ends while the operation is live, no reply is sent: the payer then settles by its own cutoff,
-        /// and this flag is the server's view only.</summary>
+        /// closes while the operation is live, the server attempts one unkept reply to the payer's current connection while
+        /// the peer channel is usable, possibly after a short outage has cleared; a session reset sends none. Without the reply
+        /// the payer settles by its own cutoff at the latest, and this flag is the server's view only.</summary>
         public bool PayerCharged { get; }
     }
 
@@ -200,7 +203,6 @@ namespace Volund
         internal readonly ConsumerAction<HoldOutcome> Refund, Outcome;
         internal bool Attempted, Paying, Paid, Committed, Releasing;
         internal double Next, ConfirmBy;
-        // Monotonic time by which a committed hold must have ended on the server: what it had left at commit, plus C.
         internal double EndBy;
         /// <summary>Original operation ID.</summary>
         public Guid Id => Frame.Id;

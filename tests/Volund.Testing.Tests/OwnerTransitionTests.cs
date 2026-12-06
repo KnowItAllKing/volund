@@ -6,7 +6,6 @@ using Volund.Testing;
 
 namespace Volund.Tests;
 
-// Exercise the decoded state machine independently of transport validation and requester-side limits.
 public class OwnerTransitionTests
 {
     private static readonly Source Key = new("fixture", "transition");
@@ -66,7 +65,6 @@ public class OwnerTransitionTests
         var sender = Owner;
         if (change == "sender") sender = k.Clients[2];
         if (change == "token") m.Token = Guid.NewGuid();
-        // A new connection with the same peer number can be current before the listener's next sweep.
         if (change == "generation") t.Owner = new PeerConnection(valid.Peer, valid.Generation - 1, valid.Scope);
         Input(Caller, sender, m);
         Assert.Empty(ends);
@@ -121,7 +119,7 @@ public class OwnerTransitionTests
         Input(k.Server, Caller, verdict);
         Assert.Single(Table(k.Server, "routes"));
         k.Elapsed += 1; Input(k.Server, Owner, verdict);
-        Assert.Single(Table(k.Server, "routes")); // Expired traffic cannot complete this route ahead of Update.
+        Assert.Single(Table(k.Server, "routes"));
         k.Step(); Assert.Empty(Table(k.Server, "routes"));
     }
 
@@ -263,7 +261,6 @@ public class OwnerTransitionTests
     {
         k.OwnerSyncDelay = .6;
         foreach (var c in k.Clients) { k.Link(c, k.Server).Delay = .03; k.Link(k.Server, c).Delay = .03; }
-        // The former owner observes relinquishment immediately; replication to its replacement can lag too.
         k.Handoff(body, Caller, Owner); k.Load(Caller, body);
         int runs = 0; Caller.Requests.Handle(Key, _ => { runs++; return OwnerVerdict.Admit(); });
         var answers = new List<OwnerAnswer>();
@@ -379,7 +376,7 @@ public class OwnerTransitionTests
         Owner.Requests.Handle(Key, _ => { handled = true; socket.QueuedBytes = 9000; return OwnerVerdict.Admit(); });
         var ends = new List<OwnerAnswer>(); var answers = new List<OwnerAnswer>(); var t = Pending(answers, ends.Add);
         Assert.True(k.RunUntil(() => handled, 1));
-        k.Step(); // The server now holds the final answer while its socket is busy.
+        k.Step();
         k.Relog(Owner, Owner.Peer);
         Assert.True(k.RunUntil(() => Caller.Protocol.Connection(Owner.Peer).Peer == Owner.Peer &&
             Caller.Protocol.Connection(Owner.Peer) != old, 1));
@@ -421,7 +418,6 @@ public class OwnerTransitionTests
         var other = Request(); other.Op = OwnerOp.Final; Post(Caller, other, until);
         Assert.Equal(257, Table(k.Server, "outbox").Count);
         int reads1 = first.QueueReads, reads2 = second.QueueReads;
-        // An unencodable sentinel proves a full queue never serializes even the first retained frame.
         notices[0].Reason = new string((char)0xd800, 1);
         k.Server.Requests.Router.Update();
         Assert.Equal(reads1 + 1, first.QueueReads);
@@ -538,7 +534,6 @@ public class OwnerTransitionTests
         var identities = new List<PeerIdentity>();
         Caller.Requests.Handle(Key, r => { identities.Add(r.From); return OwnerVerdict.Admit(); });
         long first = Caller.ReportedPlayerId;
-        // The server republishes a changed identity to its client at most once a second.
         Assert.True(k.RunUntilServerHasCharacter(Caller));
         k.RunUntil(() => false, 1.1f);
         void Submit()

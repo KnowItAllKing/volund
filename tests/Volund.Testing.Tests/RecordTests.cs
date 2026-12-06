@@ -104,7 +104,6 @@ public class RecordTests
         Assert.Empty(s.Subjects);
         Assert.Equal(RecordWrite.Applied, s.TryApply(World, Grant, _ => new byte[16384]));
         var client = kit.Clients[0];
-        // Each new character reaches the server in the next step.
         kit.CharacterDelay = 0;
         for (int id = 1; id < 4096; id++)
         {
@@ -421,7 +420,6 @@ public class RecordTests
         Assert.Equal(x.Value.Holder, y.Value.Holder);
         Assert.Equal(2, x.Value.RemainingSeconds);
         Assert.InRange(y.Value.RemainingSeconds, 1.5, 2);
-        // The server's own TryLatch here would reserve the key for it (see RecordProtocolBoundaryTests); this race is clients only.
         b.CommitLatch("gate", v => y = v); Steps(kit);
         Assert.Equal(LatchState.Busy, y.Value.State);
         kit.JumpWorldTime(999);
@@ -456,8 +454,8 @@ public class RecordTests
     }
 
     [Theory]
-    [InlineData(9)]  // World UID in the record header.
-    [InlineData(17)] // Server session.
+    [InlineData(9)]
+    [InlineData(17)]
     public void AReplyForAnotherWorldOrSessionCannotFinishAPendingRead(int tagOffset)
     {
         var kit = Network();
@@ -470,7 +468,6 @@ public class RecordTests
         int answers = 0;
         c.RequestWorld(view => { Assert.Equal(91, view!.Value.Bytes[0]); answers++; });
         Steps(kit);
-        // Change one tag in a genuine, otherwise deliverable application reply.
         var good = Convert.FromBase64String(kit.Trace.Last(e => e.Kind == "send" && e.From == kit.Server.Peer && e.To == client.Peer).Data);
         int nameLength = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(good.AsSpan(9));
         var stale = (byte[])good.Clone();

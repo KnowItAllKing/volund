@@ -14,8 +14,6 @@ public class ClientBuildTests
         Assert.Null(ClientBuild.Decide("game", null, Server, Client));
     }
 
-    // With the genuine client build in VolundRefs/game (the MVID baseline.json records), no client-build test may skip.
-    // In CI's layout game/ holds the server build and this holds trivially; the decision above is checked everywhere.
     [Fact]
     public void NothingSkipsWithTheGenuineClientBuild()
     {

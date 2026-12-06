@@ -399,10 +399,8 @@ namespace Volund.Game
                                 info.HasDeparture = true;
                                 _details[i] = info;
                             }
-                            if (departure.ClearsPlayer(info.ClosestNow, p, landing) ||
-                                departure.ClearsPlayer(info.ClosestOnColumn, p, landing) ||
-                                departure.Allows(info.PlayerId, info.PlayerPosition, info.ClosestAtLaunch, info.ClosestNow,
-                                    landing, radius, info.ClosestOnColumn, footprint)) continue;
+                            if (DepartureExemption.Exempts(departure, info.PlayerId, info.PlayerPosition, info.ClosestAtLaunch,
+                                info.ClosestNow, info.ClosestOnColumn, p, landing, radius, footprint)) continue;
                         }
                         if (_trace != null && !_trace.ContainsKey(BodyObstacle.Player))
                             Trace(BodyObstacle.Player, $"player clearance (caster={departure.Player}, player={info.PlayerId}, " +

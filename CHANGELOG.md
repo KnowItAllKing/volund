@@ -20,6 +20,7 @@
 - Testing kit: `TraversalInputKit.Deny(TraversalActions.Build)` still reports a blocked Build but no longer makes `TakeRefusal()` return true, as in a game, where a blocked Build is never reported as a refusal.
 - Testing kit: `ItemsKit` split and merge events name the stack's grid cell as `"x,y"`, as a game does, where they gave its index in the bag's list; the kit's bag is one row, so a stack at cell 3 reports `"3,0"`. `Inventory.Pickup` now raises `Merged` for each stack it adds units to, as a game does.
 - Testing kit: `ItemsKit.Inventory.TryEquip` into an occupied slot raises `Unequipped` for the stack it replaces, then `Equipped`, as a game does. It raised only `Equipped`.
+- Testing kit: `ItemsKit.Inventory.Move` keeps an equipped stack equipped in the same slot and raises no event, as a drag inside the bag does in a game; when a registered equip veto refuses the re-equip, the stack ends unequipped and `Unequipped` is raised under the same identity. `Move` dropped the equipment. `Add`, `Transfer`, `Split` and `Pickup` refuse a cell outside the grid, so `Add` on a full bag returns null where it placed a stack at cell -1.
 
 ## 0.7.1 (Valheim 1.0.32)
 

@@ -77,6 +77,7 @@ namespace Volund.Testing
             public int? SuggestedCell { get; set; }
             private int FreeCell() => SuggestedCell ?? Enumerable.Range(0,Capacity)
                 .Where(pos => !_stacks.Any(s => s.Position == pos)).DefaultIfEmpty(-1).First();
+            private bool InGrid(int cell) => ItemBag.InBounds(cell,0,Capacity,1);
             /// <summary>Whether the simulated local peer owns this object.</summary>
             public bool Owned { get; set; } = true;
             /// <summary>Number of inventory change notifications delivered.</summary>
@@ -92,7 +93,12 @@ namespace Volund.Testing
             /// <summary>Create a stack with the given count at the suggested or next free cell.</summary>
             public Stack Add(int count)
             {
-                var stack = new Stack { Count = count, Position = FreeCell() };
+                int cell = FreeCell();
+                return InGrid(cell) ? Place(count,cell) : null;
+            }
+            private Stack Place(int count, int cell)
+            {
+                var stack = new Stack { Count = count, Position = cell };
                 _stacks.Add(stack);
                 return stack;
             }
@@ -108,20 +114,29 @@ namespace Volund.Testing
             /// <summary>Pass a complete item to another container or peer.</summary>
             public bool Transfer(Stack stack, Inventory destination)
             {
-                if (!Owned || !_stacks.Contains(stack) || destination._stacks.Count >= destination.Capacity) return false;
+                int cell = destination.FreeCell();
+                if (!Owned || !_stacks.Contains(stack) || destination._stacks.Count >= destination.Capacity ||
+                    !destination.InGrid(cell)) return false;
                 _stacks.Remove(stack);
                 var copy = Copy(stack,stack.Count);
-                copy.Position = destination.FreeCell();
+                copy.Position = cell;
                 destination._stacks.Add(copy);
                 return true;
             }
-            /// <summary>Replace the stack instance and transfer tracked item references.</summary>
+            /// <summary>Replace the stack instance and transfer tracked item references and equipment.
+            /// No events, unless an equip veto refuses the re-equip.</summary>
             public Stack Move(Stack stack)
             {
                 int index = _stacks.IndexOf(stack);
                 var replacement = Copy(stack, stack.Count);
+                replacement.Slot = stack.Slot;
                 _session.Follow(stack,replacement);
-                return _stacks[index] = replacement;
+                _stacks[index] = replacement;
+                if (!stack.Equipped) return replacement;
+                if (!_session.Ready || !Owned || _session.MayEquip(replacement.CustomData,replacement.Slot,
+                    schema => schema.Active && Owned && _stacks.Contains(replacement))) replacement.Equipped = true;
+                else _session.Notify(ItemEventKind.Unequipped,replacement,replacement.CustomData,replacement.Slot);
+                return replacement;
             }
             /// <summary>Read the equipped stack in the named slot when locally owned.</summary>
             public Stack Equipped(string slot) => Owned ? _stacks.Find(s => s.Equipped && s.Slot == slot) : null;
@@ -146,10 +161,11 @@ namespace Volund.Testing
             /// <summary>Take the requested units from a stack if its record permits splitting.</summary>
             public Stack Split(Stack stack, int count)
             {
+                int cell = FreeCell();
                 if (!Owned || !_stacks.Contains(stack) || count < 1 || count >= stack.Count || _stacks.Count >= Capacity ||
-                    !_session.Allow(stack.CustomData, null, count)) return null;
+                    !InGrid(cell) || !_session.Allow(stack.CustomData, null, count)) return null;
                 var part = Copy(stack,count);
-                part.Position = FreeCell();
+                part.Position = cell;
                 stack.Count -= count;
                 _stacks.Add(part);
                 _session.Notify(ItemEventKind.Split,part,part.CustomData,Cell(part));
@@ -159,9 +175,10 @@ namespace Volund.Testing
             public bool Pickup(Stack ground)
             {
                 if (!Owned || ground.Count < 1 || _stacks.Contains(ground)) return false;
+                int cell = FreeCell();
                 var plan = new PickupPlan<Stack>(ground.Count,_stacks.Where(s => s.Kind == ground.Kind),
                     s => s.Limit - s.Count,s => _session.Allow(ground.CustomData,s.CustomData,1),
-                    _stacks.Count < Capacity ? ground.Limit : 0);
+                    _stacks.Count < Capacity && InGrid(cell) ? ground.Limit : 0);
                 if (!plan.Fits) return false;
                 var merged = new List<Stack>();
                 while (ground.Count > 0)
@@ -170,7 +187,7 @@ namespace Volund.Testing
                     if (target == null)
                     {
                         var remainder = Copy(ground,ground.Count);
-                        remainder.Position = FreeCell();
+                        remainder.Position = cell;
                         _stacks.Add(remainder);
                         ground.Count = 0;
                     }
@@ -238,7 +255,7 @@ namespace Volund.Testing
                 int size = reader.ReadInt32();
                 for (int i = 0; i < size; i++)
                 {
-                    var stack = Add(reader.ReadInt32());
+                    var stack = Place(reader.ReadInt32(),-1);
                     stack.Kind = reader.ReadString();
                     stack.Position = reader.ReadInt32();
                     stack.Limit = reader.ReadInt32();

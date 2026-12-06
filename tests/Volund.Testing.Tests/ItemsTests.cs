@@ -244,5 +244,48 @@ namespace Volund.Testing.Tests
             Assert.Equal(new[] { (ItemEventKind.Unequipped,first.Identity,"right"),(ItemEventKind.Equipped,second.Identity,"right") },
                 events.Select(e => (e.Kind,e.Identity,e.Slot)).ToArray());
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void MovingAnEquippedStackKeepsItEquippedUnlessTheVetoRefuses(bool veto)
+        {
+            var events = new List<ItemEvent>();
+            bool refuse = false;
+            kit.Session.Register(new Source("sample","worn"),1,out var worn,equip: (value,slot) => !refuse,events: events.Add);
+            bag.Capture(worn,blade,out var before);
+            kit.Session.Commit(Guid.NewGuid(),before,"on");
+            bag.Capture(worn,blade,out var original);
+            Assert.True(bag.TryEquip(blade,"right"));
+            events.Clear();
+            refuse = veto;
+            var replacement = bag.Move(blade);
+            Assert.Equal(!veto,replacement.Equipped);
+            Assert.Equal(veto ? null : replacement,bag.Equipped("right"));
+            bag.Capture(worn,replacement,out var moved);
+            Assert.Equal(original.Identity,moved.Identity);
+            if (!veto) Assert.Empty(events);
+            else Assert.Equal((ItemEventKind.Unequipped,original.Identity,"right"),
+                events.Select(e => (e.Kind,e.Identity,e.Slot)).Single());
+        }
+
+        [Fact]
+        public void OperationsRefuseACellOutsideTheGrid()
+        {
+            Assert.Null(bag.Add(1));
+            Assert.Equal(2,bag.Stacks.Count);
+            Assert.All(bag.Stacks,s => Assert.InRange(s.Position,0,bag.Capacity - 1));
+
+            var roomy = kit.Bag(3);
+            var stack = roomy.Add(3);
+            roomy.SuggestedCell = 3;
+            Assert.Null(roomy.Add(1));
+            Assert.Null(roomy.Split(stack,1));
+            Assert.False(roomy.Pickup(kit.Bag(1).Add(60)));
+            var other = kit.Bag(1).Add(1);
+            Assert.False(kit.Bag(1).Transfer(other,roomy));
+            Assert.Single(roomy.Stacks);
+            Assert.Equal(3,stack.Count);
+        }
     }
 }

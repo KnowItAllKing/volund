@@ -40,7 +40,22 @@ Each planned release has its own branch, `release/<version>`.
 
    Packaging extracts the matching changelog entry using the game version in the checker report. To regenerate the supplied icon, run `python3 thunderstore/generate.py` on Linux with librsvg 2 and Cairo installed.
 
+   **When the version was already set.** If the release branch's bump was made and the plugin changed after it (a candidate that was not released), make no second bump; that bump stays in the history. The commit with the last plugin change is the gated drop, and its self-check already reads the release version. Run instead:
+
+   ```sh
+   gated=<gated drop commit>; v=<release version>
+   git show "$gated:Directory.Build.props" | grep -q "<Version>$v</Version>" \
+     && git show "$gated:src/Volund/PluginIdentity.cs" | grep -q "Version = \"$v\"" \
+     || { echo "the gated drop does not carry the release version"; exit 1; }
+   git diff --quiet "$gated" HEAD -- src/Volund src/Volund.Contracts Directory.Build.props \
+     || { echo "plugin sources changed after the gated drop"; exit 1; }
+   ```
+
+   Then build from an export of HEAD as above. The step 5 reference build becomes a build of an export of the gated drop, and its plugin DLLs must equal the candidate's.
+
 5. Run the in-game gates. Every scenario in [the smallest set](release-gates.md#the-smallest-set-before-release) must pass before the release is tagged.
+
+   **Read every log to its end.** Read the logs of every gate launch, boot and candidate run to their last line, after the process has exited: every process's `LogOutput.log`, client, host and dedicated server, and every restart's. A log copied before its process has exited is not evidence; take it again. Count the lines from the library that start with `[Warning` or `[Error`, and record the count per run in the release record. A line after the run's "quitting" line holds the release. A line before it holds the release unless the run's row expects it (a test outage's own line) and the record names it.
 
    The gates run on the gated drop, which carries the previous version. The version bump then changes the plugin's bytes, so the proof has two parts. The gate proves the code. A release-candidate run proves the bytes that ship.
    - **Reference build:** from an export of the gated commit with only the bump commit's `Directory.Build.props` and `src/Volund/PluginIdentity.cs` applied, plus its `thunderstore/manifest.json` and `CHANGELOG.md`, which `scripts/package.sh` checks against the version but which are not built into the DLLs. The release build from step 4 must have exactly its `Volund.dll` and `Volund.Contracts.dll`.

@@ -27,6 +27,8 @@ public class SplitAnchorTests
         Assert.Equal(OpCodes.Ldarg_2, hit.OpCode);
         int lastArmour = code.ToList().FindLastIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "HitData" && m.Name == "ApplyArmor");
         int apply = code.ToList().FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Character" && m.Name == "ApplyDamage");
+        Assert.Equal(apply, Volund.Checking.HealthRewrite.CallIndex(code.ToList(),
+            i => i.Operand is MethodReference m && m.DeclaringType.Name == "Character" && m.Name == "ApplyDamage", Volund.Registry.Dependencies.HealthDependencies.Apply, 1));
         Assert.InRange(at - 2, lastArmour + 1, apply - 1);
         int resistance = code.ToList().FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "HitData" && m.Name == "ApplyResistance");
         Assert.InRange(resistance, 0, lastArmour - 1);

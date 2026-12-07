@@ -57,6 +57,23 @@ public class HealthAnchorTests
     }
 
     [Fact]
+    public void TheStageGoesInOnlyAfterTheRoutedCheckpoint()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var split = health.Methods.Single(m => m.Name == "SplitIL").Body.Instructions;
+        Assert.Contains(split, i => Equals(i.Operand, "ContinueRouted"));
+        Assert.Contains(split, i => i.Operand is string text && text.Contains("without the routed checkpoint"));
+        var install = health.Methods.Single(m => m.Name == "Install").Body.Instructions.ToList();
+        int early = install.FindIndex(i => Equals(i.Operand, "EarlyIL"));
+        Assert.True(install[early + 2].Operand is MethodReference first && first.DeclaringType.Name == "Hooks" && first.Name == "Transpiler");
+        Assert.InRange(early, 0, install.FindIndex(i => i.Operand is MethodReference m && m.Name == "InstallSplit") - 1);
+        var stage = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions;
+        Assert.Contains(stage, i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == "Transpiler"
+            && !m.Parameters.Any(p => p.Name == "priority"));
+    }
+
+    [Fact]
     public void TheStageIsRewrittenThroughATestOutageButNotAfterAFault()
     {
         using var dll = CallbackDisciplineTests.Volund();

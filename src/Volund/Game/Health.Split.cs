@@ -49,6 +49,13 @@ namespace Volund
         {
             var original = instructions.ToList();
             if (s_splitFault != null || !ServiceStates.UsableWithoutTestOutages(ServiceNames.Health)) return original;
+            var checkpoint = Patch(nameof(ContinueRouted));
+            if (!original.Any(i => i.Calls(checkpoint)))
+            {
+                SwitchSplitOff("rebuilding " + D.RpcDamage.Id + " without the routed checkpoint", new InvalidOperationException(
+                    $"{SplitPart}: {D.RpcDamage.Id} was rebuilt without health's routed checkpoint, which marks and checks the stage's payment."));
+                return original;
+            }
             try { return RewriteSplit(original.Select(i => new CodeInstruction(i)).ToList()); }
             catch (Exception e)
             {

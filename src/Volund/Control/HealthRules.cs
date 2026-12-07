@@ -52,7 +52,11 @@ namespace Volund
             PoisonRemaining = poisonRemaining;
         }
 
-        internal DamageSplit Scaled(float factor) => new DamageSplit(Fire * factor, Spirit * factor, Poison * factor, PoisonRemaining);
+        internal DamageSplit Scaled(float after, float total) =>
+            new DamageSplit(Scale(Fire, after, total), Scale(Spirit, after, total), Scale(Poison, after, total), PoisonRemaining);
+
+        internal static float Scale(float part, float after, float total) =>
+            part == 0 ? 0 : (float)Math.Min((double)part * after / total, float.MaxValue);
     }
 
     /// <summary>Victim and attacker are Characters in game and test subjects off game. Kind uses the game's HitType name.
@@ -261,7 +265,7 @@ namespace Volund.Control
         {
             float total = offered.Total;
             float after = RunSplitTotal(cause, offered, owned, delivery);
-            return after == total ? offered : offered.Scaled(total > 0 ? after / total : 0);
+            return after == total ? offered : offered.Scaled(after, total);
         }
 
         internal float RunSplitTotal(DamageCause cause, DamageSplit offered, Func<object, bool> owned, DamageDelivery delivery) =>
@@ -278,7 +282,7 @@ namespace Volund.Control
             foreach (var entry in Set(stage).Snapshot)
             {
                 if (!(amount > 0)) break;
-                var seen = offered.HasValue ? cause.WithSplit(amount == total ? offered.Value : offered.Value.Scaled(amount / total)) : cause;
+                var seen = offered.HasValue ? cause.WithSplit(amount == total ? offered.Value : offered.Value.Scaled(amount, total)) : cause;
                 if (offered.HasValue) amount = seen.Split.Total;
                 if (!entry.Value.Callback.Call(_guard, seen, amount, owned, cause.Victim, out var change, out string error))
                     return _guard.ShutdownPending && owned(cause.Victim) ? amount : 0;

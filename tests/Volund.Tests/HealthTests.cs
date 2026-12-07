@@ -122,6 +122,21 @@ public class HealthTests
     }
 
     [Fact]
+    public void AFiniteRaiseKeepsEveryPartFiniteAndEmptyPartsEmpty()
+    {
+        var rules = new DamageRules(guard, warnings.Add);
+        var later = new List<DamageSplit>();
+        rules.Add(new Source("a", "raise"), DamageStage.BeforeStatusDamage, (_, _) => DamageChange.Replace(float.MaxValue));
+        rules.Add(new Source("b", "watch"), DamageStage.BeforeStatusDamage, (cause, _) => { later.Add(cause.Split); return DamageChange.Keep; });
+        var after = rules.RunSplit(burn, new DamageSplit(0.5f, 0, 0), _ => true);
+        Assert.Equal(new DamageSplit(float.MaxValue, 0, 0), after);
+        Assert.Equal(new[] { new DamageSplit(float.MaxValue, 0, 0) }, later);
+        Assert.Equal(float.MaxValue, DamageSplit.Scale(2, float.MaxValue, 0.5f));
+        Assert.Equal(0, DamageSplit.Scale(0, float.MaxValue, 0.5f));
+        Assert.Equal(20, DamageSplit.Scale(40, 10, 20));
+    }
+
+    [Fact]
     public void RefusedDebitKeepsEveryPart()
     {
         var rules = new DamageRules(guard, warnings.Add);

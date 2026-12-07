@@ -98,7 +98,7 @@ namespace Volund
             if (after == 0 && Ready(c) && payment.PaymentAccepted) payment.Applied = true;
             if (after == total) return;
             boxed = channels;
-            foreach (var part in parts) part.SetValue(boxed, (float)part.GetValue(boxed) * (after / total));
+            foreach (var part in parts) part.SetValue(boxed, DamageSplit.Scale((float)part.GetValue(boxed), after, total));
             channels = (HitData.DamageTypes)boxed;
         }
 

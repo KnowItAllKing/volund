@@ -24,7 +24,9 @@ Install the same Volund on the server and on every client. On a server without V
 
 | Volund | Valheim | Unity | BepInExPack_Valheim | Contract major | Status |
 |---|---|---|---|---|---|
-| 0.7.1 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Current |
+| 0.7.3 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Current |
+| 0.7.2 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Superseded by 0.7.3 |
+| 0.7.1 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Superseded by 0.7.2 |
 | 0.7.0 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Superseded by 0.7.1 |
 | 0.6.0 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Superseded by 0.7.0 |
 

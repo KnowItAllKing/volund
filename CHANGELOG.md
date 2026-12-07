@@ -1,14 +1,46 @@
 # Changelog
 
-## Unreleased
+## 0.7.3 (Valheim 1.0.32)
+
+The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven, in a game and off-game. 0.7.3 adds one damage stage, the type `DamageSplit`, `DamageCause.Split` and `DamageCause.WithSplit`, and the kit's `HealthKit.SplitHit`. It changes no message format, channel, record or hello.
+
+- **Declare the version you need.** A mod that registers a rule at `DamageStage.BeforeStatusDamage`, or reads `DamageCause.Split`, must declare `[BepInDependency(Volund.Api.PluginGuid, "0.7.3")]` (or its manifest's equivalent). Other mods need no change.
+- **Upgrading from 0.7.2:** recompile nothing. Install this release on the server and every client together. The changes a 0.7.2 consumer can notice are listed below.
+
+### Added
+
+- `DamageStage.BeforeStatusDamage` runs owner-side rules on a routed hit's fire, spirit and poison, after resistance and armour, where the game takes them off the hit to feed the burning, spirit and poison effects. A rule at `Final` sees those parts only as later status ticks with no attacker. `DamageCause.Split` (`DamageSplit`: `Fire`, `Spirit`, `Poison`, `PoisonRemaining`, `Total`) gives the parts multiplied by the victim's damage-taken rate at the hit; the effect's ticks apply the rate again and may not match them. The rule receives `Split.Total`, and returning that amount changes nothing. `Paid`, `PaidByEquipment` and `Replace` work as at `Final`, and every part is scaled by the same fraction, a part at 0 staying 0; a part lowered to 0 starts no effect. The stage runs once per routed hit, on the victim's owner, before `Final` for the hit's other damage, never on a status tick or a `TryDamage` hit. Payment here has its own record, so it does not make a `Replace` at `Final` lower-only, and its receipt is false when the victim's owner changed or the game threw before the hit ended. Credit follows the dose the game accepts: a part paid to 0 leaves the current applier, and an accepted fire or spirit dose still takes credit for the whole pooled burn. A hit's own status-effect hash still starts its effect before the stage, unless the hash is burning, frost, lightning or poison and the victim's own damage modifiers make it immune to that damage type. `DamageCause.WithSplit` builds a cause for an off-game rule. The stage is off, with its rules kept, while health's status lists the failure `health.split`; health is then degraded and the rest of it carries on. A mod that uses the stage declares `[BepInDependency(Volund.Api.PluginGuid, "0.7.3")]`.
+- Testing kit: `HealthKit.SplitHit(kind, offered, …)` runs `BeforeStatusDamage` once with the production rules and returns the parts after the rules, on the scale offered. Its receipts settle when the call returns. It models no effect or tick.
+- Registry: eight entries (469 in all). `health.split-fire`, `health.split-spirit`, `health.split-poison`, `health.taken-rate`, `health.player-damage-rate`, `health.game` and `health.enemy-difficulty` are optional for health, and `credit.manager`, `credit.find-effect`, `credit.poison-left` and `seman.hash-poison` are now optional for health too. The assumption `health.assume.split` names the scenario `volund.health.split.part`. Health adds a second transpiler and a finalizer on `Character.RPC_Damage` (two patch applications).
+
+### Changed for existing consumers
+
+- The self-check reads 469 entries on client and server, where 0.7.2 read 461: eight entries for the stage, optional for their services.
+- When one of Volund's own Harmony patches fails to install, Volund now removes it from Harmony's record of that method, so a later patch of the method by another mod no longer reruns it. The service's state after the failure is the same as before.
+
+### Documentation
+
+- The XML summary of `RecordScope.TryLatch` now gives the guide's condition: a commit to a scope that already holds its 4,096 latches is refused, and the claim stays live. 0.7.2 listed this as a known limit.
+
+### Known limits
+
+- `BeforeStatusDamage` on a creature owned by another client (`pair.health.split`) has run in no game. It needs a second client.
+- If another mod patches a game method that health rewrites while a `TestOutages` outage holds health, health's rewrites of that method stay out after the outage, though health reads usable. This happens only with `--volund-test-outages`.
+- A rebuild of `Character.RPC_Damage` during a test outage switches the `BeforeStatusDamage` stage off until the game restarts, and `health.split` lists it.
+- The removal of a failed Volund patch is not proven by a run. That HarmonyX keeps a failed patch recorded, which is why Volund removes it, was read from the pinned HarmonyX 2.9.0.
+- The 0.7.2 limit on `IBodyPath.Clearance` (the departing player's exemption inside `Clearance`) still holds.
+
+## 0.7.2 (Valheim 1.0.32)
+
+The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven, in a game and off-game. 0.7.2 adds two public members. It changes no message format, channel, record or hello.
+
+- **Declare the version you need.** A mod that uses `RecordScope.TryRead(connection, …)` must declare `[BepInDependency(Volund.Api.PluginGuid, "0.7.2")]` (or its manifest's equivalent). Other mods need no change.
+- **Upgrading from 0.7.1:** recompile nothing. Install this release on the server and every client together. The changes a 0.7.1 consumer can notice are listed below.
 
 ### Added
 
 - `RecordScope.TryRead(connection, out view)` reads, on the server, the record of the character a live connection reports, only when that record is bound to the connection's account: the account check `TryApply(connection, …)` makes. It writes nothing and emits no warning of its own, not even the binding warning a refused write emits; a fault in the game's identity lookup is handled as it is for `TryApply(connection, …)`. `TryRead(subject)` still finds a record by player ID alone.
 - `RecordScope.TryRead(connection, grantId, out view, out alreadyApplied)` reads under exactly the conditions of `TryRead(connection, out view)` and also says whether the record has already applied that grant: `alreadyApplied` is true exactly when `TryApply(connection, grantId, …)` with a non-null change in the same update, outside a change callback of the same scope, would answer `AlreadyApplied`. A record remembers its last 1,024 grants, so an older grant reads as not applied. It writes nothing and emits no warning of its own.
-- `DamageStage.BeforeStatusDamage` runs owner-side rules on a routed hit's fire, spirit and poison, after resistance and armour, where the game takes them off the hit to feed the burning, spirit and poison effects. A rule at `Final` sees those parts only as later status ticks with no attacker. `DamageCause.Split` (`DamageSplit`: `Fire`, `Spirit`, `Poison`, `PoisonRemaining`, `Total`) gives the parts multiplied by the victim's damage-taken rate at the hit; the effect's ticks apply the rate again and may not match them. The rule receives `Split.Total`, and returning that amount changes nothing. `Paid`, `PaidByEquipment` and `Replace` work as at `Final`, and every part is scaled by the same fraction, a part at 0 staying 0; a part lowered to 0 starts no effect. The stage runs once per routed hit, on the victim's owner, before `Final` for the hit's other damage, never on a status tick or a `TryDamage` hit. Payment here has its own record, so it does not make a `Replace` at `Final` lower-only, and its receipt is false when the victim's owner changed or the game threw before the hit ended. Credit follows the dose the game accepts: a part paid to 0 leaves the current applier, and an accepted fire or spirit dose still takes credit for the whole pooled burn. A hit's own status-effect hash still starts its effect before the stage, unless the hash is burning, frost, lightning or poison and the victim's own damage modifiers make it immune to that damage type. `DamageCause.WithSplit` builds a cause for an off-game rule. The stage is off, with its rules kept, while health's status lists the failure `health.split`; health is then degraded and the rest of it carries on. A mod that uses the stage declares `[BepInDependency(Volund.Api.PluginGuid, "0.7.3")]`.
-- Testing kit: `HealthKit.SplitHit(kind, offered, …)` runs `BeforeStatusDamage` once with the production rules and returns the parts after the rules, on the scale offered. Its receipts settle when the call returns. It models no effect or tick.
-- Registry: eight entries (469 in all). `health.split-fire`, `health.split-spirit`, `health.split-poison`, `health.taken-rate`, `health.player-damage-rate`, `health.game` and `health.enemy-difficulty` are optional for health, and `credit.manager`, `credit.find-effect`, `credit.poison-left` and `seman.hash-poison` are now optional for health too. The assumption `health.assume.split` names the scenario `volund.health.split.part`. Health adds a second transpiler and a finalizer on `Character.RPC_Damage` (two patch applications).
 
 ### Fixed
 
@@ -26,6 +58,15 @@
 - Testing kit: `ItemsKit.Inventory.Move` keeps an equipped stack equipped in the same slot and raises no event, as a drag inside the bag does in a game; when a registered equip veto refuses the re-equip, the stack ends unequipped and `Unequipped` is raised under the same identity. `Move` dropped the equipment. `Add`, `Transfer`, `Split` and `Pickup` refuse a cell outside the grid, so `Add` on a full bag returns null where it placed a stack at cell -1.
 - Testing kit: a `SurfaceFootprintKit` forecast refuses with `PoseMoved` when `Center` has moved more than the skin since the last checked pose, as a game does, and the next forecast needs a fresh check. The kit forecast as if the player had not moved, so a test could pass where a game stalls the controller.
 - `Items.TakeEquipCompletion` answers false during a `TestOutages` outage of `equip-completion`, and the queue records no completion then, as when the service is disabled at start-up. It answered true before.
+
+### Documentation
+
+- The guide, the XML documentation and the testing kit's documentation were checked against the code and narrowed where they promised more than it does, among them health floors and credit submission, latches and claims, outage handles, credit summary publication and the kit's item moves.
+
+### Known limits
+
+- The XML summary of `RecordScope.TryLatch` says a blocking claim can still commit while the server's reservation lasts, without the condition the guide gives: a commit to a scope that already holds its 4,096 latches is refused, and the claim stays live.
+- That `IBodyPath.Clearance` exempts only the departing player is shown by a test of its helper alone. Its use inside `Clearance` is proven neither off-game nor in a game: the in-game row needs a second client.
 
 ## 0.7.1 (Valheim 1.0.32)
 

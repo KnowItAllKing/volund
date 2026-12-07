@@ -57,6 +57,19 @@ public class HealthAnchorTests
     }
 
     [Fact]
+    public void AThrowInTheHitSettlesTheSplitPaymentFalse()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var end = dll.GetType("Volund.Health").Methods.Single(m => m.Name == "EndRouted");
+        var thrown = Assert.Single(end.Parameters, p => p.Name == "__exception");
+        Assert.Equal("System.Exception", thrown.ParameterType.FullName);
+        var code = end.Body.Instructions.ToList();
+        int clear = code.FindIndex(i => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference f && f.Name == "Applied" && i.Previous.OpCode == OpCodes.Ldc_I4_0);
+        int settle = code.FindIndex(i => i.Operand is MethodReference m && m.Name == "Settle");
+        Assert.InRange(clear, 0, settle - 1);
+    }
+
+    [Fact]
     public void AHookFailureReachesTheCallersFailureCallback()
     {
         using var dll = CallbackDisciplineTests.Volund();

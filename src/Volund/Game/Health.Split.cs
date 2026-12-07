@@ -121,10 +121,12 @@ namespace Volund
                 delivery.SplitPayment.Applied = true;
         }
 
-        private static void EndRouted(Character __instance, HitData hit)
+        private static void EndRouted(Character __instance, HitData hit, Exception __exception)
         {
-            if (hit != null && Deliveries.TryGetValue(__instance, out var hits) && hits.TryGetValue(hit, out var delivery))
-                delivery.SplitPayment?.Settle(Callbacks.Guard, VolundPlugin.Warn);
+            if (hit == null || !Deliveries.TryGetValue(__instance, out var hits) || !hits.TryGetValue(hit, out var delivery) ||
+                delivery.SplitPayment == null) return;
+            if (__exception != null) delivery.SplitPayment.Applied = false;
+            delivery.SplitPayment.Settle(Callbacks.Guard, VolundPlugin.Warn);
         }
     }
 }

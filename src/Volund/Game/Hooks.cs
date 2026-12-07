@@ -15,17 +15,21 @@ namespace Volund.Game
             Install(service, target, patch, priority, isPrefix: true);
 
         internal static Hook Postfix(Service service, MethodDependency target, MethodInfo patch, int priority = Priority.Normal,
-            Action<Exception> optionalFailure = null) =>
-            Install(service, target, patch, priority, isPrefix: false, optionalFailure: optionalFailure);
+            Action<Exception> failure = null) =>
+            Install(service, target, patch, priority, isPrefix: false, failure: failure);
 
         internal static Hook Transpiler(Service service, MethodDependency target, MethodInfo patch) =>
             Install(service, target, patch, Priority.Normal, false, true);
 
-        internal static Hook Finalizer(Service service, MethodDependency target, MethodInfo patch, int priority = Priority.Normal) =>
-            Install(service, target, patch, priority, false, false, true);
+        internal static Hook Transpiler(Service service, MethodDependency target, MethodInfo patch, Action<Exception> failure) =>
+            Install(service, target, patch, Priority.Normal, false, true, failure: failure);
+
+        internal static Hook Finalizer(Service service, MethodDependency target, MethodInfo patch, int priority = Priority.Normal,
+            Action<Exception> failure = null) =>
+            Install(service, target, patch, priority, false, false, true, failure);
 
         private static Hook Install(Service service, MethodDependency target, MethodInfo patch, int priority, bool isPrefix, bool transpiler = false, bool finalizer = false,
-            Action<Exception> optionalFailure = null)
+            Action<Exception> failure = null)
         {
             if (!target.Needs.Any(n => n.Service == service))
                 throw new InvalidOperationException($"Hook on {target.Id} for {service.Id}: the entry does not list that service. Declare the need first.");
@@ -39,20 +43,35 @@ namespace Volund.Game
                 VolundPlugin.Warn($"Volund: not hooking {target.Id}; it did not pass the self-check.");
                 return null;
             }
+            Harmony harmony = null;
             try
             {
-                Harmony harmony = HarmonyFor(service);
+                harmony = HarmonyFor(service);
                 var hm = new HarmonyMethod(patch) { priority = priority };
                 harmony.Patch(method, prefix: isPrefix ? hm : null, postfix: isPrefix || transpiler || finalizer ? null : hm, transpiler: transpiler ? hm : null, finalizer: finalizer ? hm : null, ilmanipulator: null);
                 return new Hook(harmony, method, patch, target);
             }
             catch (Exception e)
             {
-                if (target.Needs.Any(n => n.Service == service && n.Kind == NeedKind.Required))
+                Forget(harmony, method, patch, target);
+                if (failure != null) failure(e);
+                else if (target.Needs.Any(n => n.Service == service && n.Kind == NeedKind.Required))
                     ServiceStates.Fault(service.Id, "installing the hook on " + target.Id, e);
-                else if (optionalFailure != null) optionalFailure(e);
                 else VolundPlugin.Warn($"Volund: optional hook {target.Id} unavailable: {e.Message}");
                 return null;
+            }
+        }
+
+        private static void Forget(Harmony harmony, MethodInfo method, MethodInfo patch, MethodDependency target)
+        {
+            if (harmony == null) return;
+            try
+            {
+                harmony.Unpatch(method, patch);
+            }
+            catch (Exception e)
+            {
+                VolundPlugin.Warn($"Volund: removing the failed hook on {target.Id} failed: {e.Message}");
             }
         }
 

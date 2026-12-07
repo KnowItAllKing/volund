@@ -246,7 +246,7 @@ namespace Volund
             var s = ServiceCatalog.Health;
             s_floorsInstalled = D.LoadedCharacters.Resolved != null &&
                 Hooks.Postfix(s, D.CharacterAwake, Patch(nameof(CharacterLoaded)),
-                    optionalFailure: e => SwitchFloorsOff("installing the character load hook", e)) != null;
+                    failure: e => SwitchFloorsOff("installing the character load hook", e)) != null;
             foreach (var tick in new[] { D.Stats, D.Wet }) Hooks.Transpiler(s, tick, Patch(nameof(RoutedStatusIL)));
             foreach (var tick in new[] { D.Poison, D.Burning, D.Smoke }) Hooks.Transpiler(s, tick, Patch(nameof(DirectStatusIL)));
             Hooks.Prefix(s, D.RpcDamage, Patch(nameof(DecodeStatus)), Priority.First);

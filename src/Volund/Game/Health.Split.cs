@@ -33,8 +33,9 @@ namespace Volund
                 SwitchSplitOff("installing the status-damage stage", new DependencyUnavailableException(missing, "it did not pass the start-up self-check."));
                 return;
             }
-            Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(SplitIL)));
-            Hooks.Finalizer(s, D.RpcDamage, Patch(nameof(EndRouted)));
+            Action<Exception> off = e => SwitchSplitOff("installing the status-damage stage", e);
+            if (Hooks.Finalizer(s, D.RpcDamage, Patch(nameof(EndRouted)), failure: off) != null)
+                Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(SplitIL)), off);
         }
 
         private static void SwitchSplitOff(string what, Exception e)

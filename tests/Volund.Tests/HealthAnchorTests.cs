@@ -39,14 +39,29 @@ public class HealthAnchorTests
             Assert.Contains(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "SwitchSplitOff");
             Assert.DoesNotContain(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Fault");
         }
+        var install = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions.ToList();
+        int Hook(string name) => install.FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == name
+            && m.Parameters.Any(p => p.Name == "failure"));
+        Assert.InRange(Hook("Finalizer"), 0, Hook("Transpiler") - 1);
+        Assert.Contains(install, i => i.OpCode == OpCodes.Ldftn && ((MethodReference)i.Operand).Resolve().Body.Instructions
+            .Any(c => c.Operand is MethodReference m && m.Name == "SwitchSplitOff"));
+        var hooks = dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == "Install");
+        var handler = Assert.Single(hooks.Body.ExceptionHandlers, h => h.HandlerType == ExceptionHandlerType.Catch);
+        var caught = new List<Instruction>();
+        for (var i = handler.HandlerStart; i != handler.HandlerEnd; i = i.Next) caught.Add(i);
+        int Call(Func<MethodReference, bool> match) => caught.FindIndex(i => i.Operand is MethodReference m && match(m));
+        Assert.InRange(Call(m => m.Name == "Invoke" && m.DeclaringType.Name == "Action`1"), 0, Call(m => m.Name == "Fault") - 1);
+        Assert.Contains(dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == Assert.IsType<MethodDefinition>(
+                caught[Call(m => m.DeclaringType.Name == "Hooks" && m.Name != "Install")].Operand).Name).Body.Instructions,
+            i => i.Operand is MethodReference m && m.DeclaringType.Name == "Harmony" && m.Name == "Unpatch");
     }
 
     [Fact]
-    public void AnOptionalHookFailureReachesTheCallersFailureCallback()
+    public void AHookFailureReachesTheCallersFailureCallback()
     {
         using var dll = CallbackDisciplineTests.Volund();
-        var install = dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == "Install" && m.Parameters.Any(p => p.Name == "optionalFailure"));
-        var callback = install.Parameters.Single(p => p.Name == "optionalFailure");
+        var install = dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == "Install" && m.Parameters.Any(p => p.Name == "failure"));
+        var callback = install.Parameters.Single(p => p.Name == "failure");
         var handler = Assert.Single(install.Body.ExceptionHandlers, h => h.HandlerType == ExceptionHandlerType.Catch);
         var caught = handler.HandlerStart;
         Assert.True(caught.OpCode.Code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or Code.Stloc_3,
@@ -59,7 +74,7 @@ public class HealthAnchorTests
         Assert.True(argument.Operand == exception || argument.OpCode.Code - Code.Ldloc_0 == exception.Index && argument.OpCode.Code is >= Code.Ldloc_0 and <= Code.Ldloc_3,
             $"The callback receives {argument}, not the caught exception.");
         Assert.True(argument.Previous.Operand == callback || argument.Previous.OpCode.Code - Code.Ldarg_0 == callback.Sequence && argument.Previous.OpCode.Code is >= Code.Ldarg_0 and <= Code.Ldarg_3,
-            $"Install invokes {argument.Previous}, not its optionalFailure argument.");
+            $"Install invokes {argument.Previous}, not its failure argument.");
     }
 
     [Theory]

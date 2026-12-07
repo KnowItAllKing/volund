@@ -19,6 +19,18 @@ public class TeardownWiringTests
             dispose.Skip(call - 4).Take(4).Select(Describe));
     }
 
+    [Fact]
+    public void DestroyingThePluginRequestsItsTeardown()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var destroy = dll.GetType("Volund.Game.VolundPlugin").Methods.Single(m => m.Name == "OnDestroy").Body.Instructions.ToList();
+        var request = Assert.Single(destroy, i => i.Operand is MethodReference m &&
+            m.DeclaringType.FullName == "Volund.Control.CallbackGuard" && m.Name == "RequestShutdown");
+        int call = destroy.IndexOf(request);
+        Assert.Equal(new[] { "ldsfld Callbacks.Guard", "ldsfld VolundPlugin.s_shutdown" },
+            destroy.Skip(call - 2).Take(2).Select(Describe));
+    }
+
     private static string Describe(Instruction i) =>
         i.Operand is FieldReference f ? $"{i.OpCode} {f.DeclaringType.Name}.{f.Name}" : i.OpCode.ToString();
 }

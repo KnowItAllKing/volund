@@ -57,6 +57,27 @@ public class HealthAnchorTests
     }
 
     [Fact]
+    public void TheStageIsRewrittenThroughATestOutageButNotAfterAFault()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var split = dll.GetType("Volund.Health").Methods.Single(m => m.Name == "SplitIL").Body.Instructions;
+        Assert.Contains(split, i => i.Operand is MethodReference m && m.Name == "UsableWithoutTestOutages");
+        Assert.DoesNotContain(split, i => i.Operand is MethodReference m && m.Name == "IsUsable");
+        ServiceStates.Reset(Registry.Catalog.Main.Services.Select(s => s.Id));
+        ServiceStates.Publish(new[] { new ServiceStatus(ServiceNames.Health, ServiceState.Available, null, "") });
+        try
+        {
+            var outage = ServiceStates.Inject(ServiceNames.Health, "check");
+            Assert.False(Api.IsUsable(ServiceNames.Health));
+            Assert.True(ServiceStates.UsableWithoutTestOutages(ServiceNames.Health));
+            ServiceStates.RestoreInjected(ServiceNames.Health, outage);
+            ServiceStates.Fault(ServiceNames.Health, "check", new InvalidOperationException("check"));
+            Assert.False(ServiceStates.UsableWithoutTestOutages(ServiceNames.Health));
+        }
+        finally { ServiceStates.Reset(Registry.Catalog.Main.Services.Select(s => s.Id)); }
+    }
+
+    [Fact]
     public void AThrowInTheHitSettlesTheSplitPaymentFalse()
     {
         using var dll = CallbackDisciplineTests.Volund();

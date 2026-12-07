@@ -48,7 +48,7 @@ namespace Volund
         private static IEnumerable<CodeInstruction> SplitIL(IEnumerable<CodeInstruction> instructions)
         {
             var original = instructions.ToList();
-            if (s_splitFault != null || !Api.IsUsable(ServiceNames.Health)) return original;
+            if (s_splitFault != null || !ServiceStates.UsableWithoutTestOutages(ServiceNames.Health)) return original;
             try { return RewriteSplit(original.Select(i => new CodeInstruction(i)).ToList()); }
             catch (Exception e)
             {

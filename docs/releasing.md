@@ -7,7 +7,7 @@ These are manual steps for the maintainer. For a newly verified game build that 
 Each planned release has its own branch, `release/<version>`.
 - **Where it starts:** cut it from `main`. While the previous release's branch is still unmerged, cut it from that branch instead.
 - **What lands on it:** work ruled into that release lands on its branch, never on `main` directly. Candidate work stays on its own branch until it is ruled into a release.
-- **When the previous release merges:** once the previous release branch is merged into `main`, rebase the next release branch onto `main`. Rebasing rewrites only that branch's unpublished commits. Their subjects stay as they are, nothing is squashed, and the branch's suites run again on the rebased tip.
+- **When the previous release is cut:** a release branch is never rebased. It takes the previous release in by merging that release's commit. When the previous release was cut after the branch was gated, that merge is the branch's bump (step 2), and step 4's `bump^` is its first parent, the gated branch.
 - **What never changes:** `main` and published tags are never rewritten.
 - **The old branch:** `next`, the single integration branch used up to 0.7.1, is retired after 0.7.1 and takes no further commits.
 

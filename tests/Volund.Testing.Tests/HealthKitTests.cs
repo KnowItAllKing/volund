@@ -85,6 +85,23 @@ public class HealthKitTests
     }
 
     [Fact]
+    public void ALaterSplitRuleReceivesItsOwnSplitTotal()
+    {
+        var kit = new HealthKit();
+        var seen = new List<(float Amount, float Total)>();
+        DamageChange Rule(DamageCause cause, float amount)
+        {
+            seen.Add((amount, cause.Split.Total));
+            return seen.Count == 1 ? DamageChange.Replace(1) : DamageChange.Keep;
+        }
+        kit.Intercept(new Source("a", "first"), DamageStage.BeforeStatusDamage, Rule);
+        kit.Intercept(new Source("b", "second"), DamageStage.BeforeStatusDamage, Rule);
+        kit.SplitHit("EnemyHit", new DamageSplit(1, 6, 0));
+        Assert.Equal(2, seen.Count);
+        Assert.All(seen, s => Assert.Equal(s.Total, s.Amount));
+    }
+
+    [Fact]
     public void SplitHitOffersPoisonRemainderUnchanged()
     {
         var kit = new HealthKit();

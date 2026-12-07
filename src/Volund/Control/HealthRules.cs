@@ -279,6 +279,7 @@ namespace Volund.Control
             {
                 if (!(amount > 0)) break;
                 var seen = offered.HasValue ? cause.WithSplit(amount == total ? offered.Value : offered.Value.Scaled(amount / total)) : cause;
+                if (offered.HasValue) amount = seen.Split.Total;
                 if (!entry.Value.Callback.Call(_guard, seen, amount, owned, cause.Victim, out var change, out string error))
                     return _guard.ShutdownPending && owned(cause.Victim) ? amount : 0;
                 if (error != null) { _warn(entry.Source + ": " + error); continue; }

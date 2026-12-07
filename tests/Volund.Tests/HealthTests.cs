@@ -136,6 +136,25 @@ public class HealthTests
         Assert.Equal(20, DamageSplit.Scale(40, 10, 20));
     }
 
+    [Theory]
+    [InlineData(1f, 6f, 3f, 7f)]
+    [InlineData(1f, 1f, 7f, 3f)]
+    public void AWatchingOrKeepingRuleLeavesTheReplacedPartsAlone(float fire, float spirit, float poison, float replaced)
+    {
+        var offered = new DamageSplit(fire, spirit, poison);
+        DamageSplit Run(Func<DamageCause, float, DamageChange> later)
+        {
+            var rules = new DamageRules(guard, warnings.Add);
+            rules.Add(new Source("a", "replace"), DamageStage.BeforeStatusDamage, (_, _) => DamageChange.Replace(replaced));
+            if (later != null) rules.Add(new Source("b", "later"), DamageStage.BeforeStatusDamage, later);
+            return rules.RunSplit(burn, offered, _ => true);
+        }
+        var alone = Run(null);
+        Assert.Equal(alone, Run((_, _) => DamageChange.Keep));
+        Assert.Equal(alone, Run((cause, _) => DamageChange.Replace(cause.Split.Total)));
+        Assert.Equal(alone, Run((_, amount) => DamageChange.Replace(amount)));
+    }
+
     [Fact]
     public void RefusedDebitKeepsEveryPart()
     {

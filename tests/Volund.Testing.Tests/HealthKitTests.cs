@@ -102,6 +102,18 @@ public class HealthKitTests
     }
 
     [Fact]
+    public void AnEmptySplitOfferLeavesTheHitsSplitUnspent()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        int calls = 0;
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (_, amount) => { calls++; return DamageChange.Replace(amount / 2); });
+        Assert.Equal(default, kit.SplitHit("EnemyHit", default, identity: id));
+        Assert.Equal(new DamageSplit(5, 0, 0), kit.SplitHit("EnemyHit", new DamageSplit(10, 0, 0), identity: id));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void SplitHitOffersPoisonRemainderUnchanged()
     {
         var kit = new HealthKit();

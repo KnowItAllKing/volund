@@ -307,7 +307,7 @@ namespace Volund.Testing
         /// game would pass to its burning, spirit and poison calls, with <see cref="DamageSplit.PoisonRemaining"/>
         /// unchanged, or default when the target is not ready before or after the rules. The cause is built as
         /// <see cref="HitWithCredit"/> builds it. The same <paramref name="identity"/> shares the hit's ID with
-        /// <see cref="Hit"/> but keeps its own payment, as in the game, and a second split for it offers nothing. Receipts
+        /// <see cref="Hit"/> but keeps its own payment, as in the game, and a second split for it offers nothing. An offer with no fire, spirit or poison returns at once and runs no rule, so a later split for the same identity still runs, as in the game. Receipts
         /// report true when the target is still ready after the rules. The kit models no effect and no tick. Throws
         /// <see cref="ArgumentOutOfRangeException"/> for a negative or non-finite part or remainder.</summary>
         public DamageSplit SplitHit(string kind, DamageSplit offered, object attacker = null, CreditTag? credit = null,
@@ -316,6 +316,7 @@ namespace Volund.Testing
             foreach (float part in new[] { offered.Fire, offered.Spirit, offered.Poison, offered.PoisonRemaining })
                 if (!(part >= 0) || float.IsInfinity(part)) throw new ArgumentOutOfRangeException(nameof(offered));
             if (!Ready(this) || credit.HasValue && (!CreditEnabled || !credit.Value.Fits) || !CreditLedger.Fits(skill, 32)) return default;
+            if (!(offered.Total > 0)) return offered;
             var delivery = identity == null ? new DamageDelivery() : _deliveries.GetValue(identity, _ => new DamageDelivery());
             var payment = identity == null ? new DamageDelivery() : _splitPayments.GetValue(identity, _ => new DamageDelivery());
             long player = credit?.PlayerId ?? attackerPlayerId;

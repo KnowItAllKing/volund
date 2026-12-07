@@ -90,7 +90,8 @@ namespace Volund.Testing
                 Capacity = capacity;
                 _storage = new Storage(this);
             }
-            /// <summary>Create a stack with the given count at the suggested or next free cell.</summary>
+            /// <summary>Create a stack with the given count at SuggestedCell when it is set, otherwise at the first free cell.
+            /// Returns null, adding nothing, when that cell is outside the bag, as when no cell is free.</summary>
             public Stack Add(int count)
             {
                 int cell = FreeCell();

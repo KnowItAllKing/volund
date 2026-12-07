@@ -306,7 +306,7 @@ namespace Volund.Testing
         /// are <paramref name="offered"/>, already after resistance, armour and the damage-taken rate. Returns the parts after
         /// the rules, on the scale of <paramref name="offered"/>, with <see cref="DamageSplit.PoisonRemaining"/> unchanged,
         /// or default when the target is not ready before or after the rules. The game's burning, spirit and poison calls
-        /// receive each part divided by the victim's damage-taken rate. The cause is built as <see cref="HitWithCredit"/>
+        /// receive each part divided by the victim's damage-taken rate, capped at <see cref="float.MaxValue"/>. The cause is built as <see cref="HitWithCredit"/>
         /// builds it. The same <paramref name="identity"/> shares the hit's ID with <see cref="Hit"/> but keeps its own
         /// payment, as in the game, and a second split for it offers nothing. An offer with no fire, spirit or poison returns
         /// at once and runs no rule, so a later split for the same identity still runs, as in the game. Receipts settle when

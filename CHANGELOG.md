@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.7.2 (Valheim 1.0.32)
+
+The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven, in a game and off-game. 0.7.2 adds two public members. It changes no message format, channel, record or hello.
+
+- **Declare the version you need.** A mod that uses `RecordScope.TryRead(connection, …)` must declare `[BepInDependency(Volund.Api.PluginGuid, "0.7.2")]` (or its manifest's equivalent). Other mods need no change.
+- **Upgrading from 0.7.1:** recompile nothing. Install this release on the server and every client together. The changes a 0.7.1 consumer can notice are listed below.
 
 ### Added
 
@@ -23,6 +28,15 @@
 - Testing kit: `ItemsKit.Inventory.Move` keeps an equipped stack equipped in the same slot and raises no event, as a drag inside the bag does in a game; when a registered equip veto refuses the re-equip, the stack ends unequipped and `Unequipped` is raised under the same identity. `Move` dropped the equipment. `Add`, `Transfer`, `Split` and `Pickup` refuse a cell outside the grid, so `Add` on a full bag returns null where it placed a stack at cell -1.
 - Testing kit: a `SurfaceFootprintKit` forecast refuses with `PoseMoved` when `Center` has moved more than the skin since the last checked pose, as a game does, and the next forecast needs a fresh check. The kit forecast as if the player had not moved, so a test could pass where a game stalls the controller.
 - `Items.TakeEquipCompletion` answers false during a `TestOutages` outage of `equip-completion`, and the queue records no completion then, as when the service is disabled at start-up. It answered true before.
+
+### Documentation
+
+- The guide, the XML documentation and the testing kit's documentation were checked against the code and narrowed where they promised more than it does, among them health floors and credit submission, latches and claims, outage handles, credit summary publication and the kit's item moves.
+
+### Known limits
+
+- The XML summary of `RecordScope.TryLatch` says a blocking claim can still commit while the server's reservation lasts, without the condition the guide gives: a commit to a scope that already holds its 4,096 latches is refused, and the claim stays live.
+- That `IBodyPath.Clearance` exempts only the departing player is shown by a test of its helper alone. Its use inside `Clearance` is proven neither off-game nor in a game: the in-game row needs a second client.
 
 ## 0.7.1 (Valheim 1.0.32)
 

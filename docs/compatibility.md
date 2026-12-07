@@ -4,11 +4,12 @@ Choose the row for your Valheim version. The [GitHub Release](https://github.com
 
 | Volund | Valheim | Unity | BepInExPack_Valheim | Contract major | Status |
 |---|---|---|---|---|---|
-| 0.7.1 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Current |
+| 0.7.2 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Current |
+| 0.7.1 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Superseded by 0.7.2 |
 | 0.7.0 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Superseded by 0.7.1 |
 | 0.6.0 | 1.0.32 | 6000.0.85 | 5.4.2360 | 1 | Superseded by 0.7.0 |
 
-Each row records the game and Unity build verified for that release, the BepInEx pack used to build it and the portable contract major. For 0.6.0, 0.7.0 and 0.7.1 the offline checker verified Valheim 1.0.32; 0.7.0 and 0.7.1 also passed the in-game gates on that build. The pack version is the Thunderstore version. Its BepInEx core DLL reports 5.4.23.6.
+Each row records the game and Unity build verified for that release, the BepInEx pack used to build it and the portable contract major. For 0.6.0, 0.7.0, 0.7.1 and 0.7.2 the offline checker verified Valheim 1.0.32; 0.7.0, 0.7.1 and 0.7.2 also passed the in-game gates on that build. The pack version is the Thunderstore version. Its BepInEx core DLL reports 5.4.23.6.
 
 Published releases are immutable. When a game update moves a binding, publish a new Volund version with a new row. Mark the preceding row “Kept for older game versions” and leave its tag, archives and Thunderstore version available.
 

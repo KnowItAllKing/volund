@@ -23,6 +23,7 @@ namespace Volund
             Bind.Method<Func<global::Game,Vector3,float>>(D.EnemyDifficulty);
         private static readonly GameStaticField<int> PoisonHash = Bind.StaticField<int>(C.PoisonHash);
         private static string s_splitFault;
+        private static Hook s_splitHook;
 
         private static void InstallSplit(Service s)
         {
@@ -35,7 +36,13 @@ namespace Volund
             }
             Action<Exception> off = e => SwitchSplitOff("installing the status-damage stage", e);
             if (Hooks.Finalizer(s, D.RpcDamage, Patch(nameof(EndRouted)), failure: off) != null)
-                Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(SplitIL)), off);
+                s_splitHook = Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(SplitIL)), off);
+        }
+
+        private static void RemoveSplitBeforeItsCheckpoint()
+        {
+            s_splitHook?.Dispose();
+            s_splitHook = null;
         }
 
         private static void SwitchSplitOff(string what, Exception e)

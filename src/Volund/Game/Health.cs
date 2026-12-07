@@ -266,7 +266,7 @@ namespace Volund
             Hooks.Transpiler(s, D.RpcHeal, Patch(nameof(HealIL)));
             _installed = Api.IsUsable(ServiceNames.Health);
         }
-        internal static void Shutdown() { _installed = false; s_floorsInstalled = false; Rules.Clear(); Floors.Clear(); ResetCredit(); }
+        internal static void Shutdown() { RemoveSplitBeforeItsCheckpoint(); _installed = false; s_floorsInstalled = false; Rules.Clear(); Floors.Clear(); ResetCredit(); }
 
         private static readonly GameMethod<Func<Character,bool>> DebugFlying = Bind.Method<Func<Character,bool>>(M.IsDebugFlying);
         private static readonly GameMethod<Func<Character,bool>> Teleporting = Bind.Method<Func<Character,bool>>(M.IsTeleporting);

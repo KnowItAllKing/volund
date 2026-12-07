@@ -74,6 +74,27 @@ public class HealthAnchorTests
     }
 
     [Fact]
+    public void TeardownRemovesTheStageBeforeItsCheckpoint()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var stage = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions.ToList();
+        int transpiler = stage.FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == "Transpiler");
+        Assert.True(stage[transpiler + 1].OpCode == OpCodes.Stsfld && stage[transpiler + 1].Operand is FieldReference kept && kept.Name == "s_splitHook");
+        var remove = health.Methods.Single(m => m.Name == "RemoveSplitBeforeItsCheckpoint").Body.Instructions;
+        Assert.Contains(remove, i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hook" && m.Name == "Dispose");
+        Assert.Contains(remove, i => i.OpCode == OpCodes.Stsfld && i.Operand is FieldReference f && f.Name == "s_splitHook");
+        var shutdown = health.Methods.Single(m => m.Name == "Shutdown").Body.Instructions;
+        Assert.Equal("RemoveSplitBeforeItsCheckpoint", shutdown.Select(i => i.Operand).OfType<MethodReference>().First().Name);
+        var teardown = Assert.Single(dll.GetTypes().SelectMany(t => t.Methods), m => m.HasBody &&
+            m.Body.Instructions.Any(i => i.Operand is MethodReference r && r.DeclaringType.Name == "Hooks" && r.Name == "UnpatchAll"))
+            .Body.Instructions.ToList();
+        int healthDown = teardown.FindIndex(i => i.Operand is MethodReference r && r.DeclaringType.Name == "Health" && r.Name == "Shutdown");
+        int unpatch = teardown.FindIndex(i => i.Operand is MethodReference r && r.DeclaringType.Name == "Hooks" && r.Name == "UnpatchAll");
+        Assert.InRange(healthDown, 0, unpatch - 1);
+    }
+
+    [Fact]
     public void TheStageIsRewrittenThroughATestOutageButNotAfterAFault()
     {
         using var dll = CallbackDisciplineTests.Volund();

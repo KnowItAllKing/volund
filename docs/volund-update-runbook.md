@@ -126,8 +126,9 @@ Behavioral assumptions are registry entries with kind `assumption`. Because neit
 | `motion.assume.ground-contact-rule` | `volund.motion.landing-damage-credit` | `character.on-collision-stay` |
 | `health.assume.delivery` | `volund.health.hit` | `health.rpcdamage`, `health.apply`, `health.tick.stats`, `health.tick.wet`, `health.tick.burning`, `health.tick.smoke`, `health.tick.poison` |
 | `health.assume.corpse` | `volund.health.corpse` | `health.characterragdoll`, `health.humanoidragdoll`, `health.tomb`, `health.setuptomb` |
+| `health.assume.split` | `volund.health.split.part` | `health.rpcdamage`, `health.apply`, `health.tick.burning`, `health.tick.poison`, `credit.fire-dose`, `credit.spirit-dose`, `credit.poison-dose` |
 
-For the cutscene and ground-contact checks, verify that motion claims are refused when entering a cutscene and that contact classification matches Valheim's landing-damage rule. For health, verify that each decoded hit reaches final HP subtraction once, periodic damage arrives as separate hits, and the owner initializes the ragdoll or tombstone while the victim is still readable.
+For the cutscene and ground-contact checks, verify that motion claims are refused when entering a cutscene and that contact classification matches Valheim's landing-damage rule. For health, verify that each decoded hit reaches final HP subtraction once, periodic damage arrives as separate hits, the owner initializes the ragdoll or tombstone while the victim is still readable, and the fire, spirit and poison the game passes to its effect calls after armour are the parts the status-damage stage offered, with ticks scaled by `ApplyDamage`'s taken rate.
 
 ## 6. The in-game self-check
 

@@ -1,7 +1,7 @@
 <Project>
   <Import Project="$(MSBuildThisFileDirectory)Environment.props" Condition="Exists('$(MSBuildThisFileDirectory)Environment.props')" />
   <PropertyGroup>
-    <Version>0.7.2</Version>
+    <Version>0.7.3</Version>
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
     <Authors>knowitallking</Authors>
     <LangVersion>latest</LangVersion>

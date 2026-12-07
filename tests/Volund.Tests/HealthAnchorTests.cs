@@ -26,11 +26,118 @@ public class HealthAnchorTests
     }
 
     [Fact]
-    public void AnOptionalHookFailureReachesTheCallersFailureCallback()
+    public void StatusDamageFaultsSwitchOffOnlyTheStage()
     {
         using var dll = CallbackDisciplineTests.Volund();
-        var install = dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == "Install" && m.Parameters.Any(p => p.Name == "optionalFailure"));
-        var callback = install.Parameters.Single(p => p.Name == "optionalFailure");
+        var health = dll.GetType("Volund.Health");
+        var off = health.Methods.Single(m => m.Name == "SwitchSplitOff");
+        Assert.Contains(health.Fields, f => f.Name == "SplitPart" && Equals(f.Constant, "health.split"));
+        Assert.Contains(off.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Degrade");
+        foreach (var name in new[] { "InstallSplit", "SplitIL", "StatusDamage" })
+        {
+            var method = health.Methods.Single(m => m.Name == name);
+            Assert.Contains(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "SwitchSplitOff");
+            Assert.DoesNotContain(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Fault");
+        }
+        var install = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions.ToList();
+        int Hook(string name) => install.FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == name
+            && m.Parameters.Any(p => p.Name == "failure"));
+        Assert.InRange(Hook("Finalizer"), 0, Hook("Transpiler") - 1);
+        Assert.Contains(install, i => i.OpCode == OpCodes.Ldftn && ((MethodReference)i.Operand).Resolve().Body.Instructions
+            .Any(c => c.Operand is MethodReference m && m.Name == "SwitchSplitOff"));
+        var hooks = dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == "Install");
+        var handler = Assert.Single(hooks.Body.ExceptionHandlers, h => h.HandlerType == ExceptionHandlerType.Catch);
+        var caught = new List<Instruction>();
+        for (var i = handler.HandlerStart; i != handler.HandlerEnd; i = i.Next) caught.Add(i);
+        int Call(Func<MethodReference, bool> match) => caught.FindIndex(i => i.Operand is MethodReference m && match(m));
+        Assert.InRange(Call(m => m.Name == "Invoke" && m.DeclaringType.Name == "Action`1"), 0, Call(m => m.Name == "Fault") - 1);
+        Assert.Contains(dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == Assert.IsType<MethodDefinition>(
+                caught[Call(m => m.DeclaringType.Name == "Hooks" && m.Name != "Install")].Operand).Name).Body.Instructions,
+            i => i.Operand is MethodReference m && m.DeclaringType.Name == "Harmony" && m.Name == "Unpatch");
+    }
+
+    [Fact]
+    public void TheStageGoesInOnlyAfterTheRoutedCheckpoint()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var split = health.Methods.Single(m => m.Name == "SplitIL").Body.Instructions;
+        Assert.Contains(split, i => Equals(i.Operand, "ContinueRouted"));
+        Assert.Contains(split, i => i.Operand is string text && text.Contains("without the routed checkpoint"));
+        var install = health.Methods.Single(m => m.Name == "Install").Body.Instructions.ToList();
+        int early = install.FindIndex(i => Equals(i.Operand, "EarlyIL"));
+        Assert.True(install[early + 2].Operand is MethodReference first && first.DeclaringType.Name == "Hooks" && first.Name == "Transpiler");
+        Assert.InRange(early, 0, install.FindIndex(i => i.Operand is MethodReference m && m.Name == "InstallSplit") - 1);
+        var stage = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions;
+        Assert.Contains(stage, i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == "Transpiler"
+            && !m.Parameters.Any(p => p.Name == "priority"));
+    }
+
+    [Fact]
+    public void TeardownRemovesTheStageBeforeItsCheckpoint()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var stage = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions.ToList();
+        int transpiler = stage.FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == "Transpiler");
+        Assert.Equal("SplitIL", stage.Take(transpiler).Last(i => i.OpCode == OpCodes.Ldstr).Operand);
+        Assert.True(stage[transpiler + 1].OpCode == OpCodes.Stsfld && stage[transpiler + 1].Operand is FieldReference kept && kept.Name == "s_splitHook");
+        var remove = health.Methods.Single(m => m.Name == "RemoveSplitBeforeItsCheckpoint").Body.Instructions.ToList();
+        int read = remove.FindIndex(i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference f && f.Name == "s_splitHook");
+        int dispose = remove.FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hook" && m.Name == "Dispose");
+        int clear = remove.FindIndex(i => i.OpCode == OpCodes.Stsfld && i.Operand is FieldReference f && f.Name == "s_splitHook");
+        Assert.InRange(read, 0, dispose - 1);
+        Assert.InRange(dispose, 0, clear - 1);
+        var shutdown = health.Methods.Single(m => m.Name == "Shutdown").Body.Instructions;
+        Assert.Equal("RemoveSplitBeforeItsCheckpoint", shutdown.Select(i => i.Operand).OfType<MethodReference>().First().Name);
+        var teardown = Assert.Single(dll.GetTypes().SelectMany(t => t.Methods), m => m.HasBody &&
+            m.Body.Instructions.Any(i => i.Operand is MethodReference r && r.DeclaringType.Name == "Hooks" && r.Name == "UnpatchAll"))
+            .Body.Instructions.ToList();
+        int healthDown = teardown.FindIndex(i => i.Operand is MethodReference r && r.DeclaringType.Name == "Health" && r.Name == "Shutdown");
+        int unpatch = teardown.FindIndex(i => i.Operand is MethodReference r && r.DeclaringType.Name == "Hooks" && r.Name == "UnpatchAll");
+        Assert.InRange(healthDown, 0, unpatch - 1);
+    }
+
+    [Fact]
+    public void TheStageIsRewrittenThroughATestOutageButNotAfterAFault()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var split = dll.GetType("Volund.Health").Methods.Single(m => m.Name == "SplitIL").Body.Instructions;
+        Assert.Contains(split, i => i.Operand is MethodReference m && m.Name == "UsableWithoutTestOutages");
+        Assert.DoesNotContain(split, i => i.Operand is MethodReference m && m.Name == "IsUsable");
+        ServiceStates.Reset(Registry.Catalog.Main.Services.Select(s => s.Id));
+        ServiceStates.Publish(new[] { new ServiceStatus(ServiceNames.Health, ServiceState.Available, null, "") });
+        try
+        {
+            var outage = ServiceStates.Inject(ServiceNames.Health, "check");
+            Assert.False(Api.IsUsable(ServiceNames.Health));
+            Assert.True(ServiceStates.UsableWithoutTestOutages(ServiceNames.Health));
+            ServiceStates.RestoreInjected(ServiceNames.Health, outage);
+            ServiceStates.Fault(ServiceNames.Health, "check", new InvalidOperationException("check"));
+            Assert.False(ServiceStates.UsableWithoutTestOutages(ServiceNames.Health));
+        }
+        finally { ServiceStates.Reset(Registry.Catalog.Main.Services.Select(s => s.Id)); }
+    }
+
+    [Fact]
+    public void AThrowInTheHitSettlesTheSplitPaymentFalse()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var end = dll.GetType("Volund.Health").Methods.Single(m => m.Name == "EndRouted");
+        var thrown = Assert.Single(end.Parameters, p => p.Name == "__exception");
+        Assert.Equal("System.Exception", thrown.ParameterType.FullName);
+        var code = end.Body.Instructions.ToList();
+        int clear = code.FindIndex(i => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference f && f.Name == "Applied" && i.Previous.OpCode == OpCodes.Ldc_I4_0);
+        int settle = code.FindIndex(i => i.Operand is MethodReference m && m.Name == "Settle");
+        Assert.InRange(clear, 0, settle - 1);
+    }
+
+    [Fact]
+    public void AHookFailureReachesTheCallersFailureCallback()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var install = dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == "Install" && m.Parameters.Any(p => p.Name == "failure"));
+        var callback = install.Parameters.Single(p => p.Name == "failure");
         var handler = Assert.Single(install.Body.ExceptionHandlers, h => h.HandlerType == ExceptionHandlerType.Catch);
         var caught = handler.HandlerStart;
         Assert.True(caught.OpCode.Code is Code.Stloc or Code.Stloc_S or Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or Code.Stloc_3,
@@ -43,7 +150,7 @@ public class HealthAnchorTests
         Assert.True(argument.Operand == exception || argument.OpCode.Code - Code.Ldloc_0 == exception.Index && argument.OpCode.Code is >= Code.Ldloc_0 and <= Code.Ldloc_3,
             $"The callback receives {argument}, not the caught exception.");
         Assert.True(argument.Previous.Operand == callback || argument.Previous.OpCode.Code - Code.Ldarg_0 == callback.Sequence && argument.Previous.OpCode.Code is >= Code.Ldarg_0 and <= Code.Ldarg_3,
-            $"Install invokes {argument.Previous}, not its optionalFailure argument.");
+            $"Install invokes {argument.Previous}, not its failure argument.");
     }
 
     [Theory]

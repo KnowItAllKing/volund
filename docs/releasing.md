@@ -7,7 +7,7 @@ These are manual steps for the maintainer. For a newly verified game build that 
 Each planned release has its own branch, `release/<version>`.
 - **Where it starts:** cut it from `main`. While the previous release's branch is still unmerged, cut it from that branch instead.
 - **What lands on it:** work ruled into that release lands on its branch, never on `main` directly. Candidate work stays on its own branch until it is ruled into a release.
-- **When the previous release merges:** once the previous release branch is merged into `main`, rebase the next release branch onto `main`. Rebasing rewrites only that branch's unpublished commits. Their subjects stay as they are, nothing is squashed, and the branch's suites run again on the rebased tip.
+- **When the previous release is cut:** a release branch is never rebased. It takes the previous release in by merging that release's commit. When the previous release was cut after the branch was gated, that merge is the branch's bump (step 2), and step 4's `bump^` is its first parent, the gated branch.
 - **What never changes:** `main` and published tags are never rewritten.
 - **The old branch:** `next`, the single integration branch used up to 0.7.1, is retired after 0.7.1 and takes no further commits.
 
@@ -40,11 +40,26 @@ Each planned release has its own branch, `release/<version>`.
 
    Packaging extracts the matching changelog entry using the game version in the checker report. To regenerate the supplied icon, run `python3 thunderstore/generate.py` on Linux with librsvg 2 and Cairo installed.
 
+   **When the version was already set.** If the release branch's bump was made and the plugin changed after it (a candidate that was not released), make no second bump; that bump stays in the history. The commit with the last plugin change is the gated drop, and its self-check already reads the release version. Run instead:
+
+   ```sh
+   gated=<gated drop commit>; v=<release version>
+   git show "$gated:Directory.Build.props" | grep -qF "<Version>$v</Version>" \
+     && git show "$gated:src/Volund/PluginIdentity.cs" | grep -qF "Version = \"$v\"" \
+     || { echo "the gated drop does not carry the release version"; exit 1; }
+   git diff --quiet "$gated" HEAD -- src/Volund src/Volund.Contracts Directory.Build.props \
+     || { echo "plugin sources changed after the gated drop"; exit 1; }
+   ```
+
+   Then build from an export of HEAD as above. HEAD is the release commit, and it takes the bump commit's place in steps 5 and 6. The step 5 reference build becomes a build of an export of the gated drop, and its plugin DLLs must equal the candidate's.
+
 5. Run the in-game gates. Every scenario in [the smallest set](release-gates.md#the-smallest-set-before-release) must pass before the release is tagged.
 
-   The gates run on the gated drop, which carries the previous version. The version bump then changes the plugin's bytes, so the proof has two parts. The gate proves the code. A release-candidate run proves the bytes that ship.
+   **Read every log to its end.** Read the logs of every gate launch, boot and candidate run to their last line, after the process has exited: every process's `LogOutput.log`, client, host and dedicated server, and every restart's. A log copied before its process has exited is not evidence; take it again. Count the lines from the library that start with `[Warning` or `[Error`, and record the count per run in the release record. A line after the run's "quitting" line holds the release. A line before it holds the release unless the run's row expects it (a test outage's own line) and the record names it. A run outside the test bench writes no "quitting" line; there, any such line holds the release unless the record names it as expected and says why.
+
+   The gates run on the gated drop, which carries the previous version unless the version was already set (step 4). The version bump then changes the plugin's bytes, so the proof has two parts. The gate proves the code. A release-candidate run proves the bytes that ship.
    - **Reference build:** from an export of the gated commit with only the bump commit's `Directory.Build.props` and `src/Volund/PluginIdentity.cs` applied, plus its `thunderstore/manifest.json` and `CHANGELOG.md`, which `scripts/package.sh` checks against the version but which are not built into the DLLs. The release build from step 4 must have exactly its `Volund.dll` and `Volund.Contracts.dll`.
-   - **Candidate drop:** cut the build of the bump commit on the release branch as a release-candidate drop. The reference build's equality already proves that the candidate is the gated code; only the version strings differ. So the candidate runs check only what a version string can change, not the whole gate again. Through the test bench:
+   - **Candidate drop:** cut the build of the bump commit on the release branch as a release-candidate drop; when the version was already set, of the release commit. The reference build's equality already proves that the candidate is the gated code; only the version strings differ. So the candidate runs check only what a version string can change, not the whole gate again. Through the test bench:
      - the dedicated boot and the single-player boot, each with `compare-live` on its report (server, client);
      - `boot.host` with `compare-live` (role host), as step 4 of the self-check gate below asks;
      - the self-check pair (`selfcheck.report`, `selfcheck.creature-hit`), `server.channel.hello` with its group, `server.records.connection-grant` and `server.holds.rebuild-alive`.
@@ -52,9 +67,9 @@ Each planned release has its own branch, `release/<version>`.
      The version is read at run time only by the `BepInPlugin` attribute, `Api.PluginVersion` (a constant, compiled into each consumer), `Api.Version` (the assembly version) and the self-check line and JSON. No save or wire frame carries it: the hello compares the peer protocol version, a separate constant. These runs touch each of those reads. Each consumer then re-pins to the candidate drop and runs a small suite on it; an unreleased consumer checks its kit tests against the candidate's kit instead.
    - Publish nothing until both parts pass.
 6. Merge the release branch `release/<version>` into `main` through a pull request, then tag the merge commit. Only the maintainer pushes, opens the pull request and merges it, and writes its title and description. If a draft is wanted, it is the release notes in plain words, with no credit or attribution lines.
-   - Before merging, check that `main` has no commit that the release branch lacks: `git rev-list --count release/<version>..origin/main` prints `0`.
+   - Before merging, check that `main` has no commit that the release branch lacks except the previous release's merge commit: `git rev-list release/<version>..origin/main` prints at most that one commit, and the release branch contains its second parent.
    - Merge with a merge commit. Never squash or rebase the pull request: the release branch's commits reach `main` as they are.
-   - After merging, fetch and check that the merge commit's tree is the candidate's: `git rev-parse origin/main^{tree}` equals `git rev-parse <bump commit>^{tree}`.
+   - After merging, fetch and check that the merge commit's tree is the candidate's: `git rev-parse origin/main^{tree}` equals `git rev-parse <bump commit>^{tree}`, or `<release commit>^{tree}` when the version was already set.
    - With the merge commit checked out, run step 4's checks and build from an export. Its `Volund.dll` and `Volund.Contracts.dll` must be byte-identical to the candidate drop's and to the reference build.
 
    Then substitute the actual versions below and run the commands by hand, with the merge commit checked out.

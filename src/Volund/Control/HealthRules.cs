@@ -10,7 +10,54 @@ namespace Volund
         /// <summary>Scaled HP damage after shields and the game's minimum-hit threshold.</summary>
         Final,
         /// <summary>Generic fall damage at normal ApplyDamage prefix priority, before low-priority shields.</summary>
-        FallBeforeShields
+        FallBeforeShields,
+        /// <summary>On a routed hit, after resistance and armour, where the game takes fire, spirit and poison off the hit
+        /// to feed the burning, spirit and poison effects. The amount is <see cref="DamageCause.Split"/>'s
+        /// <see cref="DamageSplit.Total"/>. Each part is multiplied by the victim's damage-taken rate at the hit, which the
+        /// effect's ticks may not match if the rate, wetness or tick timing change. Runs on the victim's owner once per
+        /// routed hit with a positive part, before <see cref="Final"/> runs for the same hit. Never on a status tick or a
+        /// TryDamage hit. A lowered amount lowers each part by the same fraction, and a part lowered to 0 starts or feeds
+        /// no effect. The game still drops a first fire or spirit dose below its minimum tick, and a poison dose below
+        /// <see cref="DamageSplit.PoisonRemaining"/>. A hit carrying a burning or poison status effect of its own starts
+        /// or refreshes that effect before this stage, unless the victim's own damage modifiers make it immune to that
+        /// effect's damage type; this stage cannot stop it. The stage is off, and its rules are kept and not called, while
+        /// health is not usable or the <c>health</c> status lists a failure with <c>DependencyFailure.EntryId</c>
+        /// <c>health.split</c>.</summary>
+        BeforeStatusDamage
+    }
+
+    /// <summary>Fire, spirit and poison of a routed hit at <see cref="DamageStage.BeforeStatusDamage"/>, after resistance
+    /// and armour and multiplied by the victim's damage-taken rate at the hit. Default at every other stage. A split you
+    /// construct holds whatever you pass.</summary>
+    public readonly struct DamageSplit
+    {
+        /// <summary>Fire the hit would add to the victim's burning effect, as left by earlier rules at this stage.</summary>
+        public readonly float Fire;
+        /// <summary>Spirit the hit would add to the victim's spirit effect, as left by earlier rules at this stage.</summary>
+        public readonly float Spirit;
+        /// <summary>Poison dose the hit would give the victim, as left by earlier rules at this stage.</summary>
+        public readonly float Poison;
+        /// <summary>What the running poison still has to deal, on the same scale, or 0 when none runs. The game drops a
+        /// smaller dose and keeps the running poison, and an equal or larger dose replaces it. Payment does not change this
+        /// value. Lowering the dose to exactly this value can round below it, so aim above it to keep a dose.</summary>
+        public readonly float PoisonRemaining;
+        /// <summary>Fire plus spirit plus poison: the amount the rule receives.</summary>
+        public float Total => Fire + Spirit + Poison;
+
+        /// <summary>Create a split for an off-game rule or test.</summary>
+        public DamageSplit(float fire, float spirit, float poison, float poisonRemaining = 0)
+        {
+            Fire = fire;
+            Spirit = spirit;
+            Poison = poison;
+            PoisonRemaining = poisonRemaining;
+        }
+
+        internal DamageSplit Scaled(float after, float total) =>
+            new DamageSplit(Scale(Fire, after, total), Scale(Spirit, after, total), Scale(Poison, after, total), PoisonRemaining);
+
+        internal static float Scale(float part, float after, float total) =>
+            part == 0 ? 0 : (float)Math.Min((double)part * after / total, float.MaxValue);
     }
 
     /// <summary>Victim and attacker are Characters in game and test subjects off game. Kind uses the game's HitType name.
@@ -44,6 +91,9 @@ namespace Volund
         public readonly string Skill;
         /// <summary>Player ID attributed by the owner, or zero. Zero in the game whenever damage credit is unavailable.</summary>
         public readonly long CreditPlayerId;
+        /// <summary>The hit's fire, spirit and poison at <see cref="DamageStage.BeforeStatusDamage"/>, as left by earlier
+        /// rules at that stage. Default at every other stage.</summary>
+        public readonly DamageSplit Split;
 
         /// <summary>Create a cause for an off-game rule or test.</summary>
         public DamageCause(object victim, object attacker, string kind, short toolTier, bool hasAttacker, Guid hitId = default, string marker = null, bool statusTick = false)
@@ -68,6 +118,15 @@ namespace Volund
             Skill = skill ?? string.Empty;
             CreditPlayerId = creditPlayerId;
         }
+
+        private DamageCause(in DamageCause cause, DamageSplit split)
+        {
+            this = cause;
+            Split = split;
+        }
+
+        /// <summary>Copy this cause with <paramref name="split"/>, for an off-game rule or test.</summary>
+        public DamageCause WithSplit(DamageSplit split) => new DamageCause(this, split);
     }
 
     /// <summary>A proposed replacement amount in HP, optionally conditional on a debit.</summary>
@@ -87,9 +146,11 @@ namespace Volund
             Payment = pay == null ? null : new Control.ConsumerFunc<bool>(pay);
         }
 
-        /// <summary>Pay from worn item records after the rule callback returns, at Final or FallBeforeShields. Ignored at
-        /// BeforeResistance, when <paramref name="remaining"/> is not below the current amount, or when the edit does not
-        /// commit. Ownership is checked again before and after the commit.</summary>
+        /// <summary>Pay from worn item records after the rule callback returns, at Final, FallBeforeShields or
+        /// BeforeStatusDamage. Ignored at BeforeResistance, when <paramref name="remaining"/> is not below the current
+        /// amount, or when the edit does not commit. Ownership is checked again before and after the commit. At
+        /// BeforeStatusDamage, a receipt reports whether the lowered parts reached the game's effect calls or every part was
+        /// paid to 0.</summary>
         public static DamageChange PaidByEquipment(float remaining, EquipmentEdit edit) =>
             new DamageChange(remaining, null, equipment: edit ?? throw new ArgumentNullException(nameof(edit)));
 
@@ -98,10 +159,11 @@ namespace Volund
         /// <summary>Replace positive incoming damage with a finite nonnegative amount. Zero absorbs the hit. Any other
         /// amount is ignored. After an earlier rule's debit was accepted for this hit, a replacement can only lower the damage.</summary>
         public static DamageChange Replace(float amount) => new DamageChange(amount, null);
-        /// <summary>At Final or FallBeforeShields, reduce damage after an accepted debit. Ignored, without calling
-        /// <paramref name="pay"/>, at BeforeResistance or when <paramref name="remaining"/> is not below the current amount.
-        /// <paramref name="settled"/> runs only after an accepted debit and reports whether the hit reached its write or
-        /// was fully mitigated.</summary>
+        /// <summary>At Final, FallBeforeShields or BeforeStatusDamage, reduce damage after an accepted debit. Ignored,
+        /// without calling <paramref name="pay"/>, at BeforeResistance or when <paramref name="remaining"/> is not below the
+        /// current amount. <paramref name="settled"/> runs only after an accepted debit and reports whether the hit reached
+        /// its write or was fully mitigated. At BeforeStatusDamage, <paramref name="settled"/> reports whether the lowered
+        /// parts reached the game's effect calls or every part was paid to 0.</summary>
         public static DamageChange Paid(float remaining, Func<bool> pay, Action<bool> settled = null) =>
             new DamageChange(remaining, pay ?? throw new ArgumentNullException(nameof(pay)), settled);
     }
@@ -117,6 +179,7 @@ namespace Volund.Control
         internal CreditTag? Credit;
         internal long TickPlayer;
         internal float Floor;
+        internal DamageDelivery SplitPayment;
         private int _stages;
         internal bool Applied;
         private bool _beganApply;
@@ -171,7 +234,7 @@ namespace Volund.Control
         }
 
         private readonly RankedSet<Rule> _early = new RankedSet<Rule>(), _final = new RankedSet<Rule>();
-        private readonly RankedSet<Rule> _fall = new RankedSet<Rule>();
+        private readonly RankedSet<Rule> _fall = new RankedSet<Rule>(), _split = new RankedSet<Rule>();
         private readonly CallbackGuard _guard;
         private readonly Action<string> _warn;
 
@@ -195,11 +258,24 @@ namespace Volund.Control
             DamageStage.Final => _final,
             DamageStage.FallBeforeShields => _fall,
             DamageStage.BeforeResistance => _early,
+            DamageStage.BeforeStatusDamage => _split,
             _ => throw new ArgumentOutOfRangeException(nameof(stage))
         };
 
-        internal float Run(DamageStage stage, DamageCause cause, float amount, Func<object, bool> owned, DamageDelivery delivery = null)
+        internal DamageSplit RunSplit(DamageCause cause, DamageSplit offered, Func<object, bool> owned, DamageDelivery delivery = null)
         {
+            float total = offered.Total;
+            float after = RunSplitTotal(cause, offered, owned, delivery);
+            return after == total ? offered : offered.Scaled(after, total);
+        }
+
+        internal float RunSplitTotal(DamageCause cause, DamageSplit offered, Func<object, bool> owned, DamageDelivery delivery) =>
+            Run(DamageStage.BeforeStatusDamage, cause, offered.Total, owned, delivery, offered);
+
+        internal float Run(DamageStage stage, DamageCause cause, float amount, Func<object, bool> owned, DamageDelivery delivery = null,
+            DamageSplit? offered = null)
+        {
+            float total = amount;
             if (!owned(cause.Victim)) return 0;
             delivery ??= new DamageDelivery();
             if (!delivery.Enter(stage)) return 0;
@@ -207,20 +283,22 @@ namespace Volund.Control
             foreach (var entry in Set(stage).Snapshot)
             {
                 if (!(amount > 0)) break;
-                if (!entry.Value.Callback.Call(_guard, cause, amount, owned, cause.Victim, out var change, out string error))
+                var seen = offered.HasValue ? cause.WithSplit(amount == total ? offered.Value : offered.Value.Scaled(amount, total)) : cause;
+                float given = offered.HasValue ? seen.Split.Total : amount;
+                if (!entry.Value.Callback.Call(_guard, seen, given, owned, cause.Victim, out var change, out string error))
                     return _guard.ShutdownPending && owned(cause.Victim) ? amount : 0;
                 if (error != null) { _warn(entry.Source + ": " + error); continue; }
-                if (!change.Changes || !(change.Remaining >= 0) || float.IsInfinity(change.Remaining)) continue;
+                if (!change.Changes || !(change.Remaining >= 0) || float.IsInfinity(change.Remaining) || change.Remaining == given) continue;
                 if (change.Equipment != null)
                 {
-                    if (stage == DamageStage.BeforeResistance || change.Remaining >= amount ||
+                    if (stage == DamageStage.BeforeResistance || change.Remaining >= given ||
                         change.Equipment.Commit() != ItemResult.Ok) continue;
                     delivery.Accepted(null);
                     if (!owned(cause.Victim)) return 0;
                 }
                 if (change.Payment != null)
                 {
-                    if (stage == DamageStage.BeforeResistance || change.Remaining >= amount) continue;
+                    if (stage == DamageStage.BeforeResistance || change.Remaining >= given) continue;
                     bool proceed = change.Payment.Call(_guard, owned, cause.Victim, out bool paid, out error);
                     if (paid) delivery.Accepted(change.Settlement);
                     if (!proceed)
@@ -237,7 +315,8 @@ namespace Volund.Control
         }
 
         internal bool HasFallRules => _fall.Count != 0;
+        internal bool HasSplitRules => _split.Count != 0;
 
-        internal void Clear() { _early.Clear(); _final.Clear(); _fall.Clear(); }
+        internal void Clear() { _early.Clear(); _final.Clear(); _fall.Clear(); _split.Clear(); }
     }
 }

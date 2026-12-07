@@ -1690,6 +1690,14 @@
         "field HitData.m_weakSpot"
       ]
     },
+    "health.enemy-difficulty": {
+      "hash": "f928a10a50b6090c66bd126ebba9c1cb71a954b632a265f44526aba64c2e2eb5",
+      "instructions": 18,
+      "references": [
+        "call Game.GetPlayerDifficulty(UnityEngine.Vector3)",
+        "field Game.m_healthScalePerPlayer"
+      ]
+    },
     "health.getzdo": {
       "hash": "2e8724d8da75033c7645589d41be71deac8d0a1bb8db6e452b2efd1be71951ec",
       "instructions": 3,

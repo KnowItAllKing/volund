@@ -357,6 +357,13 @@ namespace Volund
 
         internal static ServiceStatus GetChecked(string service) => Own(service, outages: false);
 
+        internal static bool UsableWithoutTestOutages(string service)
+        {
+            lock (s_lock)
+                return Checking.ServiceStatusRules.Follow(s_checked.Keys.Select(GetChecked).ToList(), s_links)
+                    .Any(s => s.Service == service && s.IsUsable);
+        }
+
         private static ServiceStatus Own(string service, bool outages)
         {
             lock (s_lock)

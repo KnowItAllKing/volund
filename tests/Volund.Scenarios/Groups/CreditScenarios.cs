@@ -49,6 +49,11 @@ namespace Volund.Scenarios.Groups
             r.RestartsServer("volund.credit.sync-cost");
             r.Scenario("volund.health.floor.paths", FloorPaths, 420f);
             r.WithTestOutages("volund.health.floor.callbacks", FloorCallbacks, 240f);
+            r.Scenario("volund.health.split.full", SplitFull, 180f);
+            r.Scenario("volund.health.split.part", SplitPart, 240f);
+            r.Scenario("volund.health.split.poison", SplitPoison, 240f);
+            r.Explicit("volund.pair.health.split", "a second client on the dedicated server: A hits a creature that B owns", PairSplit, 240f);
+            s_splitServer = r.Query("volund-split", SplitAnswer);
             r.WithTestOutages(OutageUnchanged, OutageUnchangedRun, 420f);
             r.Explicit("volund.credit.mass-kill", "per-send ragdoll counts and bytes on the wire", MassKill, 240f);
             r.ServerCheck("volund.server.health.floor", ServerFloor, 480f);
@@ -2752,6 +2757,413 @@ namespace Volund.Scenarios.Groups
             }
             return "usage: volund-credit listen | reports | report <kill> | receipt <kill> | who | read <user> <id> | near <prefab> <x> <y> <z> | channel | " +
                    "server-hit <user> <id> <player> <weak spot> <label> | answers <label>";
+        }
+
+        private const int FireCall = 0, SpiritCall = 1, PoisonCall = 2;
+        private static ServerQuery s_splitServer;
+        private static readonly List<(Character Victim, int Call, float Dose)> s_doses = new List<(Character, int, float)>();
+        private static readonly FieldInfo FireLeft = AccessTools.Field(typeof(SE_Burning), "m_fireDamageLeft");
+        private static int s_serverSplitCalls;
+        private static readonly Dictionary<long, string> s_pairRoles = new Dictionary<long, string>();
+        private static ZDOID s_pairTarget = ZDOID.None;
+        private static long s_pairOwnerCalls = -1;
+
+        private static void SeenFire(Character __instance, float damage) => s_doses.Add((__instance, FireCall, damage));
+        private static void SeenSpirit(Character __instance, float damage) => s_doses.Add((__instance, SpiritCall, damage));
+        private static void SeenPoison(Character __instance, float damage) => s_doses.Add((__instance, PoisonCall, damage));
+
+        private static void WatchDoses(Scope scope)
+        {
+            var harmony = new Harmony(ScenarioPlugin.Guid + ".split-doses");
+            scope.Undo("effect-call observers", () =>
+            {
+                harmony.UnpatchSelf();
+                s_doses.Clear();
+            });
+            s_doses.Clear();
+            var calls = new[] { ("AddFireDamage", nameof(SeenFire)), ("AddSpiritDamage", nameof(SeenSpirit)), ("AddPoisonDamage", nameof(SeenPoison)) };
+            foreach (var (method, observer) in calls)
+                harmony.Patch(AccessTools.DeclaredMethod(typeof(Character), method) ?? throw new MissingMethodException(nameof(Character), method),
+                    prefix: new HarmonyMethod(typeof(CreditScenarios), observer));
+        }
+
+        private static float Dose(TestContext ctx, Character victim, int call, int since, string what)
+        {
+            var doses = s_doses.Skip(since).Where(d => d.Victim == victim && d.Call == call).Select(d => d.Dose).ToList();
+            if (doses.Count == 1) return doses[0];
+            ctx.Fail($"{what}: {doses.Count} calls since the hit");
+            return float.NaN;
+        }
+
+        private static bool Close(float actual, float expected) => Math.Abs(actual - expected) <= 1e-5f * Math.Max(1f, Math.Abs(expected));
+
+        private static float CreatureRate(Character c) =>
+            ValheimGame.instance.GetDifficultyDamageScaleEnemy(c.transform.position) * ValheimGame.m_playerDamageRate;
+
+        private sealed class SplitProbe
+        {
+            internal readonly List<DamageCause> Causes = new List<DamageCause>();
+            internal readonly List<bool> Receipts = new List<bool>();
+            internal int Debits;
+            internal Func<DamageCause, float, float?> Pay;
+        }
+
+        private static SplitProbe Probe(Scope scope, Character victim, string name)
+        {
+            var probe = new SplitProbe();
+            scope.Add("status-damage rule " + name, Health.Intercept(Src("split-" + name), DamageStage.BeforeStatusDamage, (cause, amount) =>
+            {
+                if (!ReferenceEquals(cause.Victim, victim)) return DamageChange.Keep;
+                probe.Causes.Add(cause);
+                float? to = probe.Pay?.Invoke(cause, amount);
+                return to.HasValue ? DamageChange.Paid(to.Value, () => { probe.Debits++; return true; }, probe.Receipts.Add) : DamageChange.Keep;
+            }));
+            return probe;
+        }
+
+        private static List<(DamageCause Cause, float Amount)> FinalSeen(Scope scope, Character victim, string name)
+        {
+            var seen = new List<(DamageCause, float)>();
+            scope.Add("final observer " + name, Health.Intercept(Src("split-final-" + name), DamageStage.Final, (cause, amount) =>
+            {
+                if (ReferenceEquals(cause.Victim, victim)) seen.Add((cause, amount));
+                return DamageChange.Keep;
+            }));
+            return seen;
+        }
+
+        private static int TickRows(Character c) => Rows(c).Where(x => x.Kind == ContributionKind.StatusTick).Sum(x => x.Count);
+
+        private static IEnumerator AskSplit(TestContext ctx, Action<ServerReply> got, params string[] args) => s_splitServer.Ask(ctx, args, got, 15f);
+
+        private static IEnumerator SplitFull(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                if (player.GetBodyArmor() > 0f || !Normal(player.GetDamageModifiers().m_fire))
+                {
+                    ctx.Fail($"the fixture needs an unarmoured player with a Normal fire modifier (armour {R(player.GetBodyArmor())})");
+                    yield break;
+                }
+                Character boar = null;
+                yield return Spawn(ctx, Boar, 60f, x => boar = x);
+                if (ctx.Failed) yield break;
+                string serverRule = null;
+                if (ServerLink.Connected)
+                {
+                    ServerReply held = null;
+                    yield return AskSplit(ctx, r => held = r, "rule");
+                    if (ctx.Failed) yield break;
+                    serverRule = held.Text("id");
+                }
+                float rate = ValheimGame.m_localDamgeTakenRate;
+                scope.Undo("the damage-taken rate", () => ValheimGame.m_localDamgeTakenRate = rate);
+                ValheimGame.m_localDamgeTakenRate = 0.5f;
+                WatchDoses(scope);
+                var damage = new HitData.DamageTypes { m_fire = 40f, m_slash = 10f };
+                void Restore()
+                {
+                    player.GetSEMan().RemoveStatusEffect(SEMan.s_statusEffectBurning, quiet: true);
+                    player.SetHealth(player.GetMaxHealth());
+                }
+
+                Restore();
+                int mark = s_doses.Count;
+                Hits.Land(player, Hits.Melee(boar, player, damage));
+                float control = Dose(ctx, player, FireCall, mark, "control: the game's fire call");
+                Restore();
+                if (ctx.Failed || !(control > 0)) { ctx.Fail($"the control hit passed no fire ({R(control)})"); yield break; }
+
+                var probe = Probe(scope, player, "full");
+                probe.Pay = (_, _) => 0f;
+                var finals = FinalSeen(scope, player, "full");
+                int ticks = TickRows(player);
+                mark = s_doses.Count;
+                float before = player.GetHealth();
+                Hits.Land(player, Hits.Melee(boar, player, damage));
+                float after = player.GetHealth();
+                ctx.AssertEqual(probe.Causes.Count, 1, "the stage rule ran once, on the owner");
+                ctx.AssertEqual(finals.Count, 1, "Final saw the hit's physical part once");
+                if (ctx.Failed) yield break;
+                var cause = probe.Causes[0];
+                var final = finals[0].Cause;
+                ctx.AssertEqual(cause.HitId, final.HitId, "the stage's HitId is Final's");
+                ctx.AssertEqual(cause.Kind, final.Kind, "the stage's kind is Final's");
+                ctx.Assert(ReferenceEquals(cause.Attacker, final.Attacker) && ReferenceEquals(cause.Attacker, boar), "the stage's attacker is Final's, the creature");
+                ctx.Assert(Close(cause.Split.Fire, control * 0.5f), $"Split.Fire is the control times the rate ({R(cause.Split.Fire)} vs {R(control)} x 0.5)");
+                ctx.AssertEqual(cause.Split.Spirit, 0f, "no spirit part");
+                ctx.AssertEqual(cause.Split.Poison, 0f, "no poison part");
+                ctx.AssertEqual(cause.Split.PoisonRemaining, 0f, "no running poison");
+                ctx.AssertEqual(probe.Debits, 1, "the debit was called once");
+                ctx.AssertEqual(Dose(ctx, player, FireCall, mark, "the paid fire call"), 0f, "the game's fire call receives 0");
+                ctx.AssertApprox(before - after, finals[0].Amount, 0.001f, "the HP loss is the physical Final amount");
+                yield return Waits.Never(ctx, () => Has(player, SEMan.s_statusEffectBurning), 6f, "no burning after the paid hit");
+                ctx.AssertEqual(TickRows(player), ticks, "no StatusTick row");
+                ctx.AssertEqual(string.Join(",", probe.Receipts), "True", "settled(true) fired once");
+
+                probe.Pay = null;
+                Restore();
+                mark = s_doses.Count;
+                Hits.Land(player, Hits.Melee(boar, player, damage));
+                ctx.AssertEqual(Dose(ctx, player, FireCall, mark, "the kept fire call"), control, "with Keep the game's fire call receives the control amount");
+                Restore();
+
+                if (serverRule != null)
+                {
+                    ServerReply calls = null;
+                    yield return AskSplit(ctx, r => calls = r, "calls");
+                    if (calls != null) ctx.AssertEqual(calls.Long("calls"), 0L, "a stage rule registered on the dedicated server is never called");
+                    yield return ServerFixtures.Release(ctx, serverRule);
+                }
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static IEnumerator SplitPart(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            long a = player.GetPlayerID();
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                string prefab = FindPrefab(c => Normal(c.m_damageModifiers.m_fire) && Normal(c.m_damageModifiers.m_spirit) && Normal(c.m_damageModifiers.m_poison),
+                    Boar, "Deer", "Neck");
+                if (prefab == null || ValheimGame.m_worldLevel > 0)
+                {
+                    ctx.Fail($"no creature with Normal fire, spirit and poison modifiers at world level 0 (level {ValheimGame.m_worldLevel})");
+                    yield break;
+                }
+                if (FireLeft == null) { ctx.Fail("SE_Burning.m_fireDamageLeft is missing"); yield break; }
+                Character control = null, v = null, mixedControl = null, mixed = null;
+                yield return Spawn(ctx, prefab, 60f, x => control = x);
+                yield return Spawn(ctx, prefab, 120f, x => v = x);
+                yield return Spawn(ctx, prefab, 180f, x => mixedControl = x);
+                yield return Spawn(ctx, prefab, 240f, x => mixed = x);
+                if (ctx.Failed) yield break;
+                foreach (var c in new[] { control, v, mixedControl, mixed }) SetHp(c, 100000f, 100000f);
+                WatchDoses(scope);
+                var fire = new HitData.DamageTypes { m_fire = 100f };
+
+                int mark = s_doses.Count;
+                Hits.Land(control, Hits.Melee(player, control, fire));
+                float controlFire = Dose(ctx, control, FireCall, mark, "control: the game's fire call");
+                if (ctx.Failed) yield break;
+
+                var probe = Probe(scope, v, "part");
+                probe.Pay = (_, amount) => amount * 0.25f;
+                var finals = FinalSeen(scope, v, "part");
+                float rate = CreatureRate(v);
+                mark = s_doses.Count;
+                Hits.Land(v, Hits.Melee(player, v, fire));
+                float dose = Dose(ctx, v, FireCall, mark, "the paid fire call");
+                ctx.Assert(Close(dose, controlFire * 0.25f), $"the game's fire call receives a quarter of the control ({R(dose)} vs {R(controlFire)})");
+                var burn = v.GetSEMan().GetStatusEffect(SEMan.s_statusEffectBurning) as SE_Burning;
+                if (burn == null) { ctx.Fail("the paid dose started no burning"); yield break; }
+                ctx.Assert(Close((float)FireLeft.GetValue(burn), dose), "burning starts with the paid amount left");
+                float firstTick = dose / (int)(burn.m_ttl / burn.m_damageInterval) * rate;
+                yield return Waits.Until(ctx, () => finals.Any(f => f.Cause.IsStatusTick), 5f, "the first burn tick reaches Final");
+                if (ctx.Failed) yield break;
+                float tick = finals.First(f => f.Cause.IsStatusTick).Amount;
+                ctx.Assert(Close(tick, firstTick), $"the first tick's Final amount is the dose per tick times the rate at the hit ({R(tick)} vs {R(firstTick)})");
+                yield return Waits.Until(ctx, () => Ticks(v, a) >= 1, 5f, "burn ticks credit the player");
+                yield return Waits.Until(ctx, () => !Has(v, SEMan.s_statusEffectBurning), 30f, "the burn ends");
+                ctx.AssertEqual(probe.Causes.Count, 1, "the stage ran once through every tick");
+                ctx.AssertEqual(string.Join(",", probe.Receipts), "True", "settled(true) fired once");
+
+                var mixedHit = new HitData.DamageTypes { m_fire = 30f, m_spirit = 10f, m_poison = 20f };
+                mark = s_doses.Count;
+                Hits.Land(mixedControl, Hits.Melee(player, mixedControl, mixedHit));
+                var controls = new[] { FireCall, SpiritCall, PoisonCall }.Select(call => Dose(ctx, mixedControl, call, mark, "control: mixed call " + call)).ToArray();
+                var half = Probe(scope, mixed, "half");
+                half.Pay = (_, amount) => amount / 2f;
+                mark = s_doses.Count;
+                Hits.Land(mixed, Hits.Melee(player, mixed, mixedHit));
+                foreach (int call in new[] { FireCall, SpiritCall, PoisonCall })
+                {
+                    float got = Dose(ctx, mixed, call, mark, "mixed call " + call);
+                    ctx.Assert(Close(got, controls[call] / 2f), $"mixed call {call} receives half its control ({R(got)} vs {R(controls[call])})");
+                }
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static IEnumerator SplitPoison(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            long a = player.GetPlayerID();
+            int poison = SEMan.s_statusEffectPoison;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, x => v = x);
+                if (ctx.Failed) yield break;
+                if (!Normal(v.m_damageModifiers.m_poison) || ValheimGame.m_worldLevel > 0)
+                {
+                    ctx.Fail($"the fixture needs a Normal poison modifier and world level 0 (found {v.m_damageModifiers.m_poison}, level {ValheimGame.m_worldLevel})");
+                    yield break;
+                }
+                SetHp(v, 100000f, 100000f);
+                WatchDoses(scope);
+                var applied = scope.Add("damage log", new Applied(v));
+                var probe = Probe(scope, v, "poison");
+                var tagB = new CreditTag(PlayerB, Src("split-poison"));
+                var dose80 = new HitData.DamageTypes { m_poison = 80f };
+                SE_Poison Effect() => v.GetSEMan().GetStatusEffect(poison) as SE_Poison;
+                float Left() => Effect() is SE_Poison running ? (float)PoisonLeft.GetValue(running) : float.NaN;
+
+                Hits.Land(v, Hits.Melee(player, v, new HitData.DamageTypes { m_poison = 60f }));
+                yield return Waits.Until(ctx, () => Ticks(v, a) >= 1, 5f, "A's poison ticks credit A");
+                if (ctx.Failed) yield break;
+
+                probe.Pay = (cause, _) => cause.Split.PoisonRemaining * 0.5f;
+                float left = Left();
+                float rate = CreatureRate(v);
+                int calls = probe.Causes.Count;
+                Submit(ctx, v, Plain(v, dose80), tagB, "B's poison 80 lowered below the remainder");
+                ctx.AssertEqual(probe.Causes.Count, calls + 1, "the stage ran for B's hit");
+                if (ctx.Failed) yield break;
+                ctx.Assert(Close(probe.Causes.Last().Split.PoisonRemaining, Math.Max(0f, left) * rate),
+                    $"PoisonRemaining is m_damageLeft times the rate read before the hit ({R(probe.Causes.Last().Split.PoisonRemaining)} vs {R(left)} x {R(rate)})");
+                ctx.AssertEqual(Left(), left, "B's lowered dose does not reset m_damageLeft");
+                int aTicks = Ticks(v, a);
+                yield return NextTick(ctx, applied, 5f, "the next poison tick");
+                ctx.AssertEqual(Ticks(v, a), aTicks + 1, "after B's lowered dose the ticks keep crediting A");
+                ctx.AssertEqual(Ticks(v, PlayerB), 0, "B has no tick");
+
+                probe.Pay = (_, _) => 0f;
+                left = Left();
+                Submit(ctx, v, Plain(v, dose80), tagB, "B's poison 80 paid to 0");
+                ctx.AssertEqual(Left(), left, "Paid(0) leaves A's poison");
+                aTicks = Ticks(v, a);
+                yield return NextTick(ctx, applied, 5f, "a poison tick after Paid(0)");
+                ctx.AssertEqual(Ticks(v, a), aTicks + 1, "after Paid(0) the ticks keep crediting A");
+                ctx.AssertEqual(Ticks(v, PlayerB), 0, "B still has no tick");
+
+                probe.Pay = (cause, amount) => Math.Min(amount, cause.Split.PoisonRemaining * 1.05f);
+                int mark = s_doses.Count;
+                Submit(ctx, v, Plain(v, dose80), tagB, "B's poison 80 paid to just above the remainder");
+                float dose = Dose(ctx, v, PoisonCall, mark, "B's accepted poison call");
+                ctx.AssertEqual(Left(), dose, "the accepted dose is the new m_damageLeft");
+                yield return Waits.Until(ctx, () => Ticks(v, PlayerB) >= 1, 5f, "after the accepted dose the ticks credit B");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static IEnumerator PairSplit(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            if (!ServerLink.Connected) { ctx.Fail("needs two clients on the dedicated server"); yield break; }
+            var player = Player.m_localPlayer;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ServerReply reply = null;
+                yield return AskSplit(ctx, r => reply = r, "pair-join");
+                if (ctx.Failed) yield break;
+                int calls = 0;
+                if (reply.Text("role") == "B")
+                {
+                    Character mine = null;
+                    yield return Spawn(ctx, Boar, 60f, x => mine = x);
+                    if (ctx.Failed) yield break;
+                    SetHp(mine, 100000f, 100000f);
+                    scope.Add("B's status-damage rule", Health.Intercept(Src("split-pair-b"), DamageStage.BeforeStatusDamage, (cause, _) =>
+                    {
+                        if (ReferenceEquals(cause.Victim, mine)) calls++;
+                        return DamageChange.Keep;
+                    }));
+                    var id = mine.GetZDOID();
+                    yield return AskSplit(ctx, r => reply = r, "pair-target", id.UserID.ToString(CultureInfo.InvariantCulture), id.ID.ToString(CultureInfo.InvariantCulture));
+                    yield return Waits.Until(ctx, () => calls >= 1, 120f, "B's stage rule runs for A's hit");
+                    yield return ctx.WaitRealtime(1f);
+                    ctx.AssertEqual(calls, 1, "B's stage rule ran once");
+                    yield return AskSplit(ctx, r => reply = r, "pair-done", calls.ToString(CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    scope.Add("A's status-damage rule", Health.Intercept(Src("split-pair-a"), DamageStage.BeforeStatusDamage, (_, _) =>
+                    {
+                        calls++;
+                        return DamageChange.Keep;
+                    }));
+                    var target = ZDOID.None;
+                    float end = Time.realtimeSinceStartup + 120f;
+                    while (target == ZDOID.None && Time.realtimeSinceStartup < end)
+                    {
+                        yield return AskSplit(ctx, r => reply = r, "pair-target");
+                        if (ctx.Failed) yield break;
+                        if (reply.Bool("found") == true) target = new ZDOID(reply.Long("user") ?? 0, (uint)(reply.Long("id") ?? 0));
+                        else yield return ctx.WaitRealtime(0.5f);
+                    }
+                    Character victim = null;
+                    yield return Waits.Until(ctx, () => (victim = ZNetScene.instance.FindInstance(target)?.GetComponent<Character>()) != null, 30f, "B's creature loads on A");
+                    if (ctx.Failed) yield break;
+                    ctx.Assert(!victim.GetComponent<ZNetView>().IsOwner(), "B owns the creature");
+                    Hits.Land(victim, Hits.Melee(player, victim, new HitData.DamageTypes { m_fire = 40f }));
+                    long ownerCalls = -1;
+                    end = Time.realtimeSinceStartup + 120f;
+                    while (ownerCalls < 0 && Time.realtimeSinceStartup < end)
+                    {
+                        yield return AskSplit(ctx, r => reply = r, "pair-result");
+                        if (ctx.Failed) yield break;
+                        ownerCalls = reply.Long("calls") ?? -1;
+                        if (ownerCalls < 0) yield return ctx.WaitRealtime(0.5f);
+                    }
+                    ctx.AssertEqual(ownerCalls, 1L, "only B's stage rule ran");
+                    ctx.AssertEqual(calls, 0, "A's stage rule never ran");
+                }
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static string SplitAnswer(long sender, string[] args, ServerAnswer answer)
+        {
+            switch (args.Length > 0 ? args[0] : "")
+            {
+                case "rule" when args.Length == 1:
+                    s_serverSplitCalls = 0;
+                    answer.Put("id", ServerFixtures.Hold("server status-damage rule", Health.Intercept(Src("split-server"), DamageStage.BeforeStatusDamage, (_, _) =>
+                    {
+                        s_serverSplitCalls++;
+                        return DamageChange.Keep;
+                    })));
+                    return null;
+                case "calls" when args.Length == 1:
+                    answer.Put("calls", s_serverSplitCalls);
+                    return null;
+                case "pair-join" when args.Length == 1:
+                    if (!s_pairRoles.ContainsKey(sender) && s_pairRoles.Count >= 2)
+                    {
+                        s_pairRoles.Clear();
+                        s_pairTarget = ZDOID.None;
+                        s_pairOwnerCalls = -1;
+                    }
+                    if (!s_pairRoles.ContainsKey(sender)) s_pairRoles[sender] = s_pairRoles.ContainsValue("B") ? "A" : "B";
+                    answer.Put("role", s_pairRoles[sender]);
+                    return null;
+                case "pair-target" when args.Length == 3:
+                    if (!long.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long user) ||
+                        !uint.TryParse(args[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out uint id)) break;
+                    s_pairTarget = new ZDOID(user, id);
+                    return null;
+                case "pair-target" when args.Length == 1:
+                    answer.Put("found", s_pairTarget != ZDOID.None).Put("user", s_pairTarget.UserID).Put("id", (long)s_pairTarget.ID);
+                    return null;
+                case "pair-done" when args.Length == 2:
+                    if (!long.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long calls)) break;
+                    s_pairOwnerCalls = calls;
+                    return null;
+                case "pair-result" when args.Length == 1:
+                    answer.Put("calls", s_pairOwnerCalls);
+                    return null;
+            }
+            return "unknown status-damage query: " + string.Join(" ", args);
         }
     }
 

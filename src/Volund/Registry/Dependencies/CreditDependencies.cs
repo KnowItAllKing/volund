@@ -5,6 +5,7 @@ namespace Volund.Registry.Dependencies
     internal static class CreditDependencies
     {
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.DamageCredit) };
+        private static readonly Need[] AlsoSplit = { Need.Required(ServiceCatalog.DamageCredit), Need.Optional(ServiceCatalog.Health) };
         internal static readonly MethodDependency Level = Declare.Method("credit.victim-level", "Read the victim's level at death.", Assemblies.Valheim,
             "Character", "GetLevel", Scope.Instance, "int", Array.Empty<string>(), Required);
         internal static readonly MethodDependency Tamed = Declare.Method("credit.victim-tamed", "Read whether the victim was tamed at death.", Assemblies.Valheim,
@@ -65,11 +66,11 @@ namespace Volund.Registry.Dependencies
         internal static readonly FieldDependency Subject = Declare.Field("credit.effect-subject", "Read the subject of a newly installed effect.", Assemblies.Valheim,
             "StatusEffect", "m_character", Scope.Instance, "Character", Required);
         internal static readonly FieldDependency Manager = Declare.Field("credit.manager", "Find the accepted split effect.", Assemblies.Valheim,
-            "Character", "m_seman", Scope.Instance, "SEMan", Required);
+            "Character", "m_seman", Scope.Instance, "SEMan", AlsoSplit);
         internal static readonly MethodDependency Lookup = Declare.Method("credit.find-effect", "Read the active effect after split damage.", Assemblies.Valheim,
-            "SEMan", "GetStatusEffect", Scope.Instance, "StatusEffect", new[] { "int" }, Required);
+            "SEMan", "GetStatusEffect", Scope.Instance, "StatusEffect", new[] { "int" }, AlsoSplit);
         internal static readonly FieldDependency Remaining = Declare.Field("credit.poison-left", "Check whether incoming poison refreshed the effect.", Assemblies.Valheim,
-            "SE_Poison", "m_damageLeft", Scope.Instance, "float", Required);
+            "SE_Poison", "m_damageLeft", Scope.Instance, "float", AlsoSplit);
         internal static readonly FieldDependency FireHash = Declare.Field("seman.hash-burning", "Identify the fire effect.", Assemblies.Valheim,
             "SEMan", "s_statusEffectBurning", Scope.Static, "int", Required);
         internal static readonly MethodDependency Fire = Declare.Method("credit.split-fire", "Observe the game's fire application.", Assemblies.Valheim,
@@ -79,7 +80,7 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency Spirit = Declare.Method("credit.split-spirit", "Observe the game's spirit application.", Assemblies.Valheim,
             "Character", "AddSpiritDamage", Scope.Instance, "void", new[] { "float", "short" }, Required);
         internal static readonly FieldDependency PoisonHash = Declare.Field("seman.hash-poison", "Identify the poison effect.", Assemblies.Valheim,
-            "SEMan", "s_statusEffectPoison", Scope.Static, "int", Required);
+            "SEMan", "s_statusEffectPoison", Scope.Static, "int", AlsoSplit);
         internal static readonly MethodDependency Poison = Declare.Method("credit.split-poison", "Observe the game's poison application.", Assemblies.Valheim,
             "Character", "AddPoisonDamage", Scope.Instance, "void", new[] { "float", "short" }, Required);
     }

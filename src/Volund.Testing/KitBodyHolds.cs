@@ -55,8 +55,9 @@ namespace Volund.Testing
         public bool HoldsStopped { get; private set; }
         internal bool WorldGone { get; set; }
         /// <summary>Do what the plugin does when body holds have an outage on this machine alone, as
-        /// <c>Volund.TestOutages</c> causes in a game: the hold service closes and delivers its endings at once, and
-        /// nothing runs on this machine until <see cref="StartHolds"/>. Other machines carry on.</summary>
+        /// <c>Volund.TestOutages</c> causes in a game: the hold service closes and delivers its endings, at once outside a
+        /// Volund callback, or on a later kit step when called inside one. No other hold work runs on this machine until
+        /// <see cref="StartHolds"/>. Other machines carry on.</summary>
         public void StopHolds()
         {
             if (HoldsStopped) return;
@@ -84,7 +85,10 @@ namespace Volund.Testing
         internal KitBodyHolds(KitMachine machine) { this.machine = machine; Service = machine.OpenHolds(); }
         internal void Restart(KitMachine machine) => Service = machine.OpenHolds(Service);
         /// <summary>Register one mechanic for this machine. Throws <see cref="InvalidOperationException"/> while body holds are
-        /// stopped on this machine, as <c>BodyHolds.Register</c> does during an outage (there, <c>ServiceUnavailableException</c>).</summary>
+        /// stopped on this machine, as <c>BodyHolds.Register</c> does during an outage (there, <c>ServiceUnavailableException</c>).
+        /// The rules' properties are read once, here. Throws ArgumentException for an invalid configuration:
+        /// ResendSeconds outside 0.2–2, ConfirmSeconds not finite or below its minimum, MaxSeconds outside (0, 60],
+        /// PrepareSeconds not finite and positive, MaxPerPayer outside 1–4, or MaxLiveHolds outside 1–512.</summary>
         public BodyHoldScope Register(Source source, BodyHoldRules rules) => machine.HoldsStopped
             ? throw new InvalidOperationException("Body holds are stopped on this machine.")
             : Service.Register(source, rules);

@@ -5,7 +5,8 @@ namespace Volund.Contracts
     /// <summary>Portable slot identifiers for deterministic world schedules.</summary>
     public static class Schedule
     {
-        /// <summary>64-bit FNV-1a over the seed (4 bytes), key (UTF-16 code units), and index (8 bytes), all least significant byte first, followed by MurmurHash3 fmix64.</summary>
+        /// <summary>64-bit FNV-1a over the seed (4 bytes), key (UTF-16 code units), and index (8 bytes), all least significant
+        /// byte first, followed by MurmurHash3 fmix64. The key may be empty; a null key throws <see cref="ArgumentNullException"/>.</summary>
         public static ulong Slot(int seed, string key, long index)
         {
             if (key == null) throw new ArgumentNullException(nameof(key));

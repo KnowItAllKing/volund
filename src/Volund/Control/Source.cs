@@ -6,7 +6,9 @@ namespace Volund
     /// Who is asking: the registering plugin's BepInEx GUID, a local name unique within that plugin, and a priority.
     /// Every exclusive decision in Volund ranks sources the same way, independent of registration or load order:
     /// higher <see cref="Priority"/> wins; on equal priority the ordinally smaller <see cref="PluginGuid"/> wins, then
-    /// the ordinally smaller <see cref="Name"/>. Additive contributions are summed in that same order.
+    /// the ordinally smaller <see cref="Name"/>. Additive contributions are summed in that same order. A second
+    /// registration with the same GUID and name never replaces the first, whatever its priority: it is ignored with
+    /// a warning or throws, depending on the service.
     /// </summary>
     public readonly struct Source : IEquatable<Source>
     {

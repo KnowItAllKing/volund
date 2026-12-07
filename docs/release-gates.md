@@ -1,6 +1,6 @@
 # Release gates: the services together
 
-Each service has its own in-game gate document: [peer channel](peer-channel-gates.md), [owner requests](owner-requests-gates.md), [world clock](world-clock-gates.md), [damage credit and health floors](health-credit-gate.md), [server records](server-records-gates.md) and [body holds](body-holds-gates.md). The boot checks are in [releasing.md](releasing.md). This document adds the scenarios that only make sense with every service installed at once, and lists the smallest set of scenarios that must pass before a release is tagged.
+Each service has its own in-game gate document: [peer channel](peer-channel-gates.md), [owner requests](owner-requests-gates.md), [world clock](world-clock-gates.md), [damage credit and health floors](health-credit-gate.md), [server records](server-records-gates.md), [body holds](body-holds-gates.md) and [loose bodies and standing routes](bodies-gates.md). The boot checks are in [releasing.md](releasing.md). This document adds the scenarios that only make sense with every service installed at once, and lists the smallest set of scenarios that must pass before a release is tagged.
 
 Rules for every run:
 - Valheim 1.0.32, both builds: a dedicated server and one client (`DS+1`), or single player or a listen host (`SP`).
@@ -48,6 +48,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Owner requests | `owner-request.local`, `server.owner-request.unloaded` |
 | Server records | `records.local`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
+| Loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam` |
 
 ### Not proven in a game for 0.7.0
 
@@ -69,5 +70,13 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 - `clock.ready`. Needs a listen host to check readiness after a saved reload or failed load. The kit's tests cover the logic. `server.clock.validity`, `clock.sleep-limit` and `server.clock.headless` cover ordinary loads in a game. Follows.
 - `holds.local.pause-locomotion`. Needs a public service stop and fixtures for setup timeout, world exit, reload and ownership change. A consumer mod's creature-pause row covers the pause while the hold is live. The endings still need a run. The row stays explicit-only until its endings have fixtures.
 - `holds.local.unload-ending`. Explicit-only: it destroys the Volund plugin object on a listen host while a hold is live. No in-game coverage.
+- `IBodyPath.Clearance` with a departure and a bystander. The departure exempts only its own player (`departure.Player`); any other player in the way blocks the path. Needs a second client: one player departing and another standing in the path. No in-game coverage. Runs when a second account is available.
 
 What stays unproven until two real clients exist: a relay between clients keeping the true sender, and membership events; credit on another client's creature, the handoff of a ledger summary and status credit across owners; a request to a body another client owns, an owner whose view lags and two machines that both believe they own; the hold fence across a real ownership change (no two machines driving one body), observer notes and forged releases; account isolation, binding and the latch race; client clocks agreeing at a schedule boundary; a floor after an ownership transfer. The off-game kit proves the rules of each, but not the game's real ownership timing.
+
+### Not proven off-game
+
+These decisions sit in game-side code that the unit tests do not compile. Their tests cover a helper, not the helper's use in the game code.
+- `IBodyPath.Clearance` widening a corridor gathered for a narrower clearance. `CorridorGatherTests` tests `CorridorGather.TryWiden` only. Its use in `Clearance` is proven in game by `bodies.wider-clearance` (single player), which fails when that use is removed.
+- A standing route across two terrain tiles. `StandingRouteSeamTests` shows that `Measure` calls the seam test on the two-tile branch, not that it uses the result. The behaviour is proven in game by `bodies.standing-seam` (single player), which fails when the seam's result is ignored.
+- `IBodyPath.Clearance` with a departure and a bystander. `DepartureExemptionTests` tests `DepartureExemption.Exempts` only. Its use inside `Clearance` is proven neither off-game nor in a game on this machine: restoring the earlier unguarded calls there would pass every test and every row that runs here. The in-game row needs a second client (see the entry under "Not proven in a game" above).

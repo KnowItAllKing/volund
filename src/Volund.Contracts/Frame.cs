@@ -23,8 +23,8 @@ public ref struct Frame
     /// <summary>The body mode of the previous Drive.</summary>
     public BodyMode PreviousBody { get; internal set; }
     /// <summary>
-    /// True when the previous Drive was on the immediately preceding physics tick, so <see cref="Velocity"/> and the
-    /// contacts are exactly what the physics engine made of it.
+    /// True when the previous Drive was on the immediately preceding physics tick and its physics step has run, so
+    /// <see cref="Velocity"/> and the contacts are that step's result. Volund keeps at most 32 contacts.
     /// </summary>
     public bool PreviousCommandFresh { get; internal set; }
     /// <summary>
@@ -45,7 +45,9 @@ public ref struct Frame
     public float GroundContactAge { get; internal set; }
     /// <summary>The last ground contact normal the game recorded.</summary>
     public Vector3 GroundNormal { get; internal set; }
-    /// <summary>Velocity of the moving body the player stands on at their feet (zero on static ground or in the air).</summary>
+    /// <summary>Velocity at the player's feet of the moving body the player last stood on, while <see cref="OnGround"/>
+    /// is true (this includes its 0.2 s grace after leaving the ground). Zero on static ground, while OnGround is false,
+    /// or when the game does not expose that body.</summary>
     public Vector3 SupportVelocity { get; internal set; }
     /// <summary>Movement input, world space (the game's move direction, length 0..1).</summary>
     public Vector3 Input { get; internal set; }
@@ -65,7 +67,9 @@ public ref struct Frame
     public bool InWater { get; internal set; }
     /// <summary>The game counts the player as swimming (in swim depth, or within its grace period after leaving it).</summary>
     public bool Swimming { get; internal set; }
-    /// <summary>Sum of every wind source's acceleration at <see cref="Center"/>, m/s² (no stance factor).</summary>
+    /// <summary>Sum of the wind sources' accelerations at <see cref="Center"/>, m/s², after per-player scaling. While the
+    /// previous Drive used LowSlide or SupportedSlide and the player-pose service is usable, each source is multiplied by
+    /// its crouch factor. No other stance factor applies.</summary>
     public Vector3 Wind { get; internal set; }
     /// <summary>Contacts from the previous fresh Drive solve.</summary>
     public ReadOnlySpan<Contact> Contacts { get; internal set; }

@@ -91,7 +91,7 @@ namespace Volund.Tests
         {
             var spin = Catalog.Main.Entries.Single(e => e.Id == "rigidbody.angular-velocity");
             Assert.Equal(NeedKind.Optional, spin.Needs.Single(n => n.Service == ServiceCatalog.LooseBodies).Kind);
-            foreach (var id in new[] { "body.natural-prefabs", "body.natural-prefab", "body.view-prefab-name", "body.ground-collider",
+            foreach (var id in new[] { "body.natural-prefabs", "body.natural-prefab", "body.view-prefab-name", "body.ground-collider", "body.ground-point",
                 "body.stand-visual", "body.boss-stone-effect" })
             {
                 var needs = Catalog.Main.Entries.Single(e => e.Id == id).Needs;

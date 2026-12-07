@@ -89,7 +89,8 @@ namespace Volund.Testing
         /// <summary>Include a named attacker in the simulated game's player list.</summary>
         public void AddPlayer(object body, string name, bool local) => players.Add(body, (name, local));
 
-        /// <summary>Set false to model the same native hits without credit observation.</summary>
+        /// <summary>Set false to model the game with damage credit unavailable: hits are not recorded, and a hit carrying a
+        /// credit tag is refused and returns 0.</summary>
         public bool CreditEnabled { get; set; } = true;
         /// <summary>World timestamp supplied by the scenario.</summary>
         public double WorldTime { get; set; }
@@ -105,7 +106,7 @@ namespace Volund.Testing
         public int Prefab { get; set; }
         /// <summary>Position of the simulated victim.</summary>
         public System.Numerics.Vector3 Position { get; set; }
-        /// <summary>Number of complete snapshots published by this owner.</summary>
+        /// <summary>Number of times this owner changed its published summary, clearing it included.</summary>
         public int Writes { get; private set; }
 
         private CreditLedger OwnerLedger
@@ -115,7 +116,7 @@ namespace Volund.Testing
         /// <summary>Read the synchronous owner report or this machine's frozen corpse copy.</summary>
         public KillReport Kill => record?.Corpse is byte[] frozen ? CreditLedger.Decode(frozen).Report(record.Lethal)
             : Owned && _lethal.HitId != Guid.Empty ? OwnerLedger.Report(_lethal) : null;
-        /// <summary>Append contributions to the supplied list.</summary>
+        /// <summary>Append contributions to the supplied list. Unlike the game, a null list throws.</summary>
         public int ReadContributions(List<Contribution> into)
         {
             if (record?.Corpse is byte[] frozen) return CreditLedger.Decode(frozen).Read(into);
@@ -123,14 +124,20 @@ namespace Volund.Testing
             return CreditSummary.Decode(record != null ? record.Published : _published,WorldTime).Read(into);
         }
         internal byte[] Frozen() => Kill == null ? null : CreditLedger.EncodeFrozen(Kill);
-        /// <summary>Register an owner health floor.</summary>
+        /// <summary>Register an owner health floor. Each peer asks <paramref name="applies"/> once for each creature object,
+        /// when the floor is registered (for creatures already loaded) or when the creature loads, and keeps the answer for
+        /// that object's loaded life, including after its ownership moves. A later change on the creature is not seen until
+        /// a floor on that peer is registered or disposed, or the creature loads again as a new object. After changing what
+        /// the predicate reads, dispose the floor and register it again.</summary>
         public IDisposable Floor(Source source, Predicate<object> applies, float minimum) => _floors.Add(source, applies, minimum);
 
         /// <summary>Supply the observed result of an effect application. Rejection preserves existing credit.</summary>
         public void ApplyEffect(int hash, long playerId, bool accepted)
             => ObserveEffect(hash,playerId,CreditEffectChange.HitAdd,accepted);
 
-        /// <summary>Attribute the observed native result. Poison compares its dose and remaining damage after application.</summary>
+        /// <summary>Attribute the observed native result. Poison compares its dose and remaining damage after application.
+        /// The kit keeps the 16 latest appliers and drops the oldest; the game first drops appliers of effects that are no
+        /// longer active.</summary>
         public void ObserveEffect(int hash,long playerId,CreditEffectChange change,bool present,float dose=0,float remaining=0)
         {
             var applier = StatusCredit.Applier(change,present,playerId,dose,remaining);
@@ -148,7 +155,8 @@ namespace Volund.Testing
             Flush();
             return true;
         }
-        /// <summary>Advance the publication timer independently of world-clock corrections.</summary>
+        /// <summary>Advance the publication timer independently of world-clock corrections. On a body in a
+        /// <see cref="NetKit"/> the timer follows the kit's clock and <paramref name="seconds"/> is ignored.</summary>
         public void Advance(double seconds)
         {
             if (!(seconds >= 0) || double.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
@@ -171,7 +179,7 @@ namespace Volund.Testing
             summary.Published(elapsed);
             return changed;
         }
-        /// <summary>Replace the owner memory with the latest complete snapshot received by the successor.</summary>
+        /// <summary>Rebuild the owner memory, as a new owner would, from the last published summary this kit holds.</summary>
         public void TransferToNewOwner()
         {
             _ledger = new CreditLedger();
@@ -193,7 +201,8 @@ namespace Volund.Testing
         private float localHealth;
         /// <summary>Maximum hit points of the simulated target.</summary>
         public float Maximum { get; set; }
-        /// <summary>Source of the last accepted healing attempt.</summary>
+        /// <summary>Source of the last heal that passed the target and amount checks. It is set even when the payment
+        /// refuses or nothing is restored.</summary>
         public Source LastHeal { get; private set; }
 
         /// <summary>Create a target at the supplied maximum health.</summary>
@@ -211,7 +220,8 @@ namespace Volund.Testing
             _floors.Remember(this, s => ReferenceEquals(this,s) && Exists);
         }
 
-        /// <summary>Register a damage rule for one stage and return its removal handle.</summary>
+        /// <summary>Register a damage rule for one stage and return its removal handle. A second rule with the same source
+        /// at the same stage is ignored with a warning.</summary>
         public IDisposable Intercept(Source source, DamageStage stage, Func<DamageCause,float,DamageChange> rule) =>
             _rules.Add(source, stage, rule);
 
@@ -223,7 +233,9 @@ namespace Volund.Testing
             return HitWithCredit(kind, amount, null, retained, direct, attacker, statusTick, identity);
         }
 
-        /// <summary>Simulate a hit with the attacker's observed player ID and the status effect hash when applicable.</summary>
+        /// <summary>Simulate a hit with the attacker's observed player ID and the status effect hash when applicable. Only
+        /// <paramref name="attacker"/> gives the hit an attacker; <paramref name="contributor"/> only sets the recorded
+        /// contributor key.</summary>
         public float HitWithCredit(string kind, float amount, CreditTag? credit, float retained = 1, bool direct = false,
             object attacker = null, bool statusTick = false, object identity = null, long attackerPlayerId = 0,
             ObjectKey contributor = default, string skill = "", int effect = 0)

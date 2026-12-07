@@ -106,7 +106,8 @@ namespace Volund.Testing
             _jumps.EndAll(HoldEnd.ServiceFault);
         }
 
-        /// <summary>Volund shuts down: everything ends and nothing more is admitted.</summary>
+        /// <summary>Volund shuts down: ends every hold with HoldEnd.Shutdown and sets Usable to false. Setting Usable to true
+        /// again lets the kit admit new holds, which the game would not.</summary>
         public void Shutdown()
         {
             Usable = false;
@@ -127,7 +128,8 @@ namespace Volund.Testing
         public bool IsActive => !_e.Ended.HasValue;
         /// <summary>Reason the handle ended, or null while active.</summary>
         public HoldEnd? EndReason => _e.Ended;
-        /// <summary>Requested multiplier on native movement speed.</summary>
+        /// <summary>Requested multiplier on native movement speed. Setting a negative or non-finite value, or setting it after
+        /// the handle ends, leaves the previous value.</summary>
         public float Factor { get => _e.Factor; set => _set.Set(_e, value); }
         /// <summary>Release this handle and stop applying its effect.</summary>
         public void Dispose() => _set.End(_e, HoldEnd.Released);
@@ -146,12 +148,15 @@ namespace Volund.Testing
         public HoldEnd? EndReason => _e.Ended;
         /// <summary>Whether crouch was latched when the claim began.</summary>
         public bool WasLatched => _e.WasLatched;
-        /// <summary>Consume the pending crouch press and report whether the player was grounded.</summary>
+        /// <summary>Take the oldest press delivered to this claim, and whether the player was on the ground at that press. Up
+        /// to eight presses are kept; a ninth drops the oldest. False, with grounded false, when the claim has ended or holds
+        /// no press.</summary>
         public bool TryTakePress(out bool grounded) => _set.TryTake(_e, out grounded);
         /// <summary>Release this handle and stop applying its effect.</summary>
         public void Dispose() => _set.End(_e, HoldEnd.Released);
 
-        /// <summary>Cancel the crouch claim.</summary>
+        /// <summary>Cancel the crouch claim. If it is still active, ends it and sets the latch again when it was set at the
+        /// claim, the kit is usable and no other crouch claim remains.</summary>
         public void Cancel()
         {
             if (!IsActive) return;

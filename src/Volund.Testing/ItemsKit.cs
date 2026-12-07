@@ -77,6 +77,7 @@ namespace Volund.Testing
             public int? SuggestedCell { get; set; }
             private int FreeCell() => SuggestedCell ?? Enumerable.Range(0,Capacity)
                 .Where(pos => !_stacks.Any(s => s.Position == pos)).DefaultIfEmpty(-1).First();
+            private bool InGrid(int cell) => ItemBag.InBounds(cell,0,Capacity,1);
             /// <summary>Whether the simulated local peer owns this object.</summary>
             public bool Owned { get; set; } = true;
             /// <summary>Number of inventory change notifications delivered.</summary>
@@ -92,36 +93,57 @@ namespace Volund.Testing
             /// <summary>Create a stack with the given count at the suggested or next free cell.</summary>
             public Stack Add(int count)
             {
-                var stack = new Stack { Count = count, Position = FreeCell() };
+                int cell = FreeCell();
+                return InGrid(cell) ? Place(count,cell) : null;
+            }
+            private Stack Place(int count, int cell)
+            {
+                var stack = new Stack { Count = count, Position = cell };
                 _stacks.Add(stack);
                 return stack;
             }
-            /// <summary>Prepare a detached single item from the template and its record value.</summary>
+            /// <summary>Prepare a detached single item from the template and its record value. The template must not be null.
+            /// The copy keeps its custom data and gets value as its record, or loses it when value is null; a record of another
+            /// version returns UnknownVersion.</summary>
             public ItemResult PrepareReturn(ItemRecord schema, Stack template, string value, out ReturnedItem output)
             {
                 var detached = Copy(template,1);
                 return _session.Prepare(schema, detached, detached.CustomData, value, out output);
             }
-            /// <summary>Capture a reference to the stack using the supplied record schema.</summary>
+            /// <summary>Capture a reference to the stack using the supplied record schema. Stale, with no snapshot, when the
+            /// stack is not in this bag. Absent returns a snapshot that can add the record; UnknownVersion returns one that cannot
+            /// be edited. Capture works when Owned is false; a commit then returns ForeignOwner.</summary>
             public ItemResult Capture(ItemRecord schema, Stack stack, out ItemRef item) =>
                 _session.Capture(_storage, stack, schema, out item);
             /// <summary>Pass a complete item to another container or peer.</summary>
             public bool Transfer(Stack stack, Inventory destination)
             {
-                if (!Owned || !_stacks.Contains(stack) || destination._stacks.Count >= destination.Capacity) return false;
+                int cell = destination.FreeCell();
+                if (!Owned || !_stacks.Contains(stack) || destination._stacks.Count >= destination.Capacity ||
+                    !destination.InGrid(cell)) return false;
                 _stacks.Remove(stack);
                 var copy = Copy(stack,stack.Count);
-                copy.Position = destination.FreeCell();
+                copy.Position = cell;
                 destination._stacks.Add(copy);
                 return true;
             }
-            /// <summary>Replace the stack instance and transfer tracked item references.</summary>
+            /// <summary>Replace a stack in this bag with a copy that keeps its session identity, count, kind, cell, limit,
+            /// custom data and equipment: an equipped stack is equipped again in the same slot. While items is usable and the
+            /// bag is owned, that consults the equip vetoes; otherwise it re-equips with no veto call, as the game's own equip
+            /// does then. Snapshots captured before the move are stale: capture the returned stack again. No events, unless an
+            /// equip veto refuses the re-equip. The copy then ends unequipped, and Unequipped is raised for it.</summary>
             public Stack Move(Stack stack)
             {
                 int index = _stacks.IndexOf(stack);
                 var replacement = Copy(stack, stack.Count);
+                replacement.Slot = stack.Slot;
                 _session.Follow(stack,replacement);
-                return _stacks[index] = replacement;
+                _stacks[index] = replacement;
+                if (!stack.Equipped) return replacement;
+                if (!_session.Ready || !Owned || _session.MayEquip(replacement.CustomData,replacement.Slot,
+                    schema => schema.Active && Owned && _stacks.Contains(replacement))) replacement.Equipped = true;
+                else _session.Notify(ItemEventKind.Unequipped,replacement,replacement.CustomData,replacement.Slot);
+                return replacement;
             }
             /// <summary>Read the equipped stack in the named slot when locally owned.</summary>
             public Stack Equipped(string slot) => Owned ? _stacks.Find(s => s.Equipped && s.Slot == slot) : null;
@@ -132,49 +154,65 @@ namespace Volund.Testing
                 if (!Owned || !_stacks.Contains(stack) || !_session.MayEquip(stack.CustomData,slot,
                     schema => schema.Active && Owned && _stacks.Contains(stack))) return false;
                 var previous = Equipped(slot);
-                if (previous != null) previous.Equipped = false;
+                if (previous != null && previous != stack)
+                {
+                    previous.Equipped = false;
+                    _session.Notify(ItemEventKind.Unequipped,previous,previous.CustomData,slot);
+                }
                 stack.Slot = slot;
                 stack.Equipped = true;
                 _session.Notify(ItemEventKind.Equipped,stack,stack.CustomData,slot);
                 return true;
             }
 
-            /// <summary>Take the requested units from a stack if its record permits splitting.</summary>
+            /// <summary>Take the requested units from a stack if its record permits splitting. Returns null unless the bag is
+            /// owned and holds the stack, count is from 1 to the stack's count minus 1, the bag has fewer stacks than cells, and
+            /// the suggested or next free cell lies inside the grid. The new stack goes to that cell.</summary>
             public Stack Split(Stack stack, int count)
             {
+                int cell = FreeCell();
                 if (!Owned || !_stacks.Contains(stack) || count < 1 || count >= stack.Count || _stacks.Count >= Capacity ||
-                    !_session.Allow(stack.CustomData, null, count)) return null;
+                    !InGrid(cell) || !_session.Allow(stack.CustomData, null, count)) return null;
                 var part = Copy(stack,count);
-                part.Position = FreeCell();
+                part.Position = cell;
                 stack.Count -= count;
                 _stacks.Add(part);
-                _session.Notify(ItemEventKind.Split,part,part.CustomData,_stacks.IndexOf(part).ToString());
+                _session.Notify(ItemEventKind.Split,part,part.CustomData,Cell(part));
                 return part;
             }
             /// <summary>Plan and apply a pickup into compatible stacks and available cells.</summary>
             public bool Pickup(Stack ground)
             {
                 if (!Owned || ground.Count < 1 || _stacks.Contains(ground)) return false;
+                int cell = FreeCell();
                 var plan = new PickupPlan<Stack>(ground.Count,_stacks.Where(s => s.Kind == ground.Kind),
                     s => s.Limit - s.Count,s => _session.Allow(ground.CustomData,s.CustomData,1),
-                    _stacks.Count < Capacity ? ground.Limit : 0);
+                    _stacks.Count < Capacity && InGrid(cell) ? ground.Limit : 0);
                 if (!plan.Fits) return false;
+                var merged = new List<Stack>();
                 while (ground.Count > 0)
                 {
                     var target = plan.Next();
                     if (target == null)
                     {
                         var remainder = Copy(ground,ground.Count);
-                        remainder.Position = FreeCell();
+                        remainder.Position = cell;
                         _stacks.Add(remainder);
                         ground.Count = 0;
                     }
-                    else { target.Count++; ground.Count--; }
+                    else
+                    {
+                        if (!merged.Contains(target)) merged.Add(target);
+                        target.Count++;
+                        ground.Count--;
+                    }
                 }
+                foreach (var target in merged) _session.Notify(ItemEventKind.Merged,target,target.CustomData,Cell(target));
                 return true;
             }
 
-            /// <summary>Whether the records permit two dropped stacks to merge.</summary>
+            /// <summary>Whether the records permit two dropped stacks to merge: true when neither stack has a Volund item record,
+            /// or when their custom data is identical. No merge callback runs, and kind and capacity are not checked.</summary>
             public bool WorldMergeAllowed(Stack from,Stack to) => ItemSession.WorldMerge(from.CustomData,to.CustomData);
 
             /// <summary>Replace the stack while applying the registered upgrade data rules.</summary>
@@ -196,12 +234,13 @@ namespace Volund.Testing
                 destination.Count += units;
                 source.Count -= units;
                 if (source.Count == 0) _stacks.Remove(source);
-                _session.Notify(ItemEventKind.Merged,destination,destination.CustomData,_stacks.IndexOf(destination).ToString());
+                _session.Notify(ItemEventKind.Merged,destination,destination.CustomData,Cell(destination));
                 return true;
             }
+            private static string Cell(Stack stack) => stack.Position.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",0";
             private static Stack Copy(Stack stack, int count) => new Stack { Count = count,
                 Kind = stack.Kind, Limit = stack.Limit, Position = stack.Position, CustomData = new Dictionary<string,string>(stack.CustomData) };
-            /// <summary>Serialize the stacks, cells and custom data for a simulated reload.</summary>
+            /// <summary>Serialize the stacks, cells and custom data for a simulated reload. Equipped state is not saved.</summary>
             public byte[] Save()
             {
                 using var stream = new MemoryStream();
@@ -218,7 +257,8 @@ namespace Volund.Testing
                 }
                 return stream.ToArray();
             }
-            /// <summary>Replace the bag contents from bytes produced by Save.</summary>
+            /// <summary>Replace the bag contents from bytes produced by Save. The stacks are new, unequipped instances with new
+            /// session identities: capture them again and equip them if needed. No events are raised.</summary>
             public void Load(byte[] bytes)
             {
                 _stacks.Clear();
@@ -226,7 +266,7 @@ namespace Volund.Testing
                 int size = reader.ReadInt32();
                 for (int i = 0; i < size; i++)
                 {
-                    var stack = Add(reader.ReadInt32());
+                    var stack = Place(reader.ReadInt32(),-1);
                     stack.Kind = reader.ReadString();
                     stack.Position = reader.ReadInt32();
                     stack.Limit = reader.ReadInt32();

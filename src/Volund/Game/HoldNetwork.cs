@@ -14,7 +14,11 @@ namespace Volund
         /// <summary>Register on the server and on each client. Throws <see cref="ArgumentException"/> when a scope for the
         /// same plugin GUID and name is registered on this machine, or was disposed and is still closing
         /// (<see cref="IsClosing"/>; the window is given on <see cref="BodyHoldScope.Dispose"/>); a refused call leaves
-        /// nothing behind. After a body-holds outage ends, scopes registered before it are closed: register again.</summary>
+        /// nothing behind. After a body-holds outage ends, scopes registered before it are closed: register again.
+        /// The rules' properties are read once, here. Throws ArgumentException for an invalid configuration:
+        /// ResendSeconds outside 0.2–2, ConfirmSeconds not finite or below its minimum, MaxSeconds outside (0, 60],
+        /// PrepareSeconds not finite and positive, MaxPerPayer outside 1–4, or MaxLiveHolds outside 1–512. Throws
+        /// ServiceUnavailableException while body holds are unavailable or restarting after an outage.</summary>
         public static BodyHoldScope Register(Source scope, BodyHoldRules rules) => Game.HoldNetwork.Running().Register(scope, rules);
 
         /// <summary>True while a scope for <paramref name="scope"/> (its plugin GUID and name) was disposed on this machine

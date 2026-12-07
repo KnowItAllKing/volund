@@ -30,7 +30,8 @@ namespace Volund.Bodies
     /// <summary>Experimental interface. Query members may be added. Owned loose-body scene measurements. Positions and distances are in world metres.</summary>
     public interface IBodyPath
     {
-        /// <summary>Measure how far the body can travel along the direction before hitting an obstruction.</summary>
+        /// <summary>Measure how far the body can travel along the direction before hitting an obstruction. Characters are
+        /// not obstructions here: check players separately, for example with Clearance.</summary>
         float ShapeSweep(Vector3 direction, float distance);
         /// <summary>Whether the zones within the requested margin are ready.</summary>
         bool Loaded(Vector3 position, float margin);
@@ -38,9 +39,12 @@ namespace Volund.Bodies
         bool Warded(Vector3 position, float margin);
         /// <summary>Height of the liquid surface at the world position.</summary>
         float LiquidLevel(Vector3 position);
-        /// <summary>Find dry support within the specified depth and return its height.</summary>
+        /// <summary>Find fixed ground within the specified depth and return its height. The ground may be under liquid:
+        /// compare with <see cref="LiquidLevel"/>.</summary>
         bool DrySupport(Vector3 position, float depth, out float height);
-        /// <summary>Classify the first obstruction to the proposed landing and its clearance column.</summary>
+        /// <summary>Classify an obstruction to the proposed landing and its clearance column. A player or boat is
+        /// reported as soon as one is found; otherwise a structure is reported before a solid. Solids count only within
+        /// the footprint. A full candidate buffer reports Solid.</summary>
         BodyObstacle Clearance(Vector3 position, Vector3 landing, float footprint, float clearance, BodyDeparture departure);
     }
 
@@ -49,7 +53,9 @@ namespace Volund.Bodies
     {
         /// <summary>Prepare repeated path queries along this segment, with the supplied margin and depth.</summary>
         void Prepare(Vector3 start, Vector3 end, float margin, float depth);
-        /// <summary>Certify continuous dry support under the whole strip. Floor is a lower bound for clearance.</summary>
+        /// <summary>Certify continuous dry support under the whole strip. Floor is a lower bound for clearance. Needs a
+        /// prepared corridor and a terrain tile found by an earlier DrySupport on it; until then, or for a strip off that
+        /// tile, it returns false. On false, check support point by point.</summary>
         bool TryLandingFloor(Vector3 start, Vector3 end, float radius, float depth, out float floor);
     }
 
@@ -96,7 +102,8 @@ namespace Volund.Bodies
             Direction = direction;
         }
 
-        /// <summary>Prove full clearance using the nearest point on the live collider and both ends of the landing column.</summary>
+        /// <summary>Prove full clearance using the nearest point on the live collider and both ends of the landing column.
+        /// Always false for a departure built without an initial radius.</summary>
         public bool ClearsPlayer(Vector3 closestNow, Vector3 position, Vector3 landing)
         {
             if (!_initialRadius.HasValue) return false;
@@ -108,7 +115,9 @@ namespace Volund.Bodies
                 Vector3.Dot(landing - closestNow, normal) >= required;
         }
 
-        /// <summary>Check whether the proposed landing stays outside the moving player's separating plane or beside the player's feet.</summary>
+        /// <summary>Check whether the proposed landing stays outside the moving player's separating plane, for an outward
+        /// departure that began overlapping this player. To also accept a landing beside the player's feet, use the
+        /// overload that takes the closest point on the column.</summary>
         public bool Allows(long player, Vector3 playerPosition, Vector3 closestAtOrigin, Vector3 closestNow,
             Vector3 landing, float radius)
             => Allows(player, playerPosition, closestAtOrigin, closestNow, landing, radius, Current, 0);

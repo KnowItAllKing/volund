@@ -7,14 +7,14 @@ public enum StartState
     Refused,
     /// <summary>The admitted lease still holds the player.</summary>
     Started,
-    /// <summary>The admitted lease has already delivered its end notification.</summary>
+    /// <summary>The admitted lease has already ended; its end callback, if given, has run.</summary>
     EndedImmediately,
 }
 
 /// <summary>Why this claim did not acquire a lease.</summary>
 public enum Refusal
 {
-    /// <summary>Admission succeeded.</summary>
+    /// <summary>No refusal: the claim was admitted, or the result is a default value.</summary>
     None,
     /// <summary>Invalid source or step.</summary>
     InvalidClaim,
@@ -50,8 +50,9 @@ public readonly struct StartResult<TLease> where TLease : class
     public StartState State { get; }
     /// <summary>Admitted lease, or null on refusal.</summary>
     public TLease Lease { get; }
-    /// <summary>Refusal category, or None after admission.</summary>
+    /// <summary>Refusal category, or None after admission. A default StartResult reads as Refused with Reason None and no
+    /// lease; check State for the outcome.</summary>
     public Refusal Reason { get; }
-    /// <summary>Gate or state text when available.</summary>
+    /// <summary>Optional text on why the claim was refused or ended at once, such as a gate's reason. Often null.</summary>
     public string Detail { get; }
 }

@@ -41,7 +41,7 @@ namespace Volund.Testing
         private bool _recording;
         private readonly KitContact[] _contacts = new KitContact[MaxContacts];
         private int _contactCount;
-        private bool _gravityChanged;
+        private bool _gravityChanged, _gravityBefore, _gravityWritten;
         private bool _taken;
         private bool _faulted;
 
@@ -77,7 +77,8 @@ namespace Volund.Testing
         /// <summary>World settings used by this simulation.</summary>
         public KitWorld World { get; }
 
-        /// <summary>True when Hold can observe the game's landing decision.</summary>
+        /// <summary>True when the <see cref="World"/> settings make Hold available. The kit does not detect landings: supply
+        /// them with <see cref="ObserveGroundContact"/>.</summary>
         public bool HoldAvailable => HeldMomentum.CanObserveLanding(World.HoldAvailable,
             World.GroundContactFlagAvailable, World.GroundContactNormalAvailable);
 
@@ -122,7 +123,7 @@ namespace Volund.Testing
 
         /// <summary>
         /// <c>PlayerMotion.TryStart</c> for the kit's player: false (nothing charged) when refused; true when admitted and
-        /// paid (the lease may already have ended, its end callback then run).
+        /// paid. The lease may already have ended, and its end callback, if given, has then run.
         /// </summary>
         public bool TryStart(Source source, KitStep step, Action<MotionEnd> ended, out KitLease lease, Func<bool> tryPay = null)
         {
@@ -191,7 +192,9 @@ namespace Volund.Testing
             });
         }
 
-        /// <summary><c>Wind.Register</c>: a field (acceleration at a position) and how the game's walking responds to it.</summary>
+        /// <summary><c>Wind.Register</c> for the kit's player: a field (acceleration at a position) and how simulated walking
+        /// responds to it. In the air, the kit adds a full tick of push while the player is below the source's airborne speed,
+        /// so it can pass that speed by up to one tick of push; the game stops at it.</summary>
         public IDisposable AddWind(Source source, Func<Vector3, Vector3> field, KitWindResponse response)
         {
             var w = new KitWind(source, field, response);
@@ -219,17 +222,21 @@ namespace Volund.Testing
             });
         }
 
-        /// <summary>Another machine takes the player: Volund stops writing at the next check, and the game no longer moves it here.</summary>
+        /// <summary>Another machine takes the player: Volund stops writing at the next check and the kit stops running the
+        /// game's movement for it. The kit still moves the body with its velocity and gravity.</summary>
         public void LoseOwnership() => Player.Owned = false;
 
-        /// <summary>The player object is destroyed: the lease ends at once (WorldLeft), as at the game's OnDestroy.</summary>
+        /// <summary>The player object is destroyed: the lease ends (WorldLeft), as at the game's OnDestroy. From inside a
+        /// callback, it ends when that callback returns.</summary>
         public void DestroyPlayer()
         {
             Player.Destroyed = true;
             EndFor(MotionEnd.WorldLeft);
         }
 
-        /// <summary>The player enters a blocked state; the lease ends Blocked at the next check (or at once, for the hooked hand-over points).</summary>
+        /// <summary>Sets the player's blocked reason, or clears it with null. While a reason is set, the lease ends Blocked at
+        /// the next check. With <paramref name="atOnce"/>, the current lease ends Blocked right away (after the current
+        /// callback, if any), even when <paramref name="reason"/> is null.</summary>
         public void Block(string reason, bool atOnce = false)
         {
             Player.BlockedReason = reason;
@@ -261,10 +268,11 @@ namespace Volund.Testing
             for (int i = 0; i < ticks; i++) Tick();
         }
 
-        /// <summary>Runs for <paramref name="seconds"/> of simulation time.</summary>
+        /// <summary>Runs <paramref name="seconds"/> of simulation time, rounded to the nearest whole number of ticks (at least one).</summary>
         public void Run(float seconds) => Step(Math.Max(1, (int)Math.Round(seconds / Dt)));
 
-        /// <summary>Runs until <paramref name="done"/> holds (checked after each tick) or <paramref name="maxSeconds"/> pass. True when it held.</summary>
+        /// <summary>Runs until <paramref name="done"/> holds (checked after each tick) or <paramref name="maxSeconds"/> pass,
+        /// rounded to the nearest whole number of ticks (at least one). True when it held.</summary>
         public bool RunUntil(Func<bool> done, float maxSeconds)
         {
             int max = Math.Max(1, (int)Math.Round(maxSeconds / Dt));
@@ -464,7 +472,7 @@ namespace Volund.Testing
             ReturnHeldVelocity(Player.Owned && !Player.Destroyed && reason != MotionEnd.WorldLeft && reason != MotionEnd.OwnershipLost);
             if (successor != null && ReferenceEquals(successor.Subject, core.Subject)) return;
             bool write = reason != MotionEnd.OwnershipLost && reason != MotionEnd.WorldLeft && _taken && Player.Owned && !Player.Destroyed;
-            if (write && _gravityChanged) Player.UseGravity = true;
+            if (write && _gravityChanged && Player.UseGravity == _gravityWritten) Player.UseGravity = _gravityBefore;
             _gravityChanged = false;
             _taken = false;
             _recording = false;
@@ -539,9 +547,13 @@ namespace Volund.Testing
             if (c.HoldsMomentum) _hold.Begin(b.Position, b.Velocity);
             else ReturnHeldVelocity(true);
             b.Velocity = c.Velocity;
-            bool engine = c.Body == BodyMode.EngineGravity;
-            if (!engine) _gravityChanged = true;
-            b.UseGravity = engine;
+            if (!_gravityChanged)
+            {
+                _gravityBefore = b.UseGravity;
+                _gravityChanged = true;
+            }
+            _gravityWritten = c.Body != BodyMode.ControllerGravity;
+            b.UseGravity = _gravityWritten;
             if (!InSwimDepth()) _swimTimer = Math.Max(_swimTimer, World.SwimExitSeconds);
             _lastWasDrive = true;
             _lastDriveTime = Time;
@@ -656,7 +668,7 @@ namespace Volund.Testing
         public bool IsActive => Core.IsActive;
         /// <summary>Why it ended; null while active.</summary>
         public MotionEnd? EndReason => Core.EndReason;
-        /// <summary>When a gate ended the lease (Blocked), the gate's reason; otherwise null.</summary>
+        /// <summary>Optional text on why the lease ended, such as a gate's reason or "Volund is unloading". Often null.</summary>
         public string EndDetail => Core.EndDetail;
 
         /// <summary>Measurements between ticks (mirror of <c>MotionLease.TryMeasure</c>): never from inside a callback; ends a lease that may no longer hold the player.</summary>

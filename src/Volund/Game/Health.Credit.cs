@@ -91,8 +91,16 @@ namespace Volund
         }
 
         /// <summary>
-        /// Limit damage on selected owned subjects. Overlapping floors keep the highest minimum. Throws
-        /// <see cref="InvalidOperationException"/> when floors are unavailable while the rest of health works: the game
+        /// Limit damage on selected owned subjects. Overlapping floors keep the highest minimum. A subject already below
+        /// the floor keeps its current HP. Each peer asks <paramref name="applies"/> once for each creature object, when the
+        /// floor is registered (for creatures already loaded) or when the creature loads, and keeps the answer for that
+        /// object's loaded life, including after its ownership moves. A later change on the creature is not seen until a
+        /// floor on that peer is registered or disposed, or the creature loads again as a new object. After changing what
+        /// the predicate reads, dispose the floor and register it again. If <paramref name="applies"/> throws, the subject
+        /// counts as selected, and it is asked up to three times in all. Floors do not apply while health is unavailable.
+        /// <paramref name="minimum"/> must be above zero and finite; a second floor with the same source is ignored with a
+        /// warning. Throws <see cref="InvalidOperationException"/> when floors are unavailable while the rest of health
+        /// works: the game
         /// members floors need did not check out (health is then degraded and its status names them), or floor
         /// hook installation or floor selection faulted earlier in the session and floors were switched off.
         /// </summary>
@@ -187,11 +195,15 @@ namespace Volund
             return minimum > 0 ? Math.Max(proposed, minimum) : proposed;
         }
 
-        /// <summary>Submit direct damage with the caller's credit and the existing independent lethal marker.</summary>
+        /// <summary>Submit direct damage with the caller's credit and the existing independent lethal marker. Returns true
+        /// when the game call returned normally; <paramref name="status"/> is <see cref="HealthSubmission.Submitted"/> once
+        /// the game was called, even if that call threw.</summary>
         public static bool TryDamage(Character target, HitData hit, string marker, CreditTag credit, out HealthSubmission status) =>
             SubmitCredit(target, hit, marker, credit, false, out status);
 
-        /// <summary>Submit an owner-local routed hit carrying explicit credit.</summary>
+        /// <summary>Submit an owner-local routed hit carrying explicit credit. Returns true when the game call returned
+        /// normally; <paramref name="status"/> is <see cref="HealthSubmission.Submitted"/> once the game was called, even if
+        /// that call threw.</summary>
         public static bool TryHit(Character target, HitData hit, CreditTag credit, out HealthSubmission status) =>
             SubmitCredit(target, hit, null, credit, true, out status);
 
@@ -208,11 +220,14 @@ namespace Volund
             return Submit(target, hit, marker, routed, out status, credit);
         }
 
-        /// <summary>Record zero-damage displacement on an owned living victim. Volund never records a displacement itself.</summary>
+        /// <summary>Record zero-damage displacement on an owned living victim. Volund never records a displacement itself.
+        /// Returns false when damage credit is unavailable, inside a Volund callback, when the tag does not fit, or when
+        /// <paramref name="kind"/> is not <see cref="ContributionKind.Displacement"/>.</summary>
         public static bool RecordContribution(Character victim, CreditTag credit, ContributionKind kind = ContributionKind.Displacement) =>
             RecordContribution(victim, credit, default, kind);
 
-        /// <summary>Record a displacement and its contributing object when the caller knows its session key.</summary>
+        /// <summary>Record a displacement and its contributing object when the caller knows its session key. Returns false
+        /// in the same cases as the overload without a contributor.</summary>
         public static bool RecordContribution(Character victim, CreditTag credit, ObjectKey contributor, ContributionKind kind) =>
             ServiceGate.Run(CreditService, "recording displacement", () =>
             {
@@ -226,7 +241,9 @@ namespace Volund
                 return true;
             }, false);
 
-        /// <summary>Append local owner entries or the latest received replicated entries. Returns the number appended.</summary>
+        /// <summary>Append this owner's entries, or on another machine the latest replicated summary rows (see
+        /// <see cref="Contribution.SummaryOnly"/>), which expire 60 s after their last change. Returns the number
+        /// appended, 0 for a null list.</summary>
         public static int ReadContributions(Character victim, List<Contribution> into) => ServiceGate.Run(CreditService, "reading contributions",
             () => victim && into != null ? Ledger(View.Get(victim), victim)?.Read(into) ?? 0 : 0, 0);
 
@@ -245,7 +262,8 @@ namespace Volund
             return ledger;
         }
 
-        /// <summary>Read an owner's synchronous report, or the report replicated to a victim or corpse.</summary>
+        /// <summary>Read the report on the victim's owner, or the report copied to a corpse. On other machines the
+        /// victim's own view gives no report, even after its death is recorded: read the corpse.</summary>
         public static bool TryReadKill(ZNetView victimOrCorpse, out KillReport report)
         {
             report = ServiceGate.Run(CreditService, "reading a kill report", () =>

@@ -62,7 +62,8 @@ namespace Volund.Testing
             remove => Delivery.Listen(false, value, false);
         }
         /// <summary>Admit requested hits whose credit source has the plugin GUID of <paramref name="key"/>, as in game. Hit is
-        /// the proposed generic damage as a boxed float.</summary>
+        /// the proposed generic damage as a boxed float. Unlike the game, registering while owner requests are stopped
+        /// (<see cref="KitMachine.StopRequests"/>) succeeds; the game throws then.</summary>
         public IDisposable AcceptCredit(Source key, Func<CreditRequest,string> gate) => gates.Accept(key, gate);
         /// <summary>Ask the target owner to apply generic damage with the requested attribution.</summary>
         public OwnerRequestTicket RequestHit(ObjectKey target, float amount, CreditTag credit, Action<OwnerAnswer> answered)

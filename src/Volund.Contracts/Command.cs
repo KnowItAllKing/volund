@@ -8,7 +8,7 @@ namespace Volund.Contracts
         /// <summary>The movement branch requested by the controller.</summary>
         public enum Kinds
         {
-            /// <summary>Default command.</summary>
+            /// <summary>Default command. Returned from a step, it ends the lease like Finish.</summary>
             None = 0,
             /// <summary>Let the native branch run.</summary>
             Walk,
@@ -52,7 +52,7 @@ namespace Volund.Contracts
         public static Command Drive(Vector3 velocity, BodyMode body, float friction, FallMode fall, MotionPose pose) =>
             new Command(Kinds.Drive, velocity, body, friction, fall, pose);
 
-        /// <summary>End the lease and return control to the native branch.</summary>
+        /// <summary>End the lease. The native branch runs this tick if the player can still be moved.</summary>
         public static Command Finish() =>
             new Command(Kinds.Finish, Vector3.Zero, BodyMode.EngineGravity, GameFriction, FallMode.Vanilla, MotionPose.Airborne);
     }

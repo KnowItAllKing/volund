@@ -29,8 +29,11 @@ namespace Volund.Bodies
             return result == Admission.Admitted && _claims.Verify(lease) ? (BodyLease)lease.Payload : null;
         }
 
-        /// <summary>Registers a refusal for the named claimant sources. Return null to allow the
-        /// claim. A transfer, release or shutdown during the callback cancels that decision.</summary>
+        /// <summary>Registers a refusal for the named claimant sources; null or an empty array applies it to every source.
+        /// Return null to allow the claim. The gate is checked at admission, before each driven command and when a lease
+        /// pauses locomotion; refusing a held lease ends it with MotionEnd.Blocked. After the callback Volund rechecks
+        /// the claim: a transfer or shutdown during the callback, or the release of the lease being checked, cancels the
+        /// decision. Releasing the current holder while a new claim is checked does not.</summary>
         public IDisposable Gate(Source owner, Source[] claimants, Func<BodySubject, string> refusal)
         {
             var gate = ClaimGates.Create(owner, this, claimants == null ? null : (Source[])claimants.Clone(),
@@ -106,7 +109,7 @@ namespace Volund.Bodies
         public readonly Vector3 SolvedVelocity;
         /// <summary>World gravity in metres per second squared.</summary>
         public readonly Vector3 Gravity;
-        /// <summary>Most recent support normal from the locomotion solver.</summary>
+        /// <summary>For a creature, the game's last ground normal. For a loose drop, always world up.</summary>
         public readonly Vector3 ContactNormal;
         /// <summary>World velocity of the supporting body at the creature centre.</summary>
         public readonly Vector3 SupportVelocity;
@@ -116,10 +119,12 @@ namespace Volund.Bodies
         public readonly Vector3 ContactPoint, SteepestNormal;
         /// <summary>Dynamic mass in kilograms.</summary>
         public readonly float Mass;
-        /// <summary>Whether vanilla reports ground support this step.</summary>
+        /// <summary>Whether this frame found ground support. A creature uses the game's grounded state. A loose drop casts
+        /// a short ray down for fixed ground, and on its first measurement also sweeps its body a short way down.</summary>
         public readonly bool Supported;
 
-        /// <summary>Scene queries for this body, when the adapter supplies them.</summary>
+        /// <summary>Scene queries for this body, when the adapter supplies them. Use it during the step that supplied the
+        /// frame: the object is shared, and the next measurement replaces its body bounds and prepared corridor.</summary>
         public readonly IBodyPath Path;
         /// <summary>Bounding radius of the measured body in metres.</summary>
         public readonly float Radius;
@@ -161,8 +166,9 @@ namespace Volund.Bodies
         /// <summary>Allow normal AI while a dormant reservation awaits its commit.</summary>
         public void DeferControlUntilActivation() => PassiveReservation = true;
 
-        /// <summary>Stop an owned creature's locomotion and suppress new AI decisions during a reservation.
-        /// Physics and collisions continue. Spring or velocity commands still require activation.</summary>
+        /// <summary>Stop an owned creature's locomotion and suppress new AI decisions during a reservation. The first
+        /// successful call sets the rigidbody's whole velocity, vertical included, to zero. Physics and collisions continue.
+        /// Spring or velocity commands still require activation. Returns false inside a Volund callback.</summary>
         public bool PauseLocomotion()
         {
             if (_claims.Guard.InCallback || Enabled || !(Subject.Adapter is IBodyLocomotion movement) ||
@@ -180,7 +186,8 @@ namespace Volund.Bodies
             Step = step;
         }
 
-        /// <summary>Enables fixed-step commands if this is still the current owned lease.</summary>
+        /// <summary>Enables fixed-step commands if this is still the current owned lease. Returns false inside a Volund
+        /// callback.</summary>
         public bool Activate()
         {
             if (_claims.Guard.InCallback || !_claims.Verify(_core)) return false;

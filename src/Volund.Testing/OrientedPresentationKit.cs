@@ -16,7 +16,7 @@ namespace Volund.Testing
         public Vector3 Facing;
         /// <summary>Absolute network time in seconds when the published pose expires.</summary>
         public double Expiry;
-        /// <inheritdoc/>
+        /// <summary>Set by the test. Starts true; Clear and Dispose set it back to true.</summary>
         public bool CameraClear { get; set; } = true;
         /// <inheritdoc/>
         public void Clear()
@@ -27,7 +27,8 @@ namespace Volund.Testing
         }
         /// <summary>Release this handle and stop applying its effect.</summary>
         public void Dispose() { Clear(); IsActive = false; }
-        /// <inheritdoc/>
+        /// <summary>Records the arguments while the kit is active. Unlike the game, the kit accepts any vectors and expiry; the
+        /// game ignores a Place whose normal and facing are not perpendicular unit vectors or whose expiry is not finite.</summary>
         public void Place(Vector3 feet, Vector3 normal, Vector3 facing, double expiry)
         {
             if (!IsActive) return;

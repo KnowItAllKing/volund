@@ -18,7 +18,8 @@ namespace Volund
     /// <summary>Experimental item records. All operations run on the owner's game thread.</summary>
     public static class Items
     {
-        /// <summary>Register schemas and submit owner-thread edits on this session.</summary>
+        /// <summary>Register schemas and submit owner-thread edits on this session. Volund replaces it when it installs the
+        /// item hooks at start-up: read it after Volund has loaded, not earlier.</summary>
         public static ItemSession Session { get; private set; } = new ItemSession(Callbacks.Guard);
         private static readonly GameStaticField<Player> Local = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
         private static Player Player => Local.Get();
@@ -108,7 +109,9 @@ namespace Volund
             return Read(schema, B.Zdo.Call(B.ArmorView.Get(stand)), template, slot, out value);
         }
 
-        /// <summary>Resolve a previously seen item across whole-stack grid moves. Capture again before editing.</summary>
+        /// <summary>Resolve a previously seen item across whole-stack grid moves. Capture again before editing. It follows
+        /// recorded moves only: Ok means the chain ends at an item, not that the item is still in an inventory. Capture
+        /// checks that.</summary>
         public static ItemResult Resolve(D item, out D current)
         {
             current = null;
@@ -118,7 +121,10 @@ namespace Volund
             return item == null ? ItemResult.Absent : ItemResult.Ok;
         }
 
-        /// <summary>Capture a compare-and-set snapshot in the local bag or the supplied container.</summary>
+        /// <summary>Capture a compare-and-set snapshot in the local bag or the supplied container. Absent with a snapshot:
+        /// the item is there without this record, and the snapshot can add one through Commit. Absent without one: no
+        /// container was given and there is no local player. UnknownVersion also returns a snapshot, which cannot be edited.
+        /// Stale: the item is not in that inventory. Capture does not check ownership; Commit does.</summary>
         public static ItemResult Capture(ItemRecord schema, D item, out ItemRef snapshot, Container container = null)
         {
             try { return CaptureCore(schema, item, out snapshot, container); }
@@ -136,14 +142,18 @@ namespace Volund
             return Session.Capture(bag, item, schema, out snapshot);
         }
 
-        /// <summary>Snapshot a prefab or detached item and its returned payload before attempting a socket swap.</summary>
+        /// <summary>Snapshot a prefab or detached item and its returned payload before attempting a socket swap. The
+        /// template must have a prefab (Invalid otherwise). The copy is unequipped, keeps the template's other custom data,
+        /// and gets <paramref name="value"/> as its record, or loses the record when value is null. A record of another
+        /// version returns UnknownVersion.</summary>
         public static ItemResult PrepareReturn(ItemRecord schema, D template, string value, out ReturnedItem output)
         {
             try { return PrepareReturnCore(schema, template, value, out output); }
             catch (Exception error) { output = null; return Fault("PrepareReturn",error); }
         }
 
-        /// <summary>Prepare one unit directly from a registered prefab, retaining its save identity.</summary>
+        /// <summary>Prepare one unit directly from a registered prefab, retaining its save identity. Invalid for a missing
+        /// prefab; otherwise as the other overload.</summary>
         public static ItemResult PrepareReturn(ItemRecord schema, ItemDrop prefab, string value, out ReturnedItem output)
         {
             output = null;
@@ -326,9 +336,7 @@ namespace Volund
         }
 
         private static readonly GameMethod<Func<Humanoid,D,bool,bool>> Equip = Bind.Method<Func<Humanoid,D,bool,bool>>(I.Equip);
-        private static Humanoid completingOwner;
-        private static D completingItem;
-        private static object completingAction;
+        private static readonly QueuedEquip Completing = new QueuedEquip();
 
         private static IEnumerable<CodeInstruction> QueueEquipEdge(IEnumerable<CodeInstruction> instructions)
         {
@@ -355,21 +363,15 @@ namespace Volund
 
         private static bool FinishQueuedEquip(Humanoid owner, D item, bool effects, object action)
         {
-            completingAction = action;
-            completingOwner = owner;
-            completingItem = item;
+            Completing.Begin(owner, item, action);
             try { return Equip.Call(owner, item, effects); }
-            finally { completingOwner = null; completingItem = null; completingAction = null; }
+            finally { Completing.End(); }
         }
 
-        /// <summary>Consume the current native queue completion during admission to EquipItem.</summary>
-        public static bool TakeEquipCompletion(Humanoid owner, D item, object action)
-        {
-            if (action == null || item == null || !ReferenceEquals(completingOwner,owner) ||
-                !ReferenceEquals(completingItem,item) || !ReferenceEquals(completingAction,action)) return false;
-            completingItem = null;
-            return true;
-        }
+        /// <summary>Consume the current native queue completion during admission to EquipItem. True only while the game's
+        /// timed-equip queue is calling EquipItem, for the same owner, item and action objects; the first true consumes
+        /// it.</summary>
+        public static bool TakeEquipCompletion(Humanoid owner, D item, object action) => Completing.Take(owner, item, action);
 
         private static void AfterEquipment(Humanoid __instance)
         {

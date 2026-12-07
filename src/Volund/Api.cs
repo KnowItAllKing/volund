@@ -76,7 +76,8 @@ namespace Volund
         /// <summary>The start-up self-check has not finished yet. Treat as not usable.</summary>
         Pending = 1,
 
-        /// <summary>Every dependency checked out. Usable.</summary>
+        /// <summary>Usable: no check that has run so far has failed. Some checks run only once a world loads or the local
+        /// player spawns, and they can still change this state.</summary>
         Available = 2,
 
         /// <summary>
@@ -86,8 +87,10 @@ namespace Volund
         Degraded = 3,
 
         /// <summary>
-        /// Not usable: a required dependency failed at start-up, or the service faulted while running. Its operations
-        /// fail as documented (see <see cref="ServiceUnavailableException"/>) and the game's own behaviour is left alone.
+        /// Not usable: a required dependency failed at start-up or in a later in-game check, a service it requires is not
+        /// usable, the service faulted while running, or a test outage is active. Its operations fail as documented (see
+        /// <see cref="ServiceUnavailableException"/>) and the game's own behaviour is left alone. A failed check or a fault
+        /// lasts for the session; an unusable required service or a test outage disables it only while that lasts.
         /// </summary>
         Disabled = 4,
     }
@@ -113,13 +116,17 @@ namespace Volund
         /// </summary>
         public string EntryId { get; }
 
-        /// <summary>True when the service requires the entry (so it is disabled), false when optional (degraded).</summary>
+        /// <summary>True when the service requires the entry or the other service, false when it is optional. A disabled
+        /// service can also list optional failures, and a required link to a pending service leaves it pending. Read
+        /// <see cref="ServiceStatus.State"/> for the overall state.</summary>
         public bool Required { get; }
 
-        /// <summary>The declared shape, e.g. <c>instance void UpdateWalking(float)</c>.</summary>
+        /// <summary>The declared shape, e.g. <c>instance void UpdateWalking(float)</c>, or the condition that failed, e.g.
+        /// <c>no exception</c> or <c>service peer-channel usable</c>.</summary>
         public string Expected { get; }
 
-        /// <summary>What the game has instead, or null if nothing with that name exists.</summary>
+        /// <summary>What the game has instead, the exception type for a fault, <c>injected</c> for a test outage, or the other
+        /// service's state for a dependency. Can be null, for example when nothing with that name exists.</summary>
         public string Found { get; }
 
         /// <summary>One sentence explaining the failure.</summary>
@@ -132,7 +139,8 @@ namespace Volund
         /// </summary>
         public string Outcome { get; }
 
-        /// <summary>Source file and line of the declaration in Volund's repository.</summary>
+        /// <summary>Source file and line of the declaration in Volund's repository, or null when the failure has none (a
+        /// fault outside a declared entry, a test outage, a failed self-check).</summary>
         public string DeclaredAt { get; }
 
         /// <inheritdoc />
@@ -231,11 +239,15 @@ namespace Volund
         }
 
         /// <summary>
-        /// Raised on the game thread when a service's state changes (end of the self-check, a later in-game probe, a
-        /// fault). Handlers that throw are logged and skipped; they never affect Volund or other handlers. A handler runs
-        /// as a Volund callback: it cannot claim motion, and registration changes it makes apply when it returns.
-        /// Startup changes are delivered synchronously. Probe results and faults update <see cref="GetStatus"/>
-        /// immediately. Subscribers receive them on the next Volund Update, outside physics.
+        /// Raised on the game thread when a service's state, summary or failure list changes (end of the self-check, a later
+        /// in-game probe, a fault, a change in a service it builds on, a test outage). Handlers that throw are logged and
+        /// skipped; they never affect Volund or other handlers. A handler runs as a Volund callback: it cannot claim motion.
+        /// Registrations that Volund defers apply when it returns. Item schema registration and item edits return
+        /// <see cref="ItemResult.Busy"/>; retry them outside the callback.
+        /// Startup changes are delivered synchronously while Volund loads, before it installs the services' game hooks. A mod
+        /// that loads after Volund subscribes too late to hear them, so read <see cref="GetStatus"/> when subscribing. Probe
+        /// results, faults and test outages update <see cref="GetStatus"/> immediately. Subscribers receive them on the next
+        /// Volund Update, outside physics.
         /// </summary>
         public static event Action<ServiceStatus> StatusChanged
         {

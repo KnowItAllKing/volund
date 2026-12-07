@@ -522,6 +522,53 @@ public class RecordHardeningTests
     }
 
     [Fact]
+    public void AFullScopeStillReleasesALiveClaimAndFreesTheClaimantsSlot()
+    {
+        var kit = new NetKit(1);
+        Steps(kit);
+        var keys = Enumerable.Range(0, 17).Select(i => "k" + i).ToArray();
+        var server = kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = keys });
+        kit.Server.Records(new Source("second", "scope"), new RecordOptions { ClientLatchKeys = keys });
+        var full = kit.Clients[0].Records(Source);
+        var other = kit.Clients[0].Records(new Source("second", "scope"));
+        Assert.Equal(LatchState.Claimed, Latch(kit, full, keys[0], 30).State);
+        for (int i = 1; i < 16; i++) Assert.Equal(LatchState.Claimed, Latch(kit, other, keys[i], 30).State);
+        for (int i = 0; i < RecordScope.MaxLatches; i++) Assert.Equal(LatchState.Latched, server.TryLatch("s." + i, 1).State);
+        Assert.Equal(LatchState.Refused, Latch(kit, other, keys[16], 30).State);
+        LatchAnswer? released = null;
+        full.ReleaseLatch(keys[0], a => released = a);
+        Assert.True(kit.RunUntil(() => released.HasValue, 6));
+        Assert.Equal(LatchState.Released, released.Value.State);
+        Assert.Equal(LatchState.Claimed, Latch(kit, other, keys[16], 30).State);
+    }
+
+    [Fact]
+    public void ReleasingAnotherClientsClaimAnswersBusyWhetherTheScopeIsFullOrNot()
+    {
+        var kit = new NetKit(2);
+        Steps(kit);
+        var server = kit.Server.Records(Source, new RecordOptions { ClientLatchKeys = new[] { "k" } });
+        var holder = kit.Clients[0].Records(Source);
+        var other = kit.Clients[1].Records(Source);
+        Assert.Equal(LatchState.Claimed, Latch(kit, holder, "k", 30).State);
+        var open = Release(kit, other, "k");
+        for (int i = 0; i < RecordScope.MaxLatches; i++) Assert.Equal(LatchState.Latched, server.TryLatch("s." + i, 1).State);
+        var full = Release(kit, other, "k");
+        Assert.Equal((LatchState.Busy, kit.Clients[0].ReportedPlayerId), (open.State, open.Holder));
+        Assert.Equal((open.State, open.Holder), (full.State, full.Holder));
+        Assert.InRange(full.RemainingSeconds, 1, 30);
+        Assert.Equal(LatchState.Released, Release(kit, holder, "k").State);
+    }
+
+    private static LatchAnswer Release(NetKit kit, RecordScope scope, string key)
+    {
+        LatchAnswer? answer = null;
+        scope.ReleaseLatch(key, a => answer = a);
+        Assert.True(kit.RunUntil(() => answer.HasValue, 6));
+        return answer.Value;
+    }
+
+    [Fact]
     public void AClaimIsClampedToSixtySecondsAndCannotHoldOffTheServerLonger()
     {
         var kit = new NetKit(1);

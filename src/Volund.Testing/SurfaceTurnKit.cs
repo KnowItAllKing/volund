@@ -36,7 +36,8 @@ namespace Volund.Testing
             }
         }
 
-        /// <summary>Sweep the display between two measured feet and outward unit normals in world space.</summary>
+        /// <summary>Sweep the display between two measured feet and outward unit normals in world space. Assign TurnContacts
+        /// first; with it null this throws NullReferenceException.</summary>
         public R CheckDisplayTurn(Vector3 from, Vector3 first, Vector3 to, Vector3 last, float skin)
         {
             var radius = Math.Max(CapsuleExtents.X, CapsuleExtents.Z);

@@ -13,9 +13,13 @@ namespace Volund.Game
 {
     /// <summary>
     /// Volund's BepInEx entry point. Not part of the API: consumers use <see cref="Api"/>. On load it runs the
-    /// start-up self-check, publishes service states, logs one summary line (plus a warning per failure) and writes
-    /// <c>BepInEx/volund-selfcheck.json</c>. Nothing here throws past the plugin; a crash in the check disables
-    /// every service with that reason instead.
+    /// start-up self-check, publishes service states, logs one summary line (plus a warning per failure), writes
+    /// <c>BepInEx/volund-selfcheck.json</c> and installs the services' game hooks. Nothing here throws past the plugin.
+    /// A crash inside the self-check disables every service with that reason. Most hook installations fault only their
+    /// own service. A failure in any other start-up step is logged and stops start-up there: services stay pending if
+    /// the self-check had not run, or keep their checked state without the hooks not yet installed.
+    /// Never disable or destroy this component, and do not hold it: disabling it stops status delivery, item observation,
+    /// in-game probes and peer ticks for every mod, and destroying it shuts down every Volund service.
     /// </summary>
     [BepInPlugin(PluginIdentity.Guid, PluginIdentity.Name, PluginIdentity.Version)]
     public sealed class VolundPlugin : BaseUnityPlugin

@@ -7,8 +7,12 @@ namespace Volund
     /// <summary>
     /// For test runs only: put one Volund service into an outage in a running game, so a mod's tests can see what it does
     /// while the service is out. Usable only when the game was started with the command-line argument
-    /// <c>--volund-test-outages</c>, read once at plugin start; otherwise every call throws and changes nothing. Refused on
-    /// a dedicated server or headless process, inside a Volund callback and off the game thread.
+    /// <c>--volund-test-outages</c>, read once at plugin start. Otherwise <see cref="Enabled"/> is false, and
+    /// <see cref="Inject"/> and <see cref="Deliver"/> throw <see cref="InvalidOperationException"/> and change nothing.
+    /// They also throw in a process running in batch mode, inside a Volund callback and off the game thread. A dedicated
+    /// server is refused only when it runs in batch mode.
+    /// Never call it from a shipped mod: with the argument set, any mod can take any service down for every mod in the
+    /// process, name any source as the owner, and raise every pending status notification with <see cref="Deliver"/>.
     /// </summary>
     public static class TestOutages
     {
@@ -20,7 +24,7 @@ namespace Volund
         internal static Action Ended;
         private static int s_thread = -1;
 
-        /// <summary>True when the process was started with <see cref="Argument"/> and is not headless.</summary>
+        /// <summary>True when the process was started with <see cref="Argument"/> and is not running in batch mode.</summary>
         public static bool Enabled => s_enabled && !s_headless;
 
         internal static void Start(string[] arguments, bool headless)
@@ -44,6 +48,10 @@ namespace Volund
         /// subscribers hear it at the next Volund update, or at <see cref="Deliver"/>. Dispose the returned handle to undo
         /// it. Check results and genuine faults remain in effect. A second outage for the same service throws
         /// <see cref="InvalidOperationException"/> while the first is active.
+        /// <paramref name="owner"/> must be valid, <paramref name="service"/> one of <see cref="Api.Services"/>, and
+        /// <paramref name="reason"/> not blank (<see cref="ArgumentException"/>). Dispose the handle on the game thread outside
+        /// Volund callbacks; elsewhere it throws and the outage stays. Ending it updates <see cref="Api.GetStatus"/> at once,
+        /// and subscribers hear it at the next Volund update or at <see cref="Deliver"/>.
         /// </summary>
         public static IDisposable Inject(Source owner, string service, string reason)
         {

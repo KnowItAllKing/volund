@@ -31,7 +31,10 @@ namespace Volund
             Game.VolundPlugin.Check.ApplyProbe(new[] { new Checking.EntryResult(D.ContactMatrix, Checking.EntryOutcome.Ok, found: result) });
         }
 
-        /// <summary>Subscribe until disposal. Includes other players. Compound colliders can report multiple entries.</summary>
+        /// <summary>Subscribe until disposal. Includes other players. Compound colliders can report multiple entries. Where
+        /// the game does not collide two character layers, a new overlap is reported instead, once per character until it
+        /// separates. Register at most one listener per source: a duplicate is ignored with a warning, and the original
+        /// stays installed.</summary>
         public static IDisposable Watch(Source source, Action<PlayerBodyContact> entered)
         {
             var subscription = Listeners.Add(source, entered);

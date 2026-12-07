@@ -10,7 +10,8 @@ namespace Volund
     {
         /// <summary>The owner accepted the request.</summary>
         Admitted,
-        /// <summary>The handler refused.</summary>
+        /// <summary>The handler refused, or Volund refused for it: no handler is registered, the handler failed, or the
+        /// owner was overloaded. <see cref="OwnerAnswer.Reason"/> says which.</summary>
         Refused,
         /// <summary>No loaded owner could accept the request.</summary>
         OwnerChanged,
@@ -28,7 +29,8 @@ namespace Volund
         ListenerEnded
     }
 
-    /// <summary>A final answer or a separate best-effort end notification.</summary>
+    /// <summary>A final answer or a separate best-effort end notification. A default value reads as Admitted, with an
+    /// empty RequestId and null Reply and Reason.</summary>
     public readonly struct OwnerAnswer
     {
         internal OwnerAnswer(Guid id, OwnerAnswerKind kind, long seen = 0, string reason = "", byte[] reply = null, PeerConnection connection = default)
@@ -39,11 +41,13 @@ namespace Volund
         public OwnerAnswerKind Kind { get; }
         /// <summary>Owner reported by the answering machine, zero if unknown.</summary>
         public long OwnerSeen { get; }
-        /// <summary>Connection that checked the body or reported the effect end, scoped to the requester.
-        /// Empty for router-generated answers or when the original connection can no longer be identified.</summary>
+        /// <summary>Connection of the machine that checked the body or reported the effect end, scoped to the requester.
+        /// That machine's own refusals, such as "NoHandler", carry it too. Empty when no machine checked the body, or when
+        /// the connection can no longer be identified.</summary>
         public PeerConnection Connection { get; }
         internal OwnerAnswer From(PeerConnection connection) => new(RequestId, Kind, OwnerSeen, Reason, Reply, connection);
-        /// <summary>Consumer refusal or end reason.</summary>
+        /// <summary>The handler's refusal reason or the effect's end reason, or Volund's own reason when Volund refused or
+        /// stopped tracking it. Empty when there is none.</summary>
         public string Reason { get; }
         /// <summary>Consumer reply bytes.</summary>
         public byte[] Reply { get; }
@@ -56,9 +60,11 @@ namespace Volund
         internal readonly byte[] Reply;
         internal readonly string Reason;
         private OwnerVerdict(bool accept, byte[] reply, string reason) { Accepted = accept; Reply = reply; Reason = reason; }
-        /// <summary>Accept with up to 512 reply bytes.</summary>
+        /// <summary>Accept, with an optional reply of at most 512 bytes. A longer reply is not rejected here; the request is
+        /// then answered Refused with reason "Handler failed".</summary>
         public static OwnerVerdict Admit(byte[] reply = null) => new OwnerVerdict(true, reply, null);
-        /// <summary>Refuse with a reason of up to 512 UTF-8 bytes.</summary>
+        /// <summary>Refuse with a reason of at most 512 UTF-8 bytes; null sends an empty reason. A longer reason is not
+        /// rejected here; the request is then answered Refused with reason "Handler failed".</summary>
         public static OwnerVerdict Refuse(string reason) => new OwnerVerdict(false, null, reason);
     }
 
@@ -70,15 +76,16 @@ namespace Volund
         /// <summary>Original request identifier.</summary>
         public Guid Id { get; }
         /// <summary>Requester identity stamped by the server from the connection the request arrived on: the peer ID and,
-        /// on Steam, the socket's platform ID are the server's own view; the player ID and character are what that client
-        /// last reported, relayed unchanged. A requester cannot put another connection's identity here. Local host fields
+        /// on Steam, the socket's platform ID are the server's own view. The character is the one that client last reported.
+        /// The player ID is read from that character only when the server sees the requester as both its creator and its
+        /// current owner; otherwise it is 0. A requester cannot put another connection's identity here. Local host fields
         /// come from its character.</summary>
         public PeerIdentity From { get; }
         /// <summary>The requester's live connection on this machine, when this machine is the server or host: the
         /// connection the request arrived on, or the host's own for its local requests. The default on a client owner,
         /// which has no connection of its own to another client; use <see cref="From"/> there.</summary>
         public PeerConnection Connection { get; }
-        /// <summary>World-session identifier.</summary>
+        /// <summary>Key of the target object, as given to <c>OwnerRequests.Send</c>.</summary>
         public ObjectKey Target { get; }
         /// <summary>Local Character, ItemDrop or testing incarnation.</summary>
         public object Body { get; }
@@ -101,9 +108,14 @@ namespace Volund
         }
         /// <summary>Request identifier.</summary>
         public Guid Id { get; }
-        /// <summary>Waiting for a final answer.</summary>
+        /// <summary>True until the final answer is decided. It turns false just before <c>answered</c> runs; inside a Volund
+        /// callback, <c>answered</c> runs when that callback returns. A request rejected during an outage stays pending until
+        /// it is answered Unavailable on the next update.</summary>
         public bool Pending { get; internal set; } = true;
-        /// <summary>Finish a pending request locally as unavailable. An already dispatched effect may still run.</summary>
+        /// <summary>Finish a pending request as <see cref="OwnerAnswerKind.Unavailable"/> and drop its end listener.
+        /// <c>answered</c> runs during this call, or when the current Volund callback returns. A request rejected during an
+        /// outage is not affected: it is answered Unavailable on the next update anyway. An effect the owner already admitted
+        /// may still run.</summary>
         public void Cancel() => Router?.Cancel(this);
         internal readonly OwnerRouter Router;
         internal ConsumerAction<OwnerAnswer> Answered, Ended;

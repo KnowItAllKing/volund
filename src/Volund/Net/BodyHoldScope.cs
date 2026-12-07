@@ -50,7 +50,9 @@ namespace Volund
 
         /// <summary>Receives the server's own record once when each operation ends, during a Volund update on the
         /// server or host. Use this event for server-side decisions that would otherwise rely on the payer's report.
-        /// Requests refused before an operation is created do not raise this event.</summary>
+        /// A request refused before ServerAdmit runs raises no event. One that ServerAdmit refuses, or whose ServerAdmit
+        /// throws or is interrupted by the scope closing, raises an ending with all three flags false. Listeners run as
+        /// Volund callbacks: calls that are refused inside a callback, such as a new claim, are refused here too.</summary>
         public event Action<HoldEnding> OperationEnded
         {
             add { if (value != null) endingListeners.Add(new ConsumerAction<HoldEnding>(value)); }
@@ -71,14 +73,16 @@ namespace Volund
             }
         }
 
-        /// <summary>Request a hold. The payer supplies an atomic debit and its matching refund. The ticket leaves
-        /// <see cref="HoldTicket.Pending"/> (<see cref="HoldOutcomeKind.Committed"/> or <see cref="HoldOutcomeKind.Aborted"/>)
-        /// at most 3P + C after the request when no payment was taken, and at most S + 3P + C + 60 seconds after
-        /// payment, with S the requested seconds and P and C this scope's registered rules; an abort after payment
-        /// refunds once. These are upper bounds; a later release may only lower them. <paramref name="payload"/> is at
-        /// most 1,024 bytes: a null or larger payload returns a ticket already Aborted, and nothing is sent. A target that
-        /// already has an operation in any scope, paid or not, is refused before payment. Tickets live in memory only: if
-        /// the payer process crashes before settling a ticket, the ticket and its callbacks are lost.</summary>
+        /// <summary>Request a hold. The payer supplies an atomic debit and its matching refund. All three callbacks are
+        /// required (ArgumentNullException). When the request fails a local check, outcome runs before this method
+        /// returns. The ticket leaves <see cref="HoldTicket.Pending"/> (<see cref="HoldOutcomeKind.Committed"/> or
+        /// <see cref="HoldOutcomeKind.Aborted"/>) at most 3P + C after the request when no payment was taken, and at
+        /// most S + 3P + C + 60 seconds after payment, with S the requested seconds and P and C this scope's registered
+        /// rules; an abort after payment refunds once. These are upper bounds; a later release may only lower them.
+        /// <paramref name="payload"/> is at most 1,024 bytes: a null or larger payload returns a ticket already
+        /// Aborted, and nothing is sent. A target that already has an operation in any scope, paid or not, is refused
+        /// before payment. Tickets live in memory only: if the payer process crashes before settling a ticket, the
+        /// ticket and its callbacks are lost.</summary>
         public HoldTicket Request(ObjectKey target, byte[] payload, double seconds, Func<bool> tryPay,
             Action<HoldOutcome> refund, Action<HoldOutcome> outcome)
         {
@@ -102,7 +106,9 @@ namespace Volund
             return t;
         }
 
-        /// <summary>Release the requester's own operation, or any local server operation.</summary>
+        /// <summary>Release the requester's own operation, or any local server operation. On the server it ends at once. On a
+        /// requester, true means a release was sent for a ticket still known here: the outcome callback reports how it
+        /// settled.</summary>
         public bool Release(Guid holdId)
         {
             if (closing || disposed) return false;
@@ -117,7 +123,9 @@ namespace Volund
             return true;
         }
 
-        /// <summary>Append this scope's unexpired replicated snapshot and return the number appended.</summary>
+        /// <summary>Append this scope's unexpired replicated snapshot and return the number appended. Returns 0 when the body
+        /// is not loaded here or there is no server connection. The snapshot is this machine's replica: after a release it
+        /// can remain until the clear arrives or its deadline passes.</summary>
         public int Read(ObjectKey target, List<HoldObservation> into)
         {
             if (into == null) throw new ArgumentNullException(nameof(into));
@@ -134,7 +142,9 @@ namespace Volund
                     World.WorldUid, Peers.Server, World.WorldTime, out note);
         }
 
-        /// <summary>Ask for an early authoritative snapshot when a locally owned body carries a live note.</summary>
+        /// <summary>Ask for an early authoritative snapshot when a locally owned body carries a live note. True when the
+        /// request was sent or queued. The server answers only the body's current owner, for the current revision, at most
+        /// once per ResendSeconds.</summary>
         public bool Refresh(ObjectKey target)
         {
             if (!ReadNote(target, out var note) || World.Owner(target) != Peers.Local) return false;
@@ -311,7 +321,8 @@ namespace Volund
         /// (60 seconds at the defaults); an owner whose own scope for this source is disposed, or that no longer owns the
         /// body's object, never acknowledges, so its clears take that full time;</item>
         /// <item>on a payer, once each of its tickets has its final outcome: a ticket not yet paid at most 3P + C after
-        /// its request (5 seconds at the defaults), and at once if the server connection ends; a paid ticket not yet
+        /// its request (5 seconds at the defaults), and on the next update if the server connection ends before its payment
+        /// callback has run; a paid ticket not yet
         /// committed at most S + 3P + C + 60 seconds after payment; a committed ticket when the server answers its release,
         /// or with no server connection at most the world seconds it had left at commit plus C after commit (S + C at
         /// most, 62 seconds at the defaults), at once on joining a different server, and, still connected to a server that

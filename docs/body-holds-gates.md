@@ -144,7 +144,7 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 
 21. **`holds.local.unload-ending`**
     - On a listen host, register the test scope on the host and subscribe to `scope.OperationEnded` there. Start a 30 s hold on a creature and wait for `Committed`.
-    - While the hold is live, destroy the Volund plugin object without quitting the game, so that `VolundPlugin.OnDestroy` stops body holds.
+    - Test action for this scenario only: while the hold is live, destroy the Volund plugin object without quitting the game, so that `VolundPlugin.OnDestroy` stops body holds. This shuts down every Volund service for every mod in the process; it is not a way to stop a service, and no mod may do it.
     - Exactly one `HoldEnding` arrives for that hold ID, on a frame after the unload and not inside a Volund callback. `PaymentConfirmed` and `DriveGrantSent` are both true.
     - Repeat with the plugin object destroyed from inside the hold's `Step` on the host. The ending still arrives once, on a later frame, not inside that `Step`.
 

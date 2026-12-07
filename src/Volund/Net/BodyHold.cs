@@ -43,23 +43,29 @@ namespace Volund
         /// <summary>Optional, off by default. On the owner, once <see cref="OwnerPrepare"/> succeeds and before payment,
         /// pause the creature's locomotion and AI on the reserved claim, and keep them paused for the hold's life; a new
         /// claim after a handoff or rebuild takes the pause again. Without it a reservation leaves normal AI running
-        /// until the first command. When the pause cannot be taken the hold ends <see cref="HoldOutcomeKind.Aborted"/>
-        /// with <see cref="HoldOutcome.PauseRefused"/>, before payment or with a refund. No effect on a loose body.</summary>
+        /// until the first command. If the pause cannot be taken, or cannot be taken again on a new claim, the hold ends with
+        /// <see cref="HoldOutcome.PauseRefused"/>: <see cref="HoldOutcomeKind.Aborted"/> before commitment, refunding any
+        /// payment, or <see cref="HoldOutcomeKind.Ended"/> after it, with the charge kept. No effect on a loose body.</summary>
         public bool PauseLocomotion { get; set; }
         /// <summary>Optional, off by default. On the owner, zero a loose body's spin on every command applied to it, so a
         /// struck item does not spin its body-local contact point off the surface. No effect on a creature.</summary>
         public bool SuppressSpinWhileDriven { get; set; }
         /// <summary>Maximum simultaneous reservations and holds in this scope.</summary>
         public int MaxLiveHolds { get; set; } = 512;
-        /// <summary>Concurrent operations allowed for a payer in this scope.</summary>
+        /// <summary>Concurrent operations allowed for a payer in this scope. Ended operations count until the payer settles
+        /// them, for at most 60 seconds. The server also allows at most 4 per payer across all scopes.</summary>
         public int MaxPerPayer { get; set; } = 4;
-        /// <summary>Return a refusal reason, or null to offer the request to its owner.</summary>
+        /// <summary>Return a refusal reason, or null to offer the request to its owner. The payer sees "Refused" for a
+        /// reason over 256 UTF-8 bytes or with invalid UTF-16, and "Ineligible" for the text of HoldOutcome.PauseRefused.</summary>
         public abstract string ServerAdmit(HoldRequest request);
         /// <summary>Inspect the locally reserved body and capture restoration data.</summary>
         public abstract HoldPrepare OwnerPrepare(HoldRequest request, object body);
-        /// <summary>Validate the saved owner data on a newly claimed incarnation.</summary>
+        /// <summary>Validate the saved owner data on a newly claimed incarnation. Return false (or throw) to reject the hold on
+        /// that body: the server then ends the whole operation, refunding before commitment and keeping the charge after it.</summary>
         public abstract bool OwnerRestore(HoldSnapshot snapshot, object body);
-        /// <summary>Compute a world-space velocity for this owned physics step.</summary>
+        /// <summary>Compute a world-space velocity for this owned physics step. The owner calls it from the server's drive
+        /// grant, after payment and before the server commits; a call does not mean the hold will commit. Return a velocity
+        /// whose squared length is finite: an exception or a non-finite value faults the local body lease.</summary>
         public abstract Vector3 Step(BodyFrame frame, float dt, IReadOnlyList<HoldSnapshot> holds);
     }
 
@@ -72,7 +78,8 @@ namespace Volund
         public Guid HoldId { get; }
         /// <summary>Session-local target key.</summary>
         public ObjectKey Target { get; }
-        /// <summary>Requester's reported identity on the server.</summary>
+        /// <summary>Requester's identity. In ServerAdmit, the server's record for the requesting peer. In OwnerPrepare, only the
+        /// peer ID and reported player ID are filled in.</summary>
         public PeerIdentity From { get; }
         /// <summary>Requested world seconds.</summary>
         public double Seconds { get; }
@@ -88,7 +95,8 @@ namespace Volund
         private HoldPrepare(byte[] data, string reason) { Data = data; Reason = reason; }
         /// <summary>Accept with at most 1024 bytes describing the original body or contact.</summary>
         public static HoldPrepare Ready(byte[] data = null) => new HoldPrepare(data ?? Array.Empty<byte>(), null);
-        /// <summary>Decline the reservation.</summary>
+        /// <summary>Decline the reservation. The payer sees "Refused" for a reason over 256 UTF-8 bytes or with invalid UTF-16,
+        /// and "Preparation refused" for the text of HoldOutcome.PauseRefused.</summary>
         public static HoldPrepare Refuse(string reason) => new HoldPrepare(null, reason);
     }
 
@@ -137,8 +145,9 @@ namespace Volund
     /// <summary>Requester notification.</summary>
     public readonly struct HoldOutcome
     {
-        /// <summary>The <see cref="Reason"/> of an <see cref="HoldOutcomeKind.Aborted"/> outcome when the owner could not
-        /// pause the creature (<see cref="BodyHoldRules.PauseLocomotion"/>). No consumer refusal carries this text.</summary>
+        /// <summary>The <see cref="Reason"/> when the owner could not pause the creature (<see cref="BodyHoldRules.PauseLocomotion"/>):
+        /// on an <see cref="HoldOutcomeKind.Aborted"/> outcome before commitment, or an <see cref="HoldOutcomeKind.Ended"/>
+        /// one after it. No consumer refusal carries this text.</summary>
         public const string PauseRefused = "Locomotion pause refused";
         internal HoldOutcome(HoldFrame f, HoldOutcomeKind kind)
         { HoldId = f.Id; Kind = kind; Reason = f.Reason; Deadline = f.Deadline; }
@@ -150,7 +159,8 @@ namespace Volund
         /// tickets end with "Body hold service stopped", or "Scope closed during payment" for one whose payment callback
         /// was running. Decide on <see cref="Kind"/>, not on the text.</summary>
         public string Reason { get; }
-        /// <summary>Original expiry, or zero before commitment.</summary>
+        /// <summary>Original expiry in server world seconds as last supplied by the server, or zero when none was. An Aborted
+        /// outcome carries an expiry when the server had accepted payment before the abort.</summary>
         public double Deadline { get; }
     }
 
@@ -186,8 +196,9 @@ namespace Volund
         /// start receipt, and the server's reply to the payer is <see cref="HoldOutcomeKind.Ended"/>. False when it ended
         /// before that point: the reply is <see cref="HoldOutcomeKind.Aborted"/>, and a payer that had paid is refunded.
         /// This is the server's decision, and the payer applies it when that reply arrives. When the server's own hold service
-        /// closes while the operation is live, the server attempts one unkept reply to the payer's current connection while
-        /// the peer channel is usable, possibly after a short outage has cleared; a session reset sends none. Without the reply
+        /// closes while the operation is live, the server attempts one unkept reply to the connection the payer last used for
+        /// this operation, while the peer channel is usable, possibly after a short outage has cleared; a payer that has
+        /// reconnected since then gets none, and a session reset sends none. Without the reply
         /// the payer settles by its own cutoff at the latest, and this flag is the server's view only.</summary>
         public bool PayerCharged { get; }
     }

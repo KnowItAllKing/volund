@@ -8,7 +8,8 @@ using Volund.Net;
 
 namespace Volund.Testing
 {
-    /// <summary>Protocol versions for mixed-version fixtures. Zero models a missing plugin.</summary>
+    /// <summary>Settings for a <see cref="NetKit"/>: protocol versions, world identity and the world-sync model. A version
+    /// of zero models a machine without the plugin.</summary>
     public sealed class NetKitOptions
     {
         /// <summary>World generation seed, independent of the link fault seed.</summary>
@@ -21,8 +22,10 @@ namespace Volund.Testing
         public int ServerVersion { get; set; } = PeerProtocol.Version;
         /// <summary>Per-client versions, in client order. Unspecified clients use the production version.</summary>
         public IReadOnlyList<int> ClientVersions { get; set; } = Array.Empty<int>();
-        /// <summary>Total simulated world-sync object bytes queued for each joining client (0 keeps the fixed-queue mode).
-        /// The default figures model a small test world; a join into a large base may be 1 to 3 MB, an unmeasured estimate.</summary>
+        /// <summary>Total simulated world-sync object bytes each joining client receives, fed in by the
+        /// <see cref="SyncRefill"/> mode rather than queued at once. With this and <see cref="JoinRoutedBytes"/> both 0 the
+        /// queue stays fixed. The default figures model a small test world; a join into a large base may be 1 to 3 MB, an
+        /// unmeasured estimate.</summary>
         public int JoinSyncBytes { get; set; }
         /// <summary>Outbound server-to-client send rate in bytes per second when <see cref="JoinSyncBytes"/> or
         /// <see cref="JoinRoutedBytes"/> is positive. The default is the rate the game fixes for Steam (153,600 B/s).</summary>
@@ -46,9 +49,10 @@ namespace Volund.Testing
         /// <summary>Game mode: maximum random extra seconds added to each acknowledgement (default 0.02). Acknowledgements
         /// stay in send order.</summary>
         public double RoundTripJitterSeconds { get; set; } = 0.02;
-        /// <summary>Game mode: run the library's update before world sync's check in the same frame. The game sets no order
-        /// between ZNet.Update and the plugin's Update. The default (false) lets the check go first, the harsher order:
-        /// with very regular acknowledgements the queue can then fall below the library's cap only in check frames.</summary>
+        /// <summary>Game mode: in the last sync frame of each step, run the peer protocol's update before world sync's check.
+        /// The library's other services still update after the check. The game sets no order between ZNet.Update and the
+        /// plugin's Update. The default (false) lets the check go first, the harsher order: with very regular
+        /// acknowledgements the queue can then fall below the library's cap only in check frames.</summary>
         public bool LibraryUpdatesFirst { get; set; }
     }
 
@@ -130,8 +134,9 @@ namespace Volund.Testing
                 syncBacklogBytes = value;
             }
         }
-        /// <summary>Outbound socket send rate in bytes per second when positive (0 keeps fixed <see cref="QueuedBytes"/>).
-        /// In the game mode bytes leave the queue only when acknowledged, after they are sent at this rate.</summary>
+        /// <summary>Outbound socket send rate in bytes per second when positive. At 0 nothing drains, but world sync still
+        /// adds bytes while <see cref="SyncBacklogBytes"/> is positive. In the game mode bytes leave the queue only when
+        /// acknowledged, after they are sent at this rate.</summary>
         public double DrainBytesPerSecond
         {
             get => drainBytesPerSecond;
@@ -291,7 +296,8 @@ namespace Volund.Testing
         public double Reorder { get; set; }
         /// <summary>Probability of an additional copy.</summary>
         public double Duplicate { get; set; }
-        /// <summary>Disconnect this direction and discard in-flight packets, including held packets.</summary>
+        /// <summary>Cut this direction: packets in flight, held ones included, are discarded and later ones are lost until
+        /// this is cleared. The connection itself stays up; <see cref="NetKit.Disconnect"/> ends it.</summary>
         public bool Disconnected
         {
             get => disconnected;
@@ -307,13 +313,13 @@ namespace Volund.Testing
         }
         internal double LastArrival;
         internal bool Held;
-        /// <summary>Hold in-flight and new traffic until release.</summary>
+        /// <summary>Hold in-flight and new traffic, object sync included, until release.</summary>
         public void Hold() => Held = true;
         /// <summary>Allow held traffic to arrive on the next eligible step.</summary>
         public void Release() => Held = false;
     }
 
-    /// <summary>One endpoint running the production peer protocol.</summary>
+    /// <summary>One machine in the kit, running the production peer protocol unless its version is zero.</summary>
     public sealed partial class KitMachine
     {
         private sealed class Adapter : IPeerTransport, IPeerIdentities
@@ -372,19 +378,19 @@ namespace Volund.Testing
             Holds.Service.ResetSession();
             kit.Retire(Holds.Service);
             Protocol = new PeerProtocol(new Adapter(this), guard, Version);
-            Requests = new KitOwnerRequests(this);
+            Requests.Reopen();
             Holds = new KitBodyHolds(this);
             Kills = OpenKills();
             HoldsStopped = RequestsStopped = false;
             RecordsStopped = false;
         }
-        /// <summary>Matching direct connections joining on this machine's update.</summary>
+        /// <summary>Connections joining on this machine's update, as <c>Peers.Joined</c>.</summary>
         public event Action<PeerConnection> Joined
         {
             add => Protocol.Listen(true, value, true);
             remove => Protocol.Listen(true, value, false);
         }
-        /// <summary>Matching direct connections leaving on this machine's update.</summary>
+        /// <summary>Connections leaving on this machine's update, as <c>Peers.Left</c>.</summary>
         public event Action<PeerConnection> Left
         {
             add => Protocol.Listen(false, value, true);
@@ -393,7 +399,8 @@ namespace Volund.Testing
         /// <summary>On the server, as <c>Peers.IdentityChanged</c>: a ready client's <see cref="TryIdentify(PeerConnection, out PeerIdentity)"/>
         /// read once a second and raised on this machine's update when it differs from the last one raised, nothing for a
         /// connection until its player ID has been non-zero once. Here the player ID changes as the client's character
-        /// arrives, respawns (<see cref="NetKit.Respawn"/>) or relogs.</summary>
+        /// arrives, respawns (<see cref="NetKit.Respawn"/>) or relogs. Unlike the game, a respawn keeps the same
+        /// <see cref="ReportedCharacter"/>, and the ID never drops to 0 because the character changed owner.</summary>
         public event Action<PeerConnection, PeerIdentity> IdentityChanged
         {
             add => Protocol.ListenIdentity(value, true);
@@ -462,10 +469,11 @@ namespace Volund.Testing
         public ISet<string> AdminList { get; } = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>Direct peers that announced a matching version. On a client this is the server alone.</summary>
         public IReadOnlyList<long> Ready => Protocol.Ready;
-        /// <summary>True when this machine may send to <paramref name="peer"/> now: itself; a direct peer that announced a
-        /// matching version; on a client, another client only once the server has told it that client joined, which takes
-        /// a round trip after both are ready on the server. A client-to-client send before then returns
-        /// <see cref="SendResult.NoPeerSupport"/>, as in a game.</summary>
+        /// <summary>True when this machine may send to <paramref name="peer"/> now: itself (on a client, once its server
+        /// connection is ready); a direct peer that announced a matching version; on a client, another client only once the
+        /// server has told it that client joined, which takes a round trip after both are ready on the server. A
+        /// client-to-client send before then returns <see cref="SendResult.NoPeerSupport"/>, or
+        /// <see cref="SendResult.NotConnected"/> without a server connection, as in a game.</summary>
         public bool Knows(long peer) => Protocol.TryConnection(peer, out _);
         /// <summary>True while the endpoint has joined this world.</summary>
         public bool Connected { get; internal set; }
@@ -480,14 +488,15 @@ namespace Volund.Testing
         public WorldClockKit Clock { get; }
         /// <summary>Fixture server time plus the configured offset. Clock.RawNow models received game time.</summary>
         public double WorldTime => kit.WorldTime + (this == kit.Server ? 0 : ClockOffset);
-        /// <summary>Server-side frames dropped by the rate limiter.</summary>
+        /// <summary>Server-side frames dropped by the rate limiter, and refused sends from the server to itself.</summary>
         public long RateDrops => Protocol.RateDrops;
 
-        /// <summary>Open a channel and monitor callback guard entry.</summary>
+        /// <summary>Open a channel, as <c>Channels.Open</c> does, and monitor callback guard entry.</summary>
         public Channel Open(Source source, int maxBytes, Action<ChannelMessage> handler) =>
             Open(source, maxBytes, handler, null);
 
-        /// <summary>Open a channel with optional kept-send settings and monitor callback guard entry.</summary>
+        /// <summary>Open a channel with optional kept-send settings, as <c>Channels.Open</c> does, and monitor callback
+        /// guard entry.</summary>
         public Channel Open(Source source, int maxBytes, Action<ChannelMessage> handler, ChannelOptions options)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
@@ -514,7 +523,8 @@ namespace Volund.Testing
             }, guarded);
         }
 
-        /// <summary>Obtain a connected client's identity on the server.</summary>
+        /// <summary>Obtain a connected client's identity on the server. Unlike the game, it answers as soon as the client
+        /// connects, before the handshake finishes.</summary>
         public bool TryIdentify(long peer, out PeerIdentity identity)
         {
             var other = kit.Clients.FirstOrDefault(c => c.Connected && c.Peer == peer);
@@ -534,8 +544,8 @@ namespace Volund.Testing
         /// <summary>Check the server's list using the game's ID for this connection. While <see cref="AdminListGuarded"/>
         /// is false every remote answer is false. The server's own ID answers true only on a listen host.</summary>
         public bool IsAdmin(long peer) => this == kit.Server && (peer == Peer ? !kit.DedicatedServer : RemoteAdmin(peer));
-        /// <summary>The admin answer for this connection while it is current: the server's own handle answers for the
-        /// server, a remote handle for that connection only.</summary>
+        /// <summary>The admin answer for this connection while it is current: the server's own handle answers true, also
+        /// on a dedicated server; a remote handle answers for that connection only.</summary>
         public bool IsAdmin(PeerConnection connection) => this == kit.Server &&
             (Protocol.IsLocalHandle(connection) || Protocol.IsCurrent(connection) && connection.Peer != Peer && RemoteAdmin(connection.Peer));
         internal bool RemoteAdmin(long peer) => Volund.Net.AdminAnswers.Decide(false, AdminListGuarded,
@@ -545,7 +555,7 @@ namespace Volund.Testing
         /// server whose guard did not install: its list may then hold entries a client sent it.</summary>
         public bool AdminListGuarded { get; set; } = true;
 
-        /// <summary>Request an admin answer for this connection.</summary>
+        /// <summary>Request an admin answer for this connection, as <c>Peers.AskAdmin</c> does.</summary>
         public void AskAdmin(Action<bool?> answered)
         {
             if (answered == null) throw new ArgumentNullException(nameof(answered));
@@ -705,7 +715,8 @@ namespace Volund.Testing
         public long WorldUid { get; private set; }
         /// <summary>Server world time.</summary>
         public double WorldTime { get; private set; }
-        /// <summary>Timestamped transport events and frame bytes in delivery order.</summary>
+        /// <summary>Timestamped transport events and frame bytes in the order the kit recorded them: a send when it is sent,
+        /// a receipt when it is delivered.</summary>
         public IReadOnlyList<KitTrace> Trace => trace.AsReadOnly();
 
         /// <summary>Create and connect all clients. Step the kit to exchange version announcements.</summary>
@@ -786,7 +797,8 @@ namespace Volund.Testing
             foreach (var client in Clients) client.Clock.Observe();
         }
 
-        /// <summary>Disconnect a client and discard all traffic belonging to this connection.</summary>
+        /// <summary>Disconnect a client and discard all traffic belonging to this connection. Its bodies unload, and the
+        /// non-persistent objects it owned are destroyed.</summary>
         public void Disconnect(KitMachine client)
         {
             var link = Link(Server, client);
@@ -855,7 +867,8 @@ namespace Volund.Testing
         /// <summary>Seconds from a client joining, or respawning, until its character reaches the server (default 0.1). The
         /// game spawns the character once the client has loaded its area, seconds after joining, and the server receives
         /// it in a later world sync (Game.SpawnPlayer, ZDOMan.SendZDOs). Until then the server identifies the connection
-        /// with player ID 0. It arrives only while the client-to-server link is neither held nor disconnected. May be
+        /// with player ID 0. It arrives only while the client-to-server link is neither held nor disconnected. A change
+        /// applies from the next join or respawn. May be
         /// infinite.</summary>
         public double CharacterDelay
         {
@@ -870,7 +883,8 @@ namespace Volund.Testing
 
         /// <summary>The client destroys its character and spawns a new one (Game._RequestRespawn): the server has no
         /// character for it, so player ID 0, until the new one arrives after <see cref="CharacterDelay"/>. Both travel on
-        /// the client-to-server link: while it is held the server keeps the old character.</summary>
+        /// the client-to-server link: while it is held the server keeps the old character. Unlike the game, the character
+        /// key stays the same.</summary>
         public void Respawn(KitMachine client)
         {
             if (client == null || !Clients.Contains(client)) throw new ArgumentException("Expected a client of this world.", nameof(client));
@@ -880,14 +894,16 @@ namespace Volund.Testing
             client.CharacterDue = Elapsed + CharacterDelay;
         }
 
-        /// <summary>Step until the server has this client's character (at most <paramref name="timeoutSeconds"/>).</summary>
+        /// <summary>Step until the server has this client's character (at most <paramref name="timeoutSeconds"/>). Returns
+        /// whether it has.</summary>
         public bool RunUntilServerHasCharacter(KitMachine client, float timeoutSeconds = 2)
         {
             if (client == null || !Clients.Contains(client)) throw new ArgumentException("Expected a client of this world.", nameof(client));
             return RunUntil(() => HasCharacter(client), timeoutSeconds);
         }
 
-        /// <summary>Step until the server has every connected client's character (at most <paramref name="timeoutSeconds"/>).</summary>
+        /// <summary>Step until the server has every connected client's character (at most <paramref name="timeoutSeconds"/>).
+        /// Returns whether it has.</summary>
         public bool RunUntilServerHasCharacters(float timeoutSeconds = 2) =>
             RunUntil(() => Clients.All(c => !c.Connected || HasCharacter(c)), timeoutSeconds);
 
@@ -1071,7 +1087,8 @@ namespace Volund.Testing
             return RunUntil(() => from.Knows(to.Peer), timeoutSeconds);
         }
 
-        /// <summary>Advance by default steps until the condition holds or the deadline passes.</summary>
+        /// <summary>Advance by default steps until the condition holds or the deadline passes. Returns whether the condition
+        /// holds at the end. The last step can pass the deadline; with an infinite timeout it steps until the condition holds.</summary>
         public bool RunUntil(Func<bool> done, float timeoutSeconds)
         {
             double end = Elapsed + timeoutSeconds;

@@ -64,6 +64,10 @@ namespace Volund.Registry.Dependencies
             "Match the selected foot contact to the owner's grounded collider.", Assemblies.Valheim,
             "Character", "GetLastGroundCollider", Scope.Instance, "UnityEngine.Collider", new string[0], new[] { Need.Optional(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.SurfaceFootprints) });
 
+        internal static readonly FieldDependency GroundPoint = Declare.Field("body.ground-point",
+            "Test the seam between the owner's grounded terrain tile and another one.", Assemblies.Valheim,
+            "Character", "m_lastGroundPoint", Scope.Instance, "UnityEngine.Vector3", new[] { Need.Optional(ServiceCatalog.Bodies), Need.Optional(ServiceCatalog.SurfaceFootprints) });
+
         internal static readonly MethodDependency Flying = Declare.Method("body.flying",
             "Hand movement back on flight.", Assemblies.Valheim, "Character", "IsFlying", Scope.Instance, "bool", new string[0], Required);
 

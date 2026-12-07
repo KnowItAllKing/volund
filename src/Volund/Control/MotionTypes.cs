@@ -3,13 +3,16 @@ namespace Volund
     /// <summary>Why a motion lease ended. Each lease ends exactly once.</summary>
     public enum MotionEnd
     {
-        /// <summary>The holder disposed the lease or its step returned Finish.</summary>
+        /// <summary>The holder disposed the lease, or its step returned Finish, a default command, or a Hold that could not
+        /// be kept.</summary>
         Released = 0,
 
-        /// <summary>A higher-ranked source took the player. Nothing resumes automatically.</summary>
+        /// <summary>A higher-ranked source's claim was admitted. This ending is sent even if that new lease ended at once.
+        /// Nothing resumes automatically.</summary>
         Preempted = 1,
 
-        /// <summary>The player entered a state no controller may move: dead, teleporting, attached, asleep, in a cutscene, debug flying, encumbered and so on.</summary>
+        /// <summary>The player entered a state no controller may move (dead, teleporting, attached, asleep, in a cutscene,
+        /// debug flying, encumbered and so on), its body can no longer be driven, or a gate refused the holder.</summary>
         Blocked = 2,
 
         /// <summary>This machine no longer owns the player, or it is no longer the local player. Volund stopped writing at once.</summary>
@@ -18,7 +21,8 @@ namespace Volund
         /// <summary>The player object was destroyed (logout, world change). Nothing was written.</summary>
         WorldLeft = 4,
 
-        /// <summary>The step function threw, or Volund's motion service faulted. The player is back under the game's own movement.</summary>
+        /// <summary>The step function threw, Volund's motion service faulted, or Volund is unloading. The player is back under
+        /// the game's own movement.</summary>
         Faulted = 5,
     }
 
@@ -35,18 +39,22 @@ namespace Volund
     /// <summary>How landing damage is judged while a controller drives the body.</summary>
     public enum FallMode
     {
-        /// <summary>The game's own fall accounting runs untouched (highest point minus landing height).</summary>
+        /// <summary>The game's own fall accounting (highest point minus landing height). A Drive in the swimming branch resets
+        /// the highest point to the current height.</summary>
         Vanilla = 0,
 
         /// <summary>
-        /// The game's fall reference is held at the current height every driven tick, so the game charges no landing
-        /// damage; the controller judges impacts itself (from the contacts in <c>MotionFrame</c>; it delivers the damage itself, as an ordinary fall hit).
-        /// When the game takes over again in the air, the current downward speed is credited as fall height.
+        /// Before each driven tick, the game's fall reference is reset to the current height, so the game's own landing
+        /// damage sees at most that tick's drop. The controller judges impacts itself (from the contacts in
+        /// <c>MotionFrame</c>) and delivers any damage itself, as an ordinary fall hit. When the game takes over again (a
+        /// release while this machine owns the player, a Walk, or a Vanilla Drive), the current downward speed is credited as
+        /// fall height.
         /// </summary>
         TrackControllerImpact = 1,
     }
 
-    /// <summary>The look of a driven player, written to the synchronised animator so every client sees it.</summary>
+    /// <summary>The look of a driven player. Volund writes it to the player's synchronised animator, when there is one,
+    /// so every client sees it.</summary>
     public enum MotionPose
     {
         /// <summary>In the air, legs still.</summary>
@@ -63,10 +71,11 @@ namespace Volund
 
         /// <summary>
         /// Carried along the ground in the low crouched pose: the game's walking velocity follows the body as in
-        /// <see cref="Coasting"/>; on the ground the crouch animation shows without the player counting as sneaking, and
-        /// the wind in the frame is each source's crouch share. Needs the player-pose service; without it the pose behaves
-        /// as <see cref="Coasting"/> (full wind, no animation). To keep the same input behavior in the air and
-        /// before the first Drive, hold <c>PlayerPose.SuppressSneak</c> and <c>PlayerPose.ClaimJump</c>.
+        /// <see cref="Coasting"/>; on the ground the crouch animation shows without the player counting as sneaking, except
+        /// during an attack, bow draw, block, dodge or stagger. From the next step on, the wind in the frame is each source's
+        /// crouch share. Needs the player-pose service; without it the pose behaves as <see cref="Coasting"/> (full wind, no
+        /// animation). To keep the same input behavior in the air and before the first Drive, hold
+        /// <c>PlayerPose.SuppressSneak</c> and <c>PlayerPose.ClaimJump</c>.
         /// </summary>
         LowSlide = 4,
 

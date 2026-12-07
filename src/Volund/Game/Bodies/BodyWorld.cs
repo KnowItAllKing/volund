@@ -40,8 +40,10 @@ namespace Volund.Game
         private static readonly GameField<WaterVolume, float> WaterOffset = Bind.Field<WaterVolume, float>(D.WaterOffset);
         private static readonly int FootingLayers = LayerMask.GetMask("terrain", "piece", "static_solid", "Default", "Default_small", "blocker", "vehicle");
 
-        /// <summary>Nearest fixed footing under the feet and its local waterline. A passing crest can cover
-        /// a flush shore. In a trough the live surface can expose it. Wave height comes from TryWaterSurface.</summary>
+        /// <summary>Nearest fixed footing under the feet and its local waterline. The waterline is the live wave height,
+        /// lowered to the volume's still-water line when the footing lies below the wave and that line can be read. A crest
+        /// therefore does not cover a shore flush with still water; a trough can expose it. Wave height comes from
+        /// TryWaterSurface.</summary>
         public static bool TryWaterFooting(Player player, Vector3 feet, float reach, float wave, out RaycastHit hit, out float waterline)
         {
             const float skin = .01f;
@@ -55,7 +57,8 @@ namespace Volund.Game
             return true;
         }
 
-        /// <summary>Still-water line of the volume that supplied this wave sample.</summary>
+        /// <summary>Still-water line of the volume that supplied this wave sample. Pass the current wave height at this
+        /// sample point; returns false if the volume's surface there differs from it.</summary>
         public static bool TryStillWaterline(Vector3 sample, float wave, out float still)
         {
             still = 0;
@@ -124,7 +127,8 @@ namespace Volund.Game
             return bytes == null || bytes.Length > 4096 ? null : (byte[])bytes.Clone();
         }
 
-        /// <summary>Replaces one namespaced record on the locally owned non-player view. Returns false after ownership loss.</summary>
+        /// <summary>Replaces one namespaced record on the locally owned non-player view. Returns false for a null record,
+        /// one over 4,096 bytes, or a character that is not this machine's loaded, owned incarnation.</summary>
         public static bool WriteRecord(Character c, string key, byte[] bytes)
         {
             if (Control.Callbacks.Guard.ShutdownPending || c == null || c is Player || bytes == null ||
@@ -135,7 +139,8 @@ namespace Volund.Game
             return true;
         }
 
-        /// <summary>Write the byte record under the given key on the item's network data if authorized.</summary>
+        /// <summary>Write the byte record under the given key on the item's network data. Returns false for a null record,
+        /// one over 4,096 bytes, or a drop that is not this machine's loaded, owned incarnation.</summary>
         public static bool WriteRecord(ItemDrop item, string key, byte[] bytes)
         {
             if (!LooseBodies.Owns(item) || bytes == null || bytes.Length > 4096) return false;
@@ -167,18 +172,22 @@ namespace Volund.Game
         public static Character Select(Character caster, Vector3 cameraOrigin, Vector3 direction, float reach) =>
             SelectBody(caster, cameraOrigin, direction, reach) as Character;
 
-        /// <summary>Select a visible character or loose item within reach along the aim ray.</summary>
+        /// <summary>Select a visible character, or while the loose-body service is available a visible item drop, within reach
+        /// along the aim ray. A selected drop may not be eligible for loose-body control: check LooseBodies.IsLoose.</summary>
         public static Component SelectBody(Character caster, Vector3 cameraOrigin, Vector3 direction, float reach) =>
             SelectBody(caster, cameraOrigin, direction, reach, reach);
 
-        /// <summary>First interaction-layer collider under the crosshair at the requested reach from the eyes.</summary>
+        /// <summary>First interaction-layer collider under the crosshair. Pass a unit direction. Reach is measured from the
+        /// eyes' projection onto the aim ray, or from the camera when the eyes lie behind it.</summary>
         public static Collider AimedCollider(Character caster, Vector3 cameraOrigin, Vector3 direction, float reach)
         {
             float cameraOffset = Mathf.Max(0, Vector3.Dot(Eye.Call(caster) - cameraOrigin, direction));
             return First(caster, cameraOrigin + direction * cameraOffset, direction, reach);
         }
 
-        /// <summary>Select a visible character or loose item within reach along the aim ray.</summary>
+        /// <summary>Select a visible character within reach, or while the loose-body service is available a visible item drop
+        /// within itemReach, along the aim ray. A selected drop may not be eligible for loose-body control: check
+        /// LooseBodies.IsLoose.</summary>
         public static Component SelectBody(Character caster, Vector3 cameraOrigin, Vector3 direction, float reach, float itemReach)
         {
             var hit = AimedCollider(caster, cameraOrigin, direction, Mathf.Max(reach, itemReach));

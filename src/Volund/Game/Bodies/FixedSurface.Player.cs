@@ -12,7 +12,8 @@ namespace Volund.Game
     {
         private static readonly GameMethod<Func<Character, Vector3>> Eye = Bind.Method<Func<Character, Vector3>>(Registry.Dependencies.BodyDependencies.Eye);
 
-        /// <summary>The first solid on the eye ray must itself be an accepted fixed support.</summary>
+        /// <summary>The first solid on the eye ray must itself be an accepted fixed support. Pass the local player owned by
+        /// this machine and a point within reach of the eye. Take a zero-travel sample before any other use.</summary>
         public static Footprint Aim(Player player, Vector3 point, float reach, float skin, float alignment) =>
             Aim(player, point, reach, skin, alignment, out _);
 
@@ -92,8 +93,9 @@ namespace Volund.Game
             }
 
             /// <summary>Advance a read-only survey to another capsule centre, in metres. Live footprints
-            /// always use the actual player's bounds. As in live play, moving within one skin can reuse
-            /// the last proven contacts after they are verified. This operation never moves a body.</summary>
+            /// always use the actual player's bounds. Take a zero-travel sample after each move before a forecast or a route;
+            /// as in live play, that sample can reuse the last proven contacts within one skin after verifying them. This
+            /// operation never moves a body.</summary>
             public bool MoveSurvey(Vector3 center)
             {
                 if (!surveyCenter.HasValue || !CanMeasure || !float.IsFinite(center.sqrMagnitude)) return false;

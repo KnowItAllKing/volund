@@ -106,7 +106,8 @@ namespace Volund
             return ReceivedLedger(data);
         }
 
-        /// <summary>On the server, append the entries from a victim or corpse record, including in unloaded zones.</summary>
+        /// <summary>On the server, append the entries from a victim or corpse record, including in unloaded zones: full
+        /// entries for a corpse or a victim the server owns, otherwise the summary rows. Returns 0 for a null list.</summary>
         public static int ReadContributions(ObjectKey key, List<Contribution> into) => ServiceGate.Run(CreditService,
             "reading server contribution data", () =>
             {
@@ -114,7 +115,8 @@ namespace Volund
                 return data != null && into != null ? ServerLedger(data, key).Read(into) : 0;
             }, 0);
 
-        /// <summary>On the server, read a victim or corpse report by session key while its record exists.</summary>
+        /// <summary>On the server, read a report by session key while the record exists: a corpse's, or a victim's when
+        /// the server owns the victim.</summary>
         public static bool TryReadKill(ObjectKey key, out KillReport report)
         {
             report = ServiceGate.Run(CreditService, "reading server kill data", () =>
@@ -145,15 +147,25 @@ namespace Volund
 
         /// <summary>Admit requested hits on this owner whose <see cref="CreditTag.Source"/> has the same plugin GUID as
         /// <paramref name="owner"/>. A hit is judged only by the gates of its source's plugin: at least one must be
-        /// registered (otherwise it is refused with "No credit gate") and every one must return null.</summary>
+        /// registered and every one must return null. With no matching gate the hit is refused, usually with "No credit
+        /// gate"; when other plugins have gates here and the hit or its target is invalid, the reason is "Invalid hit".
+        /// A gate that throws refuses the hit, as does a target that stops being valid while the gate runs. Registered
+        /// inside a Volund callback, the gate takes effect when the callback returns; a second gate with the same source
+        /// is ignored with a warning. Throws <see cref="ServiceUnavailableException"/> while owner requests or damage credit
+        /// are unavailable, and before Volund opens requested hits or after it closes them at shutdown.</summary>
         public static IDisposable AcceptCredit(Source owner, Func<CreditRequest,string> gate)
         {
             Api.Require(ServiceNames.OwnerRequests);
             Api.Require(CreditService);
-            return creditRequests.Accept(owner, gate);
+            var requests = creditRequests ?? throw new ServiceUnavailableException(new ServiceStatus(CreditService,
+                ServiceState.Disabled, null, "Requested hits are inactive."));
+            return requests.Accept(owner, gate);
         }
 
-        /// <summary>Ask the loaded owner to submit a hit. The router returns one final answer within its five-second deadline.</summary>
+        /// <summary>Ask the loaded owner to submit a hit. <paramref name="answered"/> runs once, on a later Volund update,
+        /// with the final answer; with none by five seconds it gets <see cref="OwnerAnswerKind.NoAnswer"/> on the next
+        /// update. A refusal found on this machine (invalid hit or credit, or credit too large) is answered on the next
+        /// update. <paramref name="answered"/> must not be null.</summary>
         public static OwnerRequestTicket RequestHit(Character target, HitData hit, CreditTag credit, Action<OwnerAnswer> answered)
         {
             string refusal = null;

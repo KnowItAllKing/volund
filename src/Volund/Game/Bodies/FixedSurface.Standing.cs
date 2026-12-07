@@ -16,6 +16,8 @@ namespace Volund.Game
             private static readonly GameMethod<Func<Character, float>> SlideAngle = Bind.Method<Func<Character, float>>(D.SlideAngle);
             private static readonly GameField<Character, float> GroundAge =
                 Bind.Field<Character, float>(Registry.Dependencies.MotionDependencies.LastGroundTouch);
+            private static readonly GameField<Character, Vector3> GroundPoint =
+                Bind.Field<Character, Vector3>(Registry.Dependencies.BodyDependencies.GroundPoint);
             private bool CanMeasure => !Callbacks.Guard.ShutdownPending && Api.IsUsable(ServiceNames.SurfaceFootprints) &&
                 _player && _player == TraversalFrame.Local.Get() && CreatureBodies.OwnsView(_player) &&
                 (!surveyCenter.HasValue || !PlayerMotion.Controls(_player));
@@ -163,7 +165,9 @@ namespace Volund.Game
                     var ground = !footprint.surveyCenter.HasValue && CreatureBodies.Ground.Call(player) ? GroundCollider.Call(player) : null;
                     grounded = ground && GroundAge.Get(player) <= Time.fixedDeltaTime && CreatureBodies.Normal.Get(player).y >= footprint.WalkableNormalY &&
                         (ground == support._surface || FixedRejection(ground, out _, out _, out var group) == null &&
-                            (group == support._supportGroup || group is Heightmap && support._supportGroup is Heightmap));
+                            (group == support._supportGroup || group is Heightmap && support._supportGroup is Heightmap &&
+                                GroundPoint.Entry.Resolved != null && footprint.Connected(support._supportGroup, support._surface,
+                                    support.Point, support.Normal, group, ground, GroundPoint.Get(player), CreatureBodies.Normal.Get(player), skin)));
                     return footprint.UprightClear(bounds, V(Destination), default, skin, R.LandingBlocked);
                 }
                 private bool Refuse(R reason) { footprint.LastRefusal = reason; return false; }

@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.7.2 (Valheim 1.0.32)
+
+The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven, in a game and off-game. 0.7.2 adds two public members. It changes no message format, channel, record or hello.
+
+- **Declare the version you need.** A mod that uses `RecordScope.TryRead(connection, …)` must declare `[BepInDependency(Volund.Api.PluginGuid, "0.7.2")]` (or its manifest's equivalent). Other mods need no change.
+- **Upgrading from 0.7.1:** recompile nothing. Install this release on the server and every client together. The changes a 0.7.1 consumer can notice are listed below.
+
+### Added
+
+- `RecordScope.TryRead(connection, out view)` reads, on the server, the record of the character a live connection reports, only when that record is bound to the connection's account: the account check `TryApply(connection, …)` makes. It writes nothing and emits no warning of its own, not even the binding warning a refused write emits; a fault in the game's identity lookup is handled as it is for `TryApply(connection, …)`. `TryRead(subject)` still finds a record by player ID alone.
+- `RecordScope.TryRead(connection, grantId, out view, out alreadyApplied)` reads under exactly the conditions of `TryRead(connection, out view)` and also says whether the record has already applied that grant: `alreadyApplied` is true exactly when `TryApply(connection, grantId, …)` with a non-null change in the same update, outside a change callback of the same scope, would answer `AlreadyApplied`. A record remembers its last 1,024 grants, so an older grant reads as not applied. It writes nothing and emits no warning of its own.
+
+### Fixed
+
+- `Health.AcceptCredit` throws `ServiceUnavailableException` when called before Volund opens requested hits or after it closes them at shutdown. It threw a `NullReferenceException` there.
+- `IBodyPath.Clearance` on a loose body gathers obstacles again when `footprint + clearance` is wider than the margin of the step's earlier preparation, keeping that preparation's ends and depth. A player, boat, structure or solid beyond the earlier margin was missed and the landing reported clear.
+- `IBodyPath.Clearance` on a loose body gives the plane exemption of a `BodyDeparture` only to the departing player. Another player in the column was exempted too and the landing reported clear; it now blocks with `BodyObstacle.Player` as it does without a departure.
+- `IStandingRoute.Measure` reports `grounded` on a terrain tile other than the destination's only when the two tiles share an edge at the player's contact and the ground is continuous across it, the seam test the footprint applies elsewhere. Any terrain tile counted before, so a controller could hand control back while the player stood on another tile.
+- `RecordScope.ReleaseLatch` releases a live claim in a scope that holds its 4,096 latches. The release was refused there, so the claim kept one of the connection's 16 claim slots until it expired or the client left. A release of another connection's claim there now answers `Busy` with the claimant's player ID and the time left, as in a scope that is not full, where it was `Refused`.
+- Testing kit: a `KitOwnerRequests` kept from before `NetKit.RestartServer` registers handlers on, and sends through, the restarted server's router, as the static `OwnerRequests` does in a game. Its handlers never ran and its tickets stayed pending.
+- Testing kit: a loose `BodyKit` ends its lease `Blocked` when its `Stack` differs from the count at claim time, as a game does, with or without scene queries. A drop of more than one item could not be claimed, and a body made by `BodyKit.Loose(null)` kept its lease through a split or merge.
+- Testing kit: when a `MotionKit` lease that drove the player ends, `KitBody.UseGravity` returns to its value before the first Drive, and only while it still holds the value the last Drive wrote, as in a game. The kit turned engine gravity on after any controller-gravity Drive, even when it had been off.
+- Testing kit: `TraversalInputKit.Deny(TraversalActions.Build)` still reports a blocked Build but no longer makes `TakeRefusal()` return true, as in a game, where a blocked Build is never reported as a refusal.
+- Testing kit: `ItemsKit` split and merge events name the stack's grid cell as `"x,y"`, as a game does, where they gave its index in the bag's list; the kit's bag is one row, so a stack at cell 3 reports `"3,0"`. `Inventory.Pickup` now raises `Merged` for each stack it adds units to, as a game does.
+- Testing kit: `ItemsKit.Inventory.TryEquip` into an occupied slot raises `Unequipped` for the stack it replaces, then `Equipped`, as a game does. It raised only `Equipped`.
+- Testing kit: `ItemsKit.Inventory.Move` keeps an equipped stack equipped in the same slot and raises no event, as a drag inside the bag does in a game; when a registered equip veto refuses the re-equip, the stack ends unequipped and `Unequipped` is raised under the same identity. `Move` dropped the equipment. `Add`, `Transfer`, `Split` and `Pickup` refuse a cell outside the grid, so `Add` on a full bag returns null where it placed a stack at cell -1.
+- Testing kit: a `SurfaceFootprintKit` forecast refuses with `PoseMoved` when `Center` has moved more than the skin since the last checked pose, as a game does, and the next forecast needs a fresh check. The kit forecast as if the player had not moved, so a test could pass where a game stalls the controller.
+- `Items.TakeEquipCompletion` answers false during a `TestOutages` outage of `equip-completion`, and the queue records no completion then, as when the service is disabled at start-up. It answered true before.
+
+### Documentation
+
+- The guide, the XML documentation and the testing kit's documentation were checked against the code and narrowed where they promised more than it does, among them health floors and credit submission, latches and claims, outage handles, credit summary publication and the kit's item moves.
+
+### Known limits
+
+- The XML summary of `RecordScope.TryLatch` says a blocking claim can still commit while the server's reservation lasts, without the condition the guide gives: a commit to a scope that already holds its 4,096 latches is refused, and the claim stays live.
+- That `IBodyPath.Clearance` exempts only the departing player is shown by a test of its helper alone. Its use inside `Clearance` is proven neither off-game nor in a game: the in-game row needs a second client.
+
 ## 0.7.1 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven in a game. 0.7.1 adds one public member. It changes no message format, channel, record or hello.

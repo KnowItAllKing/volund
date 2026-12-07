@@ -23,7 +23,8 @@ namespace Volund
         Refused,
         /// <summary>The request entered the ordinary game path.</summary>
         Submitted,
-        /// <summary>The credit source, marker or hit skill exceeds its UTF-8 bound.</summary>
+        /// <summary>The credit source, marker or hit skill is too long or not valid text. The GUID and name together
+        /// (with '/' and '%' counted as three bytes) and the marker each take at most 64 UTF-8 bytes, the skill 32.</summary>
         CreditTooLarge
     }
 
@@ -77,7 +78,9 @@ namespace Volund
                     delivery.StatusTick, HitSkill(hit), CreditPlayer(hit, delivery)), cause);
         }
 
-        /// <summary>Register an owner-side damage rule until disposal. Source priority and ordinal key determine its order.</summary>
+        /// <summary>Register an owner-side damage rule until disposal. Source priority and ordinal key determine its order.
+        /// A second rule with the same source at the same stage is ignored with a warning. Registered inside a Volund
+        /// callback, the rule takes effect when the callback returns.</summary>
         public static IDisposable Intercept(Source source, DamageStage stage, Func<DamageCause,float,DamageChange> rule) =>
             Rules.Add(source, stage, rule);
 
@@ -86,7 +89,8 @@ namespace Volund
         /// <summary>Route an owned hit through the ordinary damage RPC.</summary>
         public static bool TryHit(Character target, HitData hit) => TryHit(target, hit, out _);
 
-        /// <summary>Route an owned hit and report whether the game was called.</summary>
+        /// <summary>Route an owned hit through the ordinary damage RPC. Returns true when the game call returned normally;
+        /// <paramref name="status"/> is <see cref="HealthSubmission.Submitted"/> once the game was called, even if that call threw.</summary>
         public static bool TryHit(Character target, HitData hit, out HealthSubmission status) =>
             Submit(target, hit, null, true, out status);
 
@@ -94,7 +98,8 @@ namespace Volund
         public static bool TryDamage(Character target, HitData hit, string marker = null) =>
             TryDamage(target, hit, marker, out _);
 
-        /// <summary>Apply owned direct damage and report whether the game was called.</summary>
+        /// <summary>Apply owned direct damage. Returns true when the game call returned normally; <paramref name="status"/>
+        /// is <see cref="HealthSubmission.Submitted"/> once the game was called, even if that call threw.</summary>
         public static bool TryDamage(Character target, HitData hit, string marker, out HealthSubmission status) =>
             Submit(target, hit, marker, false, out status);
 
@@ -146,11 +151,15 @@ namespace Volund
         /// <summary>Cause of an active Volund heal while the game's Heal method executes.</summary>
         public static Source HealingCause => currentHeal?.Cause ?? default;
 
-        /// <summary>Return HP restored. An optional payment receives the capped HP gain inside the ordinary healing path.</summary>
+        /// <summary>Return HP restored. <paramref name="tryPay"/>, if given, is asked inside the ordinary healing path with
+        /// the capped gain, and only when that gain is above zero; returning false cancels the heal. If Volund's heal hook
+        /// fails, the game heals its own amount without asking <paramref name="tryPay"/>.</summary>
         public static float TryHeal(Character target, float amount, Source cause, HealScaling scaling = HealScaling.Respect, bool showText = false,
             Func<float,bool> tryPay = null) => TryHeal(target, amount, cause, out _, scaling, showText, tryPay);
 
-        /// <summary>Return observed HP gain and distinguish an unavailable provider from a refused heal.</summary>
+        /// <summary>Return observed HP gain and distinguish an unavailable provider from a refused heal.
+        /// <see cref="HealthSubmission.Submitted"/> can come with a gain of 0, for example when the payment refuses or the
+        /// target is at full health.</summary>
         public static float TryHeal(Character target, float amount, Source cause, out HealthSubmission status,
             HealScaling scaling = HealScaling.Respect, bool showText = false, Func<float,bool> tryPay = null)
         {
@@ -503,10 +512,13 @@ namespace Volund
         private static string DeathRecord(ZNetView view) => ServiceGate.Run(ServiceNames.Health, "reading lethal damage",
             () => view && Valid.Call(view) ? Read.Call(Zdo.Call(view), DeathKey, "") : "", "");
 
-        /// <summary>Read the confirmed lethal hit from the victim or a replicated corpse view, including on observers.</summary>
+        /// <summary>Read the confirmed lethal hit from the victim or a replicated corpse view, including on observers.
+        /// False, with a default hit, when there is none or health is unavailable. The victim's record clears when it
+        /// recovers.</summary>
         public static bool TryReadDeath(ZNetView view, out LethalHit hit) => LethalHit.TryRead(DeathRecord(view), out hit);
 
-        /// <summary>Read the last lethal hit from a character's replicated network view.</summary>
+        /// <summary>Read the last lethal hit from a character's replicated network view. False, with a default hit, when
+        /// there is none or health is unavailable. It clears when the character recovers.</summary>
         public static bool TryReadDeath(Character target, out LethalHit hit)
         {
             var view = ServiceGate.Run(ServiceNames.Health, "reading the victim view", () => target ? View.Get(target) : null, null);

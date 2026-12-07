@@ -6,7 +6,8 @@ namespace Volund.Testing
     /// <summary>Script the presence, correction and clearance of a captured surface.</summary>
     public sealed class FixedContactKit : IFixedContact, IFixedGroundContact
     {
-        /// <summary>Whether the object still exists in the simulated scene.</summary>
+        /// <summary>Whether the object still exists in the simulated scene. Controls only TryError: to simulate a lost
+        /// support, also set SupportsBody and Obstructed.</summary>
         public bool Present = true;
         /// <summary>Whether to refuse a proposed displacement.</summary>
         public bool Obstructed;

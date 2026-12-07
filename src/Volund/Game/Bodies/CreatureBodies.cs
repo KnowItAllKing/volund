@@ -50,7 +50,8 @@ namespace Volund.Game
         internal static readonly GameField<ZSyncTransform, bool> SyncedOwner = Bind.Field<ZSyncTransform, bool>(D.SyncedOwner);
         internal static readonly GameField<ZSyncTransform, bool> SyncVelocity = Bind.Field<ZSyncTransform, bool>(D.SyncVelocity);
 
-        /// <summary>Checks whether vanilla has acquired this body's transform and can carry solved velocity.</summary>
+        /// <summary>Whether this machine owns the body and the game has taken over its transform sync. carriesVelocity reports,
+        /// independently, whether that sync carries velocity.</summary>
         public static bool HandoffReady(Character character, out bool carriesVelocity)
         {
             var sync = character?.GetComponent<ZSyncTransform>();
@@ -93,7 +94,8 @@ namespace Volund.Game
         }
 
         /// <summary>Ranks and installs a dormant claim. Activate the returned lease to begin fixed-step
-        /// commands. A null result means the creature is unavailable (see <see cref="CanClaim"/>) or a claim outranks this source.
+        /// commands. Returns null when admission fails: the creature is unavailable (see <see cref="CanClaim"/>), a claim
+        /// outranks this source, this source already holds it, or a claim gate refuses.
         /// Callbacks must not synchronously transfer ownership, unload a zone, or destroy a body.
         /// The enclosing game method has already checked ownership when it enters locomotion.</summary>
         public static BodyLease Claim(Character character, Source source, Func<BodyFrame, float, NVector> step, Action<MotionEnd> ended)

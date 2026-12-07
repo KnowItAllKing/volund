@@ -44,7 +44,9 @@ namespace Volund.Testing
         /// <summary>Availability of the recorded support. Increment the revision when a recorded
         /// contact is moved, replaced or reshaped, independently of what the new rays measure.</summary>
         public bool SupportPresent = true;
-        /// <summary>Change this value to invalidate rests saved on earlier geometry.</summary>
+        /// <summary>Change this value to make contacts retained at an earlier revision unusable: a zero-travel sample near a
+        /// saved rest then fails with SupportChanged, and a fitted sample will not fall back to them. A fresh fit and the
+        /// fitted return trail do not check it; call ClearTrail to discard recorded rests.</summary>
         public int SupportRevision;
         private readonly FootingHistory<(Vector3 feet, Vector3 normal, int revision, TerrainFacetKit terrain)> footing = new();
         /// <summary>Signed correction returned by the footprint measurement in metres.</summary>
@@ -61,7 +63,8 @@ namespace Volund.Testing
         public IStandingRoute WalkOnRoute;
         /// <inheritdoc/>
         public float WalkableNormalY { get; set; } = (float)System.Math.Cos(38 * System.Math.PI / 180);
-        /// <inheritdoc/>
+        /// <summary>Scripted. While true, standing and walk-on planning fail with LandingOccupied. Reset it when the
+        /// occupancy no longer applies.</summary>
         public bool LandingOccupied { get; set; }
         /// <summary>Terrain facet at the measured rest.</summary>
         public TerrainFacetKit CurrentTerrain;
@@ -159,7 +162,17 @@ namespace Volund.Testing
             if (route is StandingRouteKit kit) kit.Footprint = this;
             return route;
         }
-        private bool checkedHere;
+        private bool checkedPose;
+        private Vector3 checkedCenter;
+        private bool checkedHere
+        {
+            get => checkedPose;
+            set
+            {
+                checkedPose = value;
+                if (value) checkedCenter = Center;
+            }
+        }
         /// <inheritdoc/>
         public SurfaceResult Sample(Vector3 travel, Vector3 heading, float reach, float width, float skin,
             out Vector3 feet, out Vector3 normal, out float separation)
@@ -211,6 +224,8 @@ namespace Volund.Testing
             LastRefusal = R.None;
             if (travel == default) checkedHere = false;
             else if (!checkedHere) { LastRefusal = R.UncheckedPose; return SurfaceResult.Missing; }
+            else if (Vector3.DistanceSquared(checkedCenter, Center) > skin * skin)
+            { checkedHere = false; LastRefusal = R.PoseMoved; return SurfaceResult.Missing; }
             float dot = Vector3.Dot(CurrentTerrain?.Normal ?? Normal, normal);
             FaceDegrees = SurfaceFit.Degrees(dot);
             if (travel == default && CurrentRayNormal.HasValue && dot < Alignment)

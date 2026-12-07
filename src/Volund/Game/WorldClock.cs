@@ -24,13 +24,17 @@ namespace Volund
         public static long? WorldUid => Game.ClockDriver.Read.WorldUid;
         /// <summary>Time and identity are present and the live day length is positive.</summary>
         public static bool Ready => Game.ClockDriver.Read.Ready;
-        /// <summary>Changes to combined readiness.</summary>
+        /// <summary>Changes to combined readiness, with the new value. Delivered on the next Volund update to the handlers
+        /// subscribed when the change happened; nothing is replayed on subscribe, so read <see cref="Ready"/> for the
+        /// current state.</summary>
         public static event Action<bool> ReadyChanged
         {
             add => Game.ClockDriver.State.Readiness.Add(value);
             remove => Game.ClockDriver.State.Readiness.Remove(value);
         }
-        /// <summary>Published time before and after a backward correction of at least five seconds or forward jump over five seconds.</summary>
+        /// <summary>Raised when the time moves back by at least five seconds from the published time, or forward by more than
+        /// five seconds from the previous reading. Gives the published time before and after. Delivered on the next Volund
+        /// update to the handlers subscribed when the jump happened; nothing is replayed on subscribe.</summary>
         public static event Action<(double Old, double New)> Jumped
         {
             add => Game.ClockDriver.State.Jumps.Add(value);
@@ -44,7 +48,11 @@ namespace Volund
         /// <summary>Server skip flag, or the client's local bed-sleep flag. Null when its source is absent.</summary>
         public static bool? Active => Game.ClockDriver.ReadSkip();
 
-        /// <summary>Supply the latest permitted target from the raw time at skip start. Return null to abstain.</summary>
+        /// <summary>Register a limit on sleep skips. Only the server applies limits; one registered on a client never runs.
+        /// When a skip starts, the limit receives the raw world time and returns the latest target it permits, or null to
+        /// abstain. The earliest finite answer wins, and no answer moves the target before the skip's start. A limit that
+        /// throws is removed. A second limit with the same owner is ignored with a warning. Throws while the world-clock
+        /// service is unavailable.</summary>
         public static IDisposable Limit(Source owner, Func<double, double?> latestTarget)
         {
             Api.Require(ServiceNames.WorldClock);

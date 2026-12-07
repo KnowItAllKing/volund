@@ -39,11 +39,13 @@ namespace Volund.Testing
             public void Warn(string text) => machine.kit.Record(text);
         }
         internal OwnerRouter OpenRequests(OwnerRouter previous = null) => new OwnerRouter(new OwnerWorld(this), Protocol, guard, null, previous);
-        /// <summary>True between <see cref="StopRequests"/> and <see cref="StartRequests"/>.</summary>
+        /// <summary>True between <see cref="StopRequests"/> and <see cref="StartRequests"/>. A server restart clears it on
+        /// the server.</summary>
         public bool RequestsStopped { get; private set; }
         /// <summary>Do what the plugin does when owner requests have an outage on this machine alone, as
-        /// <c>Volund.TestOutages</c> causes in a game: the router closes, and nothing runs on this machine until
-        /// <see cref="StartRequests"/>. Other machines carry on.</summary>
+        /// <c>Volund.TestOutages</c> causes in a game: the router closes. During this call, pending requests are answered
+        /// Unavailable and end listeners stop. Until <see cref="StartRequests"/>, handlers on this machine do not run and
+        /// new sends are answered Unavailable on the next step. Other machines carry on.</summary>
         public void StopRequests()
         {
             if (RequestsStopped) return;
@@ -52,7 +54,8 @@ namespace Volund.Testing
         }
         /// <summary>Start owner requests afresh on this machine after <see cref="StopRequests"/>, as the plugin does when
         /// the outage ends, with the library's requested-hit operation registered again. Handlers registered before the
-        /// stop are gone: register them again. Throws <see cref="InvalidOperationException"/> without a preceding stop.</summary>
+        /// stop are gone: register them again. Throws <see cref="InvalidOperationException"/> unless requests are stopped
+        /// on this machine; a server restart has already started them again on the server.</summary>
         public void StartRequests()
         {
             if (!RequestsStopped) throw new InvalidOperationException("Stop the owner router first.");
@@ -87,8 +90,11 @@ namespace Volund.Testing
         private readonly KitMachine machine;
         internal KitOwnerRequests(KitMachine machine) { this.machine = machine; Router = machine.OpenRequests(); }
         internal void Restart(KitMachine machine) => Router = machine.OpenRequests(Router);
-        /// <summary>Register a guarded handler. Throws <see cref="InvalidOperationException"/> while owner requests are stopped
-        /// on this machine, as <c>OwnerRequests.Handle</c> does during an outage (there, <c>ServiceUnavailableException</c>).</summary>
+        internal void Reopen() => Router = machine.OpenRequests();
+        /// <summary>Register a guarded handler. Throws <see cref="ArgumentNullException"/> for a null handler,
+        /// <see cref="InvalidOperationException"/> while owner requests are stopped on this machine (the game throws
+        /// <c>ServiceUnavailableException</c> during an outage), and <see cref="ArgumentException"/> for an invalid, reserved
+        /// or duplicate key. When several apply, the kit and the game can throw different ones.</summary>
         public IDisposable Handle(Source key, Func<OwnerRequest, OwnerVerdict> handler)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));

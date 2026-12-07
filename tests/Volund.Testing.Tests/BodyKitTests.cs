@@ -195,5 +195,35 @@ namespace Volund.Tests
             Assert.Equal(expected, why);
             Assert.False(lease.IsActive);
         }
+
+        [Fact]
+        public void ALooseDropOfTwoItemsCanBeClaimedAndDriven()
+        {
+            var kit = BodyKit.Loose(new BodyPathKit());
+            kit.Stack = 2;
+            var lease = kit.Claim(new Source("consumer", "drop"), (frame, dt) => Vector3.UnitX, null);
+            Assert.NotNull(lease);
+            Assert.True(lease.Activate());
+            kit.Tick(.02f);
+            Assert.True(lease.IsActive, "A lease on a two-item drop did not stay active.");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ALooseStackChangedAfterTheClaimEndsTheLease(bool sceneQueries)
+        {
+            var kit = BodyKit.Loose(sceneQueries ? new BodyPathKit() : null);
+            kit.Stack = 3;
+            MotionEnd? ended = null;
+            var lease = kit.Claim(new Source("consumer", "drop"), (frame, dt) => Vector3.UnitX, why => ended = why);
+            Assert.NotNull(lease);
+            Assert.True(lease.Activate());
+            kit.Tick(.02f);
+            kit.Stack = 2;
+            kit.Tick(.02f);
+            Assert.False(lease.IsActive, "A lease stayed active after its stack was split.");
+            Assert.Equal(MotionEnd.Blocked, ended);
+        }
     }
 }

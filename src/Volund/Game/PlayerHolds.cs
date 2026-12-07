@@ -64,15 +64,19 @@ namespace Volund
         /// <summary>
         /// Claims the crouch key: while held, the game's crouch toggle (sneaking) stays off and each crouch press goes to
         /// the best-ranked claim, with whether the player was on the ground at that press (<see cref="CrouchClaim.TryTakePress"/>).
+        /// While a traversal input frame takes input, crouch presses are consumed by it and no claim receives them.
         /// The toggle is cleared when the claim is taken; <see cref="CrouchClaim.WasLatched"/> says whether it was set, and
-        /// <see cref="CrouchClaim.Cancel"/> gives it back when the activation that took the claim is refused.
+        /// <see cref="CrouchClaim.Cancel"/> can give it back when the activation that took the claim is refused.
         /// </summary>
         public static CrouchClaim ClaimCrouch(Player player, Source source) => Game.PlayerHoldsDriver.Claim(player, source);
 
-        /// <summary>While held, the player does not count as sneaking on its owner and on every replica (a session flag).</summary>
+        /// <summary>While held, the local player does not count as sneaking. Replicas running Volund apply it once they
+        /// receive the owner's published session flag; on other machines the player can still count as sneaking.</summary>
         public static PoseHold SuppressSneak(Player player, Source source) => Game.PlayerHoldsDriver.Sneak(player, source);
 
-        /// <summary>While held, a jump press is one native jump, never the guard or crouch dodge.</summary>
+        /// <summary>While held, a jump press that reaches the pose service is one native jump, never the guard or crouch
+        /// dodge. An active traversal input frame takes jump presses first, and while a motion hold keeps the player still a
+        /// plain jump press is dropped before it reaches the claim.</summary>
         public static PoseHold ClaimJump(Player player, Source source) => Game.PlayerHoldsDriver.Jump(player, source);
 
         /// <summary>The game's crouch toggle (sneak latch) of <paramref name="player"/>. False when unknown.</summary>
@@ -103,13 +107,17 @@ namespace Volund
         /// <summary>Whether the game's crouch toggle was set when the claim was taken (it is cleared then).</summary>
         public bool WasLatched => Entry.WasLatched;
 
-        /// <summary>The oldest press delivered to this claim, and whether the player was on the ground at that press.</summary>
+        /// <summary>Take the oldest press delivered to this claim, and whether the player was on the ground at that press. Up
+        /// to eight presses are kept; a ninth drops the oldest. False, with grounded false, when the claim has ended or holds
+        /// no press.</summary>
         public bool TryTakePress(out bool grounded) => Game.PlayerHoldsDriver.TakePress(this, out grounded);
 
         /// <summary>Ends the claim. Safe to call twice.</summary>
         public void Dispose() => Game.PlayerHoldsDriver.EndClaim(this, restore: false);
 
-        /// <summary>Ends the claim and gives the game back the crouch toggle as it was when the claim was taken.</summary>
+        /// <summary>Ends the claim. If the crouch toggle was set when the claim was taken, sets it again, provided the service
+        /// is still usable, the player is still the local player and no other crouch claim remains on it. No effect once the
+        /// claim has ended.</summary>
         public void Cancel() => Game.PlayerHoldsDriver.EndClaim(this, restore: true);
     }
 

@@ -35,7 +35,10 @@ namespace Volund
             internal int Parts;
         }
 
-        /// <summary>Receives a snapshot after changes to your own record, coalesced per server update.</summary>
+        /// <summary>Receives a snapshot after changes to your own record, coalesced per server update. After the server removes
+        /// the record, a delivered snapshot has <see cref="RecordView.Exists"/> false, revision zero and empty bytes. Snapshots go
+        /// only to a current connection that reports the character with the account the record is bound to, and one can be
+        /// lost: call <see cref="RequestOwn"/> to recover.</summary>
         public event Action<RecordView> OwnChanged
         {
             add { if (value != null) listeners.Add(new ConsumerAction<RecordView>(value)); }
@@ -47,19 +50,36 @@ namespace Volund
         }
 
         /// <summary>Ask for the connected character's record. Null means unavailable, refused or missing, and is never proof
-        /// that the record is absent; a disposed scope answers null at once. Decide absence on the server, from a ready scope.</summary>
+        /// that the record is absent; a disposed scope answers null at once. Decide absence on the server, from a ready scope.
+        /// The server must have registered the same scope. It answers with the record of the nonzero player ID this connection
+        /// reports, only when that record is bound to this connection's account. <paramref name="answered"/> must not be null
+        /// (<see cref="ArgumentNullException"/>). It can run before this method returns, when the request cannot be sent or
+        /// 128 requests are already pending, or on a later update; an unanswered request gets null after five seconds.</summary>
         public void RequestOwn(Action<RecordView?> answered) => AskRead(Op.Own, answered);
-        /// <summary>Ask for the public world record. Null means unavailable, refused or missing, as for <see cref="RequestOwn"/>.</summary>
+        /// <summary>Ask for the public world record. Null means unavailable, refused or missing, as for <see cref="RequestOwn"/>.
+        /// Only a scope the server registered with <see cref="RecordOptions.WorldRecordPublic"/> answers, a listen host's own
+        /// request included. <paramref name="answered"/> is called as for <see cref="RequestOwn"/>.</summary>
         public void RequestWorld(Action<RecordView?> answered) => AskRead(Op.World, answered);
         private void AskRead(Op op, Action<RecordView?> answered) =>
             Ask(new Query { Op = op, Read = new ConsumerAction<RecordView?>(answered) }, 0);
 
-        /// <summary>Claim a latch for a finite duration in seconds. Zero requests an immediate permanent latch.</summary>
+        /// <summary>Claim a latch for a finite duration in seconds. Zero requests an immediate permanent latch; a negative,
+        /// infinite or NaN duration is refused. The server caps a claim at 60 seconds and allows a connection at most 16 live
+        /// claims across all scopes. The key is 1 to 64 UTF-8 bytes, compared case-sensitively, and must be listed in or match
+        /// the server registration's <see cref="RecordOptions.ClientLatchKeys"/> or <see cref="RecordOptions.ClientLatchPrefixes"/>.
+        /// <paramref name="answered"/> must not be null (<see cref="ArgumentNullException"/>). It can run before this method
+        /// returns, for an invalid key or a request that cannot be sent, or on a later update. Up to 128 requests can be
+        /// pending; one with no answer gets <see cref="LatchState.NoAnswer"/> after five seconds and may still have taken
+        /// effect.</summary>
         public void RequestLatch(string key, float ttlSeconds, Action<LatchAnswer> answered) =>
             AskLatch(ttlSeconds == 0 ? Op.Take : Op.Claim, key, ttlSeconds, answered);
-        /// <summary>Make your current claim permanent.</summary>
+        /// <summary>Make your current claim permanent. Use the scope and key that answered <see cref="LatchState.Claimed"/>,
+        /// while this connection reports the same character and account and the claim has time left. Keys, callback and
+        /// timing as for <see cref="RequestLatch"/>.</summary>
         public void CommitLatch(string key, Action<LatchAnswer> answered) => AskLatch(Op.Commit, key, 0, answered);
-        /// <summary>Give up your current claim.</summary>
+        /// <summary>Give up your current claim. Use the scope and key that answered <see cref="LatchState.Claimed"/>, while
+        /// this connection reports the same character and account and the claim has time left. Keys, callback and timing as
+        /// for <see cref="RequestLatch"/>.</summary>
         public void ReleaseLatch(string key, Action<LatchAnswer> answered) => AskLatch(Op.Release, key, 0, answered);
         private void AskLatch(Op op, string key, double ttl, Action<LatchAnswer> answered)
         {

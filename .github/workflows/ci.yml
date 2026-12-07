@@ -133,6 +133,7 @@ jobs:
               'Volund.Tests.CreditAnchorTests.CreditObservationsFitTheNativeStackOnBothBuilds(role: "game")',
               'Volund.Tests.HealthAnchorTests.MissingApplyCallInDamageTranspilerFaultsOnlyHealth(build: "game")',
               'Volund.Tests.OfflineCheckerTests.RefusesClientModulesForServerUpdateEvenAfterDivergenceRemoval',
+              'Volund.Tests.SplitAnchorTests.StatusDamageAnchorFitsBothBuilds(role: "game")',
           }
           ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
           expected_assemblies = {"Volund.Tests.dll", "Volund.Testing.Tests.dll", "Glider.Tests.dll"}

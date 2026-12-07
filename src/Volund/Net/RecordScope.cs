@@ -318,8 +318,9 @@ namespace Volund
         /// nonzero holder ID and a key of 1 to 64 UTF-8 bytes, compared case-sensitively; otherwise
         /// <see cref="LatchState.Refused"/>. A new latch is refused once the scope holds 4,096. A
         /// <see cref="LatchState.Busy"/> answer reserves the key for the server until 60 seconds after the blocking claim ends
-        /// (or is released, or its client leaves); the claim can still commit meanwhile. A latch is kept in memory and written
-        /// to the world at the next save.
+        /// (or is released, or its client leaves); the claim can still commit meanwhile if the scope holds fewer than 4,096
+        /// latches (a commit to a full scope is refused and the claim stays live). A latch is kept in memory and written to the
+        /// world at the next save.
         /// Use keys of well-formed text: a key containing an unpaired surrogate is not kept as written when the world is saved.</summary>
         public LatchAnswer TryLatch(string key, long holderPlayerId) => Latch(Op.Take, key, holderPlayerId, 0, "", 0, 0);
 

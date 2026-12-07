@@ -19,9 +19,10 @@ namespace Volund
         /// TryDamage hit. A lowered amount lowers each part by the same fraction, and a part lowered to 0 starts or feeds
         /// no effect. The game still drops a first fire or spirit dose below its minimum tick, and a poison dose below
         /// <see cref="DamageSplit.PoisonRemaining"/>. A hit carrying a burning or poison status effect of its own starts
-        /// or refreshes that effect before this stage, which cannot stop it. The stage is off, and its rules are kept and
-        /// not called, while health is not usable or the <c>health</c> status lists a failure with
-        /// <c>DependencyFailure.EntryId</c> <c>health.split</c>.</summary>
+        /// or refreshes that effect before this stage, unless the victim's own damage modifiers make it immune to that
+        /// effect's damage type; this stage cannot stop it. The stage is off, and its rules are kept and not called, while
+        /// health is not usable or the <c>health</c> status lists a failure with <c>DependencyFailure.EntryId</c>
+        /// <c>health.split</c>.</summary>
         BeforeStatusDamage
     }
 

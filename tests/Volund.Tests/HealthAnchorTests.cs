@@ -80,10 +80,14 @@ public class HealthAnchorTests
         var health = dll.GetType("Volund.Health");
         var stage = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions.ToList();
         int transpiler = stage.FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == "Transpiler");
+        Assert.Equal("SplitIL", stage.Take(transpiler).Last(i => i.OpCode == OpCodes.Ldstr).Operand);
         Assert.True(stage[transpiler + 1].OpCode == OpCodes.Stsfld && stage[transpiler + 1].Operand is FieldReference kept && kept.Name == "s_splitHook");
-        var remove = health.Methods.Single(m => m.Name == "RemoveSplitBeforeItsCheckpoint").Body.Instructions;
-        Assert.Contains(remove, i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hook" && m.Name == "Dispose");
-        Assert.Contains(remove, i => i.OpCode == OpCodes.Stsfld && i.Operand is FieldReference f && f.Name == "s_splitHook");
+        var remove = health.Methods.Single(m => m.Name == "RemoveSplitBeforeItsCheckpoint").Body.Instructions.ToList();
+        int read = remove.FindIndex(i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference f && f.Name == "s_splitHook");
+        int dispose = remove.FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hook" && m.Name == "Dispose");
+        int clear = remove.FindIndex(i => i.OpCode == OpCodes.Stsfld && i.Operand is FieldReference f && f.Name == "s_splitHook");
+        Assert.InRange(read, 0, dispose - 1);
+        Assert.InRange(dispose, 0, clear - 1);
         var shutdown = health.Methods.Single(m => m.Name == "Shutdown").Body.Instructions;
         Assert.Equal("RemoveSplitBeforeItsCheckpoint", shutdown.Select(i => i.Operand).OfType<MethodReference>().First().Name);
         var teardown = Assert.Single(dll.GetTypes().SelectMany(t => t.Methods), m => m.HasBody &&

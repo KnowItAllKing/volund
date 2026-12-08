@@ -9,22 +9,25 @@ public class PeerAdmissionWiringTests
     public void TickAsksAdmitsForTheNumberBeforeRegisteringItsLink()
     {
         using var dll = CallbackDisciplineTests.Volund();
-        var tick = dll.GetType("Volund.Game.PeerNetwork").Methods.Single(m => m.Name == "Tick");
-        var code = BranchWalk.WithoutNops(tick);
+        var tick = BranchWalk.WithoutNops(dll.GetType("Volund.Game.PeerNetwork").Methods.Single(m => m.Name == "Tick"));
+        int reconcileAt = tick.IndexOf(Assert.Single(tick, i => Describe(i) == "callvirt PeerTable`2::Reconcile"));
+        Assert.Equal(new[] { "ldarg.0", "ldfld PeerNetwork.Protocol" }, tick.Skip(reconcileAt - 2).Take(2).Select(Describe));
+
+        var reconcile = dll.GetType("Volund.Net.PeerTable`2").Methods.Single(m => m.Name == "Reconcile");
+        Assert.Equal("PeerProtocol", reconcile.Parameters[2].ParameterType.Name);
+        var code = BranchWalk.WithoutNops(reconcile);
 
         var add = Assert.Single(code, i => i.Operand is MethodReference m && m.Name == "Add" &&
-            m.DeclaringType.Name == "Dictionary`2" && Describe(code[code.IndexOf(i) - 4]) == "ldfld PeerNetwork.connected");
+            m.DeclaringType.Name == "Dictionary`2" && Describe(code[code.IndexOf(i) - 3]) == "ldfld PeerTable`2.connected");
         int addAt = code.IndexOf(add);
-        var number = (FieldReference)code[addAt - 2].Operand;
-        Assert.Equal("number", number.Name);
-        var holder = code[addAt - 3];
+        string number = Load(code[addAt - 2]);
+        Assert.StartsWith("ldloc ", number);
 
         var admits = Assert.Single(code, i => Describe(i) == "callvirt PeerProtocol::Admits");
         int admitsAt = code.IndexOf(admits);
         Assert.True(admitsAt < addAt, "Admits must be asked before connected.Add");
-        Assert.Equal(new[] { "ldarg.0", "ldfld PeerNetwork.Protocol", Describe(holder), "ldfld " + number.DeclaringType.Name + ".number" },
-            code.Skip(admitsAt - 4).Take(4).Select(Describe));
-        var stored = Assert.Single(code, i => i.OpCode.Code == Code.Stfld && i.Operand is FieldReference f && f.FullName == number.FullName);
+        Assert.Equal(new[] { "ldarg.3", number }, code.Skip(admitsAt - 2).Take(2).Select(Load));
+        var stored = Assert.Single(code, i => i.OpCode.Name.StartsWith("stloc") && "ldloc " + LocalIndex(i) == number);
         Assert.True(code.IndexOf(stored) < admitsAt, "Admits must read the number the loop stored");
 
         int refused = BranchWalk.Land(code, admitsAt + 1, top: false);
@@ -57,8 +60,8 @@ public class PeerAdmissionWiringTests
         Assert.True(code.IndexOf(flag) < storeAt, "the server flag must be read before the store");
 
         int peersAt = code.IndexOf(Assert.Single(code, i => Describe(i) == "ldfld PeerNetwork.peers"));
-        int admitsAt = code.IndexOf(Assert.Single(code, i => Describe(i) == "callvirt PeerProtocol::Admits"));
-        Assert.True(storeAt < peersAt && peersAt < admitsAt, "the server number must be stored before the peer loop");
+        int reconcileAt = code.IndexOf(Assert.Single(code, i => Describe(i) == "callvirt PeerTable`2::Reconcile"));
+        Assert.True(storeAt < peersAt && peersAt < reconcileAt, "the server number must be stored before the peer loop");
     }
 
     private static int LocalIndex(Instruction i) => i.OpCode.Code switch
@@ -69,6 +72,9 @@ public class PeerAdmissionWiringTests
         Code.Stloc_3 or Code.Ldloc_3 => 3,
         _ => ((VariableDefinition)i.Operand).Index,
     };
+
+    private static string Load(Instruction i) =>
+        i.OpCode.Name.StartsWith("ldloc") && !i.OpCode.Name.StartsWith("ldloca") ? "ldloc " + LocalIndex(i) : Describe(i);
 
     private static string Describe(Instruction i) => i.Operand switch
     {

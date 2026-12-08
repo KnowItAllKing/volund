@@ -172,8 +172,7 @@ namespace Volund.Game
         internal readonly PeerProtocol Protocol;
         private const string Rpc = "Volund.PeerChannel";
         private readonly Stopwatch clock = Stopwatch.StartNew();
-        private readonly Dictionary<long, ZRpc> connected = new Dictionary<long, ZRpc>();
-        private readonly List<long> departed = new List<long>();
+        private readonly PeerTable<ZNetPeer, ZRpc> connected;
         private ZNet world;
         private readonly GameStaticGetter<ZNet> net = Bind.StaticGetter<ZNet>(PresentationDependencies.Net);
         private readonly GameMethod<Func<ZNet, bool>> server = Bind.Method<Func<ZNet, bool>>(D.Server);
@@ -203,7 +202,11 @@ namespace Volund.Game
         private Action<ZRpc, string, Action<ZRpc, ZPackage>> register;
         private Func<byte[], ZPackage> package;
 
-        private PeerNetwork() => Protocol = new PeerProtocol(this, Callbacks.Guard);
+        private PeerNetwork()
+        {
+            Protocol = new PeerProtocol(this, Callbacks.Guard);
+            connected = new PeerTable<ZNetPeer, ZRpc>(p => ready.Call(p), p => id.Get(p), p => rpc.Get(p), Link);
+        }
         public double Now => clock.Elapsed.TotalSeconds;
         public bool Available => ReferenceEquals(this, Instance) && Api.IsUsable(ServiceNames.PeerChannel);
         public void Warn(string error) => VolundPlugin.Warn("peer-channel: " + error);
@@ -252,39 +255,19 @@ namespace Volund.Game
                 Protocol.Local = BodyPeers.Local;
                 bool isServer = server.Call(world);
                 Protocol.Server = Protocol.ServerNumber(BodyPeers.Server(world, isServer), isServer);
-                var list = peers.Call(world);
-                departed.Clear();
-                foreach (var pair in connected)
-                {
-                    bool live = false;
-                    foreach (var p in list)
-                        if (id.Get(p) == pair.Key && ReferenceEquals(rpc.Get(p), pair.Value)) { live = true; break; }
-                    if (!live) departed.Add(pair.Key);
-                }
-                foreach (long peer in departed)
-                {
-                    connected.Remove(peer);
-                    Protocol.Disconnect(peer);
-                }
-                foreach (var peer in list)
-                {
-                    if (!ready.Call(peer)) continue;
-                    long number = id.Get(peer);
-                    if ((!isServer && number != Protocol.Server) || connected.ContainsKey(number) || !Protocol.Admits(number)) continue;
-                    var connection = rpc.Get(peer);
-                    connected.Add(number, connection);
-                    register(connection, Rpc, (actual, pkg) => ServiceGate.TryRun(ServiceNames.PeerChannel, "receiving frame", () =>
-                    {
-                        if (Available && connected.TryGetValue(number, out var live) && ReferenceEquals(live, actual) &&
-                            ReferenceEquals(net.Get(), world) && ReferenceEquals(BodyPeers.Route(world, number), actual) &&
-                            Protocol.Admit(number, size.Call(pkg))) Protocol.Receive(number, bytes.Call(pkg));
-                    }));
-                    Protocol.Connect(number);
-                }
+                connected.Reconcile(peers.Call(world), isServer, Protocol);
             }
             Protocol.Update();
             ReportDrops(force: false);
         }
+
+        private void Link(long number, ZRpc connection) =>
+            register(connection, Rpc, (actual, pkg) => ServiceGate.TryRun(ServiceNames.PeerChannel, "receiving frame", () =>
+            {
+                if (Available && connected.TryGet(number, out var live) && ReferenceEquals(live, actual) &&
+                    ReferenceEquals(net.Get(), world) && ReferenceEquals(BodyPeers.Route(world, number), actual) &&
+                    Protocol.Admit(number, size.Call(pkg))) Protocol.Receive(number, bytes.Call(pkg));
+            }));
 
         private void ReportDrops(bool force)
         {
@@ -296,7 +279,7 @@ namespace Volund.Game
         {
             return ServiceGate.Run(ServiceNames.PeerChannel, "sending frame", () =>
             {
-                if (world == null || !ReferenceEquals(net.Get(), world) || !connected.TryGetValue(peer, out var connection) ||
+                if (world == null || !ReferenceEquals(net.Get(), world) || !connected.TryGet(peer, out var connection) ||
                     !ReferenceEquals(BodyPeers.Route(world, peer), connection)) return false;
                 invoke.Call(connection, Rpc, new object[] { package(frame) });
                 return true;
@@ -341,7 +324,7 @@ namespace Volund.Game
             : null;
 
         internal bool HasRoute(long number) => ServiceGate.Run(ServiceNames.PeerChannel, "checking connection generation", () =>
-            world != null && connected.TryGetValue(number, out var actual) && ReferenceEquals(BodyPeers.Route(world, number), actual), false);
+            world != null && connected.TryGet(number, out var actual) && ReferenceEquals(BodyPeers.Route(world, number), actual), false);
 
         public int QueuedBytes(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking outbound socket queue", () =>
         {

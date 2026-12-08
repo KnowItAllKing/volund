@@ -1,6 +1,6 @@
 # Release gates: the services together
 
-Each service has its own in-game gate document: [peer channel](peer-channel-gates.md), [owner requests](owner-requests-gates.md), [world clock](world-clock-gates.md), [damage credit and health floors](health-credit-gate.md), [server records](server-records-gates.md), [body holds](body-holds-gates.md) and [loose bodies and standing routes](bodies-gates.md). The boot checks are in [releasing.md](releasing.md). This document adds the scenarios that only make sense with every service installed at once, and lists the smallest set of scenarios that must pass before a release is tagged.
+Each service has its own in-game gate document: [peer channel](peer-channel-gates.md), [owner requests](owner-requests-gates.md), [world clock](world-clock-gates.md), [damage credit and health floors](health-credit-gate.md), [server records](server-records-gates.md), [body holds](body-holds-gates.md) and [loose bodies and standing routes](bodies-gates.md). The boot checks are in [releasing.md](releasing.md). This document adds the scenarios that only make sense with every service installed at once and the rows of services without a gate document of their own, and lists the smallest set of scenarios that must pass before a release is tagged.
 
 Rules for every run:
 - Valheim 1.0.32, both builds: a dedicated server and one client (`DS+1`), or single player or a listen host (`SP`).
@@ -35,6 +35,17 @@ Rules for every run:
    - The outstanding owner request answers once with `Unavailable`. The held body stops moving under the hold within `ConfirmSeconds` (2 seconds at the defaults). New `ServerRecords.Register`, `BodyHolds.Register` and `OwnerRequests.Handle` calls throw `ServiceUnavailableException` naming the dependency.
    - In a third run the test plugin forces a fault in health floor selection instead. `health` becomes `Degraded` with failure `health.floor`, `Health.Floor` throws `InvalidOperationException`, and an ordinary hit, `Health.TryHeal` and a damage rule registered with `Health.Intercept` behave as without floors. The log has one line naming `health.floor`.
 
+4. **`player.knockback`** (`SP`, host only)
+   - The local player takes the same scripted hit (no damage, `m_pushForce` 40) with no handle, with a `PlayerKnockback` factor of 0 and with a factor of 2. After each hit the row reads the magnitude of the player's `m_pushForce`, as `surface.push-velocity` does. Factor 0 leaves 0, factor 2 leaves twice the control within 0.1%, and after the release the control's value returns.
+   - The player's own recoil, the call `Attack.OnAttackTrigger` makes for a weapon's `m_recoilPushback` (`ApplyPushback(-forward, force)`, Attack.cs:646), pushes the player with no handle and leaves 0 at factor 0.
+   - No Volund warning or error.
+
+5. **`player.melee-reach`** (`SP`, host only)
+   - The local player equips `SwordBronze` and holds a `MeleeReach` factor on it. A still boar stands with its near surface at 1.5 times the sword's native `m_attackRange` from the swing's origin, in the player's look direction.
+   - The player swings at factors 1, 2 and 0.5. After each `Attack.Start` the row reads the swing's own `m_attackRange`: the factor times the native range, while the shared attack keeps the native range. Each swing's trigger fires; factor 2 hits the boar, factors 1 and 0.5 miss it.
+   - With the sword's handle still at factor 2, the player equips a melee weapon of another kind, holding no handle, and swings at a boar 1.5 times its native range away. The swing keeps the native range and misses.
+   - No Volund warning or error.
+
 ## The smallest set before release
 
 For 0.7.0, every runnable row in this set must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
@@ -49,6 +60,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Server records | `records.local`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
 | Loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam` |
+| Player holds | `player.knockback`, `player.melee-reach` |
 
 ### Not proven in a game for 0.7.0
 
@@ -71,6 +83,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 - `clock.ready`. Needs a listen host to check readiness after a saved reload or failed load. The kit's tests cover the logic. `server.clock.validity`, `clock.sleep-limit` and `server.clock.headless` cover ordinary loads in a game. Follows.
 - `holds.local.pause-locomotion`. Needs a public service stop and fixtures for setup timeout, world exit, reload and ownership change. A consumer mod's creature-pause row covers the pause while the hold is live. The endings still need a run. The row stays explicit-only until its endings have fixtures.
 - `holds.local.unload-ending`. Explicit-only: it destroys the Volund plugin object on a listen host while a hold is live. No in-game coverage.
+- A client refusing a link that carries its own number, and not counting itself the server. Producing the case needs a server that announces the client's own number. `PeerSelfConnectionTests` and `PeerAdmissionWiringTests` cover it off-game. No in-game coverage.
 - `IBodyPath.Clearance` with a departure and a bystander. The departure exempts only its own player (`departure.Player`); any other player in the way blocks the path. Needs a second client: one player departing and another standing in the path. No in-game coverage. Runs when a second account is available.
 
 What stays unproven until two real clients exist: a relay between clients keeping the true sender, and membership events; credit on another client's creature, the handoff of a ledger summary and status credit across owners; a request to a body another client owns, an owner whose view lags and two machines that both believe they own; the hold fence across a real ownership change (no two machines driving one body), observer notes and forged releases; account isolation, binding and the latch race; client clocks agreeing at a schedule boundary; a floor after an ownership transfer. The off-game kit proves the rules of each, but not the game's real ownership timing.

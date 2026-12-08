@@ -51,6 +51,49 @@ namespace Volund
     }
 
     /// <summary>
+    /// Knockback factors on the pushback the local player receives (service <see cref="ServiceNames.PlayerKnockback"/>).
+    /// A handle scales every pushback that passes through <c>Character.ApplyPushback(Vector3, float)</c> for the local
+    /// player: hits, an area's push and the player's own weapon recoil. Several handles multiply together; the product is
+    /// clamped to [0, 4] and is finite for every accepted set. Unlike <see cref="PlayerSpeed"/>, the factors are not
+    /// suspended while a motion lease holds the player.
+    /// </summary>
+    public static class PlayerKnockback
+    {
+        /// <summary>
+        /// Holds <paramref name="factor"/> on the local player. Null when the service is not usable or shut down, the
+        /// player is not the local player, the source is invalid, the factor is not finite and non-negative, or the call
+        /// comes from inside a Volund callback.
+        /// </summary>
+        public static KnockbackHandle Hold(Player player, Source source, float factor) => Game.PlayerHoldsDriver.HoldKnockback(player, source, factor);
+
+        /// <summary>The factor applied to the pushback <paramref name="player"/> receives now (1 with none).</summary>
+        public static float Factor(Player player) => Game.PlayerHoldsDriver.KnockbackProduct(player);
+    }
+
+    /// <summary>A held knockback factor. Dispose it on every path that ends the effect; check <see cref="IsActive"/>.</summary>
+    public sealed class KnockbackHandle : IDisposable
+    {
+        internal readonly SpeedFactors.Entry Entry;
+        internal KnockbackHandle(SpeedFactors.Entry entry) { Entry = entry; }
+
+        /// <summary>False once disposed or ended by Volund (<see cref="EndReason"/>).</summary>
+        public bool IsActive => !Entry.Ended.HasValue;
+
+        /// <summary>Why it ended, or null while held.</summary>
+        public HoldEnd? EndReason => Entry.Ended;
+
+        /// <summary>The held factor. Setting an invalid value (not finite, negative) or setting it after the end is ignored.</summary>
+        public float Factor
+        {
+            get => Entry.Factor;
+            set => Game.PlayerHoldsDriver.SetKnockback(this, value);
+        }
+
+        /// <summary>Ends the factor. Safe to call twice.</summary>
+        public void Dispose() => Game.PlayerHoldsDriver.EndKnockback(this);
+    }
+
+    /// <summary>
     /// The local player's crouch key, sneak state and jump (service <see cref="ServiceNames.PlayerPose"/>), and the
     /// <see cref="MotionPose.LowSlide"/> Drive pose. Three separate holds, so a consumer states each effect for exactly as
     /// long as it needs it: the visible crouch animation follows grounded low-slide Drives; <see cref="SuppressSneak"/>
@@ -177,12 +220,13 @@ namespace Volund.Game
         }
 
         private static readonly SpeedFactors s_speeds = new SpeedFactors();
+        private static readonly SpeedFactors s_knockbacks = new SpeedFactors();
         private static readonly CrouchClaims s_claims = new CrouchClaims();
         private static readonly CrouchClaims s_traversalClaims = new CrouchClaims();
         private static readonly PlayerFlags s_sneaks = new PlayerFlags();
         private static readonly PlayerFlags s_jumps = new PlayerFlags();
-        private static volatile bool s_speedUsable, s_poseUsable;
-        private static bool s_speedHooked, s_poseHooked, s_closed;
+        private static volatile bool s_speedUsable, s_poseUsable, s_knockbackUsable;
+        private static bool s_speedHooked, s_poseHooked, s_knockbackHooked, s_closed;
         private static int s_hashCrouching;
 
         private static Player s_publishedOn;
@@ -190,17 +234,21 @@ namespace Volund.Game
 
         internal static bool PoseUsable => s_poseUsable && s_poseHooked && !s_closed;
         private static bool SpeedOn => s_speedUsable && s_speedHooked && !s_closed;
+        private static bool KnockbackOn => s_knockbackUsable && s_knockbackHooked && !s_closed;
 
         internal static void Install(bool headless)
         {
-            s_closed = s_poseHooked = s_speedHooked = false;
+            s_closed = s_poseHooked = s_speedHooked = s_knockbackHooked = false;
             ServiceStates.Changed -= OnStatus;
             ServiceStates.Changed += OnStatus;
             s_speedUsable = Api.IsUsable(ServiceNames.PlayerSpeed);
             s_poseUsable = Api.IsUsable(ServiceNames.PlayerPose);
+            s_knockbackUsable = Api.IsUsable(ServiceNames.PlayerKnockback);
             if (headless) return;
             try { InstallSpeed(); }
             catch (Exception e) { FaultSpeed("installing the player speed hooks", e); }
+            try { InstallKnockback(); }
+            catch (Exception e) { FaultKnockback("installing the player knockback hook", e); }
             try { InstallPose(); }
             catch (Exception e)
             {
@@ -213,8 +261,10 @@ namespace Volund.Game
         {
             if (s.Service == ServiceNames.PlayerSpeed && !s.IsUsable) EndSpeedService();
             if (s.Service == ServiceNames.PlayerPose && !s.IsUsable) EndPoseService();
+            if (s.Service == ServiceNames.PlayerKnockback && !s.IsUsable) EndKnockbackService();
             if (s.Service == ServiceNames.PlayerSpeed) s_speedUsable = s.IsUsable;
             if (s.Service == ServiceNames.PlayerPose) s_poseUsable = s.IsUsable;
+            if (s.Service == ServiceNames.PlayerKnockback) s_knockbackUsable = s.IsUsable;
         }
 
         private static void InstallSpeed()
@@ -224,6 +274,13 @@ namespace Volund.Game
             s_speedHooked = Hooks.Postfix(ServiceCatalog.PlayerSpeed, PlayerDependencies.JogSpeedFactor, factor) != null &&
                 Hooks.Postfix(ServiceCatalog.PlayerSpeed, PlayerDependencies.RunSpeedFactor, factor) != null;
             if (!s_speedHooked) Hooks.Remove(ServiceCatalog.PlayerSpeed);
+        }
+
+        private static void InstallKnockback()
+        {
+            if (!s_knockbackUsable) return;
+            s_knockbackHooked = Hooks.Prefix(ServiceCatalog.PlayerKnockback, TraversalDependencies.Push,
+                AccessTools.Method(typeof(PlayerHoldsDriver), nameof(PushbackPrefix))) != null;
         }
 
         private static void InstallPose()
@@ -254,6 +311,13 @@ namespace Volund.Game
             ServiceStates.Fault(ServiceNames.PlayerSpeed, what, e);
         }
 
+        private static void FaultKnockback(string what, Exception e)
+        {
+            s_knockbackUsable = false;
+            EndKnockbackService();
+            ServiceStates.Fault(ServiceNames.PlayerKnockback, what, e);
+        }
+
         private static void FaultPose(string what, Exception e)
         {
             s_poseUsable = false;
@@ -262,6 +326,8 @@ namespace Volund.Game
         }
 
         private static void EndSpeedService() => s_speeds.EndAll(HoldEnd.ServiceFault);
+
+        private static void EndKnockbackService() => s_knockbacks.EndAll(HoldEnd.ServiceFault);
 
         private static void EndPoseService()
         {
@@ -304,6 +370,42 @@ namespace Volund.Game
             catch (Exception e)
             {
                 FaultSpeed("applying a speed factor", e);
+            }
+        }
+
+        internal static KnockbackHandle HoldKnockback(Player player, Source source, float factor)
+        {
+            if (!KnockbackOn) return null;
+            try
+            {
+                if (Refused(player)) return null;
+                var e = s_knockbacks.Add(player, source, factor);
+                return e == null ? null : new KnockbackHandle(e);
+            }
+            catch (Exception e)
+            {
+                FaultKnockback("holding a knockback factor", e);
+                return null;
+            }
+        }
+
+        internal static void SetKnockback(KnockbackHandle h, float factor) => s_knockbacks.Set(h?.Entry, factor);
+
+        internal static void EndKnockback(KnockbackHandle h) => s_knockbacks.End(h?.Entry, HoldEnd.Released);
+
+        internal static float KnockbackProduct(Player player) =>
+            KnockbackOn && player ? s_knockbacks.Product(player, false) : 1f;
+
+        private static void PushbackPrefix(Character __instance, ref float pushForce)
+        {
+            if (s_knockbacks.Count == 0 || !s_knockbackUsable) return;
+            try
+            {
+                if (ReferenceEquals(__instance, s_local.Get())) pushForce *= s_knockbacks.Product(__instance, false);
+            }
+            catch (Exception e)
+            {
+                FaultKnockback("scaling a pushback", e);
             }
         }
 
@@ -495,19 +597,22 @@ namespace Volund.Game
         {
             if (s_publishedOn != null && (!s_poseUsable || s_closed)) ClearPublished();
             bool speed = s_speedUsable && s_speeds.Count > 0;
+            bool knockback = s_knockbackUsable && s_knockbacks.Count > 0;
             bool pose = s_poseUsable && (s_claims.Count > 0 || s_sneaks.Count > 0 || s_jumps.Count > 0 || s_publishedOn != null ||
                                          MotionDriver.LowSlideActive);
-            if (!speed && !pose && s_traversalClaims.Count == 0) return;
+            if (!speed && !knockback && !pose && s_traversalClaims.Count == 0) return;
             Player local;
             try { local = s_local.Get(); }
             catch (Exception e)
             {
                 if (speed) FaultSpeed("reading the local player", e);
+                if (knockback) FaultKnockback("reading the local player", e);
                 if (pose) FaultPose("reading the local player", e);
                 return;
             }
             if (!local) local = null;
             if (speed) s_speeds.EndOthers(local);
+            if (knockback) s_knockbacks.EndOthers(local);
             s_traversalClaims.EndOthers(local);
             if (!pose) return;
             s_claims.EndOthers(local);
@@ -563,6 +668,7 @@ namespace Volund.Game
             s_closed = true;
             ServiceStates.Changed -= OnStatus;
             s_speeds.EndAll(HoldEnd.Shutdown);
+            s_knockbacks.EndAll(HoldEnd.Shutdown);
             s_claims.EndAll(HoldEnd.Shutdown);
             s_traversalClaims.EndAll(HoldEnd.Shutdown);
             s_sneaks.EndAll(HoldEnd.Shutdown);

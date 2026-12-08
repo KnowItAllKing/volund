@@ -52,7 +52,8 @@ namespace Volund.Registry.Dependencies
             "Capture upgrade policy before consuming ingredients.", Game, "InventoryGui", "DoCrafting", Scope.Instance, "void", new[] { "Player" }, Needs);
 
         internal static readonly FieldDependency Shared = Declare.Field("items.shared",
-            "Read the name used by world stacking.", Game, "ItemDrop+ItemData", "m_shared", Scope.Instance, "ItemDrop+ItemData+SharedData", Needs);
+            "Read the name used by world stacking, and the kind of weapon a reach factor is held on.", Game, "ItemDrop+ItemData", "m_shared",
+            Scope.Instance, "ItemDrop+ItemData+SharedData", new[] { Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.MeleeReach) });
 
         internal static readonly FieldDependency Name = Declare.Field("items.name",
             "Match the game name used by world stacking.", Game, "ItemDrop+ItemData+SharedData", "m_name", Scope.Instance, "string", Needs);

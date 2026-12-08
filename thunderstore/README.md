@@ -34,6 +34,8 @@ public class MyMod : BaseUnityPlugin { }
 
 Without the version, a mod that uses anything added in 0.7.0 loads beside an older Volund and fails at its first call; with it, BepInEx refuses to load the mod and says which version it needs.
 
+**Upgrading from 0.7.3:** recompile nothing. Install 0.7.4 on the server and every client together. 0.7.4 adds two members for the local player: `PlayerKnockback`, which scales the pushback the player receives, and `MeleeReach`, which scales the range of the player's melee swings with one kind of weapon (declare `"0.7.4"` to use them). A peer link announced under a machine's own number is now refused, and a client never counts itself the server because of one. The [changelog](https://github.com/KnowItAllKing/volund/blob/main/CHANGELOG.md) lists the details.
+
 **Upgrading from 0.7.2:** recompile nothing. Install 0.7.3 on the server and every client together. 0.7.3 adds a damage stage, `DamageStage.BeforeStatusDamage`, for the fire, spirit and poison a hit hands to the burning, spirit and poison effects (declare `"0.7.3"` to use it). A mod that registers no rule there sees no change in damage, credit or health.
 
 **Upgrading from 0.7.1:** recompile nothing. Install 0.7.2 on the server and every client together. 0.7.2 adds two server-side reads, `RecordScope.TryRead(connection, …)` (declare `"0.7.2"` to use them). A loose body's clearance no longer misses a player, boat or structure beyond an earlier, narrower check, and exempts only the departing player; a standing route counts a second terrain tile only across a continuous seam; a full record scope still releases a latch claim. The [changelog](https://github.com/KnowItAllKing/volund/blob/main/CHANGELOG.md) lists the details.

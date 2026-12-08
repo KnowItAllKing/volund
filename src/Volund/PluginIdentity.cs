@@ -7,6 +7,6 @@ namespace Volund
         internal const string PlaceholderPrefix = "placeholder.";
 
         internal const string Name = "Volund";
-        internal const string Version = "0.7.3";
+        internal const string Version = "0.7.4";
     }
 }

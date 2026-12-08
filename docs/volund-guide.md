@@ -420,6 +420,28 @@ Call `PlayerSpeed.Hold(player, source, factor)` to multiply the local player's n
 - While any motion lease controls the player (`PlayerMotion.Controls`), all speed factors are suspended and the effective factor reads `1`—even if the lease holder returns `MotionCommand.Walk`. Handles stay active and resume automatically once the lease ends.
 - Read the active multiplier with `PlayerSpeed.Factor(player)`. `Volund.Testing`'s `PlayerHoldsKit` implements the same composition off-game.
 
+### Player knockback factors
+
+Call `PlayerKnockback.Hold(player, source, factor)` to scale the pushback the local player receives while the returned `KnockbackHandle` is active:
+
+- The factor multiplies the force of every pushback that reaches `Character.ApplyPushback(Vector3, float)` for the local player: a hit, an area effect's push and the player's own weapon recoil. The game then applies its own equipment and mass scaling, and keeps the larger of the current push and the new one. A blocked hit is scaled after the block has lowered its force.
+- A factor of 0 cancels the push. Factors are refused, multiplied and clamped as for speed: non-finite or negative values are refused, several handles multiply, and the product is clamped to `[0, 4]`.
+- Unlike speed factors, knockback factors are not suspended while a motion lease controls the player.
+- Volund ends the handle (populating `EndReason`) if the local player changes or disappears, if the `player-knockback` service faults, or during shutdown. Dispose it when your effect ends.
+- Read the active multiplier with `PlayerKnockback.Factor(player)`. Off-game, `PlayerHoldsKit.HoldKnockback`, `KnockbackFactor` and `Pushback` give the same composition.
+
+### Melee reach factors
+
+Call `MeleeReach.Hold(player, weapon, source, factor)` to scale the range of the local player's melee swings with a kind of weapon while the returned `ReachHandle` is active:
+
+- The kind is the weapon's shared data, `m_shared`: the factor covers every item of that kind the player swings. Volund never writes the shared data.
+- Each swing works on its own copy of the attack. Volund multiplies that copy's `m_attackRange` when the swing starts, for horizontal and vertical attacks only. Area attacks and projectile spawn points keep the native range. On such a swing, everything that reads the copy's range moves with the factor: the hit, a spawned piece's placement, the harvest point and the snow-shovel point.
+- A change of `Factor` applies from the next swing. A swing already started keeps its range.
+- Factors are refused, multiplied and clamped as for speed, per kind: non-finite or negative values are refused, several handles on one kind multiply, and the product is clamped to `[0, 4]`. They are not suspended while a motion lease controls the player.
+- Volund's change runs last among the patches on `Attack.Start`, so it multiplies any change another mod made to the range before it. A mod that sets the range in a later patch replaces the factor.
+- Volund ends the handle (populating `EndReason`) if the local player changes or disappears, if the `melee-reach` service faults, or during shutdown. Dispose it when your effect ends.
+- Read the active multiplier with `MeleeReach.Factor(player, weapon)`. Off-game, `PlayerHoldsKit.HoldReach`, `ReachFactor` and `SwingRange` give the same composition.
+
 ### Low-slide pose, crouch, sneak, and jump holds
 
 `MotionPose.LowSlide` is a `Drive` pose for sliding along the ground in a low crouch:
@@ -631,6 +653,10 @@ The real transport orders frames per connection. Volund delivers each admitted c
 On the server, `Peers.TryIdentify(peer, out var who)` reads a live remote connection. On Steam, `PlatformUser` is the ID supplied by the socket. It is empty on PlayFab and other backends where Volund has no socket-bound platform ID. `Backend` identifies Steam, PlayFab, or another socket. On both game builds, a refused Steam ticket-check request sends error 8 and returns before the peer becomes ready. The game does not wait for final Steam ticket confirmation. PlayFab can become ready while its asynchronous authentication check is pending. On failure the server sends error 5 and leaves the connection open. A client that ignores the error can remain ready.
 
 Clients choose their peer IDs. The game checks a joining client's ID for collisions: it refuses one that equals the server's own or a live connection's (`ZNet.RPC_PeerInfo`, both builds).
+
+A client makes no such check on the number its server announces. If that number is the client's own, Volund's peer channel on the client refuses it: the client does not count itself the server (`Peers.IsServer` is false), and it never links that connection or sends it a Hello, so no frame from it reaches a channel and `Peers.Ready` does not list it. It logs at most one warning per number per world.
+
+A peer's number is a session number, not an account. A number can change on a live connection without a reconnect. Other machines then see the old number leave and the new one join on that connection: `Peers.Left` for the old number, whose kept sends drop as `Disconnected`, then `Peers.Joined` for the new one.
 
 The game forwards a routed call's sender unchecked. Never pass it to a Volund identity or admin check. For a numeric peer ID in `Peers.IsAdmin(long)` or `BodyPeers.Identify`, use a number from Volund such as `ChannelMessage.Sender` or `PeerConnection.Peer`. Another connection can reuse a departed connection's ID. Use the connection overload of `Peers.IsAdmin`, `Peers.TryIdentify` or `ToPeer` to reject a replacement connection. Subscribe to `Peers.Joined` and `Peers.Left` for update-time notifications and retain the `PeerConnection` for work that outlives a handler. A received message carries its original sender's handle in `Connection`, including on relays. Handles support equality and dictionary lookup on the receiving endpoint. The numeric overloads refer to whoever currently holds the ID. On a private server whose players know each other, a nonempty socket-bound ID can bind a record to the account that first used it. It provides no proof against a determined impostor.
 
@@ -987,7 +1013,7 @@ For test runs only. Never call `TestOutages` from a shipped mod: with the argume
 - **Body holds and owner requests** start afresh. Scopes and handlers from before the outage are gone. Each open hold ticket got its outcome, `OperationEnded` heard each server operation end, and each owner request ticket got its answer or its end. A handler hears nothing. Register them again. Gates from `Health.AcceptCredit` are not handlers and carry over to the fresh start.
 - **Server records** dispose every record scope when a Volund update runs while the service is unusable. Dispose yours and register again. `WorldKeys.Protect` registrations are not scopes. They stay, and Volund enforces them throughout.
 - **The peer channel** keeps its channels open. While it is out, sends return `SendResult.Unavailable` and frames that arrive are lost without notice. Frames it kept for sending were dropped with `KeptDropReason.Unavailable` and are never sent later. Connections that joined or left during the outage reach `Peers.Joined` and `Peers.Left` at the first update after it.
-- **Player speed and pose holds, motion leases and body leases** end and stay ended. Take them again.
+- **Player speed, knockback, reach and pose holds, motion leases and body leases** end and stay ended. Take them again.
 - **The world clock** keeps its subscriptions and sleep limits. A sleep skip during the outage runs without limits. If a Volund update ran during the outage, `ReadyChanged` subscribers hear `false` and then `true`. No `Jumped` covers a time change made in the gap.
 - **Other services** keep their registrations and resume. Nothing tells the holder they paused: `WindSource.IsActive` and `TraversalFrame.IsActive` stay true throughout.
 
@@ -1009,6 +1035,8 @@ The table below gives each handle. An outage of the peer channel also stops serv
 | `Kills.Reported`, `Kills.Credited` | damage-credit | Kept and not raised. The server drops reports older than five seconds. A client holds up to 256 credit notices. | Work again. | Held notices arrive late, after the outage. |
 | `PlayerContacts.Watch` | player-contacts | Kept, no callbacks. | Works again. | Nothing. |
 | `PlayerSpeed.Hold` → `SpeedHandle`, `PlayerPose.ClaimCrouch` → `CrouchClaim`, `PlayerPose.SuppressSneak` and `ClaimJump` → `PoseHold` | player-speed, player-pose | Ended when the status notice is delivered. | Take again. | `IsActive` false, `EndReason` `HoldEnd.ServiceFault`. No callback. |
+| `PlayerKnockback.Hold` → `KnockbackHandle` | player-knockback | Ended when the status notice is delivered. Pushback takes the game's own force. | Take again. | `IsActive` false, `EndReason` `HoldEnd.ServiceFault`. No callback. |
+| `MeleeReach.Hold` → `ReachHandle` | melee-reach | Ended when the status notice is delivered. Swings take the game's own range. | Take again. | `IsActive` false, `EndReason` `HoldEnd.ServiceFault`. No callback. |
 | `PlayerMotion.Start`, `TryStart` → `MotionLease` | motion | Ended when the status notice is delivered. | Take again. | `ended` with `MotionEnd.Faulted`. |
 | `PlayerMotion.AddGate` → `MotionGate` | motion | Kept. | Works again. | Nothing. |
 | `CreatureBodies.Claim`, `LooseBodies.Claim` → `BodyLease` | bodies, loose-bodies | Ended at the next check, at most one physics step or update later. | Take again. | `ended` with `MotionEnd.Faulted`, as is a lease whose provider faults. `OwnershipLost` means another machine owns the body or it is gone, never an outage or a fault. |

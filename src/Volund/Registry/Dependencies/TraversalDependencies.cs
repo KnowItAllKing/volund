@@ -23,7 +23,9 @@ namespace Volund.Registry.Dependencies
             "Gate queued and immediate weapon attacks.", Assemblies.Valheim, "Humanoid", "StartAttack", Scope.Instance, "bool", new[] { "Character", "bool" }, Required);
 
         internal static readonly MethodDependency Push = Declare.Method("surface.push",
-            "Observe the magnitude of a received impulse before locomotion dissipates it.", Assemblies.Valheim, "Character", "ApplyPushback", Scope.Instance, "void", new[] { "UnityEngine.Vector3", "float" }, Required);
+            "Observe the magnitude of a received impulse before locomotion dissipates it, and scale the local player's pushback by held knockback factors.",
+            Assemblies.Valheim, "Character", "ApplyPushback", Scope.Instance, "void", new[] { "UnityEngine.Vector3", "float" },
+            new[] { Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.PlayerKnockback) });
 
         internal static readonly FieldDependency PushVelocity = Declare.Field("surface.push-velocity", "Read received knockback in metres per second.", Assemblies.Valheim, "Character", "m_pushForce", Scope.Instance, "UnityEngine.Vector3", Required);
     }

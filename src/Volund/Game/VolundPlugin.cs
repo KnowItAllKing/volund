@@ -119,6 +119,7 @@ namespace Volund.Game
                 ServiceStates.Fault(ServiceNames.TestInput, "installing the test-input service", e);
             }
             PlayerHoldsDriver.Install(headless);
+            MeleeReachDriver.Install(headless);
             if (!headless)
             {
                 ServiceGate.TryRun(ServiceNames.Growth, "installing native maturity clocks", Growth.Install);
@@ -155,6 +156,7 @@ namespace Volund.Game
             ServiceGate.TryRun(ServiceNames.DamageCredit, "publishing credit records", Health.FlushCredit);
             PlayerContacts.Observe();
             PlayerHoldsDriver.Observe();
+            MeleeReachDriver.Observe();
             MotionDriver.Watchdog();
             CreatureBodies.Sweep();
             try
@@ -210,6 +212,7 @@ namespace Volund.Game
             TraversalFrame.Shutdown();
             PlayerContacts.Shutdown();
             PlayerHoldsDriver.Shutdown();
+            MeleeReachDriver.Shutdown();
             Items.Shutdown();
             Health.Shutdown();
             RecordService.Stop();

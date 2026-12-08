@@ -38,6 +38,12 @@ namespace Volund
         /// <summary>Speed factors on the local player's native jog and sprint speed.</summary>
         public const string PlayerSpeed = "player-speed";
 
+        /// <summary>Knockback factors on the pushback the local player receives.</summary>
+        public const string PlayerKnockback = "player-knockback";
+
+        /// <summary>Reach factors on the local player's melee swings, per kind of weapon.</summary>
+        public const string MeleeReach = "melee-reach";
+
         /// <summary>The low-slide pose, the crouch-key claim and the native crouch latch of the local player.</summary>
         public const string PlayerPose = "player-pose";
 

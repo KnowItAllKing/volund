@@ -36,6 +36,35 @@ public class PeerAdmissionWiringTests
         Assert.True(admitted < addAt, $"an admitted number must reach connected.Add, but lands at {admitted}");
         Assert.DoesNotContain(code.Skip(admitted).Take(addAt - admitted),
             i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch or FlowControl.Return or FlowControl.Throw);
+
+        var skips = code.Take(admitsAt)
+            .SelectMany(i => BranchWalk.Targets(code, i).Select(target => (At: code.IndexOf(i), Target: target)))
+            .SelectMany(b => new[] { false, true }.Select(top => (b.At, Lands: BranchWalk.Land(code, b.Target, top))))
+            .Where(b => b.Lands > admitsAt && b.Lands <= addAt)
+            .ToList();
+        Assert.True(skips.Count == 0, "no branch before Admits may land between Admits and connected.Add, but " +
+            string.Join(", ", skips.Select(b => $"the branch at {b.At} lands at {b.Lands}")));
+    }
+
+    [Fact]
+    public void TickStoresTheLocalNumberBeforeTheServerNumberOnEveryPath()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var code = BranchWalk.WithoutNops(dll.GetType("Volund.Game.PeerNetwork").Methods.Single(m => m.Name == "Tick"));
+
+        int localAt = code.IndexOf(Assert.Single(code, i => Describe(i) == "stfld PeerProtocol.Local"));
+        Assert.Equal(new[] { "ldarg.0", "ldfld PeerNetwork.Protocol", "call BodyPeers::get_Local" },
+            code.Skip(localAt - 3).Take(3).Select(Describe));
+        int numberAt = code.IndexOf(Assert.Single(code, i => Describe(i) == "callvirt PeerProtocol::ServerNumber"));
+        int serverAt = code.IndexOf(Assert.Single(code, i => Describe(i) == "stfld PeerProtocol.Server"));
+        Assert.True(localAt < numberAt && numberAt < serverAt,
+            $"Local must be stored before ServerNumber is asked and Server is stored, but they are at {localAt}, {numberAt} and {serverAt}");
+
+        Assert.DoesNotContain(code.Skip(localAt).Take(serverAt - localAt + 1),
+            i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch or FlowControl.Return or FlowControl.Throw);
+        var into = code.Where(i => BranchWalk.Targets(code, i).Any(target => target > localAt && target <= serverAt)).ToList();
+        Assert.True(into.Count == 0, "no branch may land after the Local store and reach the Server store, but " +
+            string.Join(", ", into.Select(i => $"the branch at {code.IndexOf(i)} does")));
     }
 
     [Fact]

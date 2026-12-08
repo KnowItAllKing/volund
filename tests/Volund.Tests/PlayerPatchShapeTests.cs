@@ -54,6 +54,51 @@ public class PlayerPatchShapeTests
     }
 
     [Fact]
+    public void ThePushbackPrefixIsInstalledOnlyWhileTheServiceIsUsable()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var install = dll.GetType("Volund.Game.PlayerHoldsDriver").Methods.Single(m => m.Name == "InstallKnockback");
+        var code = BranchWalk.WithoutNops(install);
+        string[] guard = RegistryTests.Configuration == "Debug"
+            ? ["volatile.", "ldsfld PlayerHoldsDriver.s_knockbackUsable", "ldc.i4.0", "ceq", "stloc.0", "ldloc.0", "brfalse 8", "br 21"]
+            : ["volatile.", "ldsfld PlayerHoldsDriver.s_knockbackUsable", "brtrue 4", "ret"];
+        string[] hook = ["ldsfld ServiceCatalog.PlayerKnockback", "ldsfld TraversalDependencies.Push", "ldtoken PlayerHoldsDriver",
+            "call Type::GetTypeFromHandle", "ldstr \"PushbackPrefix\"", "ldnull", "ldnull", "call AccessTools::Method", "ldc.i4 400", "call Hooks::Prefix",
+            "ldnull", "cgt.un", "stsfld PlayerHoldsDriver.s_knockbackHooked", "ret"];
+        Assert.Equal(guard.Concat(hook), code.Select(i => Describe(i, code)));
+        Assert.Empty(install.Body.ExceptionHandlers);
+    }
+
+    [Fact]
+    public void TheKnockbackHookIsInstalledInItsOwnCatchUnlessHeadless()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var install = dll.GetType("Volund.Game.PlayerHoldsDriver").Methods.Single(m => m.Name == "Install");
+        var code = BranchWalk.WithoutNops(install);
+        int at = code.IndexOf(Assert.Single(code, i => Describe(i, code) == "call PlayerHoldsDriver::InstallKnockback"));
+
+        string[] guarded = RegistryTests.Configuration == "Debug"
+            ? ["call PlayerHoldsDriver::InstallKnockback", "leave 59", "stloc.2", "ldstr \"installing the player knockback hook\"", "ldloc.2",
+               "call PlayerHoldsDriver::FaultKnockback", "leave 59"]
+            : ["call PlayerHoldsDriver::InstallKnockback", "leave 57", "stloc.1", "ldstr \"installing the player knockback hook\"", "ldloc.1",
+               "call PlayerHoldsDriver::FaultKnockback", "leave 57"];
+        Assert.Equal(guarded, code.Skip(at).Take(guarded.Length).Select(i => Describe(i, code)));
+        var handler = Assert.Single(install.Body.ExceptionHandlers, h => BranchWalk.Index(code, h.TryStart) == at);
+        Assert.Equal(ExceptionHandlerType.Catch, handler.HandlerType);
+        Assert.Equal("System.Exception", handler.CatchType.FullName);
+        Assert.Equal(at + 2, BranchWalk.Index(code, handler.HandlerStart));
+        Assert.Equal(at + guarded.Length, BranchWalk.Index(code, handler.HandlerEnd));
+
+        var exit = Assert.Single(code.Take(at), i => i.OpCode.FlowControl is FlowControl.Return or FlowControl.Throw ||
+            BranchWalk.Targets(code, i).Any(target => target > at));
+        string[] headless = RegistryTests.Configuration == "Debug"
+            ? ["ldarg.0", "stloc.0", "ldloc.0", "brfalse 45", "br 68"]
+            : ["ldarg.0", "brfalse 43", "ret"];
+        Assert.Equal(headless, code.Skip(code.IndexOf(exit) - headless.Length + 1).Take(headless.Length).Select(i => Describe(i, code)));
+        Assert.Equal("ret", Describe(code[^1], code));
+    }
+
+    [Fact]
     public void TheStartPostfixMultipliesTheRangeOfALocalMeleeSwingOfAHeldKind()
     {
         using var dll = CallbackDisciplineTests.Volund();
@@ -118,6 +163,59 @@ public class PlayerPatchShapeTests
                 "call Hooks::Postfix" },
             code.Skip(at - 10).Take(11).Select(i => Describe(i, code)));
         Assert.Equal("priority", ((MethodReference)call.Operand).Parameters[3].Name);
+    }
+
+    [Fact]
+    public void TheStartPostfixIsInstalledOnlyOnAClientWhileTheServiceIsUsable()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var install = dll.GetType("Volund.Game.MeleeReachDriver").Methods.Single(m => m.Name == "Install");
+        var code = BranchWalk.WithoutNops(install);
+        string[] status = ["ldc.i4.0", "dup", "stsfld MeleeReachDriver.s_hooked", "stsfld MeleeReachDriver.s_closed",
+            "ldsfld <>O.<0>__OnStatus", "dup", "brtrue 13", "pop", "ldnull", "ldftn MeleeReachDriver::OnStatus", "newobj Action`1::.ctor", "dup",
+            "stsfld <>O.<0>__OnStatus", "call ServiceStates::remove_Changed",
+            "ldsfld <>O.<0>__OnStatus", "dup", "brtrue 23", "pop", "ldnull", "ldftn MeleeReachDriver::OnStatus", "newobj Action`1::.ctor", "dup",
+            "stsfld <>O.<0>__OnStatus", "call ServiceStates::add_Changed",
+            "ldstr \"melee-reach\"", "call Api::IsUsable", "volatile.", "stsfld MeleeReachDriver.s_usable"];
+        string[] guard = RegistryTests.Configuration == "Debug"
+            ? ["ldarg.0", "brtrue 35", "volatile.", "ldsfld MeleeReachDriver.s_usable", "ldc.i4.0", "ceq", "br 36", "ldc.i4.1", "stloc.0", "ldloc.0",
+               "brfalse 40", "br 60"]
+            : ["ldarg.0", "brtrue 33", "volatile.", "ldsfld MeleeReachDriver.s_usable", "brtrue 34", "ret"];
+        string[] hook = ["ldsfld ServiceCatalog.MeleeReach", "ldsfld PlayerDependencies.AttackStart", "ldtoken MeleeReachDriver",
+            "call Type::GetTypeFromHandle", "ldstr \"StartPostfix\"", "ldnull", "ldnull", "call AccessTools::Method", "ldc.i4.0", "ldnull",
+            "call Hooks::Postfix", "ldnull", "cgt.un", "stsfld MeleeReachDriver.s_hooked"];
+        string[] fault = RegistryTests.Configuration == "Debug"
+            ? ["leave 60", "stloc.1", "ldstr \"installing the melee reach hook\"", "ldloc.1", "call MeleeReachDriver::Fault", "leave 60", "ret"]
+            : ["leave 54", "stloc.0", "ldstr \"installing the melee reach hook\"", "ldloc.0", "call MeleeReachDriver::Fault", "leave 54", "ret"];
+        Assert.Equal(status.Concat(guard).Concat(hook).Concat(fault), code.Select(i => Describe(i, code)));
+
+        var handler = Assert.Single(install.Body.ExceptionHandlers);
+        Assert.Equal(ExceptionHandlerType.Catch, handler.HandlerType);
+        Assert.Equal("System.Exception", handler.CatchType.FullName);
+        Assert.Equal(status.Length + guard.Length, BranchWalk.Index(code, handler.TryStart));
+        Assert.Equal(status.Length + guard.Length + hook.Length + 1, BranchWalk.Index(code, handler.HandlerStart));
+        Assert.Equal(code.Count - 1, BranchWalk.Index(code, handler.HandlerEnd));
+    }
+
+    [Fact]
+    public void BothPlayerDriversAreInstalledWithTheHeadlessFlag()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var code = BranchWalk.WithoutNops(dll.GetType("Volund.Game.VolundPlugin").Methods.Single(m => m.Name == "InstallServices"));
+        int batchAt = code.IndexOf(Assert.Single(code, i => Describe(i, code) == "call Application::get_isBatchMode"));
+        var flag = code[batchAt + 1];
+        Assert.StartsWith("stloc", flag.OpCode.Name);
+        int headless = BranchWalk.Local(flag);
+        Assert.Single(code, i => i.OpCode.Name.StartsWith("stloc") && BranchWalk.Local(i) == headless);
+
+        foreach (string driver in new[] { "PlayerHoldsDriver", "MeleeReachDriver" })
+        {
+            var call = Assert.Single(code, i => Describe(i, code) == $"call {driver}::Install");
+            var load = code[code.IndexOf(call) - 1];
+            Assert.True(load.OpCode.Name.StartsWith("ldloc") && !load.OpCode.Name.StartsWith("ldloca") && BranchWalk.Local(load) == headless,
+                $"{driver}.Install must take the headless flag, but takes {Describe(load, code)}");
+            Assert.Equal("headless", Assert.Single(((MethodReference)call.Operand).Parameters).Name);
+        }
     }
 
     internal static string Describe(Instruction i, List<Instruction> code) => i.Operand switch

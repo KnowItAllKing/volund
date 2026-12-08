@@ -46,7 +46,14 @@ internal static class BranchWalk
         return at;
     }
 
-    private static int Local(Instruction i) => i.OpCode.Code switch
+    internal static IEnumerable<int> Targets(List<Instruction> code, Instruction i) => i.Operand switch
+    {
+        Instruction target => [Index(code, target)],
+        Instruction[] targets => targets.Select(t => Index(code, t)),
+        _ => [],
+    };
+
+    internal static int Local(Instruction i) => i.OpCode.Code switch
     {
         Code.Stloc_0 or Code.Ldloc_0 => 0,
         Code.Stloc_1 or Code.Ldloc_1 => 1,

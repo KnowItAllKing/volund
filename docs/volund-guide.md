@@ -430,6 +430,18 @@ Call `PlayerKnockback.Hold(player, source, factor)` to scale the pushback the lo
 - Volund ends the handle (populating `EndReason`) if the local player changes or disappears, if the `player-knockback` service faults, or during shutdown. Dispose it when your effect ends.
 - Read the active multiplier with `PlayerKnockback.Factor(player)`. Off-game, `PlayerHoldsKit.HoldKnockback`, `KnockbackFactor` and `Pushback` give the same composition.
 
+### Melee reach factors
+
+Call `MeleeReach.Hold(player, weapon, source, factor)` to scale the range of the local player's melee swings with a kind of weapon while the returned `ReachHandle` is active:
+
+- The kind is the weapon's shared data, `m_shared`: the factor covers every item of that kind the player swings. Volund never writes the shared data.
+- Each swing works on its own copy of the attack. Volund multiplies that copy's `m_attackRange` when the swing starts, for horizontal and vertical attacks only. Area attacks and projectile spawn points keep the native range. On such a swing, everything that reads the copy's range moves with the factor: the hit, a spawned piece's placement, the harvest point and the snow-shovel point.
+- A change of `Factor` applies from the next swing. A swing already started keeps its range.
+- Factors are refused, multiplied and clamped as for speed, per kind: non-finite or negative values are refused, several handles on one kind multiply, and the product is clamped to `[0, 4]`. They are not suspended while a motion lease controls the player.
+- Volund's change runs last among the patches on `Attack.Start`, so it multiplies any change another mod made to the range before it. A mod that sets the range in a later patch replaces the factor.
+- Volund ends the handle (populating `EndReason`) if the local player changes or disappears, if the `melee-reach` service faults, or during shutdown. Dispose it when your effect ends.
+- Read the active multiplier with `MeleeReach.Factor(player, weapon)`. Off-game, `PlayerHoldsKit.HoldReach`, `ReachFactor` and `SwingRange` give the same composition.
+
 ### Low-slide pose, crouch, sneak, and jump holds
 
 `MotionPose.LowSlide` is a `Drive` pose for sliding along the ground in a low crouch:
@@ -999,7 +1011,7 @@ For test runs only. Never call `TestOutages` from a shipped mod: with the argume
 - **Body holds and owner requests** start afresh. Scopes and handlers from before the outage are gone. Each open hold ticket got its outcome, `OperationEnded` heard each server operation end, and each owner request ticket got its answer or its end. A handler hears nothing. Register them again. Gates from `Health.AcceptCredit` are not handlers and carry over to the fresh start.
 - **Server records** dispose every record scope when a Volund update runs while the service is unusable. Dispose yours and register again. `WorldKeys.Protect` registrations are not scopes. They stay, and Volund enforces them throughout.
 - **The peer channel** keeps its channels open. While it is out, sends return `SendResult.Unavailable` and frames that arrive are lost without notice. Frames it kept for sending were dropped with `KeptDropReason.Unavailable` and are never sent later. Connections that joined or left during the outage reach `Peers.Joined` and `Peers.Left` at the first update after it.
-- **Player speed, knockback and pose holds, motion leases and body leases** end and stay ended. Take them again.
+- **Player speed, knockback, reach and pose holds, motion leases and body leases** end and stay ended. Take them again.
 - **The world clock** keeps its subscriptions and sleep limits. A sleep skip during the outage runs without limits. If a Volund update ran during the outage, `ReadyChanged` subscribers hear `false` and then `true`. No `Jumped` covers a time change made in the gap.
 - **Other services** keep their registrations and resume. Nothing tells the holder they paused: `WindSource.IsActive` and `TraversalFrame.IsActive` stay true throughout.
 
@@ -1022,6 +1034,7 @@ The table below gives each handle. An outage of the peer channel also stops serv
 | `PlayerContacts.Watch` | player-contacts | Kept, no callbacks. | Works again. | Nothing. |
 | `PlayerSpeed.Hold` → `SpeedHandle`, `PlayerPose.ClaimCrouch` → `CrouchClaim`, `PlayerPose.SuppressSneak` and `ClaimJump` → `PoseHold` | player-speed, player-pose | Ended when the status notice is delivered. | Take again. | `IsActive` false, `EndReason` `HoldEnd.ServiceFault`. No callback. |
 | `PlayerKnockback.Hold` → `KnockbackHandle` | player-knockback | Ended when the status notice is delivered. Pushback takes the game's own force. | Take again. | `IsActive` false, `EndReason` `HoldEnd.ServiceFault`. No callback. |
+| `MeleeReach.Hold` → `ReachHandle` | melee-reach | Ended when the status notice is delivered. Swings take the game's own range. | Take again. | `IsActive` false, `EndReason` `HoldEnd.ServiceFault`. No callback. |
 | `PlayerMotion.Start`, `TryStart` → `MotionLease` | motion | Ended when the status notice is delivered. | Take again. | `ended` with `MotionEnd.Faulted`. |
 | `PlayerMotion.AddGate` → `MotionGate` | motion | Kept. | Works again. | Nothing. |
 | `CreatureBodies.Claim`, `LooseBodies.Claim` → `BodyLease` | bodies, loose-bodies | Ended at the next check, at most one physics step or update later. | Take again. | `ended` with `MotionEnd.Faulted`, as is a lease whose provider faults. `OwnershipLost` means another machine owns the body or it is gone, never an outage or a fault. |

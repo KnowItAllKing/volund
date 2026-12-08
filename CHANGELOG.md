@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `PlayerKnockback.Hold(player, source, factor)` returns a `KnockbackHandle` that scales the pushback the local player receives: hits, an area's push and the player's own weapon recoil. Factors multiply, clamped to [0, 4], and are not suspended under a motion lease. New service `player-knockback`.
+- `PlayerKnockback.Factor(player)` reads the product of the knockback factors held on the player (1 with none).
+- Testing kit: `PlayerHoldsKit.HoldKnockback`, `KnockbackFactor` and `Pushback` compose knockback factors off-game.
+
 ## 0.7.3 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven, in a game and off-game. 0.7.3 adds one damage stage, the type `DamageSplit`, `DamageCause.Split` and `DamageCause.WithSplit`, and the kit's `HealthKit.SplitHit`. It changes no message format, channel, record or hello.

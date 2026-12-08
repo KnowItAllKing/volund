@@ -1,6 +1,6 @@
 # Release gates: the services together
 
-Each service has its own in-game gate document: [peer channel](peer-channel-gates.md), [owner requests](owner-requests-gates.md), [world clock](world-clock-gates.md), [damage credit and health floors](health-credit-gate.md), [server records](server-records-gates.md), [body holds](body-holds-gates.md) and [loose bodies and standing routes](bodies-gates.md). The boot checks are in [releasing.md](releasing.md). This document adds the scenarios that only make sense with every service installed at once, and lists the smallest set of scenarios that must pass before a release is tagged.
+Each service has its own in-game gate document: [peer channel](peer-channel-gates.md), [owner requests](owner-requests-gates.md), [world clock](world-clock-gates.md), [damage credit and health floors](health-credit-gate.md), [server records](server-records-gates.md), [body holds](body-holds-gates.md) and [loose bodies and standing routes](bodies-gates.md). The boot checks are in [releasing.md](releasing.md). This document adds the scenarios that only make sense with every service installed at once and the rows of services without a gate document of their own, and lists the smallest set of scenarios that must pass before a release is tagged.
 
 Rules for every run:
 - Valheim 1.0.32, both builds: a dedicated server and one client (`DS+1`), or single player or a listen host (`SP`).
@@ -35,6 +35,11 @@ Rules for every run:
    - The outstanding owner request answers once with `Unavailable`. The held body stops moving under the hold within `ConfirmSeconds` (2 seconds at the defaults). New `ServerRecords.Register`, `BodyHolds.Register` and `OwnerRequests.Handle` calls throw `ServiceUnavailableException` naming the dependency.
    - In a third run the test plugin forces a fault in health floor selection instead. `health` becomes `Degraded` with failure `health.floor`, `Health.Floor` throws `InvalidOperationException`, and an ordinary hit, `Health.TryHeal` and a damage rule registered with `Health.Intercept` behave as without floors. The log has one line naming `health.floor`.
 
+4. **`player.knockback`** (`SP`, host only)
+   - The local player takes the same scripted hit (no damage, `m_pushForce` 40) with no handle, with a `PlayerKnockback` factor of 0 and with a factor of 2. After each hit the row reads the magnitude of the player's `m_pushForce`, as `surface.push-velocity` does. Factor 0 leaves 0, factor 2 leaves twice the control within 0.1%, and after the release the control's value returns.
+   - The player's own recoil, the call `Attack.OnAttackTrigger` makes for a weapon's `m_recoilPushback` (`ApplyPushback(-forward, force)`, Attack.cs:646), pushes the player with no handle and leaves 0 at factor 0.
+   - No Volund warning or error.
+
 ## The smallest set before release
 
 For 0.7.0, every runnable row in this set must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
@@ -49,6 +54,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Server records | `records.local`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
 | Loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam` |
+| Player holds | `player.knockback` |
 
 ### Not proven in a game for 0.7.0
 

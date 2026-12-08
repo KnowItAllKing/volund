@@ -203,7 +203,7 @@ Nobody has run the scenarios on a Mac. The same markers apply.
 
 | Needs | Scenarios |
 | --- | --- |
-| Single player only | The local rows of each group: `volund.selfcheck.*`, `volund.bodies.*`, `volund.clock.*` except `clock.ready`, `volund.channel.local`, `volund.owner-request.local`, `volund.records.local*`, `volund.latch.local`, `volund.holds.local.*`, `volund.credit.*` and `volund.health.floor.paths` and `volund.player.*`, except the rows listed further down. The self-check and credit rows also run as a client of a server. |
+| Single player only | The local rows of each group: `volund.selfcheck.*`, `volund.bodies.*`, `volund.clock.*` except `clock.ready`, `volund.channel.local`, `volund.owner-request.local`, `volund.records.local*`, `volund.latch.local`, `volund.holds.local.*`, `volund.credit.*`, `volund.health.floor.paths` and `volund.player.*`, except the rows listed further down. The self-check and credit rows also run as a client of a server. |
 | The game started with `--volund-test-outages` | `volund.holds.local.outage-restart`, `volund.holds.local.bodies-outage-faulted`, `volund.owner-request.local-outage`, `volund.items.equip-completion-outage`, `volund.health.floor.callbacks`, `volund.credit.outage-unchanged`. They need the argument. A selector picks an explicit-only row only by its exact name or by its own group, never on `all`. |
 | A dedicated server and one client | Every `volund.server.*` row. Some restart the server mid-run. `volund.server.records.crash` also needs a throwaway server world and skips on any other. |
 | A dedicated server without Volund | `volund.server.clock.vanilla` and `volund.credit.vanilla-server`. Both skip anywhere else. |

@@ -19,8 +19,9 @@ namespace Volund
     {
         /// <summary>
         /// Holds <paramref name="factor"/> on swings of <paramref name="weapon"/>'s kind by the local player. Null when the
-        /// service is not usable or shut down, the player is not the local player, the weapon is null, the source is
-        /// invalid, the factor is not finite and non-negative, or the call comes from inside a Volund callback.
+        /// service is not usable or shut down, the player is not the local player, the weapon or its shared data is null,
+        /// the source is invalid, the factor is not finite and non-negative, or the call comes from inside a Volund
+        /// callback.
         /// </summary>
         public static ReachHandle Hold(Player player, ItemDrop.ItemData weapon, Source source, float factor) =>
             Game.MeleeReachDriver.Hold(player, weapon, source, factor);

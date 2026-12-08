@@ -9,6 +9,10 @@
 - Testing kit: `PlayerHoldsKit.HoldKnockback`, `KnockbackFactor` and `Pushback` compose knockback factors off-game.
 - `MeleeReach.Hold(player, weapon, source, factor)` returns a `ReachHandle` that multiplies the range of the local player's horizontal and vertical swings with items of the weapon's kind (its shared data), clamped to [0, 4]; `MeleeReach.Factor(player, weapon)` reads it, and the kit's `PlayerHoldsKit.HoldReach`, `ReachFactor` and `SwingRange` compose it off-game. New service `melee-reach` and registry entries `attack.start`, `attack.range` and `attack.type` (472).
 
+### Changed for existing consumers
+
+- A peer link announced under this machine's own peer number is now refused, with at most one warning per number per world. A client whose server announces the client's own number never counts itself the server (`Peers.IsServer` is false), and no frame from that link reaches a channel.
+
 ## 0.7.3 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven, in a game and off-game. 0.7.3 adds one damage stage, the type `DamageSplit`, `DamageCause.Split` and `DamageCause.WithSplit`, and the kit's `HealthKit.SplitHit`. It changes no message format, channel, record or hello.

@@ -251,7 +251,7 @@ namespace Volund.Game
             {
                 Protocol.Local = BodyPeers.Local;
                 bool isServer = server.Call(world);
-                Protocol.Server = BodyPeers.Server(world, isServer);
+                Protocol.Server = Protocol.ServerNumber(BodyPeers.Server(world, isServer), isServer);
                 var list = peers.Call(world);
                 departed.Clear();
                 foreach (var pair in connected)

@@ -35,6 +35,41 @@ public class PeerAdmissionWiringTests
             i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch or FlowControl.Return or FlowControl.Throw);
     }
 
+    [Fact]
+    public void TickStoresTheServerNumberThroughServerNumberBeforeThePeerLoop()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var tick = dll.GetType("Volund.Game.PeerNetwork").Methods.Single(m => m.Name == "Tick");
+        var code = BranchWalk.WithoutNops(tick);
+
+        int serverAt = code.IndexOf(Assert.Single(code, i => Describe(i) == "ldfld PeerNetwork.server"));
+        var flag = code.Skip(serverAt).First(i => i.OpCode.FlowControl == FlowControl.Next && i.OpCode.Name.StartsWith("stloc"));
+        string load = "ldloc " + LocalIndex(flag);
+
+        var store = Assert.Single(code, i => Describe(i) == "stfld PeerProtocol.Server");
+        int storeAt = code.IndexOf(store);
+        Assert.Equal(new[]
+        {
+            "ldarg.0", "ldfld PeerNetwork.Protocol", "ldarg.0", "ldfld PeerNetwork.Protocol", "ldarg.0", "ldfld PeerNetwork.world",
+            load, "call BodyPeers::Server", load, "callvirt PeerProtocol::ServerNumber", "stfld PeerProtocol.Server",
+        }, code.Skip(storeAt - 10).Take(11).Select(i => i.OpCode.Name.StartsWith("ldloc") ? "ldloc " + LocalIndex(i) : Describe(i)));
+        Assert.Single(code, i => Describe(i) == "call BodyPeers::Server");
+        Assert.True(code.IndexOf(flag) < storeAt, "the server flag must be read before the store");
+
+        int peersAt = code.IndexOf(Assert.Single(code, i => Describe(i) == "ldfld PeerNetwork.peers"));
+        int admitsAt = code.IndexOf(Assert.Single(code, i => Describe(i) == "callvirt PeerProtocol::Admits"));
+        Assert.True(storeAt < peersAt && peersAt < admitsAt, "the server number must be stored before the peer loop");
+    }
+
+    private static int LocalIndex(Instruction i) => i.OpCode.Code switch
+    {
+        Code.Stloc_0 or Code.Ldloc_0 => 0,
+        Code.Stloc_1 or Code.Ldloc_1 => 1,
+        Code.Stloc_2 or Code.Ldloc_2 => 2,
+        Code.Stloc_3 or Code.Ldloc_3 => 3,
+        _ => ((VariableDefinition)i.Operand).Index,
+    };
+
     private static string Describe(Instruction i) => i.Operand switch
     {
         FieldReference f => $"{i.OpCode} {f.DeclaringType.Name}.{f.Name}",

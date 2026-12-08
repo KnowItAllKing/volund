@@ -435,6 +435,8 @@ namespace Volund.Net
             return false;
         }
 
+        internal long ServerNumber(long announced, bool isServer) => isServer || Admits(announced) ? announced : 0;
+
         internal void Connect(long peer)
         {
             if (!Admits(peer)) return;

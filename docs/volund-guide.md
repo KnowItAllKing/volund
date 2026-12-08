@@ -420,6 +420,16 @@ Call `PlayerSpeed.Hold(player, source, factor)` to multiply the local player's n
 - While any motion lease controls the player (`PlayerMotion.Controls`), all speed factors are suspended and the effective factor reads `1`—even if the lease holder returns `MotionCommand.Walk`. Handles stay active and resume automatically once the lease ends.
 - Read the active multiplier with `PlayerSpeed.Factor(player)`. `Volund.Testing`'s `PlayerHoldsKit` implements the same composition off-game.
 
+### Player knockback factors
+
+Call `PlayerKnockback.Hold(player, source, factor)` to scale the pushback the local player receives while the returned `KnockbackHandle` is active:
+
+- The factor multiplies the force of every pushback that reaches `Character.ApplyPushback(Vector3, float)` for the local player: a hit, an area effect's push and the player's own weapon recoil. The game then applies its own equipment and mass scaling, and keeps the larger of the current push and the new one. A blocked hit is scaled after the block has lowered its force.
+- A factor of 0 cancels the push. Factors are refused, multiplied and clamped as for speed: non-finite or negative values are refused, several handles multiply, and the product is clamped to `[0, 4]`.
+- Unlike speed factors, knockback factors are not suspended while a motion lease controls the player.
+- Volund ends the handle (populating `EndReason`) if the local player changes or disappears, if the `player-knockback` service faults, or during shutdown. Dispose it when your effect ends.
+- Read the active multiplier with `PlayerKnockback.Factor(player)`. Off-game, `PlayerHoldsKit.HoldKnockback`, `KnockbackFactor` and `Pushback` give the same composition.
+
 ### Low-slide pose, crouch, sneak, and jump holds
 
 `MotionPose.LowSlide` is a `Drive` pose for sliding along the ground in a low crouch:
@@ -989,7 +999,7 @@ For test runs only. Never call `TestOutages` from a shipped mod: with the argume
 - **Body holds and owner requests** start afresh. Scopes and handlers from before the outage are gone. Each open hold ticket got its outcome, `OperationEnded` heard each server operation end, and each owner request ticket got its answer or its end. A handler hears nothing. Register them again. Gates from `Health.AcceptCredit` are not handlers and carry over to the fresh start.
 - **Server records** dispose every record scope when a Volund update runs while the service is unusable. Dispose yours and register again. `WorldKeys.Protect` registrations are not scopes. They stay, and Volund enforces them throughout.
 - **The peer channel** keeps its channels open. While it is out, sends return `SendResult.Unavailable` and frames that arrive are lost without notice. Frames it kept for sending were dropped with `KeptDropReason.Unavailable` and are never sent later. Connections that joined or left during the outage reach `Peers.Joined` and `Peers.Left` at the first update after it.
-- **Player speed and pose holds, motion leases and body leases** end and stay ended. Take them again.
+- **Player speed, knockback and pose holds, motion leases and body leases** end and stay ended. Take them again.
 - **The world clock** keeps its subscriptions and sleep limits. A sleep skip during the outage runs without limits. If a Volund update ran during the outage, `ReadyChanged` subscribers hear `false` and then `true`. No `Jumped` covers a time change made in the gap.
 - **Other services** keep their registrations and resume. Nothing tells the holder they paused: `WindSource.IsActive` and `TraversalFrame.IsActive` stay true throughout.
 
@@ -1011,6 +1021,7 @@ The table below gives each handle. An outage of the peer channel also stops serv
 | `Kills.Reported`, `Kills.Credited` | damage-credit | Kept and not raised. The server drops reports older than five seconds. A client holds up to 256 credit notices. | Work again. | Held notices arrive late, after the outage. |
 | `PlayerContacts.Watch` | player-contacts | Kept, no callbacks. | Works again. | Nothing. |
 | `PlayerSpeed.Hold` → `SpeedHandle`, `PlayerPose.ClaimCrouch` → `CrouchClaim`, `PlayerPose.SuppressSneak` and `ClaimJump` → `PoseHold` | player-speed, player-pose | Ended when the status notice is delivered. | Take again. | `IsActive` false, `EndReason` `HoldEnd.ServiceFault`. No callback. |
+| `PlayerKnockback.Hold` → `KnockbackHandle` | player-knockback | Ended when the status notice is delivered. Pushback takes the game's own force. | Take again. | `IsActive` false, `EndReason` `HoldEnd.ServiceFault`. No callback. |
 | `PlayerMotion.Start`, `TryStart` → `MotionLease` | motion | Ended when the status notice is delivered. | Take again. | `ended` with `MotionEnd.Faulted`. |
 | `PlayerMotion.AddGate` → `MotionGate` | motion | Kept. | Works again. | Nothing. |
 | `CreatureBodies.Claim`, `LooseBodies.Claim` → `BodyLease` | bodies, loose-bodies | Ended at the next check, at most one physics step or update later. | Take again. | `ended` with `MotionEnd.Faulted`, as is a lease whose provider faults. `OwnershipLost` means another machine owns the body or it is gone, never an outage or a fault. |

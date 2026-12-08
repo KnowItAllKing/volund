@@ -27,6 +27,8 @@ namespace Volund.Registry
 
         internal static readonly Service PlayerSpeed = new Service(ServiceNames.PlayerSpeed, "Speed factors on the local player's native jog and sprint speed.");
 
+        internal static readonly Service PlayerKnockback = new Service(ServiceNames.PlayerKnockback, "Knockback factors on the pushback the local player receives.");
+
         internal static readonly Service PlayerPose = new Service(ServiceNames.PlayerPose,
             "The low-slide pose (crouched, not sneaking), the crouch-key claim and the native crouch latch of the local player.");
 
@@ -52,7 +54,7 @@ namespace Volund.Registry
 
         internal static readonly Service WorldClock = new Service(ServiceNames.WorldClock, "World time, schedule inputs and server sleep limits.");
 
-        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, AdminListGuard, OwnerRequests, WorldClock, DamageCredit, ServerRecords, BodyHolds };
+        internal static IReadOnlyList<Service> All { get; } = new[] { Motion, Wind, TestInput, Diagnostics, Health, Items, Bodies, LooseBodies, EquipCompletion, PlayerContacts, PlayerSpeed, PlayerKnockback, PlayerPose, SurfaceFootprints, OrientedPresentation, TraversalInput, Growth, PeerChannel, AdminListGuard, OwnerRequests, WorldClock, DamageCredit, ServerRecords, BodyHolds };
 
         internal static IReadOnlyList<ServiceLink> Links { get; } = new[]
         {

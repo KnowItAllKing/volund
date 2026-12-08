@@ -211,5 +211,75 @@ namespace Volund.Testing.Tests
             Assert.Equal(HoldEnd.ServiceFault, jump.EndReason);
             Assert.Null(kit.ClaimCrouch(A));
         }
+
+        [Fact]
+        public void KnockbackFactorsMultiplyAreClampedAndIgnoreALease()
+        {
+            var kit = new PlayerHoldsKit();
+            Assert.Equal(1f, kit.KnockbackFactor);
+            Assert.Equal(30f, kit.Pushback(30f));
+            using var a = kit.HoldKnockback(A, 1.6f);
+            using var b = kit.HoldKnockback(B, 1.5f);
+            Assert.Equal(2.4f, kit.KnockbackFactor, 4);
+            Assert.Equal(72f, kit.Pushback(30f), 3);
+            kit.LeaseHeld = true;
+            Assert.Equal(2.4f, kit.KnockbackFactor, 4);
+            Assert.Equal(1f, kit.Factor);
+            kit.LeaseHeld = false;
+            b.Factor = 10f;
+            Assert.Equal(4f, kit.KnockbackFactor);
+            a.Factor = 0f;
+            Assert.Equal(0f, kit.KnockbackFactor);
+            Assert.Equal(0f, kit.Pushback(30f));
+            using var speed = kit.Hold(C, 2f);
+            Assert.Equal(2f, kit.Factor);
+            Assert.Equal(0f, kit.KnockbackFactor);
+        }
+
+        [Theory]
+        [InlineData(float.NaN)]
+        [InlineData(float.PositiveInfinity)]
+        [InlineData(-0.5f)]
+        public void AnInvalidKnockbackFactorIsRefusedAndAnInvalidChangeIgnored(float bad)
+        {
+            var kit = new PlayerHoldsKit();
+            Assert.Null(kit.HoldKnockback(A, bad));
+            Assert.Null(kit.HoldKnockback(default, 2f));
+            using var h = kit.HoldKnockback(A, 2f);
+            h.Factor = bad;
+            Assert.Equal(2f, h.Factor);
+            Assert.Equal(2f, kit.KnockbackFactor);
+        }
+
+        [Fact]
+        public void EveryEndPathRestoresTheNativePushback()
+        {
+            var kit = new PlayerHoldsKit();
+            var released = kit.HoldKnockback(A, 2f);
+            released.Dispose();
+            released.Dispose();
+            Assert.Equal(HoldEnd.Released, released.EndReason);
+            Assert.False(released.IsActive);
+            released.Factor = 3f;
+            Assert.Equal(1f, kit.KnockbackFactor);
+
+            var changed = kit.HoldKnockback(A, 2f);
+            kit.ChangePlayer();
+            Assert.Equal(HoldEnd.PlayerChanged, changed.EndReason);
+            Assert.Equal(1f, kit.KnockbackFactor);
+
+            var faulted = kit.HoldKnockback(A, 2f);
+            kit.Fault();
+            Assert.Equal(HoldEnd.ServiceFault, faulted.EndReason);
+            Assert.Null(kit.HoldKnockback(A, 2f));
+            Assert.Equal(1f, kit.KnockbackFactor);
+
+            var kit2 = new PlayerHoldsKit();
+            var down = kit2.HoldKnockback(A, 2f);
+            kit2.Shutdown();
+            Assert.Equal(HoldEnd.Shutdown, down.EndReason);
+            Assert.Null(kit2.HoldKnockback(A, 2f));
+            Assert.Equal(1f, kit2.KnockbackFactor);
+        }
     }
 }

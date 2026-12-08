@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace Volund
 {
-    /// <summary>Why a speed handle, crouch claim or pose hold (<c>SuppressSneak</c>, <c>ClaimJump</c>) stopped applying.</summary>
+    /// <summary>Why a speed or knockback handle, crouch claim or pose hold (<c>SuppressSneak</c>, <c>ClaimJump</c>) stopped applying.</summary>
     public enum HoldEnd
     {
         /// <summary>The consumer disposed it.</summary>
@@ -11,7 +11,8 @@ namespace Volund
         /// <summary>The player it was taken on is gone or is no longer the local player (death, logout, respawn).</summary>
         PlayerChanged = 1,
         /// <summary>The service faulted or is out, for example in a test outage; the game's own behaviour applies again. A
-        /// player-pose outage ends crouch claims and pose holds; a player-speed outage ends speed handles.</summary>
+        /// player-pose outage ends crouch claims and pose holds; a player-speed outage ends speed handles; a player-knockback
+        /// outage ends knockback handles.</summary>
         ServiceFault = 2,
         /// <summary>Volund is shutting down.</summary>
         Shutdown = 3,

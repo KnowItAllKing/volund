@@ -149,7 +149,7 @@ namespace Volund.Registry.Dependencies
             "The local player: the only character this machine may control, push or feed test input to.",
             Game, "Player", "m_localPlayer", Scope.Static, "Player",
             new[] { Need.Optional(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.ServerRecords), Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind), Need.Required(ServiceCatalog.TestInput), Need.Optional(Diagnostics), Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.PlayerContacts),
-                Need.Required(ServiceCatalog.PlayerSpeed), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Optional(ServiceCatalog.WorldClock), Need.Required(ServiceCatalog.DamageCredit) });
+                Need.Required(ServiceCatalog.PlayerSpeed), Need.Required(ServiceCatalog.PlayerKnockback), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Optional(ServiceCatalog.WorldClock), Need.Required(ServiceCatalog.DamageCredit) });
 
         internal static readonly FieldDependency Body = Declare.Field("character.body",
             "The player's rigidbody: velocity, gravity and collision mode are written through it.",

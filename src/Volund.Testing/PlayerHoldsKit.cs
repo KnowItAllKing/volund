@@ -4,14 +4,15 @@ using Volund.Control;
 namespace Volund.Testing
 {
     /// <summary>
-    /// Off-game stand-in for <c>PlayerSpeed</c> and the holds of <c>PlayerPose</c> (crouch claim, sneak suppression, jump
-    /// claim) on one local player. The factor composition and the hold rules are Volund's own code (<c>SpeedFactors</c>,
-    /// <c>CrouchClaims</c>, <c>PlayerFlags</c>); the game's speed methods, its crouch toggle, the grounded state at a
-    /// press, a motion lease and the local-player change are scripted here.
+    /// Off-game stand-in for <c>PlayerSpeed</c>, <c>PlayerKnockback</c> and the holds of <c>PlayerPose</c> (crouch claim,
+    /// sneak suppression, jump claim) on one local player. The factor composition and the hold rules are Volund's own code
+    /// (<c>SpeedFactors</c>, <c>CrouchClaims</c>, <c>PlayerFlags</c>); the game's speed and pushback methods, its crouch
+    /// toggle, the grounded state at a press, a motion lease and the local-player change are scripted here.
     /// </summary>
     public sealed class PlayerHoldsKit
     {
         private readonly SpeedFactors _speeds = new SpeedFactors();
+        private readonly SpeedFactors _knockbacks = new SpeedFactors();
         private readonly CrouchClaims _claims = new CrouchClaims();
         private readonly PlayerFlags _sneaks = new PlayerFlags();
         private readonly PlayerFlags _jumps = new PlayerFlags();
@@ -44,6 +45,21 @@ namespace Volund.Testing
 
         /// <summary>The game's jog or sprint speed with the held factors applied (the postfix on its speed factor).</summary>
         public float Speed(float native) => native * Factor;
+
+        /// <summary>As <c>PlayerKnockback.Hold</c>. Null when unusable or the source or factor is invalid.</summary>
+        public KitKnockback HoldKnockback(Source source, float factor)
+        {
+            if (!Usable) return null;
+            var e = _knockbacks.Add(Player, source, factor);
+            return e == null ? null : new KitKnockback(_knockbacks, e);
+        }
+
+        /// <summary>As <c>PlayerKnockback.Factor</c>. A motion lease does not suspend it.</summary>
+        public float KnockbackFactor => Usable ? _knockbacks.Product(Player, false) : 1f;
+
+        /// <summary>The push force a pushback on the local player carries into the game's own scaling, with the held
+        /// knockback factors applied (the prefix on <c>Character.ApplyPushback</c>).</summary>
+        public float Pushback(float pushForce) => pushForce * KnockbackFactor;
 
         /// <summary>As <c>PlayerPose.ClaimCrouch</c>: clears the latch and reports whether it was set.</summary>
         public KitClaim ClaimCrouch(Source source)
@@ -91,6 +107,7 @@ namespace Volund.Testing
         {
             Player = new object();
             _speeds.EndOthers(Player);
+            _knockbacks.EndOthers(Player);
             _claims.EndOthers(Player);
             _sneaks.EndOthers(Player);
             _jumps.EndOthers(Player);
@@ -101,6 +118,7 @@ namespace Volund.Testing
         {
             Usable = false;
             _speeds.EndAll(HoldEnd.ServiceFault);
+            _knockbacks.EndAll(HoldEnd.ServiceFault);
             _claims.EndAll(HoldEnd.ServiceFault);
             _sneaks.EndAll(HoldEnd.ServiceFault);
             _jumps.EndAll(HoldEnd.ServiceFault);
@@ -112,6 +130,7 @@ namespace Volund.Testing
         {
             Usable = false;
             _speeds.EndAll(HoldEnd.Shutdown);
+            _knockbacks.EndAll(HoldEnd.Shutdown);
             _claims.EndAll(HoldEnd.Shutdown);
             _sneaks.EndAll(HoldEnd.Shutdown);
             _jumps.EndAll(HoldEnd.Shutdown);
@@ -129,6 +148,23 @@ namespace Volund.Testing
         /// <summary>Reason the handle ended, or null while active.</summary>
         public HoldEnd? EndReason => _e.Ended;
         /// <summary>Requested multiplier on native movement speed. Setting a negative or non-finite value, or setting it after
+        /// the handle ends, leaves the previous value.</summary>
+        public float Factor { get => _e.Factor; set => _set.Set(_e, value); }
+        /// <summary>Release this handle and stop applying its effect.</summary>
+        public void Dispose() => _set.End(_e, HoldEnd.Released);
+    }
+
+    /// <summary>The kit's knockback handle (mirrors <c>KnockbackHandle</c>).</summary>
+    public sealed class KitKnockback : IDisposable
+    {
+        private readonly SpeedFactors _set;
+        private readonly SpeedFactors.Entry _e;
+        internal KitKnockback(SpeedFactors set, SpeedFactors.Entry e) { _set = set; _e = e; }
+        /// <summary>Whether the handle can still affect the simulated player.</summary>
+        public bool IsActive => !_e.Ended.HasValue;
+        /// <summary>Reason the handle ended, or null while active.</summary>
+        public HoldEnd? EndReason => _e.Ended;
+        /// <summary>Requested multiplier on the pushback force. Setting a negative or non-finite value, or setting it after
         /// the handle ends, leaves the previous value.</summary>
         public float Factor { get => _e.Factor; set => _set.Set(_e, value); }
         /// <summary>Release this handle and stop applying its effect.</summary>

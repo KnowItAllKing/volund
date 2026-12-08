@@ -176,6 +176,7 @@ namespace Volund.Net
         private readonly Queue<(Channel Channel, bool Sent, KeptSendDrop Drop, KeptSendSent Done)> notices =
             new Queue<(Channel, bool, KeptSendDrop, KeptSendSent)>();
         private readonly HashSet<Channel> blockedChannels = new HashSet<Channel>();
+        private readonly HashSet<long> refused = new HashSet<long>();
         private int keptTotal;
         internal int KeptCount => keptTotal;
         internal int ChannelCount => registrations.Count;
@@ -426,8 +427,17 @@ namespace Volund.Net
 
         private bool Current(Channel channel) => channels.TryGetValue(channel.Key, out var c) && c == channel;
 
+        internal bool Admits(long peer)
+        {
+            if (peer == 0) return false;
+            if (peer != Local) return true;
+            if (refused.Add(peer)) Warn($"A remote link announces this machine's own number {peer}; the peer channel refuses it.");
+            return false;
+        }
+
         internal void Connect(long peer)
         {
+            if (!Admits(peer)) return;
             links.Add(peer, new Link { Generation = ++generation });
             Control(peer, Kind.Hello, version);
         }
@@ -454,6 +464,7 @@ namespace Volund.Net
                 changes.Enqueue((false, Handle(pair.Key, pair.Value.Generation)));
             foreach (var link in links.Values) DropLinkKept(link, KeptDropReason.SessionEnded);
             links.Clear(); ForgetMembership(); inbox.Clear();
+            refused.Clear();
             loopback = new Link();
             Local = Server = 0;
             session++;

@@ -270,7 +270,7 @@ namespace Volund.Game
                 {
                     if (!ready.Call(peer)) continue;
                     long number = id.Get(peer);
-                    if ((!isServer && number != Protocol.Server) || connected.ContainsKey(number)) continue;
+                    if ((!isServer && number != Protocol.Server) || connected.ContainsKey(number) || !Protocol.Admits(number)) continue;
                     var connection = rpc.Get(peer);
                     connected.Add(number, connection);
                     register(connection, Rpc, (actual, pkg) => ServiceGate.TryRun(ServiceNames.PeerChannel, "receiving frame", () =>

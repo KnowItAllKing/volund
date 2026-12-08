@@ -37,6 +37,47 @@ public class PeerSelfConnectionTests
     }
 
     [Fact]
+    public void ALinkWithTheLocalNumberIsRefusedWithOneWarningPerWorld()
+    {
+        var kit = new NetKit(1);
+        for (int i = 0; i < 4; i++) kit.Step();
+        kit.Step(1.01f);
+        Assert.Single(kit.Server.Ready);
+        var client = kit.Clients[0];
+        var protocol = client.Protocol;
+        int sends = kit.Trace.Count(t => t.From == client.Peer);
+        int warnings = OwnNumberWarnings(kit);
+
+        protocol.Connect(client.Peer);
+        Assert.False(protocol.HasLink(client.Peer));
+        Assert.Equal(sends, kit.Trace.Count(t => t.From == client.Peer));
+        Assert.Equal(warnings + 1, OwnNumberWarnings(kit));
+
+        kit.Step(1.01f);
+        protocol.Connect(client.Peer);
+        Assert.False(protocol.Admits(client.Peer));
+        Assert.False(protocol.HasLink(client.Peer));
+        Assert.Equal(warnings + 1, OwnNumberWarnings(kit));
+        Assert.Equal(0, protocol.SuppressedWarnings);
+
+        Assert.True(protocol.IsLocalHandle(protocol.Connection(client.Peer)));
+        Assert.True(protocol.Admits(kit.Server.Peer));
+        Assert.True(protocol.Admits(client.Peer + 100));
+        Assert.False(protocol.Admits(0));
+        Assert.Equal(new[] { kit.Server.Peer }, client.Ready);
+        Assert.Equal(warnings + 1, OwnNumberWarnings(kit));
+
+        protocol.Reset();
+        protocol.Local = client.Peer;
+        protocol.Server = kit.Server.Peer;
+        Assert.False(protocol.Admits(client.Peer));
+        Assert.Equal(warnings + 2, OwnNumberWarnings(kit));
+    }
+
+    private static int OwnNumberWarnings(NetKit kit) =>
+        kit.Trace.Count(t => t.Kind == "warning" && t.Data.Contains("this machine's own number"));
+
+    [Fact]
     public void ClientTryConnectionForSelfMatchesSendBeforeHandshakeAndAfterServerDisconnect()
     {
         var transport = new FakeTransport();

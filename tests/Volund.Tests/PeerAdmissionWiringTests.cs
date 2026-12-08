@@ -1,0 +1,45 @@
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+
+namespace Volund.Tests;
+
+public class PeerAdmissionWiringTests
+{
+    [Fact]
+    public void TickAsksAdmitsForTheNumberBeforeRegisteringItsLink()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var tick = dll.GetType("Volund.Game.PeerNetwork").Methods.Single(m => m.Name == "Tick");
+        var code = BranchWalk.WithoutNops(tick);
+
+        var add = Assert.Single(code, i => i.Operand is MethodReference m && m.Name == "Add" &&
+            m.DeclaringType.Name == "Dictionary`2" && Describe(code[code.IndexOf(i) - 4]) == "ldfld PeerNetwork.connected");
+        int addAt = code.IndexOf(add);
+        var number = (FieldReference)code[addAt - 2].Operand;
+        Assert.Equal("number", number.Name);
+        var holder = code[addAt - 3];
+
+        var admits = Assert.Single(code, i => Describe(i) == "callvirt PeerProtocol::Admits");
+        int admitsAt = code.IndexOf(admits);
+        Assert.True(admitsAt < addAt, "Admits must be asked before connected.Add");
+        Assert.Equal(new[] { "ldarg.0", "ldfld PeerNetwork.Protocol", Describe(holder), "ldfld " + number.DeclaringType.Name + ".number" },
+            code.Skip(admitsAt - 4).Take(4).Select(Describe));
+        var stored = Assert.Single(code, i => i.OpCode.Code == Code.Stfld && i.Operand is FieldReference f && f.FullName == number.FullName);
+        Assert.True(code.IndexOf(stored) < admitsAt, "Admits must read the number the loop stored");
+
+        int refused = BranchWalk.Land(code, admitsAt + 1, top: false);
+        Assert.True(refused > addAt, $"a refused number must skip connected.Add, but lands at {refused}");
+        int admitted = BranchWalk.Land(code, admitsAt + 1, top: true);
+        Assert.True(admitted < addAt, $"an admitted number must reach connected.Add, but lands at {admitted}");
+        Assert.DoesNotContain(code.Skip(admitted).Take(addAt - admitted),
+            i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch or FlowControl.Return or FlowControl.Throw);
+    }
+
+    private static string Describe(Instruction i) => i.Operand switch
+    {
+        FieldReference f => $"{i.OpCode} {f.DeclaringType.Name}.{f.Name}",
+        MethodReference m => $"{i.OpCode} {m.DeclaringType.Name}::{m.Name}",
+        VariableDefinition v => $"{i.OpCode} V_{v.Index}",
+        _ => i.OpCode.ToString(),
+    };
+}

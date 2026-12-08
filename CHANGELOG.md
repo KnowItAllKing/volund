@@ -7,6 +7,7 @@
 - `PlayerKnockback.Hold(player, source, factor)` returns a `KnockbackHandle` that scales the pushback the local player receives: hits, an area's push and the player's own weapon recoil. Factors multiply, clamped to [0, 4], and are not suspended under a motion lease. New service `player-knockback`.
 - `PlayerKnockback.Factor(player)` reads the product of the knockback factors held on the player (1 with none).
 - Testing kit: `PlayerHoldsKit.HoldKnockback`, `KnockbackFactor` and `Pushback` compose knockback factors off-game.
+- `MeleeReach.Hold(player, weapon, source, factor)` returns a `ReachHandle` that multiplies the range of the local player's horizontal and vertical swings with items of the weapon's kind (its shared data), clamped to [0, 4]; `MeleeReach.Factor(player, weapon)` reads it, and the kit's `PlayerHoldsKit.HoldReach`, `ReachFactor` and `SwingRange` compose it off-game. New service `melee-reach` and registry entries `attack.start`, `attack.range` and `attack.type` (472).
 
 ## 0.7.3 (Valheim 1.0.32)
 

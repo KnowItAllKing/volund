@@ -40,6 +40,12 @@ Rules for every run:
    - The player's own recoil, the call `Attack.OnAttackTrigger` makes for a weapon's `m_recoilPushback` (`ApplyPushback(-forward, force)`, Attack.cs:646), pushes the player with no handle and leaves 0 at factor 0.
    - No Volund warning or error.
 
+5. **`player.melee-reach`** (`SP`, host only)
+   - The local player equips `SwordBronze` and holds a `MeleeReach` factor on it. A still boar stands with its near surface at 1.5 times the sword's native `m_attackRange` from the swing's origin, in the player's look direction.
+   - The player swings at factors 1, 2 and 0.5. After each `Attack.Start` the row reads the swing's own `m_attackRange`: the factor times the native range, while the shared attack keeps the native range. Each swing's trigger fires; factor 2 hits the boar, factors 1 and 0.5 miss it.
+   - With the sword's handle still at factor 2, the player equips a melee weapon of another kind, holding no handle, and swings at a boar 1.5 times its native range away. The swing keeps the native range and misses.
+   - No Volund warning or error.
+
 ## The smallest set before release
 
 For 0.7.0, every runnable row in this set must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
@@ -54,7 +60,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Server records | `records.local`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
 | Loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam` |
-| Player holds | `player.knockback` |
+| Player holds | `player.knockback`, `player.melee-reach` |
 
 ### Not proven in a game for 0.7.0
 

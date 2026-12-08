@@ -281,5 +281,81 @@ namespace Volund.Testing.Tests
             Assert.Null(kit2.HoldKnockback(A, 2f));
             Assert.Equal(1f, kit2.KnockbackFactor);
         }
+
+        [Fact]
+        public void ReachFactorsMultiplyPerKindAndApplyOnlyToMeleeSwings()
+        {
+            var kit = new PlayerHoldsKit();
+            object sword = new object(), club = new object();
+            Assert.Equal(1f, kit.ReachFactor(sword));
+            Assert.Equal(2f, kit.SwingRange(sword, 2f, melee: true));
+            using var a = kit.HoldReach(sword, A, 1.6f);
+            using var b = kit.HoldReach(sword, B, 1.5f);
+            Assert.Equal(2.4f, kit.ReachFactor(sword), 4);
+            Assert.Equal(4.8f, kit.SwingRange(sword, 2f, melee: true), 4);
+            Assert.Equal(2f, kit.SwingRange(sword, 2f, melee: false));
+            Assert.Equal(1f, kit.ReachFactor(club));
+            Assert.Equal(1.5f, kit.SwingRange(club, 1.5f, melee: true));
+            kit.LeaseHeld = true;
+            Assert.Equal(2.4f, kit.ReachFactor(sword), 4);
+            kit.LeaseHeld = false;
+            b.Factor = 10f;
+            Assert.Equal(4f, kit.ReachFactor(sword));
+            Assert.Equal(8f, kit.SwingRange(sword, 2f, melee: true));
+            a.Factor = 0f;
+            Assert.Equal(0f, kit.SwingRange(sword, 2f, melee: true));
+            using var c = kit.HoldReach(club, C, 0.5f);
+            Assert.Equal(0.75f, kit.SwingRange(club, 1.5f, melee: true), 4);
+            Assert.Equal(0f, kit.ReachFactor(sword));
+        }
+
+        [Theory]
+        [InlineData(float.NaN)]
+        [InlineData(float.PositiveInfinity)]
+        [InlineData(-0.5f)]
+        public void AnInvalidReachIsRefusedAndAnInvalidChangeIgnored(float bad)
+        {
+            var kit = new PlayerHoldsKit();
+            object sword = new object();
+            Assert.Null(kit.HoldReach(sword, A, bad));
+            Assert.Null(kit.HoldReach(null, A, 2f));
+            Assert.Null(kit.HoldReach(sword, default, 2f));
+            using var h = kit.HoldReach(sword, A, 2f);
+            h.Factor = bad;
+            Assert.Equal(2f, h.Factor);
+            Assert.Equal(2f, kit.ReachFactor(sword));
+        }
+
+        [Fact]
+        public void EveryEndPathRestoresTheNativeReach()
+        {
+            var kit = new PlayerHoldsKit();
+            object sword = new object();
+            var released = kit.HoldReach(sword, A, 2f);
+            released.Dispose();
+            released.Dispose();
+            Assert.Equal(HoldEnd.Released, released.EndReason);
+            Assert.False(released.IsActive);
+            released.Factor = 3f;
+            Assert.Equal(2f, kit.SwingRange(sword, 2f, melee: true));
+
+            var changed = kit.HoldReach(sword, A, 2f);
+            kit.ChangePlayer();
+            Assert.Equal(HoldEnd.PlayerChanged, changed.EndReason);
+            Assert.Equal(1f, kit.ReachFactor(sword));
+
+            var faulted = kit.HoldReach(sword, A, 2f);
+            kit.Fault();
+            Assert.Equal(HoldEnd.ServiceFault, faulted.EndReason);
+            Assert.Null(kit.HoldReach(sword, A, 2f));
+            Assert.Equal(2f, kit.SwingRange(sword, 2f, melee: true));
+
+            var kit2 = new PlayerHoldsKit();
+            var down = kit2.HoldReach(sword, A, 2f);
+            kit2.Shutdown();
+            Assert.Equal(HoldEnd.Shutdown, down.EndReason);
+            Assert.Null(kit2.HoldReach(sword, A, 2f));
+            Assert.Equal(1f, kit2.ReachFactor(sword));
+        }
     }
 }

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace Volund
 {
-    /// <summary>Why a speed or knockback handle, crouch claim or pose hold (<c>SuppressSneak</c>, <c>ClaimJump</c>) stopped applying.</summary>
+    /// <summary>Why a speed, knockback or reach handle, crouch claim or pose hold (<c>SuppressSneak</c>, <c>ClaimJump</c>) stopped applying.</summary>
     public enum HoldEnd
     {
         /// <summary>The consumer disposed it.</summary>
@@ -12,7 +12,7 @@ namespace Volund
         PlayerChanged = 1,
         /// <summary>The service faulted or is out, for example in a test outage; the game's own behaviour applies again. A
         /// player-pose outage ends crouch claims and pose holds; a player-speed outage ends speed handles; a player-knockback
-        /// outage ends knockback handles.</summary>
+        /// outage ends knockback handles; a melee-reach outage ends reach handles.</summary>
         ServiceFault = 2,
         /// <summary>Volund is shutting down.</summary>
         Shutdown = 3,
@@ -28,6 +28,7 @@ namespace Volund.Control
         internal sealed class Entry
         {
             internal object Player;
+            internal object Key;
             internal Source Source;
             internal float Factor;
             internal HoldEnd? Ended;
@@ -39,10 +40,10 @@ namespace Volund.Control
 
         internal int Count => _entries.Count;
 
-        internal Entry Add(object player, Source source, float factor)
+        internal Entry Add(object player, Source source, float factor, object key = null)
         {
             if (player == null || !source.IsValid || !Valid(factor)) return null;
-            var e = new Entry { Player = player, Source = source, Factor = factor };
+            var e = new Entry { Player = player, Key = key, Source = source, Factor = factor };
             _entries.Add(e);
             return e;
         }
@@ -61,6 +62,13 @@ namespace Volund.Control
             _entries.Remove(e);
         }
 
+        internal bool Holds(object player, object key)
+        {
+            foreach (var e in _entries)
+                if (ReferenceEquals(e.Player, player) && ReferenceEquals(e.Key, key)) return true;
+            return false;
+        }
+
         internal void EndOthers(object current)
         {
             for (int i = _entries.Count - 1; i >= 0; i--)
@@ -72,14 +80,16 @@ namespace Volund.Control
             for (int i = _entries.Count - 1; i >= 0; i--) End(_entries[i], reason);
         }
 
-        internal float Product(object player, bool suspended)
+        internal float Product(object player, bool suspended) => Product(player, suspended, null);
+
+        internal float Product(object player, bool suspended, object key)
         {
             if (suspended) return 1f;
             double logSum = 0;
             bool any = false;
             foreach (var e in _entries)
             {
-                if (!ReferenceEquals(e.Player, player)) continue;
+                if (!ReferenceEquals(e.Player, player) || !ReferenceEquals(e.Key, key)) continue;
                 if (e.Factor == 0f) return 0f;
                 logSum += Math.Log(e.Factor);
                 any = true;

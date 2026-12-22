@@ -918,6 +918,37 @@ public class HealthFaultTests : IDisposable
         Assert.False(guard.InCallback);
     }
 
+    [Theory]
+    [InlineData(DamageStage.Final, 1)]
+    [InlineData(DamageStage.Final, 2)]
+    [InlineData(DamageStage.FallBeforeShields, 1)]
+    [InlineData(DamageStage.FallBeforeShields, 2)]
+    [InlineData(DamageStage.BeforeStatusDamage, 1)]
+    [InlineData(DamageStage.BeforeStatusDamage, 2)]
+    public void APayerIsAnsweredOnceWhenTheCheckAfterADebitThrows(DamageStage stage, int rules)
+    {
+        var guard = new CallbackGuard(_ => { });
+        var set = new DamageRules(guard, _ => { });
+        var answers = new List<string>();
+        int debits = 0;
+        for (int i = 1; i <= rules; i++)
+        {
+            string payer = "payer " + i;
+            set.Add(new Source("test", payer), stage, (_, amount) =>
+                DamageChange.Paid(amount / 2, () => { debits++; return true; }, _ => answers.Add(payer)));
+        }
+        var delivery = new DamageDelivery();
+        var split = new DamageSplit(40, 0, 0);
+        Assert.Throws<InvalidOperationException>(() => set.Run(stage, new DamageCause(new object(), null, "Hit", 0, false), 40,
+            _ => debits < rules ? true : throw new InvalidOperationException("other mod"), delivery, stage == DamageStage.BeforeStatusDamage ? split : null));
+        Assert.Equal(rules, debits);
+        Assert.False(delivery.Ruling);
+        delivery.Applied = true;
+        delivery.Settle(guard, _ => { });
+        delivery.Settle(guard, _ => { });
+        Assert.Equal(Enumerable.Range(1, rules).Select(i => "payer " + i), answers);
+    }
+
     [Fact]
     public void AFaultMetAgainOnEveryHitIsRecordedOnce()
     {

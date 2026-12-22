@@ -43,6 +43,11 @@ namespace Volund.Scenarios.Groups
             .OrderBy(p => p[0] * p[0] + p[1] * p[1]).ThenBy(p => p[0]).ToArray();
         private static readonly string[] Runners = { Creatures.Boar, "Wolf", "Greydwarf" };
         private const string ForwardSpeed = "forward_speed", SidewaySpeed = "sideway_speed", OnGround = "onGround";
+        private static readonly (string Name, AnimatorControllerParameterType Type)[] PoseParameters =
+        {
+            (ForwardSpeed, AnimatorControllerParameterType.Float), (SidewaySpeed, AnimatorControllerParameterType.Float),
+            (OnGround, AnimatorControllerParameterType.Bool),
+        };
         private const int AnimatorSalt = 438569;
         private const float Running = .5f, Rested = .05f, SetFloatDeadBand = .01f, LiftSpeed = 1f;
         private const string Raft = "Raft";
@@ -346,10 +351,11 @@ namespace Volund.Scenarios.Groups
                     yield return Creatures.Spawn(ctx, runner, start, c => creature = c);
                     if (creature == null) yield break;
                     var sync = creature.GetComponent<ZSyncAnimation>();
-                    if (sync && sync.HasParameter(ForwardSpeed, AnimatorControllerParameterType.Float) &&
-                        sync.HasParameter(SidewaySpeed, AnimatorControllerParameterType.Float) &&
-                        sync.HasParameter(OnGround, AnimatorControllerParameterType.Bool)) break;
-                    ctx.Log(F("{0}'s animator does not have all of {1}, {2} and {3}", runner, ForwardSpeed, SidewaySpeed, OnGround));
+                    var missing = PoseParameters.Where(p => !sync || !sync.HasParameter(p.Name, p.Type)).Select(p => p.Type + " " + p.Name).ToList();
+                    if (missing.Count == 0) break;
+                    var parameters = creature.GetComponentsInChildren<Animator>().Take(1).SelectMany(a => a.parameters).Select(p => p.type + " " + p.name).ToList();
+                    ctx.Log(F("{0}'s animator lacks {1}; it has {2}", runner, string.Join(", ", missing),
+                        parameters.Count == 0 ? "none" : string.Join(", ", parameters)));
                     Remove(creature.gameObject);
                     creature = null;
                 }

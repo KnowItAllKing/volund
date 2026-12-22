@@ -263,6 +263,21 @@ namespace Volund.Testing.Tests
             Assert.Equal(before,bag.Save());
         }
 
+        [Theory]
+        [InlineData(5,true)]
+        [InlineData(6,false)]
+        public void APickupDoesNotShareAnOccupiedCell(int count, bool fits)
+        {
+            var kit = new ItemsKit();
+            var bag = kit.Bag(3);
+            var held = bag.Add(45);
+            bag.SuggestedCell = held.Position;
+            var ground = kit.Bag(1).Add(count);
+            Assert.Equal(fits,bag.Pickup(ground));
+            Assert.Equal((fits ? 50 : 45,fits ? 0 : 6),(held.Count,ground.Count));
+            Assert.Single(bag.Stacks);
+        }
+
         [Fact]
         public void UndeclaredCompanionDataCannotBeSpentOrRewritten()
         {

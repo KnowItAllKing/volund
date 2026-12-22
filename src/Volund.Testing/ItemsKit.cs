@@ -194,14 +194,15 @@ namespace Volund.Testing
                 _session.Notify(ItemEventKind.Split,part,part.CustomData,Cell(part));
                 return part;
             }
-            /// <summary>Plan and apply a pickup into compatible stacks and available cells.</summary>
+            /// <summary>Plan and apply a pickup into compatible stacks and available cells. False, moving nothing, when units need
+            /// a cell and the suggested one is taken or outside the grid.</summary>
             public bool Pickup(Stack ground)
             {
                 if (!Owned || ground.Count < 1 || _stacks.Contains(ground)) return false;
                 int cell = FreeCell();
                 var plan = new PickupPlan<Stack>(ground.Count,Search(ground),
                     s => s.Limit - s.Count,(s,passedOver) => _session.MayJoin(ground.CustomData,s.CustomData,passedOver),
-                    PickupPlan<Stack>.EmptyRoom(_stacks.Count < Capacity && InGrid(cell),1,ground.Limit));
+                    PickupPlan<Stack>.EmptyRoom(_stacks.Count < Capacity && InGrid(cell) && _stacks.All(s => s.Position != cell),1,ground.Limit));
                 if (!plan.Fits) return false;
                 var merged = new List<Stack>();
                 while (ground.Count > 0)

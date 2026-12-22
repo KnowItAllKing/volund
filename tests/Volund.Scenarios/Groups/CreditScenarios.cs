@@ -853,6 +853,35 @@ namespace Volund.Scenarios.Groups
             catch (Exception e) { error = e; return false; }
         }
 
+        private static IEnumerator NoWorldSave(TestContext ctx) =>
+            Waits.Until(ctx, () => !ZNet.instance.IsSaving(), 60f, "no world save is running");
+
+        private static bool GameSaves(ZDO zdo, out Exception error)
+        {
+            if (ZNet.instance.IsSaving())
+            {
+                error = new InvalidOperationException("fixture: a world save is running");
+                return false;
+            }
+            // ZDO.Save reads a copy of all objects' values that exists only between these two calls, and the save thread reads the same one.
+            ZDOExtraData.PrepareSave();
+            try { return GameWrites(zdo.Save, out error); }
+            finally { ZDOExtraData.ClearSave(); }
+        }
+
+        private static void SavesOnlyWellFormed(TestContext ctx, ZDO zdo, string what)
+        {
+            ctx.Assert(GameSaves(zdo, out var error), $"{what}'s object saves: {error}");
+            int probe = "volund.test.ill-formed".GetStableHashCode();
+            bool saved;
+            Exception thrown;
+            zdo.Set(probe, LoneSurrogate);
+            try { saved = GameSaves(zdo, out thrown); }
+            finally { zdo.RemoveString(probe); }
+            ctx.Assert(!saved && thrown is EncoderFallbackException,
+                $"control: {what}'s object does not save with an unpaired surrogate in one of its strings ({thrown?.GetType().Name ?? "no exception"})");
+        }
+
         private static IEnumerator IllFormedText(TestContext ctx)
         {
             if (!Ready(ctx)) yield break;
@@ -872,13 +901,15 @@ namespace Volund.Scenarios.Groups
                 if (!v) yield break;
                 SetHp(v, 100f, 100f);
                 var death = scope.Add("death watch", new DeathWatch(v));
+                yield return NoWorldSave(ctx);
+                if (ctx.Failed) yield break;
                 bool ok = Health.TryDamage(v, Plain(v, Blunt(1000000f)), LoneSurrogate, out var status);
                 ctx.Assert(ok && status == HealthSubmission.Submitted, $"the lethal hit with an ill-formed marker is submitted ({status})");
                 ctx.Assert(v.GetHealth() <= 0f, "the damage is applied");
                 ctx.Assert(Health.TryReadDeath(v, out var lethal) && lethal.Marker == "", "the victim's lethal hit has an empty marker");
                 var victim = Zdo(v);
                 if (victim == null) { ctx.Fail("the victim has no object"); yield break; }
-                ctx.Assert(GameWrites(victim.Save, out var saved), "the victim's object saves: " + saved);
+                SavesOnlyWellFormed(ctx, victim, "the victim");
                 ctx.Assert(GameWrites(victim.Serialize, out var synced), "the victim's object syncs: " + synced);
 
                 yield return Waits.Until(ctx, () => death.Died, 5f, "the victim dies");
@@ -887,13 +918,14 @@ namespace Volund.Scenarios.Groups
                     "the owner's report has an empty, complete marker");
                 Ragdoll corpse = null;
                 yield return Waits.Until(ctx, () => (corpse = NewRagdoll(ragdolls, death.At)) != null, 5f, "the victim's ragdoll is loaded");
+                yield return NoWorldSave(ctx);
                 if (corpse != null)
                 {
                     var view = corpse.GetComponent<ZNetView>();
                     ctx.Assert(Health.TryReadDeath(view, out var copied) && copied.Marker == "", "the corpse's lethal hit has an empty marker");
                     var body = view ? view.GetZDO() : null;
                     if (body == null) ctx.Fail("the ragdoll has no object");
-                    else ctx.Assert(GameWrites(body.Save, out var corpseSaved), "the ragdoll's object saves: " + corpseSaved);
+                    else SavesOnlyWellFormed(ctx, body, "the ragdoll");
                 }
                 ctx.Assert(problems.Lines.Count <= 1 && problems.Lines.All(l => l.Contains("lethal marker")),
                     "at most one Volund warning, about the marker: " + string.Join(" / ", problems.Lines));

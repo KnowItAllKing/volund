@@ -353,17 +353,25 @@ namespace Volund
                 object boxed = channels;
                 float before = (float)field.GetValue(boxed);
                 if (!(before > 0)) return true;
-                float after = Rules.Run(DamageStage.FallBeforeShields, Cause(__instance, hit, delivery), before, Ready, delivery);
-                if (!Ready(__instance)) return false;
-                after = LimitDamage(__instance, delivery, after);
-                if (!Ready(__instance)) return false;
-                if (after != before)
+                try
                 {
-                    boxed = channels;
-                    field.SetValue(boxed, after);
-                    channels = (HitData.DamageTypes)boxed;
+                    float after = Rules.Run(DamageStage.FallBeforeShields, Cause(__instance, hit, delivery), before, Ready, delivery);
+                    if (!Ready(__instance)) return false;
+                    after = LimitDamage(__instance, delivery, after);
+                    if (!Ready(__instance)) return false;
+                    if (after != before)
+                    {
+                        boxed = channels;
+                        field.SetValue(boxed, after);
+                        channels = (HitData.DamageTypes)boxed;
+                    }
+                    return true;
                 }
-                return true;
+                catch
+                {
+                    delivery.LoseStage();
+                    throw;
+                }
             }, true);
 
         private static bool Early(Character c, HitData hit) => HealthBoundary.BeforeResistance(() =>
@@ -390,10 +398,18 @@ namespace Volund
         {
             if (!Ready(c)) return 0;
             var delivery = Delivery(c, hit);
-            float remaining = Rules.Run(DamageStage.Final, Cause(c, hit, delivery), amount, Ready, delivery);
-            remaining = LimitDamage(c, delivery, remaining);
-            if (remaining == 0 && Ready(c) && delivery.PaymentAccepted) delivery.Applied = true;
-            return remaining;
+            try
+            {
+                float remaining = Rules.Run(DamageStage.Final, Cause(c, hit, delivery), amount, Ready, delivery);
+                remaining = LimitDamage(c, delivery, remaining);
+                if (remaining == 0 && Ready(c) && delivery.PaymentAccepted) delivery.Applied = true;
+                return remaining;
+            }
+            catch
+            {
+                delivery.LoseStage();
+                throw;
+            }
         });
 
         private static int Anchor(List<CodeInstruction> code, MethodDependency method, int count = 1)

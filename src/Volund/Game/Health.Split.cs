@@ -113,12 +113,20 @@ namespace Volund
             float total = offered.Total;
             if (!(total > 0)) return;
             var payment = delivery.SplitPayment ??= new DamageDelivery();
-            float after = Rules.RunSplitTotal(Cause(c, hit, delivery), offered, Ready, payment, delivery);
-            if (after == 0 && Ready(c) && payment.PaymentAccepted) payment.Applied = true;
-            if (after == total) return;
-            boxed = channels;
-            foreach (var part in parts) part.SetValue(boxed, DamageSplit.Scale((float)part.GetValue(boxed), after, total));
-            channels = (HitData.DamageTypes)boxed;
+            try
+            {
+                float after = Rules.RunSplitTotal(Cause(c, hit, delivery), offered, Ready, payment, delivery);
+                if (after == 0 && Ready(c) && payment.PaymentAccepted) payment.Applied = true;
+                if (after == total) return;
+                boxed = channels;
+                foreach (var part in parts) part.SetValue(boxed, DamageSplit.Scale((float)part.GetValue(boxed), after, total));
+                channels = (HitData.DamageTypes)boxed;
+            }
+            catch
+            {
+                payment.LoseStage();
+                throw;
+            }
         }
 
         private static float DamageRate(Character c)

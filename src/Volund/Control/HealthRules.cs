@@ -198,12 +198,22 @@ namespace Volund.Control
             if (!InProgress) Ended = true;
         }
         internal bool PaymentAccepted;
-        private System.Collections.Generic.List<ConsumerAction<bool>> _receipts;
+        private System.Collections.Generic.List<(ConsumerAction<bool> Receipt, bool Lost)> _receipts;
+        private int _stageFirst;
 
         internal void Accepted(ConsumerAction<bool> receipt)
         {
             PaymentAccepted = true;
-            if (receipt != null) (_receipts ??= new System.Collections.Generic.List<ConsumerAction<bool>>()).Add(receipt);
+            if (receipt != null) (_receipts ??= new System.Collections.Generic.List<(ConsumerAction<bool>, bool)>()).Add((receipt, false));
+        }
+
+        internal void BeginStage() => _stageFirst = _receipts?.Count ?? 0;
+
+        /// <summary>The stage broke off and its gate hands back the amount from before it, so its payments bought nothing.</summary>
+        internal void LoseStage()
+        {
+            if (_receipts == null) return;
+            for (int i = _stageFirst; i < _receipts.Count; i++) _receipts[i] = (_receipts[i].Receipt, true);
         }
 
         internal void Scaled(float amount)
@@ -216,11 +226,11 @@ namespace Volund.Control
             var receipts = _receipts;
             _receipts = null;
             Exception fault = null;
-            if (receipts != null) foreach (var receipt in receipts)
+            if (receipts != null) foreach (var (receipt, lost) in receipts)
             {
                 try
                 {
-                    receipt.Notify(guard, Applied, out string error);
+                    receipt.Notify(guard, Applied && !lost, out string error);
                     if (error != null) warn("Damage settlement: " + error);
                 }
                 catch (Exception e) { fault ??= e; }
@@ -296,6 +306,7 @@ namespace Volund.Control
             delivery ??= new DamageDelivery();
             if (!delivery.Enter(stage)) return 0;
             if (_guard.InCallback || _guard.ShutdownPending) return amount;
+            delivery.BeginStage();
             hit ??= delivery;
             hit.Ruling = true;
             try
@@ -329,6 +340,11 @@ namespace Volund.Control
                     amount = delivery.PaymentAccepted ? Math.Min(amount, change.Remaining) : change.Remaining;
                 }
                 return amount;
+            }
+            catch
+            {
+                delivery.LoseStage();
+                throw;
             }
             finally { hit.Ruling = false; }
         }

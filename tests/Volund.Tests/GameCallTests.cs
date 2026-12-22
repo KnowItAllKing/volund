@@ -20,6 +20,7 @@ public class GameCallTests : IDisposable
     private readonly object _victim = new(), _hit = new();
     private readonly List<string> _payers = new();
     private float _health = 100;
+    private Func<object, bool> _ready = _ => true;
 
     public GameCallTests()
     {
@@ -45,7 +46,10 @@ public class GameCallTests : IDisposable
         if (!delivery.BeginApply()) return;
         try
         {
-            float amount = HealthBoundary.Final(10, () => _rules.Run(DamageStage.Final, new DamageCause(_victim, null, "Hit", 0, false), 10, _ => true, delivery));
+            var cause = new DamageCause(_victim, null, "Hit", 0, false);
+            float fall = ServiceGate.Run(ServiceNames.Health, "applying fall protection before shields", () =>
+                _rules.Run(DamageStage.FallBeforeShields, cause, 10, _ready, delivery), 10);
+            float amount = HealthBoundary.Final(fall, () => _rules.Run(DamageStage.Final, cause, fall, _ready, delivery));
             beforeWrite?.Invoke();
             _health -= amount;
             afterWrite?.Invoke();
@@ -95,6 +99,46 @@ public class GameCallTests : IDisposable
         Assert.Equal(afterWrite ? 90 : 95, _health);
         Assert.Equal(new[] { "not applied", "applied" }, _payers);
         Assert.Single(_log);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void APaymentWhoseReductionTheGateDropsIsNotAppliedAndAnEarlierStagesIs(int finalPayers)
+    {
+        int debits = 0;
+        void Pay(DamageStage stage, string name) => _rules.Add(new Source("test", name), stage, (_, damage) =>
+            DamageChange.Paid(damage / 2, () => { debits++; return true; }, applied => _payers.Add(name + (applied ? " applied" : " not applied"))));
+        Pay(DamageStage.FallBeforeShields, "fall");
+        for (int i = 1; i <= finalPayers; i++) Pay(DamageStage.Final, "final " + i);
+        _ready = _ => debits <= finalPayers ? true : throw new InvalidOperationException("other mod");
+
+        Assert.True(TryHit(_hit, routed: false));
+        Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Health));
+        Assert.Equal(1 + finalPayers, debits);
+        Assert.Equal(95, _health);
+        Assert.Equal(new[] { "fall applied" }.Concat(Enumerable.Range(1, finalPayers).Select(i => $"final {i} not applied")), _payers);
+    }
+
+    [Fact]
+    public void EveryStageThatBreaksOffLosesItsPayments()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var stages = health.NestedTypes.SelectMany(t => t.Methods).Concat(health.Methods).Where(m => m.HasBody && m.Body.Instructions.Any(i =>
+            i.Operand is MethodReference { DeclaringType.Name: "DamageRules", Name: "Run" or "RunSplitTotal" })).ToList();
+        var paying = stages.Where(m => !m.Name.Contains("Early")).ToList();
+        Assert.Equal((4, 3), (stages.Count, paying.Count));
+        Assert.All(paying, m =>
+        {
+            var handler = Assert.Single(m.Body.ExceptionHandlers, h => h.HandlerType == ExceptionHandlerType.Catch);
+            var code = m.Body.Instructions;
+            int run = code.ToList().FindIndex(i => i.Operand is MethodReference { DeclaringType.Name: "DamageRules", Name: "Run" or "RunSplitTotal" });
+            Assert.InRange(run, code.IndexOf(handler.TryStart), code.IndexOf(handler.TryEnd));
+            var caught = code.Skip(code.IndexOf(handler.HandlerStart)).TakeWhile(i => i != handler.HandlerEnd).ToList();
+            Assert.Contains(caught, i => i.Operand is MethodReference { Name: "LoseStage" });
+            Assert.Contains(caught, i => i.OpCode == OpCodes.Rethrow);
+        });
     }
 
     [Fact]

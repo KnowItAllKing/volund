@@ -925,7 +925,7 @@ public class HealthFaultTests : IDisposable
     [InlineData(DamageStage.FallBeforeShields, 2)]
     [InlineData(DamageStage.BeforeStatusDamage, 1)]
     [InlineData(DamageStage.BeforeStatusDamage, 2)]
-    public void APayerIsAnsweredOnceWhenTheCheckAfterADebitThrows(DamageStage stage, int rules)
+    public void APayerIsToldNotAppliedOnceWhenTheCheckAfterADebitThrows(DamageStage stage, int rules)
     {
         var guard = new CallbackGuard(_ => { });
         var set = new DamageRules(guard, _ => { });
@@ -935,7 +935,7 @@ public class HealthFaultTests : IDisposable
         {
             string payer = "payer " + i;
             set.Add(new Source("test", payer), stage, (_, amount) =>
-                DamageChange.Paid(amount / 2, () => { debits++; return true; }, _ => answers.Add(payer)));
+                DamageChange.Paid(amount / 2, () => { debits++; return true; }, applied => answers.Add(payer + " " + applied)));
         }
         var delivery = new DamageDelivery();
         var split = new DamageSplit(40, 0, 0);
@@ -946,7 +946,25 @@ public class HealthFaultTests : IDisposable
         delivery.Applied = true;
         delivery.Settle(guard, _ => { });
         delivery.Settle(guard, _ => { });
-        Assert.Equal(Enumerable.Range(1, rules).Select(i => "payer " + i), answers);
+        Assert.Equal(Enumerable.Range(1, rules).Select(i => $"payer {i} False"), answers);
+    }
+
+    [Fact]
+    public void ARuleThatThrowsBesideAPaymentLeavesItsAnswer()
+    {
+        var log = new List<string>();
+        var guard = new CallbackGuard(_ => { });
+        var rules = new DamageRules(guard, log.Add);
+        var answers = new List<bool>();
+        rules.Add(new Source("a", "pays"), DamageStage.Final, (_, amount) => DamageChange.Paid(amount / 2, () => true, answers.Add));
+        rules.Add(new Source("b", "throws"), DamageStage.Final, (_, _) => throw new InvalidOperationException("rule"));
+        rules.Add(new Source("c", "debit throws"), DamageStage.Final, (_, amount) => DamageChange.Paid(amount / 2, () => throw new InvalidOperationException("debit")));
+        var delivery = new DamageDelivery();
+        Assert.Equal(20, rules.Run(DamageStage.Final, default, 40, _ => true, delivery));
+        Assert.Equal(2, log.Count);
+        delivery.Applied = true;
+        delivery.Settle(guard, log.Add);
+        Assert.Equal(new[] { true }, answers);
     }
 
     [Fact]

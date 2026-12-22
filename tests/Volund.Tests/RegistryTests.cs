@@ -67,14 +67,15 @@ namespace Volund.Tests
         [InlineData("UpdateGroundContact", "character.update-ground-contact")]
         [InlineData("m_groundContact", "character.has-ground-contact")]
         [InlineData("m_groundContactNormal", "character.ground-contact-normal")]
-        public void RenamedLandingBindingIsReportedAndMotionRemainsUsable(string memberName, string entryId)
+        [InlineData("m_rootMotion", "character.root-motion")]
+        public void RenamedOptionalBindingIsReportedAndMotionRemainsUsable(string memberName, string entryId)
         {
             string managed = RegistryTests.Managed;
             if (!File.Exists(Path.Combine(managed, Assemblies.Valheim + ".dll"))) return;
             using var view = new CecilView(managed);
             var character = view.FindTypeDefinition(Assemblies.Valheim, "Character");
             var members = character.Methods.Cast<Mono.Cecil.IMemberDefinition>().Concat(character.Fields);
-            members.Single(m => m.Name == memberName).Name = "RenamedGroundContact";
+            members.Single(m => m.Name == memberName).Name = "RenamedMember";
 
             var report = OfflineChecker.Run(Catalog.Main, view, null, null);
             var missing = Assert.Single(report.Results, r => r.IsFailure);
@@ -95,7 +96,7 @@ namespace Volund.Tests
                 Assert.Equal(NeedKind.Optional, Catalog.Main.Find(id).Needs.Single(n => n.Service == ServiceCatalog.Health).Kind);
             var split = Assert.IsType<AssumptionDependency>(Catalog.Main.Find("health.assume.split"));
             Assert.Equal("volund.health.split.part", split.Scenario);
-            Assert.Equal(472, Catalog.Main.Entries.Count);
+            Assert.Equal(473, Catalog.Main.Entries.Count);
         }
 
         [Fact]

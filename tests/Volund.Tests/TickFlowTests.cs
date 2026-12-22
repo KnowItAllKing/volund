@@ -19,6 +19,7 @@ namespace Volund.Tests
             internal StepKind Next = StepKind.Drive;
             internal Action OnStep;
             internal MotionArbiter Arbiter;
+            internal StoredMovement Stored;
             private StepKind _last;
             private readonly ConsumerAction<int> _sample, _step;
 
@@ -52,7 +53,12 @@ namespace Volund.Tests
             public bool Step(LeaseCore lease, out string error) => _step.Call(Arbiter.Guard, 0, Arbiter.Decision, lease, out error);
 
             public StepKind LastStep => _last;
-            public void ApplyDrive() => Writes.Add("drive");
+            public void ApplyDrive()
+            {
+                Writes.Add("drive");
+                Stored.Mark(Player);
+            }
+
             public void ApplyWalk() => Writes.Add("walk");
             public bool GameMayRun() => !Arbiter.Closed && B.Owned && B.Alive && B.Controllable;
             public void Refuse() => Refused = true;
@@ -131,6 +137,36 @@ namespace Volund.Tests
             Assert.True(port.Refused);
             Assert.Empty(port.Writes);
             Assert.False(lease.IsActive);
+        }
+
+        [Theory]
+        [InlineData("dispose")]
+        [InlineData("finish")]
+        [InlineData("walk")]
+        [InlineData("gate")]
+        [InlineData("throw")]
+        [InlineData("takeover")]
+        public void TheMovementStoredByADriveIsTakenAtTheNextWalkingStepHoweverTheDriveEnds(string end)
+        {
+            var (a, _, port, lease, ends) = Rig();
+            Assert.False(TickFlow.Branch(a, lease, port));
+            switch (end)
+            {
+                case "dispose": a.End(lease, MotionEnd.Released); break;
+                case "finish": port.Next = StepKind.Finish; break;
+                case "walk": port.Next = StepKind.Walk; break;
+                case "gate": a.Gates.Add(S("gate"), Player, null, (p, c) => "no"); break;
+                case "throw": port.OnStep = () => throw new InvalidOperationException("step"); break;
+                case "takeover":
+                    Assert.Equal(Admission.Admitted, a.TryStart(Player, S("other", 9), _ => { }, null, out _));
+                    port.Next = StepKind.Walk;
+                    break;
+            }
+            if (a.Active != null) Assert.True(TickFlow.BeforeMotion(a, a.Active, port));
+            if (a.Active != null) Assert.True(TickFlow.Branch(a, a.Active, port));
+            Assert.Equal(end == "walk" ? 0 : 1, ends.Count);
+            Assert.True(port.Stored.Take(Player));
+            Assert.False(port.Stored.Take(Player));
         }
 
         [Fact]

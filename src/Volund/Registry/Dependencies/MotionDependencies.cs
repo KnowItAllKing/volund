@@ -200,6 +200,10 @@ namespace Volund.Registry.Dependencies
             "The ship the game anchors a standing player to (ship-local position kept in ApplyGroundForce, which a Drive skips); cleared while driven so the game takes a fresh anchor at release.",
             Game, "Character", "m_lastAttachBody", Scope.Instance, "UnityEngine.Rigidbody", MotionOptional);
 
+        internal static readonly FieldDependency RootMotion = Declare.Field("character.root-motion",
+            "Movement of attack, dodge and emote animations, stored until the walking step applies all of it; zeroed before the first walking step after a Drive, which skips that step.",
+            Game, "Character", "m_rootMotion", Scope.Instance, "UnityEngine.Vector3", MotionOptional);
+
         internal static readonly FieldDependency MaxAirAltitude = Declare.Field("character.max-air-altitude",
             "Highest point since leaving the ground: reset while driven so landing damage counts only from release.",
             Game, "Character", "m_maxAirAltitude", Scope.Instance, "float", MotionOnly);

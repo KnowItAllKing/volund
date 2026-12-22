@@ -57,6 +57,12 @@ namespace Volund.Scenarios.Groups
             r.Scenario("volund.health.split.poison", SplitPoison, 240f);
             r.Scenario(ForeignThrowRow, ForeignThrow, 60f);
             r.HostOnly(ForeignThrowRow, "makes the local game's damage call throw for a local creature");
+            r.Scenario(StaleHealRow, StaleHeal, 60f);
+            r.HostOnly(StaleHealRow, "writes a local creature's health straight into its record");
+            r.Scenario(HitTwiceRow, HitTwice, 60f);
+            r.HostOnly(HitTwiceRow, "applies one hit object twice to a local creature");
+            r.Scenario(LethalWriteRow, LethalWrite, 90f);
+            r.HostOnly(LethalWriteRow, "changes the local game's health write for local creatures");
             r.Explicit("volund.pair.health.split", "a second client on the dedicated server: A hits a creature that B owns", PairSplit, 240f);
             s_splitServer = r.Query("volund-split", SplitAnswer);
             r.WithTestOutages(OutageUnchanged, OutageUnchangedRun, 420f);
@@ -967,14 +973,16 @@ namespace Volund.Scenarios.Groups
 
                     ok = Health.TryDamage(v, hit, null, tag, out status);
                     ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what}: the same hit object is submitted again ({status})");
-                    ctx.AssertEqual(hp - v.GetHealth(), RuledDamage, what + ": the one hit object landed once, at the rule's amount");
-                    ctx.AssertEqual(ruled, 1, what + ": the rule ran once for the one hit object");
+                    int landed = throws ? 1 : 2;
+                    ctx.AssertEqual(hp - v.GetHealth(), landed * RuledDamage, $"{what}: the one hit object landed {landed} time(s), at the rule's amount");
+                    ctx.AssertEqual(ruled, landed, $"{what}: the rule ran {landed} time(s) for the one hit object");
 
                     ok = Health.TryDamage(v, Plain(v, Blunt(20f)), null, tag, out status);
                     ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what}: a new hit is submitted ({status})");
-                    ctx.AssertEqual(hp - v.GetHealth(), 2f * RuledDamage, what + ": the new hit landed at the rule's amount");
-                    ctx.AssertEqual(ruled, 2, what + ": the rule ran for the new hit");
-                    ctx.AssertApprox(Credited() - credited, 2f * RuledDamage, 0.01f, what + ": both landed hits are credited");
+                    landed++;
+                    ctx.AssertEqual(hp - v.GetHealth(), landed * RuledDamage, what + ": the new hit landed at the rule's amount");
+                    ctx.AssertEqual(ruled, landed, what + ": the rule ran for the new hit");
+                    ctx.AssertApprox(Credited() - credited, landed * RuledDamage, 0.01f, what + ": every landed hit is credited");
                     ctx.Log($"{what}: in all the patch ran {s_throwRuns} time(s) and threw {s_throws} time(s)");
                     ctx.AssertEqual(s_throws, throws ? 1 : 0, what + ": no further throw");
                 }
@@ -986,6 +994,266 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(problems.Lines.Count == 1 && problems.Lines[0].StartsWith("Warning") &&
                     problems.Lines[0].Contains("Character.ApplyDamage threw InvalidOperationException") && problems.Lines[0].Contains("the service stays on"),
                     "exactly one Volund warning, of the one throw, and no error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private const string StaleHealRow = "volund.health.stale-heal";
+        private static readonly FieldInfo RememberedHealth = typeof(Character).GetField("m_lastHealth", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static float Remembered(Character c) => (float)RememberedHealth.GetValue(c);
+
+        private static IEnumerator StaleHeal(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                const float full = 1000f, wounded = 400f;
+                var problems = LogCapture.VolundProblems(scope);
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                if (!v) yield break;
+                SetHp(v, full, full);
+
+                void Wound(string what)
+                {
+                    Zdo(v).Set(ZDOVars.s_health, wounded);
+                    ctx.AssertEqual(v.GetHealth(), wounded, what + ": the creature is wounded");
+                    ctx.AssertEqual(Remembered(v), full, what + ": the game still remembers the full health");
+                }
+
+                Wound("control");
+                v.Heal(10f * full, false);
+                ctx.AssertEqual(v.GetHealth(), wounded, "control: the game's own heal to full leaves the wound");
+                ctx.AssertEqual(Remembered(v), full, "control: the game's own heal leaves the remembered health");
+                if (ctx.Failed) yield break;
+
+                float paid = 0f;
+                int asked = 0;
+                float gained = Health.TryHeal(v, 10f * full, Src("stale-heal"), out var status, tryPay: gain => { asked++; paid += gain; return true; });
+                ctx.Log($"paid {R(paid)} for a gain of {R(gained)}");
+                ctx.AssertEqual(status, HealthSubmission.Submitted, "paid heal: status");
+                ctx.AssertEqual(asked, 1, "paid heal: the payer is asked once");
+                ctx.AssertEqual(paid, full - wounded, "paid heal: the payer pays for the wound");
+                ctx.AssertEqual(gained, paid, "paid heal: the gain is what was paid");
+                ctx.AssertEqual(v.GetHealth(), full, "paid heal: the creature is at full health");
+
+                Wound("refused");
+                asked = 0;
+                gained = Health.TryHeal(v, 10f * full, Src("stale-heal"), out status, tryPay: _ => { asked++; return false; });
+                ctx.AssertEqual(asked, 1, "refused heal: the payer is asked once");
+                ctx.AssertEqual(gained, 0f, "refused heal: nothing gained");
+                ctx.AssertEqual(v.GetHealth(), wounded, "refused heal: the wound stays");
+                ctx.AssertEqual(Remembered(v), full, "refused heal: the remembered health is untouched");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static List<KillReport> ReportedOf(Scope scope)
+        {
+            var reports = new List<KillReport>();
+            Action<KillReport> on = reports.Add;
+            scope.Subscribe("reported listener", () => Kills.Reported += on, () => Kills.Reported -= on);
+            return reports;
+        }
+
+        private static IEnumerator OneReport(TestContext ctx, List<KillReport> reports, ObjectKey victim, Guid kill, string what)
+        {
+            yield return Waits.Until(ctx, () => reports.Any(r => r.Victim.Equals(victim)), 10f, what + ": Kills.Reported arrives");
+            yield return ctx.WaitRealtime(1.5f);
+            var ids = reports.Where(r => r.Victim.Equals(victim)).Select(r => r.KillId).ToList();
+            ctx.AssertEqual(ids.Count, 1, what + ": Kills.Reported fired once");
+            ctx.Assert(ids.Count > 0 && ids[0] == kill, what + ": the report is of the recorded hit");
+        }
+
+        private const string HitTwiceRow = "volund.health.hit-twice";
+
+        private static IEnumerator HitTwice(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ClearRagdolls(scope, Ragdolls());
+                var reports = ReportedOf(scope);
+                Character two = null, one = null;
+                yield return Spawn(ctx, Boar, 60f, c => two = c);
+                yield return Spawn(ctx, Boar, 120f, c => one = c);
+                if (ctx.Failed) yield break;
+                var ruled = new List<DamageCause>();
+                scope.Add("final rule", Health.Intercept(Src("hit-twice"), DamageStage.Final, (cause, _) =>
+                {
+                    if (!ReferenceEquals(cause.Victim, two) && !ReferenceEquals(cause.Victim, one)) return DamageChange.Keep;
+                    ruled.Add(cause);
+                    return DamageChange.Replace(RuledDamage);
+                }));
+                var tags = new[] { new CreditTag(PlayerB, Src("hit-twice"), "tag-b"), new CreditTag(PlayerC, Src("hit-twice"), "tag-c") };
+                var markers = new[] { "first", "second" };
+
+                void Pair(string what, Character v, HitData first, HitData second)
+                {
+                    SetHp(v, 100000f, 100000f);
+                    ruled.Clear();
+                    float hp = v.GetHealth();
+                    var hits = new[] { first, second };
+                    for (int i = 0; i < 2; i++)
+                    {
+                        bool ok = Health.TryDamage(v, hits[i], markers[i], tags[i], out var status);
+                        ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what}: the {markers[i]} hit is submitted ({status})");
+                    }
+                    ctx.Log($"{what}: {R(hp - v.GetHealth())} HP lost, {ruled.Count} rule run(s): " + Text(Rows(v)));
+                    ctx.AssertEqual(hp - v.GetHealth(), 2f * RuledDamage, what + ": HP lost");
+                    ctx.AssertEqual(ruled.Count, 2, what + ": the rule ran twice");
+                    ctx.AssertEqual(ruled.Select(c => c.HitId).Distinct().Count(), 2, what + ": two hit IDs");
+                    ctx.AssertEqual(string.Join(",", ruled.Select(c => c.Marker)), "first,second", what + ": each run sees its own lethal marker");
+                    ctx.AssertEqual(string.Join(",", ruled.Select(c => c.CreditPlayerId)), $"{PlayerB},{PlayerC}", what + ": each run sees its own player");
+                    foreach (var tag in tags)
+                        if (One(ctx, Rows(v), r => r.PlayerId == tag.PlayerId, $"{what}: the row of {tag.Marker}") is Contribution row)
+                        {
+                            ctx.AssertEqual(row.Marker, tag.Marker, $"{what}: the marker of {tag.Marker}");
+                            ctx.AssertEqual(row.Count, 1, $"{what}: one hit credited to {tag.Marker}");
+                            ctx.AssertApprox(row.Damage, RuledDamage, 0.01f, $"{what}: the damage credited to {tag.Marker}");
+                        }
+                }
+
+                Pair("control, two objects", two, Plain(two, Blunt(20f)), Plain(two, Blunt(20f)));
+                if (ctx.Failed) yield break;
+                var same = Plain(one, Blunt(20f));
+                Pair("one object", one, same, same);
+                if (ctx.Failed) yield break;
+
+                SetHp(one, 1000f, RuledDamage - 2f);
+                var key = Peers.KeyOf(one);
+                var lethal = Plain(one, Blunt(20f));
+                ruled.Clear();
+                bool killed = Health.TryDamage(one, lethal, "first", tags[0], out var answer);
+                ctx.Assert(killed && answer == HealthSubmission.Submitted, $"lethal: the first application is submitted ({answer})");
+                ctx.AssertEqual(one.GetHealth(), 0f, "lethal: the first application kills");
+                Health.TryDamage(one, lethal, "second", tags[1], out answer);
+                ctx.AssertEqual(answer, HealthSubmission.Refused, "lethal: the second application is refused on a dead victim");
+                one.ApplyDamage(lethal, false, false);
+                ctx.AssertEqual(ruled.Count, 1, "lethal: the rule ran once");
+                ctx.Assert(Health.TryReadDeath(one, out var death), "lethal: the death is recorded");
+                ctx.AssertEqual(death.Marker, "first", "lethal: the record names the first application's marker");
+                ctx.Assert(Health.TryReadKill(one.GetComponent<ZNetView>(), out var kill) && kill.KillId == death.HitId, "lethal: the kill report answers");
+                yield return OneReport(ctx, reports, key, death.HitId, "lethal");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private const string LethalWriteRow = "volund.health.lethal-write";
+        private static Character s_lowerWrite, s_raiseWrite, s_hitInWrite;
+        private static Action s_innerHit;
+        private static int s_lowered, s_raised, s_innerHits;
+
+        private static void ChangeWrite(Character __instance, ref float health)
+        {
+            if (ReferenceEquals(__instance, s_lowerWrite) && health > 0f && health <= 5f)
+            {
+                s_lowered++;
+                health = 0f;
+            }
+            else if (ReferenceEquals(__instance, s_raiseWrite) && health <= 0f)
+            {
+                s_raised++;
+                health = 5f;
+            }
+        }
+
+        private static void HitInsideWrite(Character __instance)
+        {
+            if (!ReferenceEquals(__instance, s_hitInWrite)) return;
+            s_hitInWrite = null;
+            s_innerHits++;
+            s_innerHit();
+        }
+
+        private static IEnumerator LethalWrite(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                ClearRagdolls(scope, Ragdolls());
+                var reports = ReportedOf(scope);
+                Character lowered = null, raised = null, nested = null;
+                yield return Spawn(ctx, Boar, 60f, c => lowered = c);
+                yield return Spawn(ctx, Boar, 120f, c => raised = c);
+                yield return Spawn(ctx, Boar, 180f, c => nested = c);
+                if (ctx.Failed) yield break;
+                var own = new[] { lowered, raised, nested };
+                var keys = own.Select(c => Peers.KeyOf(c)).ToArray();
+                scope.Add("final rule", Health.Intercept(Src("lethal-write"), DamageStage.Final, (cause, _) =>
+                    own.Any(c => ReferenceEquals(cause.Victim, c)) ? DamageChange.Replace(RuledDamage) : DamageChange.Keep));
+                var tag = new CreditTag(PlayerB, Src("lethal-write"), "outer");
+                var innerTag = new CreditTag(PlayerC, Src("lethal-write"), "inner");
+
+                void Blow(string what, Character v, float hp)
+                {
+                    SetHp(v, 1000f, hp);
+                    bool ok = Health.TryDamage(v, Plain(v, Blunt(20f)), "outer", tag, out var status);
+                    ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what}: the blow is submitted ({status})");
+                }
+                void Lives(string what, Character v, float hp)
+                {
+                    ctx.AssertEqual(v.GetHealth(), hp, what + ": HP left");
+                    ctx.Assert(!Health.TryReadDeath(v, out _), what + ": no death record");
+                    ctx.Assert(!Health.TryReadKill(v.GetComponent<ZNetView>(), out _), what + ": no kill report");
+                }
+                KillReport Dies(string what, Character v, string marker)
+                {
+                    ctx.AssertEqual(v.GetHealth(), 0f, what + ": HP left");
+                    ctx.Assert(Health.TryReadDeath(v, out var death), what + ": TryReadDeath answers");
+                    ctx.AssertEqual(death.Marker, marker, what + ": the recorded hit");
+                    ctx.Assert(Health.TryReadKill(v.GetComponent<ZNetView>(), out var kill), what + ": TryReadKill answers");
+                    ctx.Assert(kill != null && kill.KillId == death.HitId, what + ": record and report name one hit");
+                    ctx.Log($"{what}: " + Text(kill?.Contributions ?? new Contribution[0]));
+                    return kill;
+                }
+
+                Blow("control", lowered, RuledDamage + 3f);
+                Lives("control", lowered, 3f);
+                yield return ctx.WaitRealtime(1.5f);
+                ctx.Assert(!reports.Any(r => r.Victim.Equals(keys[0])), "control: Kills.Reported did not fire");
+                if (ctx.Failed) yield break;
+
+                scope.Undo("the health write patches' state", () => { s_lowerWrite = s_raiseWrite = s_hitInWrite = null; s_innerHit = null; });
+                s_lowered = s_raised = s_innerHits = 0;
+                Probes(scope, "lethal-write").Patch(GameMethod(typeof(Character), nameof(Character.SetHealth), typeof(float)),
+                    prefix: Method(nameof(ChangeWrite)), postfix: Method(nameof(HitInsideWrite)));
+
+                s_lowerWrite = lowered;
+                Blow("lowered to 0", lowered, RuledDamage + 3f);
+                var killLowered = Dies("lowered to 0", lowered, "outer");
+                if (killLowered != null)
+                {
+                    ctx.AssertEqual(killLowered.Contributions.Count, 1, "lowered to 0: one contributor");
+                    ctx.Assert(killLowered.Contributions.All(r => r.PlayerId == PlayerB && r.Marker == "outer"), "lowered to 0: the contributor is the blow's");
+                }
+
+                s_raiseWrite = raised;
+                Blow("raised to 5", raised, RuledDamage - 1f);
+                Lives("raised to 5", raised, 5f);
+
+                SetHp(nested, 1000f, RuledDamage + 3f);
+                s_innerHit = () =>
+                {
+                    bool ok = Health.TryDamage(nested, Plain(nested, Blunt(20f)), "inner", innerTag, out var status);
+                    ctx.Assert(ok && status == HealthSubmission.Submitted, $"hit inside the write: the inner hit is submitted ({status})");
+                };
+                s_hitInWrite = nested;
+                bool sent = Health.TryDamage(nested, Plain(nested, Blunt(20f)), "outer", tag, out var outer);
+                ctx.Assert(sent && outer == HealthSubmission.Submitted, $"hit inside the write: the outer hit is submitted ({outer})");
+                var killNested = Dies("hit inside the write", nested, "inner");
+                if (killNested != null)
+                    ctx.Assert(killNested.Contributions.Any(r => r.PlayerId == PlayerC && r.Marker == "inner"), "hit inside the write: the inner hit's player contributes");
+
+                ctx.Log($"the patches lowered {s_lowered}, raised {s_raised} and hit inside {s_innerHits} write(s)");
+                ctx.AssertEqual(s_lowered, 1, "one write lowered to 0");
+                ctx.AssertEqual(s_raised, 1, "one write raised to 5");
+                ctx.AssertEqual(s_innerHits, 1, "one hit from inside a write");
+                if (killLowered != null) yield return OneReport(ctx, reports, keys[0], killLowered.KillId, "lowered to 0");
+                if (killNested != null) yield return OneReport(ctx, reports, keys[2], killNested.KillId, "hit inside the write");
+                ctx.Assert(!reports.Any(r => r.Victim.Equals(keys[1])), "raised to 5: Kills.Reported did not fire");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }
         }
 

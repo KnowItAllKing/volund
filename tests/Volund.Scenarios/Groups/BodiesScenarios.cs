@@ -38,6 +38,9 @@ namespace Volund.Scenarios.Groups
         private const float NearestFloor = .6f, FarthestFloor = 1.6f;
         private const float ShiftedReach = .75f, Shift = .6f, AboveFloor = .5f, BelowGround = .5f, BareDepth = 1f;
         private const float LeastRise = .05f, SameHeight = .01f;
+        private const float ZoneSide = 64f, HighHalf = 18f, HighStep = 6f, HighRise = 4f, OverWater = 1f;
+        private const int FarthestZone = 46, HighPlaces = 3;
+        private const float StripReach = 5f;
         private const float RouteHalf = 1.5f, AimAhead = 1.2f, AimReach = 3f, RouteReach = 2.5f, BootWidth = .3f, RouteSkin = .1f;
         private const float RouteAlignment = .5f, CornerHalf = .8f, WalkableMargin = .05f, Sky = 1000f;
         private const float DiagonalStep = 4f, StandingHeight = 2f;
@@ -81,8 +84,8 @@ namespace Volund.Scenarios.Groups
             r.HostOnly(CapturePast, "spawns and inspects a local creature, a dropped item and a built piece");
             r.Scenario(WiderClearance, WiderClearanceBody, 90f);
             r.HostOnly(WiderClearance, "drops an item and builds a floor beside it");
-            r.Scenario(ShiftedClearance, ShiftedClearanceBody, 90f);
-            r.HostOnly(ShiftedClearance, "drops an item, builds a floor beside it and removes the floor again");
+            r.Scenario(ShiftedClearance, ShiftedClearanceBody, 240f);
+            r.HostOnly(ShiftedClearance, "travels to high ground, drops an item, builds a floor beside it and removes the floor again");
             r.Scenario(GateOutlivesLease, GateOutlivesLeaseBody, 90f);
             r.HostOnly(GateOutlivesLease, "claims a local creature and a dropped item");
             r.Scenario(StandingSeam, StandingSeamBody, 120f);
@@ -304,7 +307,8 @@ namespace Volund.Scenarios.Groups
             using (var scope = Scope.Open(ctx))
             {
                 var problems = LogCapture.VolundProblems(scope);
-                var spot = LevelSpot(ctx, "shifted clearance", ClearanceHalf);
+                Vector3? spot = null;
+                yield return SpotOverWaterBox(ctx, "shifted clearance", ClearanceHalf, at => spot = at);
                 if (spot == null) yield break;
                 FloorBeside beside = null;
                 yield return BuildFloorBeside(ctx, spot.Value, b => beside = b);
@@ -361,6 +365,15 @@ namespace Volund.Scenarios.Groups
                 found = frame.Path.DrySupport(over, depth, out float height);
                 ctx.Assert(found && Mathf.Abs(height - top) <= SameHeight,
                     F("over the floor the support is its top {0:R} as on a fresh frame: {1:R}, terrain {2:R}", top, height, under.point.y));
+                var strip = new Bounds(above, new Vector3(2f * ItemFootprint, 0f, 2f * ItemFootprint));
+                strip.Encapsulate(under.point);
+                var met = InStrip(strip);
+                ctx.Log("the strip over the floor meets " + Listed(met));
+                if (met.Count == 0 || met.Any(c => !c.transform.IsChildOf(beside.Floor.transform)))
+                {
+                    ctx.Fail("fixture: the strip over the floor does not meet the floor alone, but " + Listed(met));
+                    yield break;
+                }
                 ctx.Assert(!((IBodyCorridor)frame.Path).TryLandingFloor(over, over, ItemFootprint, depth, out _),
                     "on the same frame a strip with the floor under it is not certified as terrain");
 
@@ -368,6 +381,8 @@ namespace Volund.Scenarios.Groups
                 yield return Waits.Until(ctx, () => !beside.Floor, 5f, "fixture: the floor is gone");
                 if (ctx.Failed) yield break;
                 yield return Waits.FixedSteps(2);
+                met = InStrip(strip);
+                if (met.Count > 0) { ctx.Fail("fixture: with the floor gone the strip still meets " + Listed(met)); yield break; }
                 if (!Inspect(ctx, beside.Drop, out fresh)) yield break;
                 fresh.Path.DrySupport(item, BareDepth, out _);
                 ((IBodyCorridor)fresh.Path).Prepare(over, over, clearance, depth);
@@ -723,20 +738,99 @@ namespace Volund.Scenarios.Groups
 
         private static Vector3? LevelSpot(TestContext ctx, string what, float half)
         {
+            var best = LevelSpot(half, (distance, degrees) => Creatures.Beside(ctx, distance, degrees), out float rise);
+            if (best == null) ctx.Fail(F("fixture: no clear terrain for the {0} near home", what));
+            else ctx.Log(F("{0} spot: {1}, terrain rises {2:0.###} m across it", what, best.Value, rise));
+            return best;
+        }
+
+        private static Vector3? LevelSpot(float half, System.Func<float, float, Vector3> at, out float least)
+        {
             Vector3? best = null;
-            float least = float.PositiveInfinity;
+            least = float.PositiveInfinity;
             foreach (float distance in SpotDistances)
                 for (int k = 0; k < LevelBearings; k++)
                 {
-                    var centre = Creatures.Beside(ctx, distance, 360f / LevelBearings * k);
+                    var centre = at(distance, 360f / LevelBearings * k);
                     if (Blocker(centre, half, out float height, out float rise) != null || rise >= least) continue;
                     least = rise;
                     best = new Vector3(centre.x, height, centre.z);
                 }
-            if (best == null) ctx.Fail(F("fixture: no clear terrain for the {0} near home", what));
-            else ctx.Log(F("{0} spot: {1}, terrain rises {2:0.###} m across it", what, best.Value, least));
             return best;
         }
+
+        private static IEnumerator SpotOverWaterBox(TestContext ctx, string what, float half, System.Action<Vector3> found)
+        {
+            var boxes = WaterVolume.Instances.Where(v => v && v.m_heightmap).Select(v => v.GetComponent<Collider>()).Where(c => c).ToList();
+            if (boxes.Count == 0 || WorldGenerator.instance == null) { ctx.Fail("fixture: no zone water or no world generator"); yield break; }
+            float top = boxes.Max(c => c.bounds.max.y);
+            ctx.Log(F("the zones' water boxes reach up to {0:R}, home lies at {1:R}", top, ctx.HomePosition.y));
+            var places = HighMeadows(ctx.HomePosition, top + OverWater);
+            foreach (var place in places)
+            {
+                yield return ctx.TeleportTo(place);
+                if (ctx.Failed) yield break;
+                yield return Waits.FixedSteps(2);
+                var best = LevelSpot(half, (distance, degrees) => Around(place, distance, degrees), out float rise);
+                if (best == null || best.Value.y - rise <= top)
+                {
+                    ctx.Log(F("no clear terrain above {0:0.#} m for the {1} at {2}", top, what, place));
+                    continue;
+                }
+                ctx.Log(F("{0} spot: {1}, terrain rises {2:0.###} m across it", what, best.Value, rise));
+                found(best.Value);
+                yield break;
+            }
+            ctx.Fail(F("fixture: no clear terrain above {0:0.#} m for the {1} at {2} places within {3} zones of home", top, what, places.Count,
+                FarthestZone));
+        }
+
+        private static List<Vector3> HighMeadows(Vector3 home, float least)
+        {
+            var middle = ZoneSystem.GetZonePos(ZoneSystem.GetZone(home));
+            var steps = Enumerable.Range(-FarthestZone, 2 * FarthestZone + 1).ToList();
+            return steps.SelectMany(x => steps.Select(z => new Vector3(x * ZoneSide, 0f, z * ZoneSide)))
+                .OrderBy(offset => offset.sqrMagnitude).Select(offset => middle + offset)
+                .Where(at => IsHighMeadow(at, least)).Take(HighPlaces)
+                .Select(at => new Vector3(at.x, WorldGenerator.instance.GetHeight(at.x, at.z), at.z)).ToList();
+        }
+
+        private static bool IsHighMeadow(Vector3 middle, float least)
+        {
+            var world = WorldGenerator.instance;
+            if (world.GetHeight(middle.x, middle.z) < least) return false;
+            bool Meadow(float x, float z) => world.GetBiome(middle.x + x, middle.z + z) == Heightmap.Biome.Meadows;
+            const float edge = ZoneSide / 2f;
+            if (!Meadow(-edge, -edge) || !Meadow(-edge, edge) || !Meadow(edge, -edge) || !Meadow(edge, edge)) return false;
+            float lowest = float.PositiveInfinity, highest = float.NegativeInfinity;
+            for (float x = -HighHalf; x <= HighHalf; x += HighStep)
+                for (float z = -HighHalf; z <= HighHalf; z += HighStep)
+                {
+                    float height = world.GetHeight(middle.x + x, middle.z + z);
+                    lowest = Mathf.Min(lowest, height);
+                    highest = Mathf.Max(highest, height);
+                }
+            return lowest >= least && highest - lowest <= HighRise;
+        }
+
+        private static Vector3 Around(Vector3 origin, float distance, float degrees)
+        {
+            var at = origin + Quaternion.Euler(0f, degrees, 0f) * Vector3.forward * distance;
+            if (ZoneSystem.instance.GetGroundHeight(at, out float height)) at.y = height;
+            return at;
+        }
+
+        private static List<Collider> InStrip(Bounds strip)
+        {
+            int water = LayerMask.GetMask("WaterVolume");
+            int layers = water | LayerMask.GetMask("static_solid", "Default", "Default_small", "piece", "blocker");
+            return Physics.OverlapSphere(strip.center, StripReach, layers, QueryTriggerInteraction.Collide)
+                .Where(c => ((1 << c.gameObject.layer) & water) != 0 || (!c.isTrigger && c.attachedRigidbody == null))
+                .Where(c => c.bounds.Intersects(strip)).ToList();
+        }
+
+        private static string Listed(List<Collider> colliders) => colliders.Count == 0 ? "nothing" :
+            string.Join(", ", colliders.Select(c => F("{0} from {1:0.##} to {2:0.##}", Named(c), c.bounds.min.y, c.bounds.max.y)));
 
         private static bool FindDeckLane(Rigidbody hull, out Vector3 start, out Vector3 end)
         {

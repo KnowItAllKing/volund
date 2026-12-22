@@ -213,12 +213,10 @@ namespace Volund.Control
 
         internal void Settle(CallbackGuard guard, Action<string> warn)
         {
-            Ended = true;
             var receipts = _receipts;
             _receipts = null;
-            if (receipts == null) return;
             Exception fault = null;
-            foreach (var receipt in receipts)
+            if (receipts != null) foreach (var receipt in receipts)
             {
                 try
                 {
@@ -227,6 +225,7 @@ namespace Volund.Control
                 }
                 catch (Exception e) { fault ??= e; }
             }
+            Ended = true;
             if (fault != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fault).Throw();
         }
         internal bool Enter(DamageStage stage)

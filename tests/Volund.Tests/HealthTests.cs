@@ -550,6 +550,29 @@ public class RepeatedHitTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheSameHitFromInsideItsReceiptIsBlocked(bool throws)
+    {
+        int again = 0;
+        _rules.Add(new Source("test", "receipt"), DamageStage.Final, (cause, amount) =>
+        {
+            _ruled.Add(cause);
+            return DamageChange.Paid(amount / 2, () => true, _ =>
+            {
+                again++;
+                ApplyDamage(30);
+                if (throws) throw new InvalidOperationException("receipt");
+            });
+        });
+        ApplyDamage(10);
+        Assert.Equal((95f, 1, 1), (_health, again, _ruled.Count));
+        ApplyDamage(10);
+        Assert.Equal((90f, 2, 2), (_health, again, _ruled.Count));
+        Assert.Equal(2, _ruled.Select(c => c.HitId).Distinct().Count());
+    }
+
+    [Theory]
     [InlineData(DamageStage.BeforeResistance)]
     [InlineData(DamageStage.BeforeStatusDamage)]
     [InlineData(DamageStage.Final)]
@@ -877,6 +900,7 @@ public class HealthFaultTests : IDisposable
         var guard = new CallbackGuard(_ => { });
         var thrown = Assert.Throws<InvalidOperationException>(() => delivery.Settle(guard, _ => throw new InvalidOperationException("log")));
         Assert.Equal("log", thrown.Message);
+        Assert.True(delivery.Ended);
         delivery.Settle(guard, _ => { });
         Assert.Equal(new[] { "first True", "second True", "third True" }, answers);
         Assert.False(guard.InCallback);

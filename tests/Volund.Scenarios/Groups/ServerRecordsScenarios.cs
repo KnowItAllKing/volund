@@ -31,6 +31,8 @@ namespace Volund.Scenarios.Groups
         private const string FixtureTag = "volund.test.records.fixture";
         private const string OrdinaryPiece = "wood_floor";
         private const string RoutedKeyRpc = "VolundRecordsTest_SetKey";
+        private const string RoutedClearModifierRpc = "VolundRecordsTest_ClearTeleportModifier";
+        private static readonly string[] TeleportSpellings = { "35", " teleportall", "noportals,eventrate" };
         private const string OracleRpc = "VolundRecordsTest_Oracle";
         private const string PingRpc = "VolundRecordsTest_Ping";
         private const string VolundSource = "Volund";
@@ -492,6 +494,7 @@ namespace Volund.Scenarios.Groups
             {
                 s_routedRpcRegisteredOn = rpc;
                 rpc.Register<string>(RoutedKeyRpc, OnRoutedSetKey);
+                rpc.Register(RoutedClearModifierRpc, OnRoutedClearModifier);
             }
 
             TickOfflineJob();
@@ -502,6 +505,13 @@ namespace Volund.Scenarios.Groups
         {
             if (!s_allowRoutedKeyRpc || !Observe.IsServer || ZoneSystem.instance == null) return;
             ZoneSystem.instance.SetGlobalKey(key);
+        }
+
+        private static void OnRoutedClearModifier(long sender)
+        {
+            if (!Observe.IsServer || ZoneSystem.instance == null) return;
+            foreach (string key in TeleportSpellings) ZoneSystem.instance.RemoveGlobalKey(key);
+            ZoneSystem.instance.RemoveGlobalKey("teleportall");
         }
 
         private static void TickOfflineJob()
@@ -1339,6 +1349,13 @@ namespace Volund.Scenarios.Groups
             if (op == "set") { ZoneSystem.instance.SetGlobalKey(key); a.Put("ok", true); return null; }
             if (op == "remove") { ZoneSystem.instance.RemoveGlobalKey(key); a.Put("ok", true); return null; }
             if (op == "has") { a.Put("has", ZoneSystem.instance.GetGlobalKey(key)); return null; }
+            if (op == "modifier")
+            {
+                if (!Enum.TryParse(key, true, out GlobalKeys modifier)) return "unknown modifier: " + key;
+                a.Put("on", ZoneSystem.instance.GetGlobalKey(modifier));
+                a.Put("keys", string.Join("|", ZoneSystem.instance.GetGlobalKeys()));
+                return null;
+            }
             if (op == "allow-routed")
             {
                 bool on = key == "true";
@@ -3468,6 +3485,10 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
+        private static IEnumerator AskModifier(TestContext ctx, bool on, string when, float timeoutSeconds, Action<ServerReply> got = null) =>
+            AskPoll(ctx, new[] { "key-op", "modifier", "teleportall" }, r => r.Bool("on") == on,
+                $"server's TeleportAll {(on ? "on" : "off")} {when}", got ?? (_ => { }), timeoutSeconds);
+
         private static IEnumerator ServerWorldKeysProtect(TestContext ctx)
         {
             long localMark = s_log.Mark();
@@ -3503,6 +3524,14 @@ namespace Volund.Scenarios.Groups
 
             using (var scope = Scope.Open(ctx))
             {
+                scope.Undo("clear the teleport modifier on the server", () =>
+                    ZRoutedRpc.instance?.InvokeRoutedRPC(RoutedClearModifierRpc));
+                yield return AskModifier(ctx, false, "before the client sets it", 0f);
+                ZoneSystem.instance.SetGlobalKey("35");
+                yield return AskModifier(ctx, true, "after the client's '35' without protection", 5f);
+                yield return Ask(ctx, _ => { }, "key-op", "remove", "35");
+                yield return AskModifier(ctx, false, "after the server removed '35'", 5f);
+
                 ServerReply pHold = null, rHold = null;
                 yield return Ask(ctx, r => pHold = r, "protect-key", "volundtest.");
                 yield return Ask(ctx, r => rHold = r, "key-op", "allow-routed", "true");
@@ -3546,6 +3575,30 @@ namespace Volund.Scenarios.Groups
                     "server RemoveGlobalKey('volundtest.b') removes it on client");
                 yield return AskPoll(ctx, new[] { "key-op", "has", "volundtest.b" }, r => r.Bool("has") == false,
                     "server RemoveGlobalKey('volundtest.b') removes it on server", _ => { }, 5f);
+
+                ServerReply modifierHold = null;
+                yield return Ask(ctx, r => modifierHold = r, "protect-key", "teleportall");
+                if (modifierHold != null && modifierHold.Has("hold")) held.Add(modifierHold.Text("hold"));
+                foreach (string key in TeleportSpellings) ZoneSystem.instance.SetGlobalKey(key);
+                yield return ctx.WaitRealtime(2.2f);
+                yield return AskModifier(ctx, false, "after the client's protected spellings", 0f, r =>
+                {
+                    var keys = (r.Text("keys") ?? "").Split('|');
+                    foreach (string key in TeleportSpellings)
+                        ctx.Assert(!keys.Contains(key), $"client protected key '{key}' is not in the server's key list");
+                });
+
+                yield return Ask(ctx, _ => { }, "key-op", "set", "teleportall");
+                yield return AskModifier(ctx, true, "after the server set it under protection", 5f);
+                yield return Waits.Until(ctx, () => ZoneSystem.instance.GetGlobalKey(GlobalKeys.TeleportAll), 5f,
+                    "the server's teleportall is on at the client");
+                ZoneSystem.instance.RemoveGlobalKey("teleportall");
+                ZoneSystem.instance.RemoveGlobalKey("35");
+                yield return ctx.WaitRealtime(2.2f);
+                yield return AskModifier(ctx, true, "after the client's removes of 'teleportall' and '35'", 0f);
+                ctx.Assert(ZoneSystem.instance.GetGlobalKey(GlobalKeys.TeleportAll), "the client's removes leave teleportall on at the client");
+                yield return Ask(ctx, _ => { }, "key-op", "remove", "teleportall");
+                yield return AskModifier(ctx, false, "after the server removed it", 5f);
 
                 yield return Ask(ctx, _ => { }, "key-op", "remove", "plain.a");
                 yield return Ask(ctx, _ => { }, "key-op", "remove", "volundtest.c");

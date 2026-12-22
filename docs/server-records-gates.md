@@ -109,6 +109,7 @@ The last section maps each part of the game adapter that only a game can exercis
     - The client's `SetGlobalKey("plain.a")` is present on both.
     - The server's own `SetGlobalKey("volundtest.b")` is present on both, including when it runs inside a routed call handler the client triggered.
     - The client's `RemoveGlobalKey("volundtest.b")` leaves it present. The server's removal removes it.
+    - The game's own modifier. As a control, before any protection, the client sets `35`, the server sees `TeleportAll` on, and the server removes the key. Then the server protects `teleportall`. The client's `35`, ` teleportall` and `noportals,eventrate` leave `TeleportAll` off on the server, and none of the three is in the server's list of keys. The server sets `teleportall` itself, and the client's removes of `teleportall` and `35` leave it on. The row removes all four keys on every way out.
     - Repeat the server-side changes on a listen host with the host player making them.
 
 16. **`server.records.oracle`**

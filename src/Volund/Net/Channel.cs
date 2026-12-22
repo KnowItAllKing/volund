@@ -96,10 +96,12 @@ namespace Volund
         /// <summary>The peer has not announced a matching version. On a client, also a send to another client before the server
         /// has told this client that client joined (see <c>Peers.Joined</c>).</summary>
         NoPeerSupport,
-        /// <summary>The payload is null or over the channel's limit, or a client's relayed frame would pass 8,128 bytes.</summary>
+        /// <summary>The payload is null or over the channel's limit, or the frame could never pass the server's queue limit
+        /// of 8,128 bytes: a server's frame to a client, or a client's frame relayed to another client. Sending it again
+        /// gives the same answer.</summary>
         TooLarge,
-        /// <summary>A send limit was reached: room in the destination's socket queue on the server (a frame over 8,128
-        /// bytes never fits), the kept-frame budget, or the server's limit on frames to itself.</summary>
+        /// <summary>A send limit was reached: room in the destination's socket queue on the server, the kept-frame budget,
+        /// or the server's limit on frames to itself. The same frame can pass later.</summary>
         RateLimited,
         /// <summary>The channel or requested operation is unavailable. Also returned while the peer-channel service is
         /// unusable (a fault or a test outage); frames that arrive meanwhile are dropped without notice or count.</summary>
@@ -310,7 +312,8 @@ namespace Volund
         /// <see cref="ChannelOptions.KeepSeconds"/>, kept (<see cref="SendResult.Queued"/>) in send order behind any frame
         /// of this channel already kept for that connection, until the same test passes or its deadline expires. While
         /// such a frame waits, a new frame of this channel to that connection waits behind it even if it would fit. A frame
-        /// over 8,128 bytes on its own is never kept: it is refused with <see cref="SendResult.RateLimited"/>. When
+        /// over 8,128 bytes on its own can never pass and is never kept: it is refused with
+        /// <see cref="SendResult.TooLarge"/>, unless the server sends it to itself. When
         /// several kept frames go in one update, each one already sent counts with its 64-byte envelope.</para></summary>
         public SendResult ToPeer(long peer, byte[] payload) => Protocol.Send(this, peer, payload);
         /// <summary>Send only if the observed connection generation is still live on this endpoint.</summary>
@@ -343,10 +346,12 @@ namespace Volund
         /// <summary>Send from the server to each ready remote connection. Returns <see cref="SendResult.Sent"/> when every
         /// send went at once (also when there is no connection), <see cref="SendResult.Queued"/> when all went and some
         /// were kept, <see cref="SendResult.Partial"/> when some failed, otherwise the first failure;
-        /// <see cref="SendResult.Unavailable"/> on a client.</summary>
+        /// <see cref="SendResult.Unavailable"/> on a client. A payload over the channel's limit, or one whose frame is over
+        /// 8,128 bytes, returns <see cref="SendResult.TooLarge"/> before any destination is tried, also when there is no
+        /// connection.</summary>
         public SendResult ToAll(byte[] payload) => Protocol.Broadcast(this, payload);
         /// <summary>Attempt all ready destinations and return each local submission result keyed by peer ID. Returns as
-        /// <see cref="ToAll(byte[])"/> does.</summary>
+        /// <see cref="ToAll(byte[])"/> does; after <see cref="SendResult.TooLarge"/> the destinations are empty.</summary>
         public SendResult ToAll(byte[] payload, out System.Collections.Generic.IReadOnlyDictionary<long, SendResult> destinations)
         {
             var results = new System.Collections.Generic.Dictionary<long, SendResult>();

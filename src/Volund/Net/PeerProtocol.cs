@@ -508,7 +508,7 @@ namespace Volund.Net
         internal SendResult Broadcast(Channel channel, byte[] bytes, IDictionary<long, SendResult> results = null)
         {
             if (!IsServer || !transport.Available || !Current(channel)) return SendResult.Unavailable;
-            if (bytes == null || bytes.Length > channel.Maximum) return SendResult.TooLarge;
+            if (bytes == null || bytes.Length > channel.Maximum || FrameSize(channel, bytes.Length) > QueueLimit) return SendResult.TooLarge;
             SendResult failure = SendResult.Sent;
             bool sentAny = false, queuedAny = false;
             foreach (long peer in Ready)
@@ -562,7 +562,7 @@ namespace Volund.Net
             if (IsServer)
             {
                 int size = FrameSize(channel, bytes.Length);
-                if (size > QueueLimit) { QueueRefusals++; return SendResult.RateLimited; }
+                if (size > QueueLimit) return SendResult.TooLarge;
                 double keep = libraryReply || perSend ? keepSeconds : channel.KeepSeconds;
                 var replacing = link.FindKept(channel, replaceKey);
                 bool behindKept = link.HasKeptFor(channel, replacing);

@@ -1414,7 +1414,13 @@ namespace Volund.Scenarios.Groups
                     $"the client's self-relay of a {Frame(Oversize, true)}-byte frame (gate row: Sent; library and guide: TooLarge)");
                 yield return Waits.Never(ctx, () => ep.Since(before).Any(g => g.Length == Oversize), 3f, "the oversized self-relay never arrives");
                 yield return Ask(ctx, r => sent = r, "send", Observe.Text(me), Observe.Text(Oversize), "25");
-                if (sent != null) ctx.AssertEqual(sent.Text("result"), nameof(SendResult.RateLimited), $"the server's direct ToPeer of a {Frame(Oversize, false)}-byte frame");
+                if (sent != null) ctx.AssertEqual(sent.Text("result"), nameof(SendResult.TooLarge), $"the server's direct ToPeer of a {Frame(Oversize, false)}-byte frame");
+                yield return Ask(ctx, r => all = r, "toall", Observe.Text(Oversize), "26");
+                if (all != null)
+                {
+                    ctx.AssertEqual(all.Text("result"), nameof(SendResult.TooLarge), $"the server's ToAll of a {Frame(Oversize, false)}-byte frame");
+                    ctx.AssertEqual(all.Long("n"), 0L, "the refused ToAll has no destinations");
+                }
                 yield return Settled(ctx, onServer: true, c => c1 = c);
                 if (c1 == null) yield break;
                 ctx.AssertEqual(c1[1] - c0[1], 0L, "peerRelayDrops: the refused self-relay never reached the server (gate row: +1)");

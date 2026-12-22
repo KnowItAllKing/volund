@@ -711,6 +711,19 @@ public class GameCallTests : IDisposable
     }
 
     [Fact]
+    public void AWeaponWithAPrefabIsNeverToldApartByItsSharedData()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var code = BranchWalk.WithoutNops(dll.GetType("Volund.Game.MeleeReachDriver").Methods.Single(m => m.Name == "Kind"));
+        int Read(string field) => BranchWalk.Local(code.SkipWhile(i => i.Operand is not FieldReference f || f.Name != field)
+            .First(i => i.OpCode.Name.StartsWith("stloc")));
+        int exists = code.FindIndex(i => i.Operand is MethodReference { Name: "op_Implicit" });
+        Assert.True(exists >= 0);
+        int Given(bool prefab) => BranchWalk.Local(code[BranchWalk.Land(code, exists + 1, prefab)]);
+        Assert.Equal((Read("s_prefab"), Read("s_shared")), (Given(prefab: true), Given(prefab: false)));
+    }
+
+    [Fact]
     public void ARoutedCallWrapsWhatItsReceiverThrows()
     {
         using var game = ModuleDefinition.ReadModule(Path.Combine(RegistryTests.Managed, "assembly_valheim.dll"));

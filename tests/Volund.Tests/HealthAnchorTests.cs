@@ -164,6 +164,11 @@ public class HealthAnchorTests
             m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "ForgetDeath" });
         Assert.Equal(new[] { "AliveBeforeWrite", "ClearOnRecovery" }, all.Where(Forgets)
             .Select(m => m.Name.StartsWith('<') ? m.Name.Substring(1, m.Name.IndexOf('>') - 1) : m.Name).OrderBy(n => n, StringComparer.Ordinal));
+        var before = all.Single(m => m.Name == "AliveBeforeWrite").Body.Instructions.ToList();
+        int dropped = before.FindIndex(i => i.Operand is MethodReference { Name: "DropEarlierDeath" });
+        Assert.Equal(FlowControl.Cond_Branch, before[dropped + 1].OpCode.FlowControl);
+        Assert.InRange(before.FindIndex(i => i.Operand is MethodReference { Name: "RememberHealth" }),
+            dropped + 2, before.IndexOf((Instruction)before[dropped + 1].Operand) - 1);
         var forget = Assert.Single(all, m => m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "RecoverCredit" }));
         Assert.Contains(forget.Body.Instructions, i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "Write" });
     }

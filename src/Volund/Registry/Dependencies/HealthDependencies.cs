@@ -6,7 +6,7 @@ namespace Volund.Registry.Dependencies
         private static readonly Need[] FloorsOnly = { Need.Optional(ServiceCatalog.Health) };
         private static readonly Need[] SplitOnly = { Need.Optional(ServiceCatalog.Health) };
         private static readonly Need[] TickOnly = { Need.Optional(ServiceCatalog.Health) };
-        private static readonly Need[] HealOnly = { Need.Optional(ServiceCatalog.Health) };
+        private static readonly Need[] LastHealthOnly = { Need.Optional(ServiceCatalog.Health) };
         private static readonly Need[] TombOnly = { Need.Optional(ServiceCatalog.Health) };
 
         internal static readonly MethodDependency LoadedCharacters = Declare.Method("health.loaded-characters","Select floors for already loaded characters.",
@@ -90,8 +90,8 @@ namespace Volund.Registry.Dependencies
             System.Array.Empty<string>(), Required);
 
         internal static readonly FieldDependency LastHealth = Declare.Field("health.last-health",
-            "Let an admitted heal be written when the game still remembers an older health.", Assemblies.Valheim, "Character",
-            "m_lastHealth", Scope.Instance, "float", HealOnly);
+            "Let an admitted heal, or the first hit on a restored creature, be written when the game still remembers an older health.", Assemblies.Valheim, "Character",
+            "m_lastHealth", Scope.Instance, "float", LastHealthOnly);
 
         internal static readonly MethodDependency Heal = Declare.Method("health.heal",
             "Expose healing to ordinary heal observers.", Assemblies.Valheim, "Character", "Heal", Scope.Instance, "void",

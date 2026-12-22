@@ -357,15 +357,19 @@ public class HealAdmissionTests
     }
 
     [Fact]
-    public void TheGameSideWritesTheRememberedHealthOnlyThroughTheAdmission()
+    public void TheRememberedHealthIsWrittenOnlyForAnAdmittedHealAndARestoredVictim()
     {
         using var dll = CallbackDisciplineTests.Volund();
-        var users = dll.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody && !m.IsConstructor && m.Body.Instructions.Any(i =>
-            i.Operand is Mono.Cecil.FieldReference { Name: "LastHealth", DeclaringType.Name: "Health" })).ToList();
-        var writer = Assert.Single(users);
+        var methods = dll.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).ToList();
+        var writer = Assert.Single(methods, m => !m.IsConstructor && m.Body.Instructions.Any(i =>
+            i.Operand is Mono.Cecil.FieldReference { Name: "LastHealth", DeclaringType.Name: "Health" }));
+        Assert.Equal("RememberHealth", writer.Name);
         Assert.Contains(writer.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference { Name: "Set" });
-        var makers = dll.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions
-            .Where(i => i.OpCode == Mono.Cecil.Cil.OpCodes.Ldftn && ((Mono.Cecil.MethodReference)i.Operand).Resolve() == writer).Select(_ => m)).ToList();
+        var callers = methods.Where(m => m.Body.Instructions.Any(i => i.Operand is Mono.Cecil.MethodReference { Name: "RememberHealth" })).ToList();
+        Assert.Equal(2, callers.Count);
+        var admitted = Assert.Single(callers, m => m.Name != "AliveBeforeWrite");
+        var makers = methods.SelectMany(m => m.Body.Instructions
+            .Where(i => i.OpCode == Mono.Cecil.Cil.OpCodes.Ldftn && ((Mono.Cecil.MethodReference)i.Operand).Resolve() == admitted).Select(_ => m)).ToList();
         Assert.Contains(Assert.Single(makers).Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference { Name: "Admit", DeclaringType.Name: "HealAdmission" });
     }
 }
@@ -711,7 +715,7 @@ public class LethalWriteTests
     private readonly CreditLedger _ledger = new();
     private readonly List<KillReport> _reports = new();
     private string _record = "";
-    private float _health = 100;
+    private float _health = 100, _remembered = 100;
 
     private static string Record(Guid id) => $"{id:N}|Hit|0:0|0|";
 
@@ -723,13 +727,20 @@ public class LethalWriteTests
         _ledger.Recover();
     }
 
+    /// <summary>The game's SetHealth, which skips a value equal to the last one this machine wrote.</summary>
+    private void SetHealth(float health)
+    {
+        if (health.Equals(_remembered)) return;
+        _remembered = _health = health;
+    }
+
     /// <summary>The write in the game's ApplyDamage with Volund's steps around it; the prefix and postfix are another mod's.</summary>
     private Guid Hit(float amount, Func<float, float> prefix = null, Action postfix = null, long player = 0)
     {
         var id = Guid.NewGuid();
         float before = _health;
-        if (before > 0) LethalWrite.DropEarlierDeath(this, _record, t => t.ForgetDeath());
-        _health = Math.Max(0, prefix == null ? _health - amount : prefix(_health - amount));
+        if (before > 0 && LethalWrite.DropEarlierDeath(this, _record, t => t.ForgetDeath())) _remembered = _health;
+        SetHealth(Math.Max(0, prefix == null ? _health - amount : prefix(_health - amount)));
         postfix?.Invoke();
         if (before > 0 && LethalWrite.Records(_health, _record)) _record = Record(id);
         if (!(_health < before)) return id;
@@ -785,15 +796,27 @@ public class LethalWriteTests
     }
 
     [Fact]
+    public void OneBlowKillsAVictimWhoseHealthWasRestored()
+    {
+        var first = Hit(1000, player: 1);
+        _health = 7;
+        var second = Hit(1000, player: 2);
+        Assert.Equal(0, _health);
+        Assert.Equal(new[] { first, second }, _reports.Select(r => r.KillId));
+        Assert.Equal((2L, 7f, 1), _reports[1].Contributions.Select(c => (c.PlayerId, c.Damage, c.Count)).Single());
+        Assert.Equal(second, ReadKill().KillId);
+    }
+
+    [Fact]
     public void ADeathThatRecoveredDuringTheWriteDoesNotHideTheNext()
     {
         var id = Hit(1000, postfix: () =>
         {
-            _health = 50;
+            SetHealth(50);
             Hit(1000);
-            _health = 50;
+            SetHealth(50);
             ForgetDeath();
-            _health = 0;
+            SetHealth(0);
         });
         Assert.Equal(2, _reports.Count);
         Assert.Equal(id, ReadKill().KillId);

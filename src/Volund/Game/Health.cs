@@ -240,7 +240,7 @@ namespace Volund
                 return HealthBoundary.AdmitHeal(scaled, () =>
                     HealAdmission.Admit(before, MaxHp.Call(target), HealAdmission.Amount(request.Scaling, request.Amount, scaled),
                         request.Payment, request.Cause, Callbacks.Guard, c => Ready(c) && Hp.Call((Character)c) == before,
-                        target, VolundPlugin.Warn, health => { if (D.LastHealth.Resolved != null) LastHealth.Set(target, health); }));
+                        target, VolundPlugin.Warn, health => RememberHealth(target, health)));
             }
             catch (Exception e)
             {
@@ -592,7 +592,7 @@ namespace Volund
             try
             {
                 if (!Api.IsUsable(ServiceNames.Health) || !Ready(target)) return false;
-                LethalWrite.DropEarlierDeath(target, OwnDeathRecord(target), ForgetDeath);
+                if (LethalWrite.DropEarlierDeath(target, OwnDeathRecord(target), ForgetDeath)) RememberHealth(target, Hp.Call(target));
                 return true;
             }
             catch (Exception e)
@@ -607,6 +607,11 @@ namespace Volund
             Write.Call(Zdo.Call(View.Get(c)), DeathKey, "");
             RecoverCredit(c);
         };
+
+        private static void RememberHealth(Character c, float health)
+        {
+            if (D.LastHealth.Resolved != null) LastHealth.Set(c, health);
+        }
 
         private static string OwnDeathRecord(Character c) => Read.Call(Zdo.Call(View.Get(c)), DeathKey, "");
 

@@ -55,7 +55,8 @@ namespace Volund
             return drop ? Read(schema, B.Drop.Get(drop), out value) : ItemResult.Absent;
         }
 
-        /// <summary>Read a drop or item stand (-1) or armor stand slot. Supply the displayed prefab's item as a template.</summary>
+        /// <summary>Read a drop or item stand (-1) or armor stand slot. Supply the displayed prefab's item as a template.
+        /// Invalid when the game cannot load the item from the object; the service stays on.</summary>
         public static ItemResult Read(ItemRecord schema, ZDO zdo, D template, int slot, out string value)
         {
             try { return ReadCore(schema, zdo, template, slot, out value); }

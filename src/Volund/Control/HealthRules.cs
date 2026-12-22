@@ -81,7 +81,8 @@ namespace Volund
         public readonly string Marker;
         /// <summary>Vanilla Fall, including consumer-issued falls.</summary>
         public bool IsFall => Kind == "Fall";
-        /// <summary>Issued by a supported status tick on its owner.</summary>
+        /// <summary>Issued by a supported status tick on its owner. False for a tick whose part of health is off, for example
+        /// while the service's failures list <c>health.tick.wet</c>.</summary>
         public readonly bool IsStatusTick;
         /// <summary>An attackerless hit outside a status tick.</summary>
         public bool IsEnvironmental => !HasAttacker && !IsStatusTick;

@@ -33,7 +33,7 @@ namespace Volund
         Full,
         /// <summary>The provider has already published this operation.</summary>
         AlreadyCommitted,
-        /// <summary>The request has an invalid key, ID, slot or operand.</summary>
+        /// <summary>The request has an invalid key, ID, slot or operand, or the game cannot load the item that was read.</summary>
         Invalid,
         /// <summary>A consumer callback is running.</summary>
         Busy,

@@ -56,7 +56,15 @@ namespace Volund.Testing
                     stack.Count = count;
                     if (count == 0) Inventory._stacks.Remove(stack);
                 }
-                internal override void Changed() => Inventory.Notifications++;
+                internal override void Changed()
+                {
+                    Inventory.Notifications++;
+                    Inventory.BeforeListeners?.Invoke();
+                    Inventory.Listeners?.Invoke();
+                    AfterChanged();
+                }
+                internal override System.Action Listeners => Inventory.Listeners;
+                internal override void AfterChanged() => Inventory.FollowUps++;
                 internal override object PrepareReturn(object template, object freed)
                 {
                     int cell = freed is Stack source ? source.Position : Inventory.FreeCell();
@@ -82,6 +90,8 @@ namespace Volund.Testing
             public bool Owned { get; set; } = true;
             /// <summary>Number of inventory change notifications delivered.</summary>
             public int Notifications { get; private set; }
+            internal System.Action BeforeListeners, Listeners;
+            internal int FollowUps;
             /// <summary>Stacks currently in the bag.</summary>
             public IReadOnlyList<Stack> Stacks => _stacks;
             internal Inventory(ItemSession session, int capacity)

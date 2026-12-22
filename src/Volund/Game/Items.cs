@@ -24,11 +24,7 @@ namespace Volund
         private static readonly GameStaticField<Player> Local = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
         private static Player Player => Local.Get();
         private static readonly ConditionalWeakTable<D, Follow> Moves = new ConditionalWeakTable<D, Follow>();
-        private static ItemResult Fault(string operation, Exception error)
-        {
-            ServiceStates.Fault(ServiceNames.Items, operation, error);
-            return ItemResult.Unusable;
-        }
+        private static ItemResult Fault(string operation, Exception error) => ItemBoundary.Fault(operation, error);
         private sealed class Follow { internal D Next; }
 
         /// <summary>Read the record without changing the item or requiring ownership.</summary>
@@ -73,9 +69,9 @@ namespace Volund
             if (zdo == null || template == null) return ItemResult.Absent;
             D scratch = B.Clone.Call(template);
             B.Custom.Get(scratch).Clear();
-            try { B.Load.Call(scratch, zdo, slot); }
-            catch (System.IO.EndOfStreamException) { return ItemResult.Invalid; }
-            return Read(schema, scratch, out value);
+            var load = B.Load.Call;
+            var loaded = ItemBoundary.Load(() => load(scratch, zdo, slot));
+            return loaded == ItemResult.Ok ? Read(schema, scratch, out value) : loaded;
         }
 
         /// <summary>Read an occupied item stand using a detached copy of the supplied template.</summary>
@@ -183,12 +179,18 @@ namespace Volund
             private readonly Player _player;
             private readonly Container _container;
             private readonly Inventory _bag;
+            private readonly bool _upgraded;
             private List<D> _publish;
             internal Bag(Player player, Container container)
             {
                 _player = player;
                 _container = container;
                 _bag = container ? B.ContainerBag.Call(container) : B.PlayerBag.Call(player);
+            }
+            internal Bag(Inventory upgraded)
+            {
+                _bag = upgraded;
+                _upgraded = true;
             }
             internal override object Identity => _bag;
             internal override bool Owned => !ReferenceEquals(_container, null)
@@ -228,7 +230,9 @@ namespace Volund
                 return copy;
             }
             internal override void Insert(object prepared) => _publish.Add((D)prepared);
-            internal override void Changed() => B.Changed.Call(_bag, false, false);
+            internal override void Changed() => B.Changed.Call(_bag, _upgraded, false);
+            internal override Action Listeners => I.OnChanged.Resolved == null ? null : B.OnChanged.Get(_bag);
+            internal override void AfterChanged() => AfterInventory(_bag);
         }
 
         private static readonly (string name, GameField<Humanoid,D> field)[] Slots =
@@ -281,15 +285,9 @@ namespace Volund
             return null;
         }
 
-        private sealed class Health : ItemSession.IHealth
-        {
-            public bool Usable => Api.IsUsable(ServiceNames.Items);
-            public void Fault(Exception error) => ServiceStates.Fault(ServiceNames.Items, "inventory operation", error);
-        }
-
         internal static void Install()
         {
-            Session = new ItemSession(Callbacks.Guard) { Health = new Health() };
+            Session = new ItemSession(Callbacks.Guard) { Health = new ItemBoundary() };
             if (!Api.IsUsable(ServiceNames.Items)) return;
             void Hook(MethodDependency target, string name, bool prefix, bool finalizer = false)
             {
@@ -638,13 +636,13 @@ namespace Volund
             if (index < 0) return false;
             foreach (var pair in craft.Data) B.Custom.Get(item)[pair.Key] = pair.Value;
             B.Position.Set(item,pos);
-            var changed = B.Changed.Call;
+            var bag = new Bag(__instance);
+            bag.PrepareCommit(false);
             list[index] = item;
             craft.Creating = false;
             _craft = null;
             __result = true;
-            try { changed(__instance,true,false); }
-            catch (Exception error) { Fault("notifying the committed upgrade",error); }
+            Session.Announce(bag);
             return false;
         }
 

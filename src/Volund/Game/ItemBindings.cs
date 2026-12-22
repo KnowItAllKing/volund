@@ -42,6 +42,7 @@ namespace Volund.Game
         internal static readonly GameMethod<Func<Inventory, bool, Vector2i>> Slot = Bind.Method<Func<Inventory, bool, Vector2i>>(I.Slot);
         internal static readonly GameMethod<Func<Inventory, int, int, D>> At = Bind.Method<Func<Inventory, int, int, D>>(I.At);
         internal static readonly GameMethod<Action<Inventory, bool, bool>> Changed = Bind.Method<Action<Inventory, bool, bool>>(I.Changed);
+        internal static readonly GameField<Inventory, Action> OnChanged = Bind.Field<Inventory, Action>(I.OnChanged);
         internal static readonly GameMethod<Func<Container, Inventory>> ContainerBag = Bind.Method<Func<Container, Inventory>>(I.ContainerBag);
         internal static readonly GameMethod<Func<Container, bool>> ContainerOwner = Bind.Method<Func<Container, bool>>(I.ContainerOwner);
         internal static readonly GameMethod<Func<Humanoid, Inventory>> PlayerBag = Bind.Method<Func<Humanoid, Inventory>>(I.PlayerBag);

@@ -7,8 +7,8 @@ using Volund.Registry.Dependencies;
 
 namespace Volund.Tests;
 
-/// <summary>Finds, in the built Volund.dll, every method of Volund's that runs inside the game's damage, routed damage and
-/// heal calls.</summary>
+/// <summary>Finds, in the built Volund.dll, every method of Volund's that runs inside a game call whose exception Volund
+/// forgives: damage, routed damage, heal, the notice of a changed inventory, and an item's load.</summary>
 internal sealed class HitHooks : IDisposable
 {
     internal sealed record Patch(string Kind, MethodDependency Target, MethodDefinition Method);
@@ -54,7 +54,7 @@ internal sealed class HitHooks : IDisposable
 
     internal Dictionary<MethodDefinition, string> Running()
     {
-        var inside = InsideHits();
+        var inside = InsideForgivenCalls();
         var found = new Dictionary<MethodDefinition, string>();
         foreach (var patch in Installed())
         {
@@ -128,7 +128,7 @@ internal sealed class HitHooks : IDisposable
         return found.Distinct().ToList();
     }
 
-    internal HashSet<MethodDefinition> InsideHits()
+    internal HashSet<MethodDefinition> InsideForgivenCalls()
     {
         var types = _game.Assembly(Registry.Dependencies.Assemblies.Valheim).MainModule.GetTypes();
         var overrides = new Dictionary<string, List<MethodDefinition>>();
@@ -143,7 +143,8 @@ internal sealed class HitHooks : IDisposable
             for (var t = m.DeclaringType; t != null; t = t.BaseType as TypeDefinition) if (t == of.DeclaringType) return true;
             return false;
         }
-        var roots = new[] { HealthDependencies.Damage, HealthDependencies.Apply, HealthDependencies.Heal }.Select(Native).ToList();
+        var roots = new[] { HealthDependencies.Damage, HealthDependencies.Apply, HealthDependencies.Heal, ItemDependencies.Changed, ItemDependencies.Load }.Select(Native)
+            .Concat(types.SelectMany(t => t.Methods).Where(m => m.Name is "OnInventoryChanged" or "OnContainerChanged")).ToList();
         var seen = new HashSet<MethodDefinition>(roots);
         var queue = new Queue<MethodDefinition>(roots);
         while (queue.Count > 0)

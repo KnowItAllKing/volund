@@ -20,7 +20,7 @@ public class HealthGateTests
     private static string Name(MethodDefinition m) => m.DeclaringType.Name + "." + m.Name;
 
     [Fact]
-    public void EveryMethodRunningInsideAHitOrAHealCatchesItsOwnFault()
+    public void EveryMethodRunningInsideAForgivenCallCatchesItsOwnFault()
     {
         using var hooks = new HitHooks();
         var gates = new GateRules(hooks.Volund);
@@ -39,7 +39,7 @@ public class HealthGateTests
             else if (!gates.HasGate(method)) wrong.Add($"{Name(method)}, {where}, has no gate");
             else if (gates.Escape(method) is { } escape) wrong.Add($"{Name(method)}, {where}, can throw outside its gate: {escape}");
         }
-        wrong.AddRange(Reviewed.Keys.Except(running.Keys.Select(Name)).Select(n => n + " is reviewed, but runs in no hit or heal"));
+        wrong.AddRange(Reviewed.Keys.Except(running.Keys.Select(Name)).Select(n => n + " is reviewed, but runs in no forgiven call"));
         Assert.True(wrong.Count == 0, string.Join("\n", wrong));
     }
 

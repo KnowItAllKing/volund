@@ -438,6 +438,95 @@ namespace Volund.Testing.Tests
             Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source("guid","keys"),1,out _));
         }
 
+        private sealed class Provider : ItemSession.IHealth
+        {
+            internal readonly List<string> Faults = new(), Forgiven = new();
+            public bool Usable => Faults.Count == 0;
+            public void Fault(Exception error) => Faults.Add(error.Message);
+            public void Forgive(string place, Exception error) => Forgiven.Add(place + ": " + error.Message);
+        }
+
+        private static Action ThrowsOnce()
+        {
+            bool thrown = false;
+            return () =>
+            {
+                if (thrown) return;
+                thrown = true;
+                throw new InvalidOperationException("other mod");
+            };
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ANoticeThatThrowsLeavesTheEditDoneAndItemsRuled(bool equipment)
+        {
+            var health = new Provider();
+            kit.Session.Health = health;
+            var asked = new List<string>();
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source("sample","rule"),1,out var rule,
+                merge: (_,_) => { asked.Add("merge"); return false; },equip: (_,_) => { asked.Add("equip"); return false; },
+                upgrade: UpgradePolicy.Refuse));
+            var chest = kit.Bag(3);
+            ItemsKit.Stack first = chest.Add(1),second = chest.Add(1);
+            first.Equipped = equipment;
+            chest.Capture(rule,first,out var item);
+            byte[] saved = null;
+            chest.BeforeListeners = ThrowsOnce();
+            chest.Listeners = () => saved = chest.Save();
+
+            var operation = Guid.NewGuid();
+            var edit = equipment ? new EquipmentEdit(new[] { item },new[] { "done" }) : null;
+            ItemResult Commit() => equipment ? edit.Commit() : kit.Session.Commit(operation,item,"done");
+            Assert.Equal(ItemResult.Ok,Commit());
+            Assert.Equal(new[] { "Inventory.Changed: other mod" },health.Forgiven);
+            Assert.Empty(health.Faults);
+            Assert.Equal(chest.Save(),saved);
+            Assert.Equal(1,chest.FollowUps);
+            Assert.Equal(ItemResult.AlreadyCommitted,Commit());
+            first.Equipped = false;
+            Assert.Equal(ItemResult.Ok,chest.Capture(rule,first,out item));
+            Assert.Equal("done",item.Value);
+
+            Assert.False(chest.Merge(first,second));
+            Assert.False(chest.TryEquip(first,"right"));
+            Assert.False(chest.Upgrade(first));
+            Assert.Equal(new[] { "merge","equip" },asked);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),item,"next"));
+            Assert.Single(health.Forgiven);
+            Assert.Equal(2,chest.FollowUps);
+        }
+
+        [Fact]
+        public void AListenerThatThrowsDoesNotKeepTheOthersFromRunning()
+        {
+            var health = new Provider();
+            kit.Session.Health = health;
+            var told = new List<string>();
+            void Broken() => throw new InvalidOperationException("other mod");
+            bag.Listeners = () => told.Add("first");
+            bag.Listeners += Broken;
+            bag.Listeners += () => told.Add("last");
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),weapon,"done"));
+            Assert.Equal(new[] { "first","first","last" },told);
+            Assert.Equal(1,bag.FollowUps);
+            Assert.Empty(health.Faults);
+            Assert.Equal(2,health.Forgiven.Count);
+            Assert.Contains(nameof(Broken),health.Forgiven[1]);
+        }
+
+        [Fact]
+        public void ANoticeThatThrowsWithoutListenersIsOneFailedCall()
+        {
+            var health = new Provider();
+            kit.Session.Health = health;
+            bag.BeforeListeners = ThrowsOnce();
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),weapon,"done"));
+            Assert.Single(health.Forgiven);
+            Assert.Empty(health.Faults);
+        }
+
         [Fact]
         public void OperationsRefuseACellOutsideTheGrid()
         {

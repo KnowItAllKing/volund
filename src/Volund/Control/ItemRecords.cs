@@ -188,6 +188,8 @@ namespace Volund
         internal virtual void PrepareCommit(bool inserting) { }
         internal abstract void SetCount(object item, int count);
         internal abstract void Changed();
+        internal virtual Action Listeners => null;
+        internal virtual void AfterChanged() { }
         internal abstract IEnumerable<object> Candidates(object source);
         internal abstract int Room(object target);
         internal abstract object PrepareReturn(object template, object freed);
@@ -228,7 +230,7 @@ namespace Volund
         internal Guid Identify(object item) => _identities.GetOrCreateValue(item).Id;
         internal void Follow(object from, object to) => _identities.GetOrCreateValue(to).Id = Identify(from);
 
-        internal interface IHealth { bool Usable { get; } void Fault(Exception error); }
+        internal interface IHealth { bool Usable { get; } void Fault(Exception error); void Forgive(string place, Exception error); }
         internal IHealth Health;
         internal bool Enabled;
         internal ItemSession(CallbackGuard guard) { Guard = guard; }
@@ -475,9 +477,33 @@ namespace Volund
             if (secondExtra != null) foreach (var p in secondExtra) Publish(secondData,p.Key,p.Value);
             if (mergeTarget != null) first.Bag.SetCount(mergeTarget, mergeCount - (mergeTarget == second?.Item ? consume : 0) + 1);
             if (returned != null) first.Bag.Insert(returned);
-            try { first.Bag.Changed(); }
-            catch (Exception e) { Health?.Fault(e); }
+            Announce(first.Bag);
             return ItemResult.Ok;
+        }
+
+        internal void Announce(ItemBag bag)
+        {
+            try { bag.Changed(); }
+            catch (Exception e)
+            {
+                Health?.Forgive("Inventory.Changed", e);
+                TellListeners(bag);
+            }
+        }
+
+        private void TellListeners(ItemBag bag)
+        {
+            try
+            {
+                foreach (Action listener in bag.Listeners?.GetInvocationList() ?? Array.Empty<Delegate>())
+                {
+                    try { listener(); }
+                    catch (Exception e)
+                    { Health?.Forgive($"Inventory.m_onChanged ({listener.Method.DeclaringType}.{listener.Method.Name})", e); }
+                }
+                bag.AfterChanged();
+            }
+            catch (Exception e) { Health?.Fault(e); }
         }
 
         internal ItemResult CommitEquipment(EquipmentEdit edit)
@@ -512,7 +538,7 @@ namespace Volund
                 for (int i = 0; i < data.Length; i++)
                     Publish(data[i], edit.Items[i].Schema.Key, wires[i]);
                 edit.Published = true;
-                try { bag.Changed(); } catch (Exception e) { Health?.Fault(e); }
+                Announce(bag);
                 return ItemResult.Ok;
             }
             catch (Exception e) { Health?.Fault(e); return ItemResult.Unusable; }

@@ -145,8 +145,12 @@ namespace Volund.Tests
                 Assert.Equal(NeedKind.Optional, Catalog.Main.Find(id).Needs.Single(n => n.Service == ServiceCatalog.Health).Kind);
             var split = Assert.IsType<AssumptionDependency>(Catalog.Main.Find("health.assume.split"));
             Assert.Equal("volund.health.split.part", split.Scenario);
-            Assert.Equal(473, Catalog.Main.Entries.Count);
+            Assert.Equal(474, Catalog.Main.Entries.Count);
         }
+
+        [Fact]
+        public void TheInventoryListenersAreOptionalForItems() =>
+            Assert.Equal(NeedKind.Optional, Assert.Single(Catalog.Main.Find("items.on-changed").Needs, n => n.Service == ServiceCatalog.Items).Kind);
 
         [Fact]
         public void FixedContactDependenciesCannotTakeDownOrdinaryThrows()

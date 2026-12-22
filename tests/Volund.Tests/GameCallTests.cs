@@ -198,6 +198,95 @@ public class GameCallTests : IDisposable
     }
 
     [Fact]
+    public void AThrowInTheItemNoticeKeepsTheEditAndItems()
+    {
+        var kit = new Testing.ItemsKit();
+        kit.Session.Health = new ItemBoundary();
+        Assert.Equal(ItemResult.Ok, kit.Session.Register(new Source("test", "edge"), 1, out var schema));
+        var bag = kit.Bag(1);
+        var item = bag.Add(1);
+        int told = 0;
+        bag.Listeners = () => told++;
+        ItemResult Edit(string value, Action notice)
+        {
+            bag.BeforeListeners = notice;
+            bag.Capture(schema, item, out var captured);
+            return kit.Session.Commit(Guid.NewGuid(), captured, value);
+        }
+
+        Assert.Equal(ItemResult.Ok, Edit("first", Throws));
+        Assert.True(StaysOn);
+        Assert.Contains("Inventory.Changed threw InvalidOperationException: other mod", Assert.Single(_log));
+        Assert.Contains("the service stays on", _log[0]);
+        Assert.Equal(ItemResult.Ok, Edit("second", null));
+        Assert.Equal(2, told);
+
+        Assert.Equal(ItemResult.Ok, Edit("third", () => throw new DependencyUnavailableException(ItemDependencies.List, "missing")));
+        Assert.Equal(3, told);
+        Assert.Contains(item.CustomData.Values, v => v.EndsWith("third", StringComparison.Ordinal));
+        Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Items));
+        Assert.Equal(ItemDependencies.List.Id, Assert.Single(Api.GetStatus(ServiceNames.Items).Failures).EntryId);
+        Assert.Equal(ItemResult.Unusable, Edit("fourth", null));
+    }
+
+    /// <summary>The start of the game's ItemData.Load, up to the item's own texts.</summary>
+    private static Dictionary<string, string> LoadItem(byte[] bytes)
+    {
+        using var reader = new BinaryReader(new MemoryStream(bytes));
+        reader.ReadInt32();
+        reader.ReadBytes(4);
+        var texts = new Dictionary<string, string>();
+        for (int i = reader.ReadByte(); i > 0; i--) texts[reader.ReadString()] = reader.ReadString();
+        return texts;
+    }
+
+    private static readonly byte[] ItemStart = { 0, 0, 0, 0, 0, 0, 0, 0x80, 1, 1, (byte)'k' };
+
+    [Theory]
+    [InlineData(new byte[] { 200, 1, (byte)'v' }, typeof(EndOfStreamException))]
+    [InlineData(new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0x0F }, typeof(IOException))]
+    [InlineData(new byte[] { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01 }, typeof(FormatException))]
+    public void BytesTheGameCannotLoadCostThatRead(byte[] text, Type thrown)
+    {
+        ItemResult Read(byte[] bytes, Func<Action<byte[]>> member)
+        {
+            try
+            {
+                var load = member();
+                return ItemBoundary.Load(() => load(bytes));
+            }
+            catch (Exception e) { return ItemBoundary.Fault("Read", e); }
+        }
+        Func<Action<byte[]>> present = () => bytes => Assert.Equal("v", LoadItem(bytes)["k"]);
+        byte[] good = [.. ItemStart, 1, (byte)'v'], bad = [.. ItemStart, .. text];
+        Assert.Equal(thrown, Record.Exception(() => LoadItem(bad)).GetType());
+
+        Assert.Equal(ItemResult.Invalid, Read(bad, present));
+        Assert.True(StaysOn);
+        Assert.Contains("ItemDrop.LoadFromZDO threw " + thrown.Name, Assert.Single(_log));
+        Assert.Equal(ItemResult.Ok, Read(good, present));
+
+        Assert.Equal(ItemResult.Unusable, Read(good, () => throw new DependencyUnavailableException(ItemDependencies.Load, "missing")));
+        Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Items));
+        Assert.Equal(ItemDependencies.Load.Id, Assert.Single(Api.GetStatus(ServiceNames.Items).Failures).EntryId);
+    }
+
+    [Fact]
+    public void EveryFinishedEditGivesItsNoticeThroughTheSession()
+    {
+        using var hooks = new HitHooks();
+        var bag = hooks.Volund.GetType("Volund.Items/Bag");
+        var notifying = hooks.Volund.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody && m.Body.Instructions.Any(i =>
+            i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "Changed", DeclaringType.Name: "ItemBindings" }));
+        Assert.All(notifying, m => Assert.Equal(bag, m.DeclaringType));
+        IEnumerable<string> Calls(TypeDefinition type, string method) => type.Methods.Single(m => m.Name == method).Body.Instructions
+            .Select(i => (i.Operand as MethodReference)?.Name).Where(n => n != null);
+        Assert.Contains("Announce", Calls(hooks.Volund.GetType("Volund.Items"), "BeginAddAt"));
+        var skipped = Assert.Single(hooks.Installed(), p => p.Target.Id == "items.changed" && p.Kind.Contains("Postfix"));
+        Assert.Contains(skipped.Method.Name, Calls(bag, "AfterChanged"));
+    }
+
+    [Fact]
     public void ARoutedCallWrapsWhatItsReceiverThrows()
     {
         using var game = ModuleDefinition.ReadModule(Path.Combine(RegistryTests.Managed, "assembly_valheim.dll"));
@@ -207,16 +296,17 @@ public class GameCallTests : IDisposable
     }
 
     private static List<(MethodDefinition Method, Instruction Call)> ForgivingCalls(ModuleDefinition dll) => dll.GetTypes().SelectMany(t => t.Methods)
-        .Where(m => m.HasBody && m.DeclaringType.FullName is not "Volund.HealthBoundary").SelectMany(m => m.Body.Instructions.Select(i => (m, i)))
+        .Where(m => m.HasBody && m.DeclaringType.FullName is not ("Volund.HealthBoundary" or "Volund.ItemBoundary")).SelectMany(m => m.Body.Instructions.Select(i => (m, i)))
         .Where(c => c.i.Operand is MethodReference r && (r.DeclaringType.FullName == "Volund.GameCalls" && r.Name == "Try" ||
-            r.DeclaringType.FullName == "Volund.HealthBoundary" && r.Name == "Submit")).ToList();
+            r.DeclaringType.FullName == "Volund.HealthBoundary" && r.Name == "Submit" ||
+            r.DeclaringType.FullName == "Volund.ItemBoundary" && r.Name == "Load")).ToList();
 
     [Fact]
     public void OnlyTheGamesOwnCallIsForgiven()
     {
         using var dll = CallbackDisciplineTests.Volund();
         var calls = ForgivingCalls(dll);
-        Assert.True(calls.Count >= 3, "Expected damage, routed damage and heal.");
+        Assert.True(calls.Count >= 4, "Expected damage, routed damage, heal and an item's load.");
         Assert.All(calls, c =>
         {
             Assert.Equal(OpCodes.Ldftn, c.Call.Previous.Previous.OpCode);

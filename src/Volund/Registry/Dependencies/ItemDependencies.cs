@@ -5,14 +5,14 @@ namespace Volund.Registry.Dependencies
         private const string Game = Assemblies.Valheim;
         private static readonly Need[] Needs = { Need.Required(ServiceCatalog.Items) };
 
-        private static readonly Need[] FixedStats = { Need.Optional(ServiceCatalog.Items) };
+        private static readonly Need[] Optional = { Need.Optional(ServiceCatalog.Items) };
 
         internal static readonly MethodDependency Armour = Declare.Method("items.armour",
-            "Supply fixed armour even at a nonzero world level.", Game, "ItemDrop+ItemData", "GetArmor", Scope.Instance, "float", new[] { "int", "float" }, FixedStats);
+            "Supply fixed armour even at a nonzero world level.", Game, "ItemDrop+ItemData", "GetArmor", Scope.Instance, "float", new[] { "int", "float" }, Optional);
         internal static readonly MethodDependency Weight = Declare.Method("items.weight",
-            "Apply fixed unit weight to the requested stack.", Game, "ItemDrop+ItemData", "GetWeight", Scope.Instance, "float", new[] { "int" }, FixedStats);
+            "Apply fixed unit weight to the requested stack.", Game, "ItemDrop+ItemData", "GetWeight", Scope.Instance, "float", new[] { "int" }, Optional);
         internal static readonly MethodDependency UnitWeight = Declare.Method("items.unit-weight",
-            "Report the same fixed unit weight in item details.", Game, "ItemDrop+ItemData", "GetNonStackedWeight", Scope.Instance, "float", new string[0], FixedStats);
+            "Report the same fixed unit weight in item details.", Game, "ItemDrop+ItemData", "GetNonStackedWeight", Scope.Instance, "float", new string[0], Optional);
 
         internal static readonly MethodDependency SameType = Declare.Method("items.same-type",
             "Respect the targeted inventory merge test, including other mods' vetoes.", Game, "ItemDrop+ItemData", "IsSameType", Scope.Instance, "bool", new[] { "ItemDrop+ItemData" }, Needs);
@@ -111,6 +111,9 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency Changed = Declare.Method("items.changed",
             "Notify inventory observers after both writes.", Game, "Inventory", "Changed", Scope.Instance, "void", new[] { "bool", "bool" }, Needs);
+
+        internal static readonly FieldDependency OnChanged = Declare.Field("items.on-changed",
+            "Tell each inventory observer by itself after a notice that threw.", Game, "Inventory", "m_onChanged", Scope.Instance, "System.Action", Optional);
 
         internal static readonly MethodDependency ContainerBag = Declare.Method("items.container-bag",
             "Identify the current chest inventory.", Game, "Container", "GetInventory", Scope.Instance, "Inventory", new string[0], Needs);

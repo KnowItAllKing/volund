@@ -47,20 +47,51 @@ public class HealthKitTests
         Assert.Equal(new[] { 0f, 0f }, nested);
     }
 
-    [Fact]
-    public void TheSameIdentityFromInsideItsSplitIsBlocked()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheSameIdentityFromInsideItsSplitIsBlocked(bool direct)
     {
         var kit = new HealthKit();
         var id = new object();
         var nested = new List<float>();
         kit.Intercept(Source, DamageStage.BeforeStatusDamage, (_, _) =>
         {
-            nested.Add(kit.Hit("Impact", 3, direct: true, identity: id));
+            nested.Add(kit.Hit("Impact", 3, direct: direct, identity: id));
             return DamageChange.Keep;
         });
         Assert.Equal(new DamageSplit(10, 0, 0), kit.SplitHit("Impact", new DamageSplit(10, 0, 0), identity: id));
         Assert.Equal(new[] { 0f }, nested);
         Assert.Equal(8, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(92, kit.Health);
+    }
+
+    [Fact]
+    public void AHitBlockedInsideItsSplitLeavesEveryStageToTheRealOne()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var asked = new List<DamageStage>();
+        foreach (var stage in new[] { DamageStage.BeforeResistance, DamageStage.Final })
+            kit.Intercept(Source, stage, (_, _) => { asked.Add(stage); return DamageChange.Keep; });
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (_, _) => { kit.Hit("Impact", 3, identity: id); return DamageChange.Keep; });
+        kit.SplitHit("Impact", new DamageSplit(10, 0, 0), identity: id);
+        Assert.Empty(asked);
+        Assert.Equal(8, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(new[] { DamageStage.BeforeResistance, DamageStage.Final }, asked);
+    }
+
+    [Fact]
+    public void TheSameIdentityFromInsideItsReceiptIsBlocked()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var nested = new List<float>();
+        kit.Intercept(Source, DamageStage.Final, (_, amount) => DamageChange.Paid(amount / 2, () => true,
+            _ => nested.Add(kit.Hit("Impact", 30, identity: id))));
+        Assert.Equal(4, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(new[] { 0f }, nested);
+        Assert.Equal(4, kit.Hit("Impact", 8, identity: id));
         Assert.Equal(92, kit.Health);
     }
 

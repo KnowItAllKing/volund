@@ -245,6 +245,7 @@ namespace Volund.Testing
             if (_floors.Any) _floors.Minimum(this, Ready);
             if (!Ready(this)) return 0;
             var delivery = identity == null ? new DamageDelivery() : _deliveries.Next(this, identity);
+            if (delivery.InProgress) return 0;
             long player = credit?.PlayerId ?? (statusTick && CreditEnabled ? OwnerLedger.Applier(effect) : attackerPlayerId);
             var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, null, statusTick,
                 CreditEnabled ? skill : "", CreditEnabled ? player : 0);

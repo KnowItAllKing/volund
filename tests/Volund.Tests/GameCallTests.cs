@@ -39,7 +39,7 @@ public class GameCallTests : IDisposable
     private static bool StaysOn => Services.All(s => Api.GetState(s) == ServiceState.Available);
 
     /// <summary>The game's ApplyDamage with Volund's steps in it, as the hooks run them.</summary>
-    private void ApplyDamage(object hit, Action beforeWrite, Action afterWrite)
+    private void ApplyDamage(object hit, Action beforeWrite, Action afterWrite, Action afterRecord)
     {
         var delivery = _deliveries.Get(_victim, hit);
         if (!delivery.BeginApply()) return;
@@ -50,6 +50,7 @@ public class GameCallTests : IDisposable
             _health -= amount;
             afterWrite?.Invoke();
             delivery.Applied = true;
+            afterRecord?.Invoke();
         }
         finally { delivery.Settle(_guard, _log.Add); }
     }
@@ -60,11 +61,11 @@ public class GameCallTests : IDisposable
         catch (Exception e) { throw new TargetInvocationException(e); }
     }
 
-    private bool TryHit(object hit, bool routed, Action beforeWrite = null, Action afterWrite = null) =>
+    private bool TryHit(object hit, bool routed, Action beforeWrite = null, Action afterWrite = null, Action afterRecord = null) =>
         ServiceGate.Run(ServiceNames.Health, "submitting owned damage", () => HealthBoundary.Submit(_deliveries, _victim, hit, "Character.Damage", () =>
         {
-            if (routed) ThroughTheRouter(() => ApplyDamage(new object(), beforeWrite, afterWrite));
-            else ApplyDamage(hit, beforeWrite, afterWrite);
+            if (routed) ThroughTheRouter(() => ApplyDamage(new object(), beforeWrite, afterWrite, afterRecord));
+            else ApplyDamage(hit, beforeWrite, afterWrite, afterRecord);
         }), false);
 
     private void PayHalf() => _rules.Add(new Source("test", "half"), DamageStage.Final, (_, damage) =>
@@ -93,6 +94,18 @@ public class GameCallTests : IDisposable
         Assert.Equal(afterWrite ? 90 : 95, _health);
         Assert.Equal(new[] { "not applied", "applied" }, _payers);
         Assert.Single(_log);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AThrowLaterInTheHitSettlesItsPaymentAsApplied(bool routed)
+    {
+        PayHalf();
+        Assert.False(TryHit(_hit, routed, afterRecord: Throws));
+        Assert.True(StaysOn);
+        Assert.Equal(95, _health);
+        Assert.Equal(new[] { "applied" }, _payers);
     }
 
     [Theory]

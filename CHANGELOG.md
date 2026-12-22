@@ -15,6 +15,7 @@
 - **Latch keys.** `RecordScope.TryLatch` and the server's handling of client latches answer `LatchState.Refused` for a key that is not well-formed text; 0.7.4 latched it, and the latch's object then failed every save. `RequestLatch`, `CommitLatch` and `ReleaseLatch` answer `Refused` through the callback before they return; 0.7.4 threw from the send. A `RecordOptions.ClientLatchKeys` or `ClientLatchPrefixes` entry that is not well-formed text makes registration throw `ArgumentException`.
 - **Record scope names.** `ServerRecords.Register` (and the kit's `Records`) throws `ArgumentException` for a plugin GUID or scope name that is not well-formed text. 0.7.4 registered it, and every record object of the scope then failed to save.
 - **Rebind.** `RecordScope.Rebind` returns false and changes nothing for a platform ID that is not well-formed text. 0.7.4 accepted it, and the next save faulted server records.
+- **Release after a drive.** The movement of an attack, dodge or emote animation that plays while a motion lease drives the player is thrown away. 0.7.4 kept it, and the first walking step after the drive applied all of it at once, so a player let go on or just above the ground was thrown forward. An animation that goes on after the release moves the player as in the game from the second walking step on. The self-check reads 473 entries on client and server, where 0.7.4 read 472: the new entry, `character.root-motion`, is optional for `motion`.
 
 ### Documentation
 

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Volund.Check;
@@ -25,6 +26,7 @@ public class GameCallTests : IDisposable
         ServiceStates.Reset(Services);
         ServiceStates.Publish(Services.Select(s => new ServiceStatus(s, ServiceState.Available, null, "")));
         ServiceStates.Warn = _log.Add;
+        GameCalls.Warnings = new RepeatedWarnings(ServiceStates.WarnSafely, () => 0);
         _rules = new DamageRules(_guard, _log.Add);
     }
 
@@ -112,6 +114,20 @@ public class GameCallTests : IDisposable
     }
 
     [Fact]
+    public void ACallThatThrowsEveryTimeIsWrittenOnceUntilItsCountIsDue()
+    {
+        double now = 0;
+        GameCalls.Warnings = new RepeatedWarnings(ServiceStates.WarnSafely, () => now);
+        for (int i = 0; i < 4; i++) Assert.False(TryHit(_hit, routed: false, beforeWrite: Throws));
+        Assert.True(StaysOn);
+        Assert.Contains("InvalidOperationException: other mod", Assert.Single(_log));
+        now = RepeatedWarnings.Seconds;
+        GameCalls.Warnings.WriteDue();
+        Assert.Contains("Character.Damage threw 3 more times, the last time InvalidOperationException: other mod", _log[1]);
+        Assert.Contains("the service stays on", _log[1]);
+    }
+
+    [Fact]
     public void AFaultOfAGatedStepTurnsHealthOffAndTheHitGoesOn()
     {
         _rules.Add(new Source("test", "rule"), DamageStage.Final, (_, _) => DamageChange.Replace(1));
@@ -177,6 +193,8 @@ public class GameCallTests : IDisposable
         Assert.Equal(id, Assert.Single(Api.GetStatus(ServiceNames.Health).Failures).EntryId);
         Assert.Equal(ServiceState.Available, Api.GetState(ServiceNames.DamageCredit));
         Assert.Contains(id, Assert.Single(_log));
+        var report = new CheckReport { Mode = "runtime", Services = Services.Select(Api.GetStatus).ToList() };
+        Assert.Equal("degraded", JsonDocument.Parse(report.ToJson()).RootElement.GetProperty("verdict").GetString());
 
         PayHalf();
         Assert.True(TryHit(_hit, routed: false));
@@ -284,6 +302,16 @@ public class GameCallTests : IDisposable
         Assert.Contains("Announce", Calls(hooks.Volund.GetType("Volund.Items"), "BeginAddAt"));
         var skipped = Assert.Single(hooks.Installed(), p => p.Target.Id == "items.changed" && p.Kind.Contains("Postfix"));
         Assert.Contains(skipped.Method.Name, Calls(bag, "AfterChanged"));
+    }
+
+    [Fact]
+    public void ForgivenCallsAreWrittenFromTheUpdateAndNeverInSilence()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        bool Calls(MethodDefinition m, string type, string name) => m.Body.Instructions.Any(i =>
+            i.Operand is MethodReference r && r.DeclaringType.FullName == type && r.Name == name);
+        Assert.True(Calls(dll.GetType("Volund.Game.VolundPlugin").Methods.Single(m => m.Name == "Update"), typeof(RepeatedWarnings).FullName, "WriteDue"));
+        Assert.True(Calls(dll.GetType("Volund.Items").Methods.Single(m => m.Name == "Plan"), "Volund.GameCalls", "Forgive"));
     }
 
     [Fact]

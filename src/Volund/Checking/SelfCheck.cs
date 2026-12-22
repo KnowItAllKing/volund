@@ -117,7 +117,7 @@ namespace Volund.Checking
             Report.ServiceDefinitions = _catalog.Services.ToList();
             List<ServiceStatus> own = ServiceStatusRules.EvaluateAll(_catalog.Services, ordered);
             ServiceStates.Publish(own, queue: fromProbe);
-            Report.Services = ServiceStatusRules.Follow(own.Select(s => ServiceStates.GetChecked(s.Service)).ToList(), _catalog.Links);
+            Report.Services = CurrentServices();
             if (deferWrite) _writePending = true;
             else Write();
         }
@@ -181,17 +181,16 @@ namespace Volund.Checking
             if (first && faults == 0) return;
             try
             {
-                var own = _catalog.Services.Select(s => ServiceStates.GetChecked(s.Id)).ToList();
-                var services = ServiceStatusRules.Follow(own, _catalog.Links);
-                if (SameStatuses(Report.Services, services)) return;
-                Report.Services = services;
-                Write();
+                if (!SameStatuses(Report.Services, CurrentServices())) Write();
             }
             catch (Exception e)
             {
                 _warn("Volund: recording a service status change in the self-check report failed: " + e.Message);
             }
         }
+
+        private List<ServiceStatus> CurrentServices() =>
+            ServiceStatusRules.Follow(_catalog.Services.Select(s => ServiceStates.GetChecked(s.Id)).ToList(), _catalog.Links);
 
         private static bool SameStatuses(List<ServiceStatus> a, List<ServiceStatus> b) =>
             a != null && a.Count == b.Count && a.Zip(b, (x, y) => x.Service == y.Service && x.State == y.State &&
@@ -203,6 +202,7 @@ namespace Volund.Checking
             _countersUnwritten = false;
             Writes++;
             Report.ReportPath = ReportPath;
+            if (_catalog != null) Report.Services = CurrentServices();
             if (ReportPath == null) return;
             try
             {

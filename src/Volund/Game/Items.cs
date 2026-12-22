@@ -585,7 +585,11 @@ namespace Volund
                 if (custom) candidates = Confirmed(bag,source,candidates);
                 cell = requested ?? slot(bag,topFirst(bag,source));
             }
-            catch (Exception error) when (!(error is DependencyUnavailableException)) { return PickupPlan<D>.Refused; }
+            catch (Exception error)
+            {
+                GameCalls.Forgive("The inventory's search for a stack or a cell",error);
+                return PickupPlan<D>.Refused;
+            }
             int emptyRoom = ValidCell(bag,cell,null) ? B.Max.Get(B.Shared.Get(source)) : 0;
             return new PickupPlan<D>(count,candidates,Space,target => Session.Allow(B.Custom.Get(source),B.Custom.Get(target),1),emptyRoom);
         }

@@ -78,6 +78,35 @@ namespace Volund.Tests
             Assert.Equal(writes + 1, check.Writes);
         }
 
+        [Theory]
+        [InlineData(false, "disabled")]
+        [InlineData(true, "degraded")]
+        public void AnyWriteHoldsTheStateOfItsMomentAndItsVerdict(bool part, string state)
+        {
+            var (check, path) = Run();
+            string Verdict() => Read(path).GetProperty("verdict").GetString();
+            Assert.Equal("ok", Verdict());
+            var fault = new InvalidOperationException("boom");
+            if (part) ServiceStates.Degrade(FixtureServices.Walk.Id, "walk.part", "testing", fault);
+            else ServiceStates.Fault(FixtureServices.Walk.Id, "testing", fault);
+            check.PeerCounters(Refusals(1), 0, final: false);
+            var walk = Read(path).GetProperty("services").EnumerateArray().Single(s => s.GetProperty("id").GetString() == FixtureServices.Walk.Id);
+            Assert.Equal(state, walk.GetProperty("state").GetString());
+            Assert.Equal("degraded", Verdict());
+            Assert.Contains($"walk {state}", check.Report.SummaryLine());
+
+            int writes = check.Writes;
+            check.WriteStatusChanges();
+            Assert.Equal(writes, check.Writes);
+        }
+
+        [Fact]
+        public void TheOfflineVerdictReadsOnlyTheEntries()
+        {
+            var report = new CheckReport { Mode = "offline", Services = { new ServiceStatus("walk", ServiceState.Degraded, null, "") } };
+            Assert.Equal("ok", JsonDocument.Parse(report.ToJson()).RootElement.GetProperty("verdict").GetString());
+        }
+
         [Fact]
         public void ATestOutageIsNeverWritten()
         {

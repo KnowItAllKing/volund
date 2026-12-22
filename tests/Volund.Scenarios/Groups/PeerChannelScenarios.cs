@@ -47,6 +47,7 @@ namespace Volund.Scenarios.Groups
                 "a second protocol build: a test-only Volund that announces another peer-channel protocol (not in 0.7.1)",
                 ProtocolMismatch, 150f);
             r.ServerCheck("volund.server.channel.relog", Relog, 240f);
+            r.ServerCheck("volund.server.channel.closed-socket", ClosedSocket, 240f);
             r.Explicit("volund.server.channel.queue-yield",
                 "a second machine moving a creature near the client, and a dense area the client can run into", QueueYield, 300f);
             r.Explicit("volund.server.channel.join-queue", "send_queue query", JoinQueue, 300f);
@@ -199,6 +200,7 @@ namespace Volund.Scenarios.Groups
             }
             WatchBeforeJoin();
             s_flood?.Tick();
+            s_closedSocket?.Tick();
             s_adminRestore?.ExpireIfDue();
             s_lines?.ExpireIfDue();
         }
@@ -508,6 +510,9 @@ namespace Volund.Scenarios.Groups
                             .Put("repeatText", all.GroupBy(l => l.Text).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? "");
                         return null;
                     }
+                    case "closed-arm" when args.Length == 3: return ArmClosedSocket(sender, (int)L(args[1]), args[2], a);
+                    case "closed-result" when args.Length == 1: return ClosedSocketResult(a);
+                    case "closed-grant" when args.Length == 1: return ClosedSocketGrant(sender, a);
                     case "flood" when args.Length == 4:
                     {
                         if (s_server == null) return "no server channel open";
@@ -533,7 +538,141 @@ namespace Volund.Scenarios.Groups
             catch (Exception e) { return $"{verb} threw {e.GetType().Name}: {e.Message}"; }
             return "usage: volund-peer open record|throw | got <seq> | send <peer|h<handle>|server> <bytes> <tag> | toall <bytes> <tag> | state" +
                    " | identify <peer> | identify-handle <handle> | identity-watch | identity-now | identity-events | admin <peer> | admin-set true|false <steam id> | counters | queue-counters | before" +
-                   " | logfile <text> | capture | lines <text> | flood <peer> <seconds> <bytes> | flood-result";
+                   " | logfile <text> | capture | lines <text> | flood <peer> <seconds> <bytes> | flood-result" +
+                   " | closed-arm <handle> <token> | closed-result | closed-grant";
+        }
+
+        private static ClosedSocketJob s_closedSocket;
+
+        private sealed class ClosedSocketJob : IDisposable
+        {
+            private readonly PeerConnection connection;
+            private readonly float runAt = Time.realtimeSinceStartup + 1f;
+            private RecordScope control;
+            private Channel kept;
+            private RecordSubject? subject;
+
+            internal readonly Dictionary<string, string> Results = new Dictionary<string, string>(StringComparer.Ordinal);
+            internal RecordScope Scope;
+            internal bool Done;
+            internal string Error;
+            internal int Sent, Dropped;
+
+            internal ClosedSocketJob(PeerConnection connection) => this.connection = connection;
+
+            internal bool Ready => control.Ready && Scope.Ready;
+
+            internal void Open(string token)
+            {
+                control = ServerRecords.Register(ClosedSocketSource("control", token));
+                Scope = ServerRecords.Register(ClosedSocketSource("scope", token));
+                kept = Channels.Open(ClosedSocketSource("kept", token), Limit, _ => { },
+                    new ChannelOptions { KeepSeconds = 20, OnSent = _ => Sent++, OnDropped = _ => Dropped++ });
+            }
+
+            internal void Tick()
+            {
+                if (Done || Time.realtimeSinceStartup < runAt) return;
+                Done = true;
+                try { Run(); }
+                catch (Exception e) { Error = $"{e.GetType().Name}: {e.Message}"; }
+            }
+
+            private void Run()
+            {
+                long peer = connection.Peer;
+                var rpc = ZNet.instance.GetPeer(peer)?.m_rpc;
+                if (rpc == null) throw new InvalidOperationException("the game does not list the peer before the close");
+                var socket = rpc.GetSocket();
+
+                Put("controlConnected", rpc.IsConnected());
+                Put("controlIdentified", Peers.TryIdentify(connection, out var who));
+                Put("controlPlatform", who.PlatformUser);
+                Put("controlPlayer", Observe.Text(who.ReportedPlayerId));
+                Put("controlAdmin", Peers.IsAdmin(peer));
+                Put("controlSend", s_server.Channel.ToPeer(connection, Payload(300, 16)).ToString());
+                Put("controlGrant", control.TryApply(connection, Guid.NewGuid(), _ => new byte[] { 1 }).ToString());
+                subject = RecordSubject.Character(who.ReportedPlayerId);
+
+                socket.Close();
+                Put("listed", ReferenceEquals(ZNet.instance.GetPeer(peer)?.m_rpc, rpc));
+                Put("connected", rpc.IsConnected());
+                Put("hostName", HostName(socket));
+
+                Put("identifiedByHandle", Peers.TryIdentify(connection, out _));
+                Put("identifiedByNumber", Peers.TryIdentify(peer, out _));
+                Put("admin", Peers.IsAdmin(peer));
+                Put("send", s_server.Channel.ToPeer(connection, Payload(301, 16)).ToString());
+                Put("keptSend", kept.ToPeer(connection, Payload(302, 16)).ToString());
+                bool ran = false;
+                byte[] Change(RecordView _)
+                {
+                    ran = true;
+                    return new byte[] { 2 };
+                }
+                Put("grantByConnection", Scope.TryApply(connection, Guid.NewGuid(), Change).ToString());
+                Put("grantBySubject", Scope.TryApply(subject.Value, Guid.NewGuid(), Change).ToString());
+                Put("grantRan", ran);
+                Put("record", Scope.TryRead(subject.Value, out _));
+                Put("leftsInside", Observe.Text(SessionEvents().Count(e => !e.Join && s_handles[e.Handle] == connection)));
+            }
+
+            private void Put(string key, bool value) => Put(key, value ? "true" : "false");
+            private void Put(string key, string value) => Results.Add(key, value ?? "");
+
+            private static string HostName(ISocket socket)
+            {
+                try { return "'" + socket.GetHostName() + "'"; }
+                catch (Exception e) { return "threw " + e.GetType().Name; }
+            }
+
+            public void Dispose()
+            {
+                if (s_closedSocket == this) s_closedSocket = null;
+                kept?.Dispose();
+                foreach (var scope in new[] { control, Scope })
+                {
+                    if (scope == null) continue;
+                    if (subject.HasValue) scope.Remove(subject.Value);
+                    scope.Dispose();
+                }
+            }
+        }
+
+        private static Source ClosedSocketSource(string name, string token) => new Source("volund.test", "closed-" + name + "-" + token);
+
+        private static string ArmClosedSocket(long sender, int handle, string token, ServerAnswer a)
+        {
+            if (!Observe.IsDedicated) return "the server closes a client's socket on the dedicated server only";
+            if (s_server == null) return "no server test channel open";
+            if (s_closedSocket != null) return "a closed-socket job is already held";
+            if (handle < 0 || handle >= s_handles.Count) return $"no handle {handle}";
+            if (s_handles[handle].Peer != sender) return $"handle {handle} is not the sender's connection";
+            var job = new ClosedSocketJob(s_handles[handle]);
+            a.Put("id", ServerFixtures.Hold("closed-socket job, its scopes and its channel", job));
+            job.Open(token);
+            if (!job.Ready) return "the server's record scopes are not ready";
+            s_closedSocket = job;
+            return null;
+        }
+
+        private static string ClosedSocketResult(ServerAnswer a)
+        {
+            var job = s_closedSocket;
+            if (job == null) return "no closed-socket job held";
+            a.Put("done", job.Done).Put("error", job.Error ?? "").Put("onSent", job.Sent).Put("onDropped", job.Dropped);
+            foreach (var result in job.Results) a.Put(result.Key, result.Value);
+            return null;
+        }
+
+        private static string ClosedSocketGrant(long sender, ServerAnswer a)
+        {
+            var job = s_closedSocket;
+            if (job == null) return "no closed-socket job held";
+            bool found = Peers.TryConnection(sender, out var connection);
+            a.Put("found", found);
+            if (found) a.Put("result", job.Scope.TryApply(connection, Guid.NewGuid(), _ => new byte[] { 3 }).ToString());
+            return null;
         }
 
         private static string Open(string mode, ServerAnswer a)
@@ -1586,6 +1725,127 @@ namespace Volund.Scenarios.Groups
                 CheckLocalLines(ctx, lines);
                 yield return CheckServerLines(ctx);
                 yield return ReleaseAll(ctx, held);
+            }
+        }
+
+        private static IEnumerator ClosedSocket(TestContext ctx)
+        {
+            if (!ClientIds(ctx, out long oldId, out long server)) yield break;
+            string steam = LocalSteamId(out string problem);
+            if (steam == null) { ctx.Fail(problem); yield break; }
+            string token = Guid.NewGuid().ToString("N").Substring(0, 10);
+            using (var scope = Scope.Open(ctx))
+            {
+                var held = new List<string>();
+                var lines = VolundLines(scope);
+                yield return StartServerLines(ctx, held);
+                long? opened = null;
+                yield return OpenServer(ctx, "record", held, s => opened = s);
+                if (opened == null) yield break;
+                OpenClient(scope);
+                yield return Waits.Until(ctx, () => Peers.Ready.Contains(server), 15f, "the client's Peers.Ready lists the server");
+                if (ctx.Failed) yield break;
+                yield return ServerKnowsPlayer(ctx, oldId, "before the close");
+                if (ctx.Failed) yield break;
+                ServerReply state = null;
+                yield return ServerState(ctx, r => state = r);
+                if (state == null) yield break;
+                var oldJoin = Events(state.Text("events")).LastOrDefault(e => e.Join && e.Peer == oldId);
+                if (oldJoin.Seq == 0) { ctx.Fail("the server saw no Joined for this client"); yield break; }
+                int kept = oldJoin.Handle;
+                ServerReply set = null;
+                yield return Ask(ctx, r => set = r, "admin-set", "true", steam);
+                if (set == null) yield break;
+                if (set.Has("id")) held.Add(set.Text("id"));
+
+                Run.ExpectDisconnect();
+                ServerReply armed = null;
+                yield return Ask(ctx, r => armed = r, "closed-arm", Observe.Text(kept), token);
+                if (armed == null) yield break;
+                held.Add(armed.Text("id"));
+                string error = null;
+                yield return AutoLoader.RejoinAfterLoss(e => error = e, 180f);
+                if (error != null) { ctx.Fail("rejoin after the server closed the socket: " + error); yield break; }
+                long newId = ZNet.GetUID();
+                server = ZNet.instance?.GetServerPeer()?.m_uid ?? 0;
+                yield return Waits.Until(ctx, () => server != 0 && Peers.Ready.Contains(server), 20f, "after the rejoin, the client's Peers.Ready lists the server");
+                if (ctx.Failed) yield break;
+
+                ServerReply result = null;
+                yield return Ask(ctx, r => result = r, "closed-result");
+                if (result == null) yield break;
+                ctx.AssertEqual(result.Bool("done"), (bool?)true, "the server's job ran");
+                ctx.AssertEqual(result.Text("error"), "", "the server's job threw nothing");
+                if (ctx.Failed) yield break;
+
+                ctx.AssertEqual(result.Bool("controlConnected"), (bool?)true, "control: the socket is open");
+                ctx.AssertEqual(result.Bool("controlIdentified"), (bool?)true, "control: Peers.TryIdentify with the socket open");
+                ctx.Assert(result.Text("controlPlatform") != "", "control: the identity has a platform account");
+                ctx.AssertEqual(result.Long("controlPlayer"), (long?)Player.m_localPlayer.GetPlayerID(), "control: the identity reports this player");
+                ctx.AssertEqual(result.Bool("controlAdmin"), (bool?)true, "control: Peers.IsAdmin while listed as admin");
+                string controlSend = result.Text("controlSend");
+                ctx.Assert(controlSend == nameof(SendResult.Sent) || controlSend == nameof(SendResult.Queued), $"control: a plain send returns Sent or Queued ({controlSend})");
+                ctx.AssertEqual(result.Text("controlGrant"), nameof(RecordWrite.Applied), "control: a first grant by connection");
+
+                ctx.Log($"after the close: listed {result.Text("listed")}, connected {result.Text("connected")}, host name {result.Text("hostName")}, " +
+                    $"Left events inside the call {result.Text("leftsInside")}");
+                ctx.AssertEqual(result.Bool("listed"), (bool?)true, "the game still lists the peer after the close");
+                ctx.AssertEqual(result.Bool("connected"), (bool?)false, "the peer's RPC is not connected after the close");
+                ctx.AssertEqual(result.Long("leftsInside"), 0L, "Left has not fired when the questions are asked");
+                ctx.AssertEqual(result.Bool("identifiedByHandle"), (bool?)false, "Peers.TryIdentify(handle) on the closed connection");
+                ctx.AssertEqual(result.Bool("identifiedByNumber"), (bool?)false, "Peers.TryIdentify(peer) on the closed connection");
+                ctx.AssertEqual(result.Bool("admin"), (bool?)false, "Peers.IsAdmin on the closed connection");
+                ctx.AssertEqual(result.Text("send"), nameof(SendResult.NotConnected), "a plain send to the closed connection");
+                ctx.AssertEqual(result.Text("keptSend"), nameof(SendResult.NotConnected), "a kept send to the closed connection");
+                ctx.AssertEqual(result.Text("grantByConnection"), nameof(RecordWrite.Refused), "a first grant by the closed connection");
+                ctx.AssertEqual(result.Text("grantBySubject"), nameof(RecordWrite.Refused), "a first grant by subject while the connection is closed");
+                ctx.AssertEqual(result.Bool("grantRan"), (bool?)false, "neither grant's callback ran");
+                ctx.AssertEqual(result.Bool("record"), (bool?)false, "neither grant left a record");
+                ctx.AssertEqual(result.Long("onSent"), 0L, "OnSent for the kept send");
+                ctx.AssertEqual(result.Long("onDropped"), 0L, "OnDropped for the kept send, which was never kept");
+
+                yield return ServerState(ctx, r => state = r);
+                if (state == null) yield break;
+                var lefts = Events(state.Text("events")).Where(e => !e.Join && e.Seq > oldJoin.Seq && e.Peer == oldId).ToList();
+                ctx.AssertEqual(lefts.Count, 1, $"the server's Left fired once for the closed connection ({state.Text("events")})");
+                if (lefts.Count > 0) ctx.AssertEqual(lefts[0].Handle, kept, "with a handle equal to the kept one");
+
+                yield return ServerKnowsPlayer(ctx, newId, "after the rejoin");
+                if (ctx.Failed) yield break;
+                ServerReply grant = null;
+                yield return Ask(ctx, r => grant = r, "closed-grant");
+                if (grant == null) yield break;
+                ctx.AssertEqual(grant.Bool("found"), (bool?)true, "the server has a handle for the new connection");
+                ctx.AssertEqual(grant.Text("result"), nameof(RecordWrite.Applied), "a first grant by the new connection in the same scope");
+                var records = scope.Add("client record scope", ServerRecords.Register(ClosedSocketSource("scope", token)));
+                bool answered = false;
+                RecordView? own = null;
+                records.RequestOwn(v => { own = v; answered = true; });
+                yield return Waits.Until(ctx, () => answered, 10f, "RequestOwn answered");
+                ctx.Assert(own.HasValue && own.Value.Exists && own.Value.Revision == 1 && own.Value.Bytes.SequenceEqual(new byte[] { 3 }),
+                    $"RequestOwn returns the new connection's grant at revision 1 ({(own.HasValue ? $"revision {own.Value.Revision}, {own.Value.Bytes?.Length ?? 0} bytes" : "null")})");
+
+                CheckLocalLines(ctx, lines);
+                yield return CheckServerLines(ctx);
+                yield return ReleaseAll(ctx, held);
+            }
+        }
+
+        private static IEnumerator ServerKnowsPlayer(TestContext ctx, long peer, string when)
+        {
+            float end = Time.realtimeSinceStartup + 20f;
+            while (true)
+            {
+                ServerReply reply = null;
+                yield return Ask(ctx, r => reply = r, "identify", Observe.Text(peer));
+                if (reply == null) yield break;
+                if (Player.m_localPlayer != null && reply.Bool("found") == true && reply.Long("player") == Player.m_localPlayer.GetPlayerID()) yield break;
+                if (Time.realtimeSinceStartup > end)
+                {
+                    ctx.Fail($"the server did not identify this connection with its player ID within 20 s ({when})");
+                    yield break;
+                }
+                yield return ctx.WaitRealtime(0.5f);
             }
         }
 

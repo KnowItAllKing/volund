@@ -64,7 +64,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Service | Scenarios |
 |---|---|
 | Boot ([releasing.md](releasing.md)) | `boot.server`, `boot.client`, `boot.compare-live` (at the release candidate), `boot.host` |
-| Peer channel | `channel.local`, `server.channel.hello`, `server.channel.loopback`, `server.channel.admin` |
+| Peer channel | `channel.local`, `server.channel.hello`, `server.channel.loopback`, `server.channel.admin`, `server.channel.closed-socket` |
 | World clock | `clock.sleep-limit`, `server.clock.sleep-limit`, `server.clock.validity`, `server.clock.headless` |
 | Damage credit and floors | `credit.direct`, `credit.status.poison`, `credit.corpse`, `health.floor.paths`, `server.health.floor`, `server.credit.request-own`, `server.credit.credited`, `health.split.full`, `health.split.part`, `health.split.poison`, `health.foreign-throw` |
 | Items | `items.foreign-throw` |
@@ -97,6 +97,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 - `holds.local.pause-locomotion`. Needs a public service stop and fixtures for setup timeout, world exit, reload and ownership change. A consumer mod's creature-pause row covers the pause while the hold is live. The endings still need a run. The row stays explicit-only until its endings have fixtures.
 - `holds.local.unload-ending`. Explicit-only: it destroys the Volund plugin object on a listen host while a hold is live. No in-game coverage.
 - A client refusing a link that carries its own number, and not counting itself the server. Producing the case needs a server that announces the client's own number. `PeerSelfConnectionTests` and `PeerAdmissionWiringTests` cover it off-game. No in-game coverage.
+- A live connection whose session number changes. Producing the case needs a modified crossplay client. `PeerNumberChangeTests` and `PeerTableTests` run the shared code: `Left`, no link for a second, then `Joined`, with the sender's limits kept. No in-game coverage.
 - One of Volund's own hooks throwing inside a hit, a heal or an inventory notice. Nothing in the library can force it, so no row shows it. `HealthGateTests` reads the built `Volund.dll` and fails when a hook that runs there has no gate of its own, and `GameCallTests` and `HealthFaultTests` run the shared code: a fault of a gated step turns the service off, the hit goes on, and every payer is answered once. No in-game coverage.
 - `IBodyPath.Clearance` with a departure and a bystander. The departure exempts only its own player (`departure.Player`); any other player in the way blocks the path. Needs a second client: one player departing and another standing in the path. No in-game coverage. Runs when a second account is available.
 

@@ -68,14 +68,22 @@ Rules for every run:
    - After `Left`, the server's handler never receives a message whose `Connection` equals the old handle. Every message after the rejoin carries the new handle.
    - If the client rejoins under the same peer ID, the numeric `ToPeer(clientId, bytes)` reaches the new connection while the old handle still returns `NotConnected`.
 
-7. **`server.channel.queue-yield`**
+7. **`server.channel.closed-socket`**
+   - The client is on the server's admin list. It arms a job on the server, which runs one second later from the server's own every-frame step, outside any Volund callback. The whole job is one call, so no game update runs in between.
+   - Control, with the socket open: `Peers.TryIdentify` returns true with a platform account, `Peers.IsAdmin` returns true, a plain `ToPeer` returns `Sent` or `Queued`, and a first grant by connection in a control scope returns `Applied`.
+   - The server then closes the client's socket with `m_rpc.GetSocket().Close()`. The row asserts that the game still lists the peer, that the peer's RPC is not connected, and that `Left` has not fired. It logs the closed socket's host name.
+   - `Peers.TryIdentify` by handle and by number, and `Peers.IsAdmin`, return false. A plain and a kept `ToPeer` return `NotConnected`. In a second scope, a first grant by connection and one by subject return `Refused`, neither callback runs and there is no record.
+   - The client rejoins and reads the result. `Left` fired once for the old handle. `OnSent` and `OnDropped` never ran.
+   - A first grant by the new connection in the second scope returns `Applied`, and the client's `RequestOwn` returns its bytes at revision 1.
+
+8. **`server.channel.queue-yield`**
    - A test-only server plugin calls `ToPeer(clientId, payload)` with 4,096-byte payloads every frame for 30 s. Before each call it reads the socket queue with `GetSendQueueSize()`.
      - Each call that returns `Sent` was made while the queue plus the frame was at most 8,128 bytes. Each call that would pass 8,128 bytes returns `RateLimited`.
      - Record the world-sync bytes sent to that client per second with and without the flood. World sync keeps sending in every round during the flood, and a creature moving near the client keeps updating on the client.
    - The client then runs into a dense area. While world sync fills the queue, the plugin's sends return `RateLimited`, and they return `Sent` again once the queue drains. Self-relays sent by the client during that time are dropped and counted in `peerRelayDrops`.
    - A server handler throws on every message while the client sends 20 messages a second for 10 s. The server log has at most 11 handler warnings for that channel, at most one per second. `peerWarningsSuppressed` rises by 200 minus the number of warnings logged.
 
-8. **`server.channel.join-queue`**
+9. **`server.channel.join-queue`**
    - Needs the test tool's read-only server query `send_queue`: a per-frame sample of each peer's send-queue size since its join. Until the tool has it, the scenario is registered explicit-only with the missing part "send_queue query".
    - The client rejoins, so world sync fills its queue on the server. From its spawn, it asks the server for a direct 64-byte `ToPeer` every 0.1 s until one returns `Sent`.
    - Record the time from the spawn to that first `Sent` frame and to its arrival on the client, and how many attempts returned `RateLimited` first.
@@ -95,7 +103,7 @@ Rules for every run:
 
 These need a second account and cannot run today.
 
-9. **`pair.channel.relay`**
+10. **`pair.channel.relay`**
    - Clients A and B both join.
    - When A joins, B's `Joined` fires once for A, and A's fires once for B.
    - A's `ToPeer(B, bytes)` returns `Sent`. On B, `Sender == A`, `FromServer == false`, `Connection` equals the handle B received from `Joined` for A, and the payload is equal byte for byte.
@@ -114,6 +122,7 @@ These need a second account and cannot run today.
 | `server.channel.admin` | one client on a dedicated server | yes |
 | `server.channel.vanilla-peer` | one client on a dedicated server | yes |
 | `server.channel.relog` | one client on a dedicated server | no |
+| `server.channel.closed-socket` | one client on a dedicated server | yes |
 | `server.channel.queue-yield` | one client on a dedicated server | no |
 | `server.channel.join-queue` | one client on a dedicated server | no |
 | `pair.channel.relay` | two clients | no |

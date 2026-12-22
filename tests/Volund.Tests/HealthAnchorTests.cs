@@ -140,6 +140,21 @@ public class HealthAnchorTests
     }
 
     [Fact]
+    public void ALethalWriteStoresItsRecordWhenTheVictimDied()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var record = health.Methods.Single(m => m.Name == "RecordDeath").Body.Instructions.ToList();
+        int asked = record.FindIndex(i => i.Operand is MethodReference { Name: "Records", DeclaringType.Name: "LethalWrite" });
+        int written = record.FindIndex(i => i.Operand is MethodReference { Name: "WriteDeath" });
+        Assert.InRange(asked, 0, written - 1);
+        Assert.Equal(OpCodes.Brfalse_S.FlowControl, record[asked + 1].OpCode.FlowControl);
+        Assert.True(record.IndexOf((Instruction)record[asked + 1].Operand) > written);
+        Assert.Contains(health.Methods.Single(m => m.Name == "WriteDeath").Body.Instructions, i => i.OpCode == OpCodes.Ldsfld &&
+            i.Operand is FieldReference { Name: "Write" });
+    }
+
+    [Fact]
     public void AnEarlierDeathIsForgottenBeforeTheNextWriteAndOnRecovery()
     {
         using var dll = CallbackDisciplineTests.Volund();
@@ -151,6 +166,21 @@ public class HealthAnchorTests
             .Select(m => m.Name.StartsWith('<') ? m.Name.Substring(1, m.Name.IndexOf('>') - 1) : m.Name).OrderBy(n => n, StringComparer.Ordinal));
         var forget = Assert.Single(all, m => m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "RecoverCredit" }));
         Assert.Contains(forget.Body.Instructions, i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "Write" });
+    }
+
+    [Fact]
+    public void TheGamesHealAsksTheAdmissionBeforeItsWrite()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var rewrite = health.Methods.Single(m => m.Name == "RewriteHeal").Body.Instructions.ToList();
+        var put = rewrite.Select(i => i.Operand is FieldReference f && f.DeclaringType.Name == "OpCodes" ? f.Name : i.OpCode == OpCodes.Ldstr ? (string)i.Operand : null)
+            .Where(text => text != null).SkipWhile(text => text != "AdmitHeal");
+        Assert.Equal(new[] { "AdmitHeal", "Dup", "Starg_S", "Ldc_R4", "Bgt", "Ret" }, put);
+        Assert.Contains(rewrite, i => i.Operand is MethodReference { Name: "InsertRange" });
+        var admission = health.Methods.Single(m => m.Name == "AdmitHeal").Body.Instructions;
+        Assert.Contains(admission, i => i.Operand is MethodReference { Name: "AdmitHeal", DeclaringType.Name: "HealthBoundary" });
+        Assert.Contains(health.Methods.Single(m => m.Name == "HealIL").Body.Instructions, i => i.Operand is MethodReference { Name: "Rewrite" });
     }
 
     [Theory]

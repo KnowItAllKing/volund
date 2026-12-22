@@ -249,7 +249,8 @@ namespace Volund
         /// partial Commit); returning true accepts copying the payload to them. Without a split callback, splits are allowed.
         /// Equip receives the payload and a slot: the game passes <c>equip</c>, the kit the slot the test names. Returning
         /// false from equip vetoes the attempt. A callback that throws vetoes too. Callbacks can run more than once per
-        /// operation.</summary>
+        /// operation. An item keeps a record whose schema is not registered, but that schema's callbacks and upgrade policy
+        /// are not asked, and an upgrade drops its companion keys.</summary>
         public ItemResult Register(Source source, int version, out ItemRecord schema, Func<string,string,bool> merge = null,
             Func<string,int,bool> split = null, Func<string,string,bool> equip = null, Action<ItemEvent> events = null, string[] ownedKeys = null, UpgradePolicy upgrade = UpgradePolicy.Carry)
         {

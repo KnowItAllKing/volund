@@ -19,6 +19,7 @@
 ### Documentation
 
 - The XML summary of `RecordScope.TryLatch` no longer says that a key with an unpaired surrogate is saved altered. Such a key is now refused.
+- The guide says that records and latches whose scope is not registered in a session are kept and saved unchanged. The XML summary of `ItemSession.Register` says what happens to an item record whose schema is not registered. Neither behaviour changed.
 
 ## 0.7.4 (Valheim 1.0.32)
 

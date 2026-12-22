@@ -805,7 +805,7 @@ In `NetKit`, give each machine a day length with `Clock.SetEnvironment(secondsPe
 
 ## Saving character progress in a world
 
-Register the same scope on the host or dedicated server and on each participating client. Keep the plugin GUID and scope name stable, because they select the records. Priority has no effect on storage. Registering a source that is already open on that machine throws `ArgumentException`. Dispose the old registration first. A plugin GUID or scope name that is not well-formed text, such as one with an unpaired surrogate, also throws `ArgumentException`.
+Register the same scope on the host or dedicated server and on each participating client. Keep the plugin GUID and scope name stable, because they select the records. Records and latches whose scope is not registered in a session are kept and saved unchanged. Priority has no effect on storage. Registering a source that is already open on that machine throws `ArgumentException`. Dispose the old registration first. A plugin GUID or scope name that is not well-formed text, such as one with an unpaired surrogate, also throws `ArgumentException`.
 
 ```csharp
 var progress = ServerRecords.Register(new Source("example.progress", "completions"));

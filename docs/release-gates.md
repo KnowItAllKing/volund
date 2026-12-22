@@ -55,7 +55,7 @@ Rules for every run:
    - A chest that the host owns holds a `SwordBronze` and a stack of 5 `Wood` with the row's item record on it, whose split rule counts its calls. A Harmony prefix of the row's own on `Inventory.Changed` counts its runs for that chest's inventory and throws once when told to, before the chest's own listener has run.
    - The row runs twice with the same checks, first without the throw. It commits a record on the sword. The patch runs once, and throws 0 times in the control and once in the second run. The commit answers `Ok` and `items` stays `Available`. A second inventory loaded from the chest's saved bytes (`ZDOVars.s_items`) holds the new record, which the bytes did not hold before the commit.
    - The next commit consumes one wood. While the split rule refuses, it answers `Refused` and takes nothing; when the rule allows, it answers `Ok`, and the saved bytes hold the new record and one wood less. The rule was asked both times.
-   - The control logs no Volund warning or error. The throw logs exactly one warning, naming `Inventory.Changed` and the exception and saying that the service stays on, and no error. Leave a minute between two runs in one game: a repeat inside that minute is counted, not written.
+   - The control logs no Volund warning or error. The throw logs exactly one warning, naming `Inventory.Changed` and the exception and saying that the service stays on, and no error. A repeat in one game names the count and the last exception instead. Within a minute of that place's last line it is counted first, and the row waits up to 65 s for its line.
 
 ## The smallest set before release
 

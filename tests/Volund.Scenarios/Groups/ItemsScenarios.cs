@@ -39,7 +39,7 @@ namespace Volund.Scenarios.Groups
         {
             r.WithTestOutages(CompletionOutage, CompletionOutageBody, 90f);
             r.HostOnly(CompletionOutage, "puts the local equip-completion service into a test outage");
-            r.Scenario(ForeignThrow, ForeignThrowBody, 60f);
+            r.Scenario(ForeignThrow, ForeignThrowBody, 130f);
             r.HostOnly(ForeignThrow, "makes the local game's inventory notice throw for a local chest");
             r.FixturePrefab(Chest);
         }
@@ -254,9 +254,7 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(problems.Lines.Count, 0, "control: no Volund warning or error: " + string.Join(" / ", problems.Lines));
                 if (ctx.Failed) yield break;
                 Round("throw", throws: true);
-                ctx.Assert(problems.Lines.Count == 1 && problems.Lines[0].StartsWith("Warning") &&
-                    problems.Lines[0].Contains("Inventory.Changed threw InvalidOperationException") && problems.Lines[0].Contains("the service stays on"),
-                    "exactly one Volund warning, of the one throw, and no error: " + string.Join(" / ", problems.Lines));
+                yield return ThrowWarnings.One(ctx, problems, "Inventory.Changed");
             }
         }
     }

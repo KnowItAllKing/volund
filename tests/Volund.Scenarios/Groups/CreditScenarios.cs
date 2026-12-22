@@ -55,7 +55,7 @@ namespace Volund.Scenarios.Groups
             r.Scenario("volund.health.split.full", SplitFull, 180f);
             r.Scenario("volund.health.split.part", SplitPart, 240f);
             r.Scenario("volund.health.split.poison", SplitPoison, 240f);
-            r.Scenario(ForeignThrowRow, ForeignThrow, 60f);
+            r.Scenario(ForeignThrowRow, ForeignThrow, 130f);
             r.HostOnly(ForeignThrowRow, "makes the local game's damage call throw for a local creature");
             r.Scenario(StaleHealRow, StaleHeal, 60f);
             r.HostOnly(StaleHealRow, "writes a local creature's health straight into its record");
@@ -1027,9 +1027,7 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(problems.Lines.Count, 0, "control: no Volund warning or error: " + string.Join(" / ", problems.Lines));
                 if (ctx.Failed) yield break;
                 Round("throw", throws: true);
-                ctx.Assert(problems.Lines.Count == 1 && problems.Lines[0].StartsWith("Warning") &&
-                    problems.Lines[0].Contains("Character.ApplyDamage threw InvalidOperationException") && problems.Lines[0].Contains("the service stays on"),
-                    "exactly one Volund warning, of the one throw, and no error: " + string.Join(" / ", problems.Lines));
+                yield return ThrowWarnings.One(ctx, problems, "Character.ApplyDamage");
             }
         }
 

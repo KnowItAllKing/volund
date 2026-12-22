@@ -1299,6 +1299,11 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(sent && outer == HealthSubmission.Submitted, $"second life: the second hit is submitted ({outer})");
                 var killSecond = Dies("second life", restored, "inner");
                 Credits("second life", killSecond, (PlayerB, "outer", RuledDamage, 1), (PlayerC, "inner", 3f, 1));
+                Zdo(restored).Set(ZDOVars.s_health, RuledDamage);
+                sent = Health.TryDamage(restored, Plain(restored, Blunt(20f)), "outer", tag, out outer);
+                ctx.Assert(sent && outer == HealthSubmission.Submitted, $"third life: the one blow is submitted ({outer})");
+                var killThird = Dies("third life", restored, "outer");
+                Credits("third life", killThird, (PlayerB, "outer", RuledDamage, 1));
 
                 ctx.Log($"the patches lowered {s_lowered}, raised {s_raised} and hit inside {s_innerHits} write(s)");
                 ctx.AssertEqual(s_lowered, 1, "one write lowered to 0");
@@ -1306,7 +1311,8 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(s_innerHits, 1, "one hit from inside a write");
                 if (killLowered != null) yield return OneReport(ctx, reports, keys[0], killLowered.KillId, "lowered to 0");
                 if (killNested != null) yield return OneReport(ctx, reports, keys[2], killNested.KillId, "hit inside the write");
-                if (killFirst != null && killSecond != null) yield return ReportsOf(ctx, reports, keys[3], "two lives", killFirst.KillId, killSecond.KillId);
+                if (killFirst != null && killSecond != null && killThird != null)
+                    yield return ReportsOf(ctx, reports, keys[3], "three lives", killFirst.KillId, killSecond.KillId, killThird.KillId);
                 ctx.Assert(!reports.Any(r => r.Victim.Equals(keys[1])), "raised to 5: Kills.Reported did not fire");
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }

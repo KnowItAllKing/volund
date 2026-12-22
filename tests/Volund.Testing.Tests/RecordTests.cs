@@ -792,4 +792,62 @@ public class RecordTests
         Assert.True(kit.RunUntil(() => changes == 2, 2));
         Assert.Equal(0, kit.Server.KeptDrops);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFirstGrantWhileTheSocketIsClosedBindsNothing(bool byConnection)
+    {
+        var kit = Network();
+        var client = kit.Clients[0];
+        using var server = kit.Server.Records(Source);
+        var subject = Subject(client);
+        string account = client.PlatformUser;
+        int calls = 0;
+        RecordWrite Write()
+        {
+            byte[] Change(RecordView _) { calls++; return new byte[] { 5 }; }
+            return byConnection ? server.TryApply(kit.Server.Protocol.Connection(client.Peer), Grant, Change)
+                : server.TryApply(subject, Grant, Change);
+        }
+
+        client.SocketClosed = true;
+        client.PlatformUser = "0";
+        Assert.True(kit.Server.Protocol.IsCurrent(kit.Server.Protocol.Connection(client.Peer)));
+        Assert.Equal(RecordWrite.Refused, Write());
+        Assert.Equal(0, calls);
+        Assert.Empty(server.Subjects);
+
+        client.PlatformUser = account;
+        kit.Relog(client);
+        Steps(kit);
+        Assert.True(kit.RunUntilServerHasCharacters());
+        Assert.Equal(RecordWrite.Applied, Write());
+        Assert.Equal(1, calls);
+        Assert.True(server.TryRead(kit.Server.Protocol.Connection(client.Peer), Grant, out var view, out bool applied));
+        Assert.Equal((5, true), (view.Bytes[0], applied));
+    }
+
+    [Fact]
+    public void ABoundRecordTakesAGrantBySubjectWhileTheSocketIsClosed()
+    {
+        var kit = Network();
+        var client = kit.Clients[0];
+        using var server = kit.Server.Records(Source);
+        var subject = Subject(client);
+        Assert.Equal(RecordWrite.Applied, Put(server, subject, 1));
+        string account = client.PlatformUser;
+
+        client.SocketClosed = true;
+        client.PlatformUser = "0";
+        Assert.Equal(RecordWrite.Applied, Put(server, subject, 2));
+        Assert.Equal(RecordWrite.Refused, server.TryApply(kit.Server.Protocol.Connection(client.Peer), Grant, _ => new byte[] { 3 }));
+
+        client.PlatformUser = account;
+        kit.Relog(client);
+        Steps(kit);
+        Assert.True(kit.RunUntilServerHasCharacters());
+        Assert.True(server.TryRead(kit.Server.Protocol.Connection(client.Peer), out var view));
+        Assert.Equal(2, view.Bytes[0]);
+    }
 }

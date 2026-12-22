@@ -54,7 +54,7 @@ public class PeerNumberChangeTests
             new CallbackGuard(_ => { })) { Local = Host, Server = Host };
         a = Client(A, wireA);
         b = Client(B, wireB);
-        table = new PeerTable<Entry, Wire>(p => true, p => p.Number, p => p.Wire, Register);
+        table = new PeerTable<Entry, Wire>(p => true, _ => true, p => p.Number, p => p.Wire, Register);
         Listen(server, "server");
         Listen(a, "A");
         Listen(b, "B");

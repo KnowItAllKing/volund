@@ -331,6 +331,7 @@ namespace Volund.Testing
             public bool Available => machine.Version != 0;
             public bool Transmit(long peer, byte[] frame)
             {
+                if (machine.SocketClosed || machine.kit.Clients.Any(c => c.SocketClosed && c.Peer == peer)) return false;
                 machine.kit.Transmit(machine, peer, frame);
                 return machine.Connected;
             }
@@ -452,6 +453,7 @@ namespace Volund.Testing
             PlayerIdCall = id;
         }
         internal bool HasPeerInfo;
+        internal bool SocketClosed;
         internal double ClientSeconds;
         internal bool BedSleeping;
         internal double LastClockArrival;
@@ -528,7 +530,7 @@ namespace Volund.Testing
         public bool TryIdentify(long peer, out PeerIdentity identity)
         {
             var other = kit.Clients.FirstOrDefault(c => c.Connected && c.Peer == peer);
-            if (this != kit.Server || other == null) { identity = default; return false; }
+            if (this != kit.Server || other == null || other.SocketClosed) { identity = default; return false; }
             identity = new PeerIdentity(peer, other.PlatformUser, other.ReportedPlatformUser,
                 other.Backend, other.ServerCharacterPlayerId, other.ReportedCharacter);
             return true;
@@ -807,6 +809,7 @@ namespace Volund.Testing
             client.BedSleeping = false;
             client.LastClockArrival = 0;
             client.HasPeerInfo = false;
+            client.SocketClosed = false;
             client.Connected = false;
             client.ServerCharacterPlayerId = client.PlayerIdCall = 0;
             client.CharacterDue = double.PositiveInfinity;
@@ -837,6 +840,7 @@ namespace Volund.Testing
         {
             var down = Link(Server, client);
             if (client.Connected) return;
+            client.SocketClosed = false;
             if (client.Peer == Server.Peer || Clients.Any(c => c.Connected && c.Peer == client.Peer))
                 throw new ArgumentException("Peer ID already connected.");
             if (joinSyncBytes > 0 || joinRoutedBytes > 0)

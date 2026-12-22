@@ -8,20 +8,31 @@ namespace Volund.Net
         private readonly Dictionary<long, TConnection> connected = new Dictionary<long, TConnection>();
         private readonly List<long> departed = new List<long>();
         private readonly Func<TPeer, bool> ready;
+        private readonly Func<TConnection, bool> open;
         private readonly Func<TPeer, long> numberOf;
         private readonly Func<TPeer, TConnection> connectionOf;
         private readonly Action<long, TConnection> register;
 
-        internal PeerTable(Func<TPeer, bool> ready, Func<TPeer, long> numberOf, Func<TPeer, TConnection> connectionOf,
-            Action<long, TConnection> register)
+        internal PeerTable(Func<TPeer, bool> ready, Func<TConnection, bool> open, Func<TPeer, long> numberOf,
+            Func<TPeer, TConnection> connectionOf, Action<long, TConnection> register)
         {
             this.ready = ready;
+            this.open = open;
             this.numberOf = numberOf;
             this.connectionOf = connectionOf;
             this.register = register;
         }
 
         internal bool TryGet(long number, out TConnection connection) => connected.TryGetValue(number, out connection);
+
+        internal bool TryGetOpen(long number, out TConnection connection)
+        {
+            if (TryGet(number, out connection) && open(connection)) return true;
+            connection = null;
+            return false;
+        }
+
+        internal bool IsReadyAndOpen(TPeer peer) => ready(peer) && open(connectionOf(peer));
 
         internal void Clear() => connected.Clear();
 

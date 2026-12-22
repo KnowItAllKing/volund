@@ -178,6 +178,7 @@ namespace Volund.Game
         private readonly GameMethod<Func<ZNet, bool>> server = Bind.Method<Func<ZNet, bool>>(D.Server);
         private readonly GameMethod<Func<ZNet, List<ZNetPeer>>> peers = Bind.Method<Func<ZNet, List<ZNetPeer>>>(BodyDependencies.Peers);
         private readonly GameMethod<Func<ZNetPeer, bool>> ready = Bind.Method<Func<ZNetPeer, bool>>(D.Ready);
+        private readonly GameMethod<Func<ZRpc, bool>> open = Bind.Method<Func<ZRpc, bool>>(D.RpcConnected);
         private readonly GameField<ZNetPeer, ZRpc> rpc = Bind.Field<ZNetPeer, ZRpc>(BodyDependencies.Connection);
         private readonly GameField<ZNetPeer, long> id = Bind.Field<ZNetPeer, long>(BodyDependencies.PeerId);
         private readonly GameStaticField<Player> localPlayer = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
@@ -205,7 +206,7 @@ namespace Volund.Game
         private PeerNetwork()
         {
             Protocol = new PeerProtocol(this, Callbacks.Guard);
-            connected = new PeerTable<ZNetPeer, ZRpc>(p => ready.Call(p), p => id.Get(p), p => rpc.Get(p), Link);
+            connected = new PeerTable<ZNetPeer, ZRpc>(p => ready.Call(p), c => open.Call(c), p => id.Get(p), p => rpc.Get(p), Link);
         }
         public double Now => clock.Elapsed.TotalSeconds;
         public bool Available => ReferenceEquals(this, Instance) && Api.IsUsable(ServiceNames.PeerChannel);
@@ -279,7 +280,7 @@ namespace Volund.Game
         {
             return ServiceGate.Run(ServiceNames.PeerChannel, "sending frame", () =>
             {
-                if (world == null || !ReferenceEquals(net.Get(), world) || !connected.TryGet(peer, out var connection) ||
+                if (world == null || !ReferenceEquals(net.Get(), world) || !connected.TryGetOpen(peer, out var connection) ||
                     !ReferenceEquals(BodyPeers.Route(world, peer), connection)) return false;
                 invoke.Call(connection, Rpc, new object[] { package(frame) });
                 return true;
@@ -302,7 +303,7 @@ namespace Volund.Game
             {
                 var current = net.Get();
                 return current != null && server.Call(current)
-                    ? peers.Call(current).Where(p => ready.Call(p)).Select(Identify).ToArray()
+                    ? peers.Call(current).Where(p => connected.IsReadyAndOpen(p)).Select(Identify).ToArray()
                     : null;
             }, null);
 
@@ -320,11 +321,11 @@ namespace Volund.Game
         private bool InServerWorld => Protocol.IsServer && world != null && ReferenceEquals(net.Get(), world);
 
         private ZNetPeer FindReady(long number) => InServerWorld
-            ? peers.Call(world).Find(candidate => id.Get(candidate) == number && ready.Call(candidate))
+            ? peers.Call(world).Find(candidate => id.Get(candidate) == number && connected.IsReadyAndOpen(candidate))
             : null;
 
         internal bool HasRoute(long number) => ServiceGate.Run(ServiceNames.PeerChannel, "checking connection generation", () =>
-            world != null && connected.TryGet(number, out var actual) && ReferenceEquals(BodyPeers.Route(world, number), actual), false);
+            world != null && connected.TryGetOpen(number, out var actual) && ReferenceEquals(BodyPeers.Route(world, number), actual), false);
 
         public int QueuedBytes(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking outbound socket queue", () =>
         {

@@ -3621,6 +3621,14 @@
         "field ZPlayFabSocket.m_platformPlayerId"
       ]
     },
+    "net.rpc-connected": {
+      "hash": "cb18815fa404bc39c75b1bb07a33d91e9938ad1115cf513b34bca0e69f83dbf8",
+      "instructions": 4,
+      "references": [
+        "call ISocket.IsConnected()",
+        "field ZRpc.m_socket"
+      ]
+    },
     "net.rpc-invoke": {
       "hash": "209ece74987a700f14e3835cc0909fb66bf10e46ed8bf98c5e863d17b5107576",
       "instructions": 29,

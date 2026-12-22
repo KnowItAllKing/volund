@@ -27,10 +27,12 @@ public class PeerTableTests
 
     private readonly Transport transport = new();
     private readonly List<(long Number, object Connection)> registered = new();
+    private readonly HashSet<object> closed = new();
     private readonly PeerTable<Peer, object> table;
 
     public PeerTableTests() =>
-        table = new PeerTable<Peer, object>(p => p.Ready, p => p.Number, p => p.Connection, (n, c) => registered.Add((n, c)));
+        table = new PeerTable<Peer, object>(p => p.Ready, c => !closed.Contains(c), p => p.Number, p => p.Connection,
+            (n, c) => registered.Add((n, c)));
 
     private PeerProtocol Protocol(long local, long server) =>
         new(transport, new CallbackGuard(_ => { })) { Local = local, Server = server };
@@ -137,5 +139,62 @@ public class PeerTableTests
         table.Clear();
 
         Assert.False(table.TryGet(5, out _));
+    }
+
+    [Fact]
+    public void AnOpenConnectionIsFoundByItsNumber()
+    {
+        var protocol = Protocol(1, 1);
+        var peer = new Peer { Number = 5 };
+        table.Reconcile(new List<Peer> { peer }, true, protocol);
+
+        Assert.True(table.TryGetOpen(5, out var connection));
+        Assert.Same(peer.Connection, connection);
+        Assert.True(table.IsReadyAndOpen(peer));
+    }
+
+    [Fact]
+    public void AClosedConnectionStaysLinkedUntilItLeavesTheList()
+    {
+        var protocol = Protocol(1, 1);
+        var peer = new Peer { Number = 5 };
+        var list = new List<Peer> { peer };
+        table.Reconcile(list, true, protocol);
+        closed.Add(peer.Connection);
+
+        table.Reconcile(list, true, protocol);
+
+        Assert.False(table.TryGetOpen(5, out var connection));
+        Assert.Null(connection);
+        Assert.False(table.IsReadyAndOpen(peer));
+        Assert.True(table.TryGet(5, out _));
+        Assert.True(protocol.HasLink(5));
+        Assert.Single(registered);
+
+        list.Clear();
+        table.Reconcile(list, true, protocol);
+        Assert.False(table.TryGet(5, out _));
+        Assert.False(protocol.HasLink(5));
+    }
+
+    [Fact]
+    public void AnUnknownNumberHasNoOpenConnection()
+    {
+        var protocol = Protocol(1, 1);
+        table.Reconcile(new List<Peer> { new() { Number = 5 } }, true, protocol);
+
+        Assert.False(table.TryGetOpen(6, out var connection));
+        Assert.Null(connection);
+    }
+
+    [Fact]
+    public void AnOpenPeerThatIsNotReadyIsNeitherFoundNorReady()
+    {
+        var protocol = Protocol(1, 1);
+        var peer = new Peer { Number = 5, Ready = false };
+        table.Reconcile(new List<Peer> { peer }, true, protocol);
+
+        Assert.False(table.IsReadyAndOpen(peer));
+        Assert.False(table.TryGetOpen(5, out _));
     }
 }

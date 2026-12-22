@@ -425,7 +425,8 @@ namespace Volund.Net
             routes.Add(r.Token, r);
             r.Owner = peers.Connection(owner);
             if (!Post(r.Owner, Packet(r, OwnerOp.Offer), r.Deadline))
-                Final(r, new OwnerAnswer(r.Request.Id, peers.HasLink(owner) ? OwnerAnswerKind.Unavailable : OwnerAnswerKind.OwnerLeft, owner));
+                Final(r, new OwnerAnswer(r.Request.Id,
+                    r.Owner.Peer == 0 && peers.HasLink(owner) ? OwnerAnswerKind.Unavailable : OwnerAnswerKind.OwnerLeft, owner));
         }
         private void OnServer(OwnerWire m, PeerConnection sender)
         {

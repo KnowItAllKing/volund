@@ -162,4 +162,45 @@ public class OwnerDeliveryTests
         Assert.Equal(OwnerAnswerKind.OwnerLeft, Assert.Single(answers).Kind);
         Assert.Equal(0, calls);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnOwnerWhoseSocketIsClosedAnswersOwnerLeftOnce(bool server)
+    {
+        var k = World(); var owner = k.Clients[0]; var caller = server ? k.Server : k.Clients[1];
+        var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
+        int calls = 0;
+        owner.Requests.Handle(Key, _ => { calls++; return OwnerVerdict.Admit(); });
+        var answers = new List<OwnerAnswer>();
+        owner.SocketClosed = true;
+        var t = caller.Requests.Send(Key, o.Key, Array.Empty<byte>(), 2, answers.Add);
+        Assert.True(k.RunUntil(() => !t.Pending, 1));
+        Assert.True(k.Server.Protocol.HasLink(owner.Peer));
+        k.Disconnect(owner);
+        k.RunUntil(() => false, 3);
+        var answer = Assert.Single(answers);
+        Assert.Equal((OwnerAnswerKind.OwnerLeft, owner.Peer), (answer.Kind, answer.OwnerSeen));
+        Assert.Equal(0, calls);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void AnOwnerWithoutTheProtocolAnswersUnavailableOnceWhetherOrNotItsSocketIsClosed(int version)
+    {
+        var k = new NetKit(1, options: new NetKitOptions { ClientVersions = new[] { version } });
+        for (int i = 0; i < 8; i++) k.Step();
+        var o = k.Spawn("body", default, k.Clients[0]);
+        Assert.True(k.RunUntilServerHas(o));
+        var answers = new List<OwnerAnswer>();
+        foreach (bool closed in new[] { false, true })
+        {
+            k.Clients[0].SocketClosed = closed;
+            var t = k.Server.Requests.Send(Key, o.Key, Array.Empty<byte>(), 5, answers.Add);
+            Assert.True(k.RunUntil(() => !t.Pending, 1));
+        }
+        Assert.Equal(new[] { OwnerAnswerKind.Unavailable, OwnerAnswerKind.Unavailable }, answers.Select(a => a.Kind));
+    }
 }

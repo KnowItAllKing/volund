@@ -332,7 +332,7 @@ namespace Volund.Scenarios.Groups
                 var problems = LogCapture.VolundProblems(scope);
                 if (!BodyHoldScenarios.FindFollowLane(ctx, out var start, out var goal))
                 {
-                    ctx.Fail("fixture: no level lane near home for a creature to run along");
+                    ctx.Fail("fixture: no dry, clear and gentle lane near home for a creature to run along");
                     yield break;
                 }
                 var target = new GameObject("Drive pose follow target");
@@ -632,7 +632,7 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        private static string Blocker(Vector3 centre, float half, out float height, out float rise)
+        internal static string Blocker(Vector3 centre, float half, out float height, out float rise)
         {
             height = float.MinValue;
             rise = 0f;

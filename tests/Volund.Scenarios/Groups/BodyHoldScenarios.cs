@@ -364,26 +364,34 @@ namespace Volund.Scenarios.Groups
 
         internal static bool FindFollowLane(TestContext ctx, out Vector3 start, out Vector3 goal)
         {
-            for (int degrees = 0; degrees < 360; degrees += 30)
-            {
-                start = Creatures.Beside(ctx, 16f, degrees);
-                goal = Creatures.Beside(ctx, 25f, degrees);
-                float height = start.y;
-                bool level = true;
-                for (int distance = 17; distance <= 25; distance++)
-                {
-                    float next = distance == 25 ? goal.y : Creatures.Beside(ctx, distance, degrees).y;
-                    if (Mathf.Abs(next - height) > .05f)
-                    {
-                        level = false;
-                        break;
-                    }
-                    height = next;
-                }
-                if (level) return true;
-            }
+            const int bearings = 36, nearest = 8, farthest = 33, metres = 9;
+            const float half = .6f, steepest = .3f, steepestAcross = .5f, aboveWater = .5f;
+            float dry = ZoneSystem.instance.m_waterLevel + aboveWater;
+            float least = float.PositiveInfinity, bearing = 0f;
             start = goal = default;
-            return false;
+            for (int k = 0; k < bearings; k++)
+            {
+                float degrees = 360f / bearings * k;
+                var ground = Enumerable.Range(nearest, farthest - nearest + 1).Select(distance =>
+                {
+                    var at = Creatures.Beside(ctx, distance, degrees);
+                    bool clear = BodiesScenarios.Blocker(at, half, out float height, out float rise) == null;
+                    return clear && rise <= steepestAcross && height >= dry ? new Vector3(at.x, height, at.z) : (Vector3?)null;
+                }).ToArray();
+                for (int first = 0; first + metres < ground.Length; first++)
+                {
+                    float step = Enumerable.Range(first, metres).Max(i => ground[i] is Vector3 here && ground[i + 1] is Vector3 next
+                        ? Mathf.Abs(next.y - here.y) : float.PositiveInfinity);
+                    if (step > steepest || step >= least) continue;
+                    least = step;
+                    bearing = degrees;
+                    start = ground[first].Value;
+                    goal = ground[first + metres].Value;
+                }
+            }
+            if (float.IsInfinity(least)) return false;
+            ctx.Log(FormattableString.Invariant($"lane of {metres} m from {start} to {goal}, bearing {bearing:0}, largest step {least:0.###} m in a metre"));
+            return true;
         }
 
         private static Vector3 Horizontal(Vector3 value) => new Vector3(value.x, 0f, value.z);
@@ -394,7 +402,7 @@ namespace Volund.Scenarios.Groups
             ctx.Log("Pause locomotion ending by " + end);
             if (!FindFollowLane(ctx, out Vector3 start, out Vector3 goal))
             {
-                ctx.Fail("Cannot observe native locomotion without a level follow lane near home");
+                ctx.Fail("Cannot observe native locomotion without a dry, clear and gentle follow lane near home");
                 yield break;
             }
             Character creature = null;

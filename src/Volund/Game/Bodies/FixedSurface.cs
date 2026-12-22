@@ -337,8 +337,10 @@ namespace Volund.Game
             displacement = ToN(Point - _body.transform.TransformPoint(BodyPoint));
             return true;
         }
-        /// <summary>Whether the body can take the proposed world-space step without an obstruction. A zero step returns true
-        /// without a query; use TryError to recheck the support.</summary>
+        /// <summary>Whether nothing else is in the way of the short correction that TryError returns, given as a world-space
+        /// step. The captured surface and the rest of its support never refuse it; for terrain the support is the whole tile, a
+        /// rise in it included. A longer step needs a check of its own, such as IBodyPath.ShapeSweep for a loose body. A zero
+        /// step returns true without a query; use TryError to recheck the support.</summary>
         public bool Clear(N step) => Clear(step, false);
 
         private bool CharacterPathClear(Vector3 dir, float distance, bool trace)

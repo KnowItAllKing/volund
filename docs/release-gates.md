@@ -98,6 +98,12 @@ Rules for every run:
     - Afterwards the item is gone and the player wears what they wore before.
     - No Volund warning or error.
 
+14. **`items.equip-completion-outage`** (`SP`, host only)
+    - Needs the game argument `--volund-test-outages`. Without it the row is registered explicit-only.
+    - The row gives the local player a piece of armour that takes time to put on, and puts it on through the game's equip queue (`UseItem`). A test prefix on `Humanoid.EquipItem` asks `Items.TakeEquipCompletion` with the queued action each time the player equips that item.
+    - A test outage switches `equip-completion` off. The service then reads as not usable, the item is still equipped within its equip time plus 5 s, and the one call that completes it gets `false`.
+    - The outage ends and the service is usable again. The item is taken off through the queue and put on again the same way: the one call that completes it now gets `true`.
+
 ## The smallest set before release
 
 A row added after 0.7.0 must pass on the library of the release that adds it. For 0.7.0, every runnable row that the set had then must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
@@ -107,12 +113,12 @@ A row added after 0.7.0 must pass on the library of the release that adds it. Fo
 | Boot ([releasing.md](releasing.md)) | `boot.server`, `boot.client`, `boot.compare-live` (at the release candidate), `boot.host` |
 | Peer channel | `channel.local`, `server.channel.hello`, `server.channel.loopback`, `server.channel.admin`, `server.channel.closed-socket` |
 | World clock | `clock.sleep-limit`, `server.clock.sleep-limit`, `server.clock.validity`, `server.clock.headless` |
-| Damage credit and floors | `credit.direct`, `credit.status.poison`, `credit.corpse`, `health.floor.paths`, `server.health.floor`, `server.credit.request-own`, `server.credit.credited`, `health.split.full`, `health.split.part`, `health.split.poison`, `health.foreign-throw`, `health.stale-heal`, `health.hit-twice`, `health.lethal-write` |
+| Damage credit and floors | `credit.direct`, `credit.status.poison`, `credit.corpse`, `health.floor.paths`, `server.health.floor`, `server.credit.request-own`, `server.credit.credited`, `health.split.full`, `health.split.part`, `health.split.poison`, `health.foreign-throw`, `health.stale-heal`, `health.hit-twice`, `health.lethal-write`, `text.ill-formed` |
 | Items | `items.foreign-throw`, `items.batch-room`, `items.ground-merge`, `items.stand-split`, `items.patched-search`, `items.stale-chest`, `items.record-events` |
 | Owner requests | `owner-request.local`, `server.owner-request.unloaded` |
 | Server records | `records.local`, `records.local.unregistered`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `holds.local.pause`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
-| Driven creatures, loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam`, `bodies.drive-pose`, `bodies.deck-release` |
+| Driven creatures, loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam`, `bodies.drive-pose`, `bodies.deck-release`, `bodies.capture-past-body`, `bodies.shifted-clearance`, `bodies.gate-outlives-lease` |
 | Player holds | `player.knockback`, `player.melee-reach` |
 | Motion | `player.drive-release` |
 

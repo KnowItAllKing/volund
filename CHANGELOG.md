@@ -58,7 +58,8 @@
 
 - The XML summary of `RecordScope.TryLatch` no longer says that a key with an unpaired surrogate is saved altered. Such a key is now refused.
 - The guide says that records and latches whose scope is not registered in a session are kept and saved unchanged. The XML summary of `ItemSession.Register` says what happens to an item record whose schema is not registered. Neither behaviour changed.
-- The guide and the XML summaries say when an owner request may have been carried out although no answer came, who gets a record after `RecordScope.Rebind`, and which calls throw `ServiceUnavailableException`. The guide also covers opening services, mods that add items, driven items in water, live fish, the rows a credit summary keeps and a throw straight out of a health write. The gate documents describe `text.ill-formed` and `bodies.capture-past-body`.
+- The guide and the XML summaries say when an owner request may have been carried out although no answer came, who gets a record after `RecordScope.Rebind`, and which calls throw `ServiceUnavailableException`. The guide also covers opening services, mods that add items, driven items in water, live fish, the rows a credit summary keeps and a throw straight out of a health write. The gate documents describe `text.ill-formed`, `bodies.capture-past-body`, `items.equip-completion-outage`, `server.credit.held-notice` and `server.peers.identity-changed`.
+- The XML summaries of `FixedSurface.Clear` and `IFixedContact.Clear` say what is checked. The call is for the short correction that `TryError` returns: the captured surface and the rest of its support never refuse it, and for terrain that is the whole tile, a rise in it included. Check a longer step yourself, for a loose body with `IBodyPath.ShapeSweep`.
 
 ### Known limits
 

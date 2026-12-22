@@ -99,11 +99,19 @@ Rules for every run:
      - on the server, no line saying `net.object-sync` was switched off after a fault, and `net.object-sync` ok in the self-check report.
    - The row measures and asserts only that the data came. Compare it with the off-game kit's model of the game (`NetKit`'s default refill mode) at 153,600 B/s, a 0.1 s round trip and 50 fps. In the model, 70% of frames during a sync have no room for a 200-byte frame, the longest stretch without room is 0.16 s, and a reply waits at most 0.26 s. A trace with no gaps during the sync means the kit's model is kinder than the game.
 
+10. **`server.peers.identity-changed`**
+   - The server subscribes to `Peers.IdentityChanged` and, at that moment, reads the client's identity. If the server already knows it, the reading gives the client's player ID and character. If not, an event for this connection comes within 10 s.
+   - The client's player dies, and the row holds the respawn. Within 10 s the server reads player ID 0 for the connection. The respawn is then let go, and within 15 s the server reads the same player ID with the new character.
+   - Every event names this connection.
+   - An identity known at the subscription raises no event of its own: the first event is the one with ID 0. Otherwise every event before the death carries the player's ID, and there is at least one.
+   - No event comes between the death and the first one with ID 0, which comes within 12 s of the death. Record how many events carry ID 0.
+   - After them comes one event with the player's ID and the new character. It is the last one, and no other event names that character.
+
 ## Two clients
 
 These need a second account and cannot run today.
 
-10. **`pair.channel.relay`**
+11. **`pair.channel.relay`**
    - Clients A and B both join.
    - When A joins, B's `Joined` fires once for A, and A's fires once for B.
    - A's `ToPeer(B, bytes)` returns `Sent`. On B, `Sender == A`, `FromServer == false`, `Connection` equals the handle B received from `Joined` for A, and the payload is equal byte for byte.
@@ -125,4 +133,5 @@ These need a second account and cannot run today.
 | `server.channel.closed-socket` | one client on a dedicated server | yes |
 | `server.channel.queue-yield` | one client on a dedicated server | no |
 | `server.channel.join-queue` | one client on a dedicated server | no |
+| `server.peers.identity-changed` | one client on a dedicated server | no |
 | `pair.channel.relay` | two clients | no |

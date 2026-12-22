@@ -195,7 +195,7 @@ namespace Volund
                 try
                 {
                     outcome = HealthSubmission.Submitted;
-                    GameCalls.Try("Character.Heal", () => heal(target, amount, showText));
+                    GameCalls.Try(ServiceNames.Health, "Character.Heal", () => heal(target, amount, showText));
                 }
                 finally { pendingHeal = previous; }
                 return Owned(target) ? Math.Max(0, Hp.Call(target) - before) : 0f;

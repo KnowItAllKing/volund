@@ -72,6 +72,7 @@ public class GameCallTests : IDisposable
         DamageChange.Paid(damage / 2, () => true, applied => _payers.Add(applied ? "applied" : "not applied")));
 
     private static Action Throws => () => throw new InvalidOperationException("other mod");
+    private static Action MissingElsewhere => () => throw new DependencyUnavailableException(Registry.Catalog.Main.Find("body.peers"), "missing");
 
     [Theory]
     [InlineData(false, false)]
@@ -128,7 +129,7 @@ public class GameCallTests : IDisposable
         float Heal(Action beforeWrite, Action afterWrite) => ServiceGate.Run(ServiceNames.Health, "healing an owned character", () =>
         {
             float before = _health;
-            GameCalls.Try("Character.Heal", () => { beforeWrite?.Invoke(); _health += 20; afterWrite?.Invoke(); });
+            GameCalls.Try(ServiceNames.Health, "Character.Heal", () => { beforeWrite?.Invoke(); _health += 20; afterWrite?.Invoke(); });
             return _health - before;
         }, 0f);
         _health = 50;
@@ -173,6 +174,34 @@ public class GameCallTests : IDisposable
         Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Health));
         Assert.Equal(HealthDependencies.MaxHp.Id, Assert.Single(Api.GetStatus(ServiceNames.Health).Failures).EntryId);
         Assert.DoesNotContain(_log, l => l.Contains("stays on"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AMissingMemberOfAnotherServiceCostsTheHitAndHealthStaysOn(bool wrapped)
+    {
+        Assert.False(TryHit(_hit, routed: wrapped, beforeWrite: MissingElsewhere));
+        Assert.True(StaysOn);
+        Assert.Contains("body.peers", Assert.Single(_log));
+        Assert.Contains("the service stays on", _log[0]);
+        Assert.True(TryHit(_hit, routed: false));
+    }
+
+    [Fact]
+    public void EveryForgivenCallNamesTheServiceItRunsFor()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var calls = dll.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody && m.DeclaringType.FullName != "Volund.GameCalls")
+            .SelectMany(m => m.Body.Instructions.Select(i => (Method: m, Call: i)))
+            .Where(c => c.Call.Operand is MethodReference { DeclaringType.FullName: "Volund.GameCalls", Name: "Try" or "Forgive" }).ToList();
+        Assert.Equal(5, calls.Count);
+        Assert.All(calls, c =>
+        {
+            string outer = c.Method.DeclaringType.FullName;
+            string named = (string)c.Method.Body.Instructions.TakeWhile(i => i != c.Call).Last(i => Services.Contains(i.Operand as string)).Operand;
+            Assert.Equal(outer.StartsWith("Volund.Item", StringComparison.Ordinal) ? ServiceNames.Items : ServiceNames.Health, named);
+        });
     }
 
     [Fact]
@@ -309,8 +338,12 @@ public class GameCallTests : IDisposable
         Assert.Equal(ItemResult.Ok, Edit("second", null));
         Assert.Equal(2, told);
 
-        Assert.Equal(ItemResult.Ok, Edit("third", () => throw new DependencyUnavailableException(ItemDependencies.List, "missing")));
+        Assert.Equal(ItemResult.Ok, Edit("elsewhere", MissingElsewhere));
+        Assert.True(StaysOn);
         Assert.Equal(3, told);
+
+        Assert.Equal(ItemResult.Ok, Edit("third", () => throw new DependencyUnavailableException(ItemDependencies.List, "missing")));
+        Assert.Equal(4, told);
         Assert.Contains(item.CustomData.Values, v => v.EndsWith("third", StringComparison.Ordinal));
         Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Items));
         Assert.Equal(ItemDependencies.List.Id, Assert.Single(Api.GetStatus(ServiceNames.Items).Failures).EntryId);
@@ -354,6 +387,8 @@ public class GameCallTests : IDisposable
         Assert.Contains("ItemDrop.LoadFromZDO threw " + thrown.Name, Assert.Single(_log));
         Assert.Equal(ItemResult.Ok, Read(good, present));
 
+        Assert.Equal(ItemResult.Invalid, ItemBoundary.Load(MissingElsewhere));
+        Assert.True(StaysOn);
         Assert.Equal(ItemResult.Unusable, Read(good, () => throw new DependencyUnavailableException(ItemDependencies.Load, "missing")));
         Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Items));
         Assert.Equal(ItemDependencies.Load.Id, Assert.Single(Api.GetStatus(ServiceNames.Items).Failures).EntryId);

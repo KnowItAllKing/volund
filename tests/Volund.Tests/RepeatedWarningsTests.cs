@@ -76,7 +76,7 @@ public class RepeatedWarningsTests
         {
             for (int i = 0; i < 100; i++)
             {
-                GameCalls.Try("one", call);
+                GameCalls.Try(ServiceNames.Health, "one", call);
                 _warnings.WriteDue();
             }
         }

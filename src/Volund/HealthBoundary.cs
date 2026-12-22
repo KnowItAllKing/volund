@@ -13,7 +13,7 @@ namespace Volund
         internal static bool Submit<TVictim, THit>(DamageDeliveries<TVictim, THit> deliveries, TVictim victim, THit hit,
             string place, Action call) where TVictim : class where THit : class
         {
-            if (GameCalls.Try(place, call)) return true;
+            if (GameCalls.Try(ServiceNames.Health, place, call)) return true;
             deliveries.DropFailed(victim, hit);
             return false;
         }

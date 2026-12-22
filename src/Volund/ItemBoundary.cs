@@ -9,7 +9,7 @@ namespace Volund
         public void Fault(Exception error) => Fault("inventory operation", error);
         public void Forgive(string place, Exception error)
         {
-            try { GameCalls.Forgive(place, error); }
+            try { GameCalls.Forgive(ServiceNames.Items, place, error); }
             catch (DependencyUnavailableException missing) { Fault(missing); }
         }
 
@@ -20,6 +20,6 @@ namespace Volund
         }
 
         internal static ItemResult Load(Action load) =>
-            GameCalls.Try("ItemDrop.LoadFromZDO", load) ? ItemResult.Ok : ItemResult.Invalid;
+            GameCalls.Try(ServiceNames.Items, "ItemDrop.LoadFromZDO", load) ? ItemResult.Ok : ItemResult.Invalid;
     }
 }

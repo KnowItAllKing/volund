@@ -588,7 +588,7 @@ namespace Volund
             }
             catch (Exception error)
             {
-                GameCalls.Forgive("The inventory's search for a stack or a cell",error);
+                GameCalls.Forgive(ServiceNames.Items,"The inventory's search for a stack or a cell",error);
                 return PickupPlan<D>.Refused;
             }
             int emptyRoom = ValidCell(bag,cell,null) ? B.Max.Get(B.Shared.Get(source)) : 0;

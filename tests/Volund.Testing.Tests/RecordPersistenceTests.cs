@@ -171,4 +171,35 @@ public class RecordPersistenceTests
         Assert.Equal(1, Read(kit.Server.Records(Source)));
         Assert.Equal(4, item.Data["v"][0]);
     }
+
+    [Fact]
+    public void ASessionWithoutTheScopeKeepsItsRecordsAndLatches()
+    {
+        var kit = new NetKit(1);
+        Assert.True(kit.RunUntilServerHasCharacters());
+        var character = RecordSubject.Character(kit.Clients[0].ReportedPlayerId);
+        var grants = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var scope = kit.Server.Records(Source);
+        Assert.Equal(RecordWrite.Applied, scope.TryApply(RecordSubject.World, grants[0], _ => new byte[] { 3 }));
+        Assert.Equal(RecordWrite.Applied, scope.TryApply(character, grants[1], _ => new byte[] { 4 }));
+        Assert.Equal(LatchState.Latched, scope.TryLatch("gate", 42).State);
+        kit.RestartServer();
+        string[] Saved() => Enumerable.Range(0, kit.RecordVehicleCount).Select(kit.RecordVehicle).Select(v => v.Key + " " +
+            string.Join(" ", v.Data.OrderBy(f => f.Key).Select(f => f.Key + "=" + Convert.ToHexString(f.Value)))).ToArray();
+        var before = Saved();
+        Assert.Equal(3, before.Length);
+
+        kit.SaveWorld();
+        Assert.Equal(before, Saved());
+        kit.CrashServer();
+
+        scope = kit.Server.Records(Source);
+        Assert.Equal(3, Read(scope));
+        Assert.True(scope.TryRead(character, out var row));
+        Assert.Equal(new byte[] { 4 }, row.Bytes);
+        Assert.Equal(1, row.Revision);
+        Assert.Equal(RecordWrite.AlreadyApplied, scope.TryApply(RecordSubject.World, grants[0], _ => new byte[] { 9 }));
+        var latch = scope.TryLatch("gate", 43);
+        Assert.Equal((LatchState.AlreadyLatched, 42L), (latch.State, latch.Holder));
+    }
 }

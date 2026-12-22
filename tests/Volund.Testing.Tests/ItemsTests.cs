@@ -119,6 +119,26 @@ namespace Volund.Testing.Tests
             Assert.Equal(src.CustomData,restored.CustomData);
         }
 
+        [Fact]
+        public void AnUnregisteredRecordStaysOnItsItem()
+        {
+            const string key = "volund.item/absent/charge";
+            var roomy = kit.Bag(4);
+            var stack = roomy.Add(3);
+            stack.CustomData[key] = "1:lit";
+            var part = roomy.Split(stack,1);
+            Assert.Equal("1:lit",part.CustomData[key]);
+            Assert.False(roomy.Merge(part,roomy.Add(1)));
+            Assert.True(roomy.Merge(part,stack));
+            var chest = kit.Bag(1);
+            Assert.True(roomy.Transfer(stack,chest));
+            chest.Load(chest.Save());
+            Assert.Equal(3,chest.Stacks[0].Count);
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source("absent","charge"),1,out var charge));
+            Assert.Equal(ItemResult.Ok,chest.Capture(charge,chest.Stacks[0],out var kept));
+            Assert.Equal("lit",kept.Value);
+        }
+
         [Theory]
         [InlineData("move", ItemResult.Stale)]
         [InlineData("metadata", ItemResult.Stale)]

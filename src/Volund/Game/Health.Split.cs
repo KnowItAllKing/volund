@@ -137,10 +137,14 @@ namespace Volund
 
         private static void EndRouted(Character __instance, HitData hit, Exception __exception)
         {
-            if (hit == null || !Deliveries.TryGetValue(__instance, out var hits) || !hits.TryGetValue(hit, out var delivery) ||
-                delivery.SplitPayment == null) return;
-            if (__exception != null) delivery.SplitPayment.Applied = false;
-            delivery.SplitPayment.Settle(Callbacks.Guard, VolundPlugin.Warn);
+            try
+            {
+                if (hit == null || !Deliveries.TryGetValue(__instance, out var hits) || !hits.TryGetValue(hit, out var delivery) ||
+                    delivery.SplitPayment == null) return;
+                if (__exception != null) delivery.SplitPayment.Applied = false;
+                delivery.SplitPayment.Settle(Callbacks.Guard, VolundPlugin.Warn);
+            }
+            catch (Exception e) { HealthBoundary.Fault("settling status damage", e); }
         }
     }
 }

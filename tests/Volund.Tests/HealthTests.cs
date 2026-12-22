@@ -356,3 +356,56 @@ public class HealthSettlementTests
         Assert.Equal(expected, rules.Run(DamageStage.Final, default, 10, _ => true));
     }
 }
+
+[Collection(SerialState.Name)]
+public class HealthFaultTests : IDisposable
+{
+    public HealthFaultTests() => Reset();
+
+    public void Dispose() => ServiceStates.Reset(Registry.Catalog.Main.Services.Select(s => s.Id));
+
+    private static void Reset()
+    {
+        ServiceStates.Reset(Registry.Catalog.Main.Services.Select(s => s.Id));
+        ServiceStates.Publish(new[] { ServiceNames.Health, ServiceNames.DamageCredit }
+            .Select(s => new ServiceStatus(s, ServiceState.Available, null, "")));
+    }
+
+    [Fact]
+    public void EveryPayerIsAnsweredOnceWhenAStepOfTheSettlementThrows()
+    {
+        var delivery = new DamageDelivery();
+        var answers = new List<string>();
+        delivery.Accepted(new ConsumerAction<bool>(applied => { answers.Add("first " + applied); throw new InvalidOperationException("payer"); }));
+        delivery.Accepted(new ConsumerAction<bool>(applied => answers.Add("second " + applied)));
+        delivery.Accepted(new ConsumerAction<bool>(applied => answers.Add("third " + applied)));
+        delivery.Applied = true;
+        var guard = new CallbackGuard(_ => { });
+        var thrown = Assert.Throws<InvalidOperationException>(() => delivery.Settle(guard, _ => throw new InvalidOperationException("log")));
+        Assert.Equal("log", thrown.Message);
+        delivery.Settle(guard, _ => { });
+        Assert.Equal(new[] { "first True", "second True", "third True" }, answers);
+        Assert.False(guard.InCallback);
+    }
+
+    [Fact]
+    public void AFaultMetAgainOnEveryHitIsRecordedOnce()
+    {
+        HealthBoundary.Fault("beginning a hit", new InvalidOperationException("first"));
+        HealthBoundary.Fault("beginning a hit", new InvalidOperationException("second"));
+        Assert.Contains("first", Assert.Single(Api.GetStatus(ServiceNames.Health).Failures).Detail);
+        Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Health));
+        Reset();
+        var outage = ServiceStates.Inject(ServiceNames.Health, "check");
+        HealthBoundary.Fault("beginning a hit", new InvalidOperationException("during an outage"));
+        ServiceStates.RestoreInjected(ServiceNames.Health, outage);
+        Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Health));
+    }
+
+    [Fact]
+    public void ARefusedPickupPlanTakesNothing()
+    {
+        Assert.False(PickupPlan<object>.Refused.Fits);
+        Assert.Null(PickupPlan<object>.Refused.Next());
+    }
+}

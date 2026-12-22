@@ -124,7 +124,7 @@ namespace Volund
         }
         private static bool FloorRun(string what, Action action)
         {
-            if (FloorsOff != null || !Api.IsUsable(ServiceNames.Health)) return false;
+            if (s_floorsFault != null || !s_floorsInstalled || !Api.IsUsable(ServiceNames.Health)) return false;
             try
             {
                 action();
@@ -191,8 +191,16 @@ namespace Volund
         private static float ClampWrite(float proposed, Character c, HitData hit)
         {
             if (!Floors.Any) return proposed;
-            float minimum = Delivery(c, hit).Floor;
-            return minimum > 0 ? Math.Max(proposed, minimum) : proposed;
+            try
+            {
+                float minimum = Delivery(c, hit).Floor;
+                return minimum > 0 ? Math.Max(proposed, minimum) : proposed;
+            }
+            catch (Exception e)
+            {
+                HealthBoundary.Fault("keeping a floor", e);
+                return proposed;
+            }
         }
 
         /// <summary>Submit direct damage with the caller's credit and the existing independent lethal marker. Returns true
@@ -410,10 +418,14 @@ namespace Volund
         });
         private static void MarkTick(Character c, HitData hit, StatusEffect effect)
         {
-            var delivery = Delivery(c, hit);
-            delivery.StatusTick = true;
-            delivery.TickPlayer = ServiceGate.Run(CreditService, "reading the tick applier",
-                () => Owned(c) && effect ? State(c).Ledger.Applier(NameHash.Call(effect)) : 0L, 0L);
+            try
+            {
+                var delivery = Delivery(c, hit);
+                delivery.StatusTick = true;
+                delivery.TickPlayer = ServiceGate.Run(CreditService, "reading the tick applier",
+                    () => Owned(c) && effect ? State(c).Ledger.Applier(NameHash.Call(effect)) : 0L, 0L);
+            }
+            catch (Exception e) { HealthBoundary.Fault("marking a status tick", e); }
         }
 
         internal static void InstallCredit()

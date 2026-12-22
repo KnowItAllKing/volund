@@ -208,11 +208,17 @@ namespace Volund.Control
             var receipts = _receipts;
             _receipts = null;
             if (receipts == null) return;
+            Exception fault = null;
             foreach (var receipt in receipts)
             {
-                receipt.Notify(guard, Applied, out string error);
-                if (error != null) warn("Damage settlement: " + error);
+                try
+                {
+                    receipt.Notify(guard, Applied, out string error);
+                    if (error != null) warn("Damage settlement: " + error);
+                }
+                catch (Exception e) { fault ??= e; }
             }
+            if (fault != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(fault).Throw();
         }
         internal bool Enter(DamageStage stage)
         {

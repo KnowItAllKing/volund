@@ -4,6 +4,11 @@ namespace Volund
 {
     internal static class HealthBoundary
     {
+        internal static void Fault(string what, Exception e)
+        {
+            if (ServiceStates.UsableWithoutTestOutages(ServiceNames.Health)) ServiceStates.Fault(ServiceNames.Health, what, e);
+        }
+
         internal static bool BeforeResistance(Func<bool> apply) =>
             ServiceGate.Run(ServiceNames.Health, "before resistance", apply, true);
 

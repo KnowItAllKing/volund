@@ -193,8 +193,10 @@ namespace Volund
         private static void BeginHeal(Character __instance, out HealRequest __state)
         {
             __state = currentHeal;
-            currentHeal = pendingHeal?.Target == __instance ? pendingHeal : null;
-            pendingHeal = null;
+            var request = pendingHeal;
+            pendingHeal = currentHeal = null;
+            try { if (request?.Target == __instance) currentHeal = request; }
+            catch (Exception e) { HealthBoundary.Fault("beginning a heal", e); }
         }
 
         private static void EndHeal(HealRequest __state) => currentHeal = __state;
@@ -203,20 +205,32 @@ namespace Volund
 
         private static void BeforeDiversion(Character __instance, ref float hp)
         {
-            if (Installed && currentHeal != null && ReferenceEquals(currentHeal.Target, __instance))
-                hp = HealAdmission.BeforeDiversion(currentHeal.Scaling, currentHeal.Amount, hp);
+            try
+            {
+                if (Installed && currentHeal != null && ReferenceEquals(currentHeal.Target, __instance))
+                    hp = HealAdmission.BeforeDiversion(currentHeal.Scaling, currentHeal.Amount, hp);
+            }
+            catch (Exception e) { HealthBoundary.Fault("scaling a heal", e); }
         }
 
         private static float AdmitHeal(float scaled, Character target, float before)
         {
-            var request = currentHeal;
-            if (request == null || !ReferenceEquals(request.Target, target)) return scaled;
-            if (request.Used || Callbacks.Guard.InCallback) return 0;
-            request.Used = true;
-            return HealthBoundary.AdmitHeal(scaled, () =>
-                HealAdmission.Admit(before, MaxHp.Call(target), HealAdmission.Amount(request.Scaling, request.Amount, scaled),
-                    request.Payment, request.Cause, Callbacks.Guard, c => Ready(c) && Hp.Call((Character)c) == before,
-                    target, VolundPlugin.Warn));
+            try
+            {
+                var request = currentHeal;
+                if (request == null || !ReferenceEquals(request.Target, target)) return scaled;
+                if (request.Used || Callbacks.Guard.InCallback) return 0;
+                request.Used = true;
+                return HealthBoundary.AdmitHeal(scaled, () =>
+                    HealAdmission.Admit(before, MaxHp.Call(target), HealAdmission.Amount(request.Scaling, request.Amount, scaled),
+                        request.Payment, request.Cause, Callbacks.Guard, c => Ready(c) && Hp.Call((Character)c) == before,
+                        target, VolundPlugin.Warn));
+            }
+            catch (Exception e)
+            {
+                HealthBoundary.Fault("admitting a heal", e);
+                return scaled;
+            }
         }
 
         private static IEnumerable<CodeInstruction> HealIL(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
@@ -280,17 +294,22 @@ namespace Volund
         {
             __state = null;
             if (!Installed || hit == null) return true;
-            var delivery = Delivery(__instance, hit);
-            if (!delivery.BeginApply()) return false;
-            __state = delivery;
-            ObserveFloors(__instance);
+            try
+            {
+                var delivery = Delivery(__instance, hit);
+                if (!delivery.BeginApply()) return false;
+                __state = delivery;
+                ObserveFloors(__instance);
+            }
+            catch (Exception e) { HealthBoundary.Fault("beginning a hit", e); }
             return true;
         }
 
         private static void EndApply(DamageDelivery __state)
         {
             if (__state == null) return;
-            __state.Settle(Callbacks.Guard, VolundPlugin.Warn);
+            try { __state.Settle(Callbacks.Guard, VolundPlugin.Warn); }
+            catch (Exception e) { HealthBoundary.Fault("settling a hit", e); }
         }
 
         private static bool FallPrefix(Character __instance, HitData hit, bool __runOriginal) => !__runOriginal || !Installed || (!Rules.HasFallRules && !Floors.Any) ||
@@ -359,14 +378,18 @@ namespace Volund
 
         private static void DecodeStatus(Character __instance, HitData hit)
         {
-            if (hit != null && ReferenceEquals(routedCredit.Victim, __instance))
+            try
             {
-                Delivery(__instance, hit).Credit = routedCredit.Credit;
-                routedCredit = default;
+                if (hit != null && ReferenceEquals(routedCredit.Victim, __instance))
+                {
+                    Delivery(__instance, hit).Credit = routedCredit.Credit;
+                    routedCredit = default;
+                }
+                if (!ReferenceEquals(routedStatusVictim, __instance) || hit == null) return;
+                routedStatusVictim = null;
+                MarkTick(__instance, hit, routedEffect);
             }
-            if (!ReferenceEquals(routedStatusVictim, __instance) || hit == null) return;
-            routedStatusVictim = null;
-            MarkTick(__instance, hit, routedEffect);
+            catch (Exception e) { HealthBoundary.Fault("receiving a routed hit", e); }
         }
 
         private static void RoutedStatus(Character victim, HitData hit, StatusEffect effect)
@@ -507,7 +530,8 @@ namespace Volund
 
         private static void RecordDeath(bool alive, Character c, HitData hit)
         {
-            Delivery(c, hit).Applied = true;
+            try { Delivery(c, hit).Applied = true; }
+            catch (Exception e) { HealthBoundary.Fault("marking a hit as applied", e); }
             if (alive) ServiceGate.TryRun(ServiceNames.Health, "recording lethal damage", () =>
             {
                 if (!Owned(c) || Hp.Call(c) > 0) return;

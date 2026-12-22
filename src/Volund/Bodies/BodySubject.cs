@@ -57,7 +57,7 @@ namespace Volund.Bodies
         /// decision. Releasing the current holder while a new claim is checked does not.
         /// <para>The gate stays until you dispose it, also when no lease is left, so dispose it once it should no longer
         /// refuse. It ends with the loaded body: when the body is unloaded, its view or network record is replaced, Volund
-        /// faults while moving it, or the service stops. A body that is loaded again has no gate.</para></summary>
+        /// faults while moving it, or Volund shuts down. A body that is loaded again has no gate.</para></summary>
         public IDisposable Gate(Source owner, Source[] claimants, Func<BodySubject, string> refusal)
         {
             var gate = ClaimGates.Create(owner, this, claimants == null ? null : (Source[])claimants.Clone(),

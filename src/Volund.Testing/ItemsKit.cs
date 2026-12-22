@@ -34,7 +34,9 @@ namespace Volund.Testing
             internal string Slot;
         }
 
-        /// <summary>Scripted inventory with ownership checks and item-record operations.</summary>
+        /// <summary>Scripted inventory with ownership checks and item-record operations. Its own calls raise Equipped,
+        /// Unequipped, Split and Merged. It takes no observations, so Entered and Left are never raised, and an edit that adds
+        /// or removes a record raises nothing.</summary>
         public sealed class Inventory
         {
             private sealed class Storage : ItemBag

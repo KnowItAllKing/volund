@@ -840,15 +840,7 @@ namespace Volund
             Session.Notify(kind, item, B.Custom.Get(item), slot == "inventory" ? GridSlot(item) : slot);
         }
 
-        private sealed class Observed
-        {
-            internal D Item;
-            internal string Slot;
-            internal string Grid;
-            internal Dictionary<string,string> Data;
-        }
-
-        private static Dictionary<Guid,Observed> _previous = new Dictionary<Guid,Observed>();
+        private static readonly ItemObserver Observer = new ItemObserver();
         private static bool _dirty = true;
         private static Player _observedPlayer;
         private static int _observedRevision;
@@ -859,41 +851,15 @@ namespace Volund
             _observedRevision = Session.RegistrationRevision;
             _dirty = false;
             _observedPlayer = Player;
-            var current = new Dictionary<Guid,Observed>();
             var player = Player;
-            if (player && B.PlayerOwner.Call(player))
-            {
-                foreach (var item in B.List.Call(B.PlayerBag.Call(player)))
-                {
-                    var data = B.Custom.Get(item);
-                    if (!data.Keys.Any(Session.Records.ContainsKey)) continue;
-                    current[Session.Identify(item)] = new Observed { Item = item, Slot = Slot(player,item),
-                        Grid = GridSlot(item), Data = new Dictionary<string,string>(data) };
-                }
-            }
-            var old = _previous;
-            _previous = current;
-            foreach (var pair in old)
-            {
-                var before = pair.Value;
-                if (!current.TryGetValue(pair.Key, out var after))
-                    Session.Notify(ItemEventKind.Left,before.Item,before.Data,before.Grid);
-                if (before.Slot != null && after?.Slot != before.Slot)
-                    Session.Notify(ItemEventKind.Unequipped,before.Item,before.Data,before.Slot);
-            }
-            foreach (var pair in current)
-            {
-                var after = pair.Value;
-                if (!old.TryGetValue(pair.Key, out var before))
-                    Session.Notify(ItemEventKind.Entered,after.Item,after.Data,after.Grid);
-                if (after.Slot != null && before?.Slot != after.Slot)
-                    Session.Notify(ItemEventKind.Equipped,after.Item,after.Data,after.Slot);
-            }
+            var bag = player && B.PlayerOwner.Call(player) ? B.List.Call(B.PlayerBag.Call(player)) : new List<D>();
+            Observer.Observe(Session,bag.Where(item => B.Custom.Get(item).Keys.Any(Session.Records.ContainsKey))
+                .Select(item => new ObservedItem(item,Slot(player,item),GridSlot(item),B.Custom.Get(item))));
         }
         internal static void Shutdown()
         {
             Session.Enabled = false;
-            _previous.Clear();
+            Observer.Clear();
             _addition = null;
             _craft = null;
             _observedPlayer = null;

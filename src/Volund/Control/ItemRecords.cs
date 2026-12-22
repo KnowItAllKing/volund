@@ -115,16 +115,19 @@ namespace Volund
     /// <summary>Changes observed on the local player's own inventory and equipment; in the game, containers raise no
     /// events. Entered, Left, Equipped and Unequipped compare observations taken at Volund updates: a change undone
     /// between two observations is not reported, and the first observation after a schema registers or the local player
-    /// changes can report Entered for items already there.</summary>
+    /// changes can report Entered for items already there. These four are about your own record, in the version your
+    /// schema reads: another mod's record on the same item raises nothing for you, and neither does a changed payload.</summary>
     public enum ItemEventKind
     {
-        /// <summary>A recorded item appeared in the bag.</summary>
+        /// <summary>Your record appeared in the bag: an item came with it, or an edit added it to an item already there. A worn
+        /// item raises Equipped as well.</summary>
         Entered,
-        /// <summary>The recorded item left the bag.</summary>
+        /// <summary>Your record left the bag: its item left, or an edit removed it from an item that is still there. An item
+        /// that was worn raises Unequipped as well. The event carries the record's last observed payload and cell.</summary>
         Left,
-        /// <summary>The item entered the named equipment slot.</summary>
+        /// <summary>The item entered the named equipment slot, or your record was added while the item was worn there.</summary>
         Equipped,
-        /// <summary>The item left the named equipment slot.</summary>
+        /// <summary>The item left the named equipment slot, or your record was removed while the item was worn there.</summary>
         Unequipped,
         /// <summary>The new stack inherited the source record.</summary>
         Split,
@@ -590,12 +593,17 @@ namespace Volund
             if (!Ready || Guard.InCallback) return;
             foreach (var schema in Records.Values.ToArray())
             {
-                if (schema.Events == null || schema.Decode(data,out var value) != ItemResult.Ok) continue;
-                var change = new ItemEvent(kind, Identify(item), value, slot);
-                bool decision = schema.Events.Call(Guard, change, s => s.Active && s.Session.Ready, schema, out var error);
-                schema.Failed("event",error);
-                if (!decision) return;
+                if (schema.Decode(data,out var value) == ItemResult.Ok && !Raise(schema,kind,item,value,slot)) return;
             }
+        }
+
+        internal bool Raise(ItemRecord schema, ItemEventKind kind, object item, string value, string slot)
+        {
+            if (schema.Events == null) return true;
+            var change = new ItemEvent(kind, Identify(item), value, slot);
+            bool decision = schema.Events.Call(Guard, change, s => s.Active && s.Session.Ready, schema, out var error);
+            schema.Failed("event",error);
+            return decision;
         }
 
         internal bool UpgradeData(Dictionary<string,string> source, out Dictionary<string,string> carried)

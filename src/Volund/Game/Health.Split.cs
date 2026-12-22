@@ -113,6 +113,7 @@ namespace Volund
             float total = offered.Total;
             if (!(total > 0)) return;
             var payment = delivery.SplitPayment ??= new DamageDelivery();
+            payment.BeginStage();
             try
             {
                 float after = Rules.RunSplitTotal(Cause(c, hit, delivery), offered, Ready, payment, delivery);

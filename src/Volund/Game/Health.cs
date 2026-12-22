@@ -349,6 +349,7 @@ namespace Volund
                 if (!Ready(__instance)) return !Rules.HasFallRules;
                 if (DebugFlying.Call(__instance) || Teleporting.Call(__instance) || Cutscene.Call(__instance) || Cinematic.Call()) return true;
                 var delivery = Delivery(__instance, hit);
+                delivery.BeginStage();
                 ref var channels = ref Channels.Ref(hit);
                 var field = Bind.Resolved<FieldInfo>(D.GenericDamage);
                 object boxed = channels;
@@ -399,6 +400,7 @@ namespace Volund
         {
             if (!Ready(c)) return 0;
             var delivery = Delivery(c, hit);
+            delivery.BeginStage();
             try
             {
                 float remaining = Rules.Run(DamageStage.Final, Cause(c, hit, delivery), amount, Ready, delivery);

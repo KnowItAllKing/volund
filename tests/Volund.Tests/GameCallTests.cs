@@ -21,6 +21,7 @@ public class GameCallTests : IDisposable
     private readonly List<string> _payers = new();
     private float _health = 100;
     private Func<object, bool> _ready = _ => true;
+    private Action _beforeFinalRules;
 
     public GameCallTests()
     {
@@ -46,10 +47,9 @@ public class GameCallTests : IDisposable
         if (!delivery.BeginApply()) return;
         try
         {
-            var cause = new DamageCause(_victim, null, "Hit", 0, false);
             float fall = ServiceGate.Run(ServiceNames.Health, "applying fall protection before shields", () =>
-                _rules.Run(DamageStage.FallBeforeShields, cause, 10, _ready, delivery), 10);
-            float amount = HealthBoundary.Final(fall, () => _rules.Run(DamageStage.Final, cause, fall, _ready, delivery));
+                Stage(DamageStage.FallBeforeShields, 10, delivery, null), 10);
+            float amount = HealthBoundary.Final(fall, () => Stage(DamageStage.Final, fall, delivery, _beforeFinalRules));
             beforeWrite?.Invoke();
             _health -= amount;
             afterWrite?.Invoke();
@@ -57,6 +57,21 @@ public class GameCallTests : IDisposable
             afterRecord?.Invoke();
         }
         finally { delivery.Settle(_guard, _log.Add); }
+    }
+
+    private float Stage(DamageStage stage, float amount, DamageDelivery delivery, Action beforeRules)
+    {
+        delivery.BeginStage();
+        try
+        {
+            beforeRules?.Invoke();
+            return _rules.Run(stage, new DamageCause(_victim, null, "Hit", 0, false), amount, _ready, delivery);
+        }
+        catch
+        {
+            delivery.LoseStage();
+            throw;
+        }
     }
 
     private static void ThroughTheRouter(Action call)
@@ -121,6 +136,18 @@ public class GameCallTests : IDisposable
     }
 
     [Fact]
+    public void AStageThatBreaksOffBeforeItsRulesLeavesAnEarlierStagesPayment()
+    {
+        _rules.Add(new Source("test", "fall"), DamageStage.FallBeforeShields, (_, damage) =>
+            DamageChange.Paid(damage / 2, () => true, applied => _payers.Add(applied ? "applied" : "not applied")));
+        _beforeFinalRules = Throws;
+        Assert.True(TryHit(_hit, routed: false));
+        Assert.Equal(ServiceState.Disabled, Api.GetState(ServiceNames.Health));
+        Assert.Equal(95, _health);
+        Assert.Equal(new[] { "applied" }, _payers);
+    }
+
+    [Fact]
     public void EveryStageThatBreaksOffLosesItsPayments()
     {
         using var dll = CallbackDisciplineTests.Volund();
@@ -135,6 +162,8 @@ public class GameCallTests : IDisposable
             var code = m.Body.Instructions;
             int run = code.ToList().FindIndex(i => i.Operand is MethodReference { DeclaringType.Name: "DamageRules", Name: "Run" or "RunSplitTotal" });
             Assert.InRange(run, code.IndexOf(handler.TryStart), code.IndexOf(handler.TryEnd));
+            int marked = code.ToList().FindIndex(i => i.Operand is MethodReference { Name: "BeginStage" });
+            Assert.InRange(marked, 0, code.IndexOf(handler.TryStart) - 1);
             var caught = code.Skip(code.IndexOf(handler.HandlerStart)).TakeWhile(i => i != handler.HandlerEnd).ToList();
             Assert.Contains(caught, i => i.Operand is MethodReference { Name: "LoseStage" });
             Assert.Contains(caught, i => i.OpCode == OpCodes.Rethrow);

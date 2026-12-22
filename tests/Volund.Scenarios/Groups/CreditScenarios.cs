@@ -1089,13 +1089,16 @@ namespace Volund.Scenarios.Groups
             return reports;
         }
 
-        private static IEnumerator OneReport(TestContext ctx, List<KillReport> reports, ObjectKey victim, Guid kill, string what)
+        private static IEnumerator OneReport(TestContext ctx, List<KillReport> reports, ObjectKey victim, Guid kill, string what) =>
+            ReportsOf(ctx, reports, victim, what, kill);
+
+        private static IEnumerator ReportsOf(TestContext ctx, List<KillReport> reports, ObjectKey victim, string what, params Guid[] kills)
         {
-            yield return Waits.Until(ctx, () => reports.Any(r => r.Victim.Equals(victim)), 10f, what + ": Kills.Reported arrives");
+            yield return Waits.Until(ctx, () => reports.Count(r => r.Victim.Equals(victim)) >= kills.Length, 10f, what + ": Kills.Reported arrives");
             yield return ctx.WaitRealtime(1.5f);
             var ids = reports.Where(r => r.Victim.Equals(victim)).Select(r => r.KillId).ToList();
-            ctx.AssertEqual(ids.Count, 1, what + ": Kills.Reported fired once");
-            ctx.Assert(ids.Count > 0 && ids[0] == kill, what + ": the report is of the recorded hit");
+            ctx.AssertEqual(ids.Count, kills.Length, $"{what}: Kills.Reported fired {kills.Length} time(s)");
+            ctx.Assert(ids.SequenceEqual(kills), what + ": each report is of its recorded hit");
         }
 
         private const string HitTwiceRow = "volund.health.hit-twice";
@@ -1208,12 +1211,13 @@ namespace Volund.Scenarios.Groups
                 var problems = LogCapture.VolundProblems(scope);
                 ClearRagdolls(scope, Ragdolls());
                 var reports = ReportedOf(scope);
-                Character lowered = null, raised = null, nested = null;
+                Character lowered = null, raised = null, nested = null, restored = null;
                 yield return Spawn(ctx, Boar, 60f, c => lowered = c);
                 yield return Spawn(ctx, Boar, 120f, c => raised = c);
                 yield return Spawn(ctx, Boar, 180f, c => nested = c);
+                yield return Spawn(ctx, Boar, 240f, c => restored = c);
                 if (ctx.Failed) yield break;
-                var own = new[] { lowered, raised, nested };
+                var own = new[] { lowered, raised, nested, restored };
                 var keys = own.Select(c => Peers.KeyOf(c)).ToArray();
                 scope.Add("final rule", Health.Intercept(Src("lethal-write"), DamageStage.Final, (cause, _) =>
                     own.Any(c => ReferenceEquals(cause.Victim, c)) ? DamageChange.Replace(RuledDamage) : DamageChange.Keep));
@@ -1243,6 +1247,15 @@ namespace Volund.Scenarios.Groups
                     return kill;
                 }
 
+                void Credits(string what, KillReport kill, params (long Player, string Marker, float Damage, int Count)[] expected)
+                {
+                    if (kill == null) return;
+                    ctx.AssertEqual(kill.Contributions.Count, expected.Length, what + ": the report's rows");
+                    foreach (var row in expected)
+                        ctx.Assert(kill.Contributions.Any(r => r.PlayerId == row.Player && r.Marker == row.Marker && r.Count == row.Count && Mathf.Abs(r.Damage - row.Damage) <= 0.01f),
+                            $"{what}: '{row.Marker}' is credited with {R(row.Damage)} damage in {row.Count} hit(s)");
+                }
+
                 Blow("control", lowered, RuledDamage + 3f);
                 Lives("control", lowered, 3f);
                 yield return ctx.WaitRealtime(1.5f);
@@ -1257,11 +1270,7 @@ namespace Volund.Scenarios.Groups
                 s_lowerWrite = lowered;
                 Blow("lowered to 0", lowered, RuledDamage + 3f);
                 var killLowered = Dies("lowered to 0", lowered, "outer");
-                if (killLowered != null)
-                {
-                    ctx.AssertEqual(killLowered.Contributions.Count, 1, "lowered to 0: one contributor");
-                    ctx.Assert(killLowered.Contributions.All(r => r.PlayerId == PlayerB && r.Marker == "outer"), "lowered to 0: the contributor is the blow's");
-                }
+                Credits("lowered to 0", killLowered, (PlayerB, "outer", RuledDamage + (RuledDamage + 3f), 2));
 
                 s_raiseWrite = raised;
                 Blow("raised to 5", raised, RuledDamage - 1f);
@@ -1277,8 +1286,19 @@ namespace Volund.Scenarios.Groups
                 bool sent = Health.TryDamage(nested, Plain(nested, Blunt(20f)), "outer", tag, out var outer);
                 ctx.Assert(sent && outer == HealthSubmission.Submitted, $"hit inside the write: the outer hit is submitted ({outer})");
                 var killNested = Dies("hit inside the write", nested, "inner");
-                if (killNested != null)
-                    ctx.Assert(killNested.Contributions.Any(r => r.PlayerId == PlayerC && r.Marker == "inner"), "hit inside the write: the inner hit's player contributes");
+                Credits("hit inside the write", killNested, (PlayerC, "inner", 3f, 1));
+
+                Blow("first life", restored, RuledDamage);
+                var killFirst = Dies("first life", restored, "outer");
+                Credits("first life", killFirst, (PlayerB, "outer", RuledDamage, 1));
+                Zdo(restored).Set(ZDOVars.s_health, RuledDamage + 3f);
+                sent = Health.TryDamage(restored, Plain(restored, Blunt(20f)), "outer", tag, out outer);
+                ctx.Assert(sent && outer == HealthSubmission.Submitted, $"second life: the first hit is submitted ({outer})");
+                Lives("second life", restored, 3f);
+                sent = Health.TryDamage(restored, Plain(restored, Blunt(20f)), "inner", innerTag, out outer);
+                ctx.Assert(sent && outer == HealthSubmission.Submitted, $"second life: the second hit is submitted ({outer})");
+                var killSecond = Dies("second life", restored, "inner");
+                Credits("second life", killSecond, (PlayerB, "outer", RuledDamage, 1), (PlayerC, "inner", 3f, 1));
 
                 ctx.Log($"the patches lowered {s_lowered}, raised {s_raised} and hit inside {s_innerHits} write(s)");
                 ctx.AssertEqual(s_lowered, 1, "one write lowered to 0");
@@ -1286,6 +1306,7 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(s_innerHits, 1, "one hit from inside a write");
                 if (killLowered != null) yield return OneReport(ctx, reports, keys[0], killLowered.KillId, "lowered to 0");
                 if (killNested != null) yield return OneReport(ctx, reports, keys[2], killNested.KillId, "hit inside the write");
+                if (killFirst != null && killSecond != null) yield return ReportsOf(ctx, reports, keys[3], "two lives", killFirst.KillId, killSecond.KillId);
                 ctx.Assert(!reports.Any(r => r.Victim.Equals(keys[1])), "raised to 5: Kills.Reported did not fire");
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }

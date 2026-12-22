@@ -334,7 +334,7 @@ namespace Volund.Testing
                 CreditEnabled ? skill : "", CreditEnabled ? player : 0);
             try
             {
-                var after = _rules.RunSplit(cause, offered, Ready, payment);
+                var after = _rules.RunSplit(cause, offered, Ready, payment, delivery);
                 if (!Ready(this)) return default;
                 payment.Applied = true;
                 return after;

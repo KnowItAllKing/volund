@@ -48,6 +48,38 @@ public class HealthKitTests
     }
 
     [Fact]
+    public void TheSameIdentityFromInsideItsSplitIsBlocked()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var nested = new List<float>();
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (_, _) =>
+        {
+            nested.Add(kit.Hit("Impact", 3, direct: true, identity: id));
+            return DamageChange.Keep;
+        });
+        Assert.Equal(new DamageSplit(10, 0, 0), kit.SplitHit("Impact", new DamageSplit(10, 0, 0), identity: id));
+        Assert.Equal(new[] { 0f }, nested);
+        Assert.Equal(8, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(92, kit.Health);
+    }
+
+    [Fact]
+    public void ARuleThatPaysToStopAHitPaysForEachHitOfOneIdentity()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        int paid = 0;
+        var receipts = new List<bool>();
+        kit.Intercept(Source, DamageStage.Final, (_, _) => DamageChange.Paid(0, () => { paid++; return true; }, receipts.Add));
+        Assert.Equal(0, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(0, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(100, kit.Health);
+        Assert.Equal(2, paid);
+        Assert.Equal(new[] { true, true }, receipts);
+    }
+
+    [Fact]
     public void AnIdentityAbsorbedBeforeItLandedIsRuledAgain()
     {
         var kit = new HealthKit();

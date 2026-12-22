@@ -277,10 +277,11 @@ namespace Volund.Control
             _ => throw new ArgumentOutOfRangeException(nameof(stage))
         };
 
-        internal DamageSplit RunSplit(DamageCause cause, DamageSplit offered, Func<object, bool> owned, DamageDelivery delivery = null)
+        internal DamageSplit RunSplit(DamageCause cause, DamageSplit offered, Func<object, bool> owned, DamageDelivery delivery = null,
+            DamageDelivery hit = null)
         {
             float total = offered.Total;
-            float after = RunSplitTotal(cause, offered, owned, delivery);
+            float after = RunSplitTotal(cause, offered, owned, delivery, hit);
             return after == total ? offered : offered.Scaled(after, total);
         }
 

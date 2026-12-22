@@ -46,6 +46,11 @@ Rules for every run:
    - With the sword's handle still at factor 2, the player equips a melee weapon of another kind, holding no handle, and swings at a boar 1.5 times its native range away. The swing keeps the native range and misses.
    - No Volund warning or error.
 
+6. **`player.drive-release`** (`SP`, host only)
+   - A motion lease drives the local player at rest on the ground. In the control run nothing else happens; in the two others the player swings `SwordBronze`, and the row waits until the swing has stored at least 2 m/s of movement (`Character.m_rootMotion` times the game's factor of 55).
+   - The lease is then released, or taken over by a second lease that walks. The row counts the game's own walking steps and reads the player's horizontal speed after exactly one. In both runs it is within 0.1 m/s of the control.
+   - No Volund warning or error.
+
 ## The smallest set before release
 
 For 0.7.0, every runnable row in this set must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
@@ -61,6 +66,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
 | Loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam` |
 | Player holds | `player.knockback`, `player.melee-reach` |
+| Motion | `player.drive-release` |
 
 ### Not proven in a game for 0.7.0
 

@@ -101,10 +101,14 @@ namespace Volund.Scenarios.Groups
             got(c);
         }
 
-        private static void SetHp(Character c, float max, float hp)
+        private static void SetHp(TestContext ctx, Character c, float max, float hp)
         {
             c.SetMaxHealth(max);
             c.SetHealth(hp);
+            // The game skips a value equal to the one it remembers, and a fresh creature remembers its full health with none in its record.
+            if (c.GetHealth() != hp && c.IsOwner()) Zdo(c).Set(ZDOVars.s_health, hp);
+            float now = c.GetHealth();
+            if (now != hp) ctx.Fail($"fixture: {c.name} has {R(now)} of {R(max)} HP, not {R(hp)} (owned here: {c.IsOwner()})");
         }
 
         private static List<Contribution> Rows(Character c)
@@ -340,7 +344,7 @@ namespace Volund.Scenarios.Groups
                 var sword = ctx.GiveItem("SwordBronze");
                 if (sword == null) { ctx.Fail("no SwordBronze to hit with"); yield break; }
 
-                SetHp(a, 1000f, 1000f);
+                SetHp(ctx, a, 1000f, 1000f);
                 var applied = scope.Add("damage log", new Applied(a));
                 ctx.Assert(Rows(a).Count == 0, "an untouched victim has no rows");
                 float before = a.GetHealth();
@@ -365,7 +369,7 @@ namespace Volund.Scenarios.Groups
                     ctx.Assert(!hit.SummaryOnly, "an owner-witnessed row");
                 }
 
-                SetHp(over, 1000f, 7f);
+                SetHp(ctx, over, 1000f, 7f);
                 var overHit = Weapon(player, over, sword);
                 ctx.Assert(overHit.GetTotalDamage() > 7f, "the overkill hit is larger than the HP left");
                 Hits.Land(over, overHit);
@@ -398,7 +402,7 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(Text(Rows(player)), rowsBefore, "the blocked hit adds nothing to the ledger");
 
                 var tag = new CreditTag(PlayerB, Src("direct"), "tagged");
-                foreach (var c in new[] { plainDirect, tagDirect, plainRouted, tagRouted }) SetHp(c, 1000f, 1000f);
+                foreach (var c in new[] { plainDirect, tagDirect, plainRouted, tagRouted }) SetHp(ctx, c, 1000f, 1000f);
                 yield return ctx.WaitFrames(1);
                 CompareTagged(ctx, player, plainDirect, tagDirect, sword, tag, routed: false);
                 CompareTagged(ctx, player, plainRouted, tagRouted, sword, tag, routed: true);
@@ -510,7 +514,7 @@ namespace Volund.Scenarios.Groups
                     ctx.Fail($"the fixture needs a Normal poison modifier and world level 0 (found {v.m_damageModifiers.m_poison}, level {ValheimGame.m_worldLevel})");
                     yield break;
                 }
-                SetHp(v, 100000f, 100000f);
+                SetHp(ctx, v, 100000f, 100000f);
                 var applied = scope.Add("damage log", new Applied(v));
                 var tagB = new CreditTag(PlayerB, Src("poison"));
 
@@ -566,7 +570,7 @@ namespace Volund.Scenarios.Groups
                 if (immunePrefab == null) { ctx.Fail("no creature immune to poison"); yield break; }
                 yield return Spawn(ctx, immunePrefab, 150f, x => immune = x);
                 if (!immune) yield break;
-                SetHp(immune, 100000f, 100000f);
+                SetHp(ctx, immune, 100000f, 100000f);
                 var immuneLog = scope.Add("immune damage log", new Applied(immune));
                 Hits.Land(immune, Hits.Melee(player, immune, new HitData.DamageTypes { m_poison = 200f }));
                 ctx.Assert(!Has(immune, poison), $"{immunePrefab}: A's dose installs no poison");
@@ -603,8 +607,8 @@ namespace Volund.Scenarios.Groups
                     yield return Spawn(ctx, prefab, channel == "fire" ? 60f : 120f, x => v = x);
                     yield return Spawn(ctx, prefab, channel == "fire" ? 180f : 240f, x => cold = x);
                     if (ctx.Failed) yield break;
-                    SetHp(v, 100000f, 100000f);
-                    SetHp(cold, 100000f, 100000f);
+                    SetHp(ctx, v, 100000f, 100000f);
+                    SetHp(ctx, cold, 100000f, 100000f);
                     var applied = scope.Add(channel + " damage log", new Applied(v));
                     var tagB = new CreditTag(PlayerB, Src(channel));
                     HitData.DamageTypes Dose(float d) => channel == "fire" ? new HitData.DamageTypes { m_fire = d } : new HitData.DamageTypes { m_spirit = d };
@@ -627,7 +631,7 @@ namespace Volund.Scenarios.Groups
                 Character both = null;
                 yield return Spawn(ctx, prefab, 300f, x => both = x);
                 if (!both) yield break;
-                SetHp(both, 100000f, 100000f);
+                SetHp(ctx, both, 100000f, 100000f);
                 Hits.Land(both, Hits.Melee(player, both, new HitData.DamageTypes { m_fire = 100f }));
                 Submit(ctx, both, Plain(both, new HitData.DamageTypes { m_spirit = 100f }), new CreditTag(PlayerB, Src("spirit")), "B's spirit dose");
                 ctx.Assert(Has(both, SEMan.s_statusEffectBurning) && Has(both, SEMan.s_statusEffectSpirit), "burning and spirit are separate effects");
@@ -648,7 +652,7 @@ namespace Volund.Scenarios.Groups
                 Character v = null;
                 yield return Spawn(ctx, Boar, 60f, x => v = x);
                 if (!v) yield break;
-                SetHp(v, 100000f, 100000f);
+                SetHp(ctx, v, 100000f, 100000f);
                 var seman = v.GetSEMan();
                 var applied = scope.Add("damage log", new Applied(v));
                 var tagB = new CreditTag(PlayerB, Src("environment"));
@@ -725,9 +729,9 @@ namespace Volund.Scenarios.Groups
                 yield return Spawn(ctx, Boar, 180f, c => w = c);
                 yield return Spawn(ctx, Boar, 240f, c => x = c);
                 if (ctx.Failed) yield break;
-                SetHp(v, 1000f, 300f);
-                SetHp(w, 1000f, 1000f);
-                SetHp(x, 1000f, 1000f);
+                SetHp(ctx, v, 1000f, 300f);
+                SetHp(ctx, w, 1000f, 1000f);
+                SetHp(ctx, x, 1000f, 1000f);
 
                 var push = new CreditTag(PlayerB, Src("push"), "impact");
                 double pushedAt = Observe.WorldTime ?? double.NaN;
@@ -804,7 +808,7 @@ namespace Volund.Scenarios.Groups
                 Character v = null;
                 yield return Spawn(ctx, Boar, 60f, c => v = c);
                 if (!v) yield break;
-                SetHp(v, 1000f, 1000f);
+                SetHp(ctx, v, 1000f, 1000f);
                 var key = Peers.KeyOf(v);
                 var id = v.GetZDOID();
                 int prefab = Zdo(v).GetPrefab();
@@ -899,7 +903,7 @@ namespace Volund.Scenarios.Groups
                 Character v = null;
                 yield return Spawn(ctx, Boar, 60f, c => v = c);
                 if (!v) yield break;
-                SetHp(v, 100f, 100f);
+                SetHp(ctx, v, 100f, 100f);
                 var death = scope.Add("death watch", new DeathWatch(v));
                 yield return NoWorldSave(ctx);
                 if (ctx.Failed) yield break;
@@ -972,7 +976,7 @@ namespace Volund.Scenarios.Groups
                 Character v = null;
                 yield return Spawn(ctx, Boar, 60f, c => v = c);
                 if (!v) yield break;
-                SetHp(v, 100000f, 100000f);
+                SetHp(ctx, v, 100000f, 100000f);
                 int ruled = 0;
                 scope.Add("final rule", Health.Intercept(Src("foreign-throw"), DamageStage.Final, (cause, _) =>
                 {
@@ -1043,7 +1047,7 @@ namespace Volund.Scenarios.Groups
                 Character v = null;
                 yield return Spawn(ctx, Boar, 60f, c => v = c);
                 if (!v) yield break;
-                SetHp(v, full, full);
+                SetHp(ctx, v, full, full);
 
                 void Wound(string what)
                 {
@@ -1122,7 +1126,7 @@ namespace Volund.Scenarios.Groups
 
                 void Pair(string what, Character v, HitData first, HitData second)
                 {
-                    SetHp(v, 100000f, 100000f);
+                    SetHp(ctx, v, 100000f, 100000f);
                     ruled.Clear();
                     float hp = v.GetHealth();
                     var hits = new[] { first, second };
@@ -1152,7 +1156,7 @@ namespace Volund.Scenarios.Groups
                 Pair("one object", one, same, same);
                 if (ctx.Failed) yield break;
 
-                SetHp(one, 1000f, RuledDamage - 2f);
+                SetHp(ctx, one, 1000f, RuledDamage - 2f);
                 var key = Peers.KeyOf(one);
                 var lethal = Plain(one, Blunt(20f));
                 ruled.Clear();
@@ -1220,7 +1224,7 @@ namespace Volund.Scenarios.Groups
 
                 void Blow(string what, Character v, float hp)
                 {
-                    SetHp(v, 1000f, hp);
+                    SetHp(ctx, v, 1000f, hp);
                     bool ok = Health.TryDamage(v, Plain(v, Blunt(20f)), "outer", tag, out var status);
                     ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what}: the blow is submitted ({status})");
                 }
@@ -1265,7 +1269,7 @@ namespace Volund.Scenarios.Groups
                 Blow("raised to 5", raised, RuledDamage - 1f);
                 Lives("raised to 5", raised, 5f);
 
-                SetHp(nested, 1000f, RuledDamage + 3f);
+                SetHp(ctx, nested, 1000f, RuledDamage + 3f);
                 s_innerHit = () =>
                 {
                     bool ok = Health.TryDamage(nested, Plain(nested, Blunt(20f)), "inner", innerTag, out var status);
@@ -1336,7 +1340,7 @@ namespace Volund.Scenarios.Groups
                 if (ctx.Failed) yield break;
                 float baseMax = untamed.GetMaxHealth();
                 untamed.SetLevel(2);
-                SetHp(untamed, baseMax + 77f, baseMax + 77f);
+                SetHp(ctx, untamed, baseMax + 77f, baseMax + 77f);
                 tamed.SetTamed(true);
                 yield return ctx.WaitFrames(2);
                 ctx.AssertEqual(untamed.GetLevel(), 2, "the untamed victim is level 2");
@@ -1378,9 +1382,9 @@ namespace Volund.Scenarios.Groups
                 yield return Spawn(ctx, Boar, 240f, c => low = c);
                 if (ctx.Failed) yield break;
                 high.SetLevel(3);
-                SetHp(high, 500f, 500f);
+                SetHp(ctx, high, 500f, 500f);
                 high.SetTamed(true);
-                SetHp(low, 1000f, 1000f);
+                SetHp(ctx, low, 1000f, 1000f);
                 yield return ctx.WaitFrames(2);
                 foreach (var c in new[] { high, low })
                 {
@@ -1557,7 +1561,7 @@ namespace Volund.Scenarios.Groups
                 Character v = null;
                 yield return Spawn(ctx, Boar, 60f, c => v = c);
                 if (!v) yield break;
-                SetHp(v, 100000f, 100000f);
+                SetHp(ctx, v, 100000f, 100000f);
                 WatchWrites(scope, Zdo(v));
                 ctx.Assert(Summary(v) == null, "an untouched victim has no summary key");
 
@@ -1621,8 +1625,8 @@ namespace Volund.Scenarios.Groups
                 yield return Spawn(ctx, prefab, 30f, c => swords = c);
                 yield return Spawn(ctx, prefab, 60f, c => nine = c);
                 if (ctx.Failed) yield break;
-                SetHp(swords, 100000f, 100000f);
-                SetHp(nine, 100000f, 100000f);
+                SetHp(ctx, swords, 100000f, 100000f);
+                SetHp(ctx, nine, 100000f, 100000f);
 
                 foreach (long p in new[] { PlayerB, PlayerC, PlayerD })
                 {
@@ -1771,7 +1775,7 @@ namespace Volund.Scenarios.Groups
                 yield return Spawn(ctx, prefab, 180f, c => control = c);
                 if (ctx.Failed) yield break;
                 const float Max = 1000000f, Start = 200000f;
-                foreach (var c in new[] { a, b, control }) SetHp(c, Max, Start);
+                foreach (var c in new[] { a, b, control }) SetHp(ctx, c, Max, Start);
                 var logA = scope.Add("A damage", new Applied(a));
                 var logB = scope.Add("B damage", new Applied(b));
                 var logC = scope.Add("control damage", new Applied(control));
@@ -1830,7 +1834,7 @@ namespace Volund.Scenarios.Groups
                     Character fresh = null;
                     yield return Spawn(ctx, prefab, 240f, c => fresh = c);
                     if (!fresh) yield break;
-                    SetHp(fresh, 1000f, 40.7f);
+                    SetHp(ctx, fresh, 1000f, 40.7f);
                     var floorFresh = scope.Add("floor 10 on the fresh victim", Health.Floor(Src("floor-fresh"), o => ReferenceEquals(o, fresh), 10f));
                     yield return ctx.WaitFrames(2);
                     Submit(ctx, fresh, Plain(fresh, Blunt(500f)), new CreditTag(PlayerB, Src("floor-server")), "a floored hit");
@@ -1876,7 +1880,7 @@ namespace Volund.Scenarios.Groups
                 yield return Spawn(ctx, Boar, 280f, c => replica = c);
                 yield return Spawn(ctx, "Eikthyr", 320f, c => boss = c, 12f);
                 if (ctx.Failed) yield break;
-                foreach (var c in new[] { trigger, s1, u1, s2, u2, x, y, replica }) SetHp(c, 1000f, 1000f);
+                foreach (var c in new[] { trigger, s1, u1, s2, u2, x, y, replica }) SetHp(ctx, c, 1000f, 1000f);
                 Character inside = null;
                 int xCalls = 0, yCalls = 0, insideCalls = 0;
                 bool Applies(object o)
@@ -1961,7 +1965,7 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(!u2 || u2.GetHealth() <= 0f, "channel callback: the unselected creature takes full damage");
 
                 ctx.Assert(boss.IsBoss(), "the boss fixture is a boss");
-                SetHp(boss, 5000f, 5000f);
+                SetHp(ctx, boss, 5000f, 5000f);
                 scope.Add("floor 20", Health.Floor(Src("floor-cb-boss"), o => ReferenceEquals(o, boss), 20f));
                 yield return ctx.WaitFrames(1);
                 yield return Fire(() => Nested(boss));
@@ -2249,9 +2253,9 @@ namespace Volund.Scenarios.Groups
                 ctx.Fail($"the fixture needs a Normal poison modifier and world level 0 (found {p.m_damageModifiers.m_poison}, level {ValheimGame.m_worldLevel})");
                 yield break;
             }
-            SetHp(w, 1000f, 1000f);
-            SetHp(p, 1000f, 1000f);
-            SetHp(k, 1000f, 5f);
+            SetHp(ctx, w, 1000f, 1000f);
+            SetHp(ctx, p, 1000f, 1000f);
+            SetHp(ctx, k, 1000f, 5f);
             player.SetHealth(player.GetMaxHealth());
             yield return Waits.FixedSteps(10);
             bool looked = false;
@@ -2472,7 +2476,7 @@ namespace Volund.Scenarios.Groups
                     Character v = null;
                     yield return Spawn(ctx, Boar, 60f + markerBytes / 4f, c => v = c);
                     if (!v) yield break;
-                    SetHp(v, 1000f, 1000f);
+                    SetHp(ctx, v, 1000f, 1000f);
                     var id = v.GetZDOID();
                     Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(player.GetPlayerID(), Src("report")), what + ": the player's hit");
                     Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(PlayerC, Src("report")), what + ": an absent player's hit");
@@ -2539,7 +2543,7 @@ namespace Volund.Scenarios.Groups
                 Character v = null;
                 yield return Spawn(ctx, Boar, 60f, c => v = c);
                 if (!v) yield break;
-                SetHp(v, 1000f, 1000f);
+                SetHp(ctx, v, 1000f, 1000f);
                 Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(playerId, Src("credited")), "the player's hit");
                 var death = scope.Add("death watch", new DeathWatch(v));
                 bool ok = Health.TryDamage(v, Plain(v, Blunt(1000000f)), null, out var status);
@@ -2589,7 +2593,7 @@ namespace Volund.Scenarios.Groups
                 Character v = null;
                 yield return Spawn(ctx, Boar, 60f, c => v = c);
                 if (!v) yield break;
-                SetHp(v, 1000f, 1000f);
+                SetHp(ctx, v, 1000f, 1000f);
                 Submit(ctx, v, Plain(v, Blunt(10f)), new CreditTag(playerId, Src("held-notice")), "the player's hit");
                 var watch = scope.Add("death watch", new DeathWatch(v));
                 double killedAt = double.NaN;
@@ -2721,7 +2725,7 @@ namespace Volund.Scenarios.Groups
                 Character v = null;
                 yield return Spawn(ctx, Boar, 60f, c => v = c);
                 if (!v) yield break;
-                SetHp(v, 1000f, 1000f);
+                SetHp(ctx, v, 1000f, 1000f);
                 var applied = scope.Add("damage log", new Applied(v));
                 var mark = FixtureEffect(scope, "VolundRequestMark", 0f);
                 int otherCalls = 0, early = 0, final = 0;
@@ -2874,7 +2878,7 @@ namespace Volund.Scenarios.Groups
                 yield return Spawn(ctx, weakPrefab, 200f, c => weak = c, 9f);
                 yield return Spawn(ctx, weakPrefab, 280f, c => weakTwin = c, 9f);
                 if (ctx.Failed) yield break;
-                foreach (var each in new[] { v, twin, weak, weakTwin }) SetHp(each, 1000f, 1000f);
+                foreach (var each in new[] { v, twin, weak, weakTwin }) SetHp(ctx, each, 1000f, 1000f);
                 var applied = scope.Add("damage log", new Applied(v));
                 int otherCalls = 0;
                 scope.Add("other plugin's gate", Health.AcceptCredit(new Source(PeerGuid, "gate"), request => { otherCalls++; return null; }));
@@ -2949,8 +2953,8 @@ namespace Volund.Scenarios.Groups
                 yield return Spawn(ctx, Boar, 60f, c => v = c);
                 yield return Spawn(ctx, Boar, 120f, c => kept = c);
                 if (ctx.Failed) yield break;
-                SetHp(v, 1000f, 1000f);
-                SetHp(kept, 1000f, 1000f);
+                SetHp(ctx, v, 1000f, 1000f);
+                SetHp(ctx, kept, 1000f, 1000f);
 
                 var asked = Request(v, Plain(v, Blunt(5f)), new CreditTag(PlayerC, Src("vanilla")));
                 yield return Waits.Until(ctx, () => asked.Answers.Count > 0, 8f, "RequestHit answers");
@@ -3402,7 +3406,7 @@ namespace Volund.Scenarios.Groups
                 yield return Spawn(ctx, prefab, 180f, x => mixedControl = x);
                 yield return Spawn(ctx, prefab, 240f, x => mixed = x);
                 if (ctx.Failed) yield break;
-                foreach (var c in new[] { control, v, mixedControl, mixed }) SetHp(c, 100000f, 100000f);
+                foreach (var c in new[] { control, v, mixedControl, mixed }) SetHp(ctx, c, 100000f, 100000f);
                 WatchDoses(scope);
                 var fire = new HitData.DamageTypes { m_fire = 100f };
 
@@ -3466,7 +3470,7 @@ namespace Volund.Scenarios.Groups
                     ctx.Fail($"the fixture needs a Normal poison modifier and world level 0 (found {v.m_damageModifiers.m_poison}, level {ValheimGame.m_worldLevel})");
                     yield break;
                 }
-                SetHp(v, 100000f, 100000f);
+                SetHp(ctx, v, 100000f, 100000f);
                 WatchDoses(scope);
                 var applied = scope.Add("damage log", new Applied(v));
                 var probe = Probe(scope, v, "poison");
@@ -3530,7 +3534,7 @@ namespace Volund.Scenarios.Groups
                     Character mine = null;
                     yield return Spawn(ctx, Boar, 60f, x => mine = x);
                     if (ctx.Failed) yield break;
-                    SetHp(mine, 100000f, 100000f);
+                    SetHp(ctx, mine, 100000f, 100000f);
                     scope.Add("B's status-damage rule", Health.Intercept(Src("split-pair-b"), DamageStage.BeforeStatusDamage, (cause, _) =>
                     {
                         if (ReferenceEquals(cause.Victim, mine)) calls++;

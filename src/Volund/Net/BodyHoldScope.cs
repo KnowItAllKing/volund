@@ -305,7 +305,9 @@ namespace Volund
                 channel.ToServer(request.Encode());
                 if (op != HoldOp.Request) t.Asked++;
             }
+            if (disposed) return;
             TickOwner();
+            if (disposed) return;
             if (Peers.IsServer) TickServer();
             if (closing && tickets.Count == 0 && operations.Count == 0 && emptyRecords.Count == 0) Close();
         }
@@ -355,6 +357,7 @@ namespace Volund
 
         internal void Close()
         {
+            if (disposed) return;
             const string reason = "Body hold service stopped";
             disposed = true;
             foreach (var t in tickets.Values.ToArray())
@@ -381,7 +384,7 @@ namespace Volund
                 if (driver.Live != null) World.Remove(driver.Key, driver.Live.Id, publish: false);
             Reset(reason);
             channel.Dispose();
-            service.Remove(source);
+            service.Remove(this);
         }
     }
 }

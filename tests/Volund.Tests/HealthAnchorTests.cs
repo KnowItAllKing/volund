@@ -217,6 +217,25 @@ public class HealthAnchorTests
         }
         Assert.True(Calls(health.Methods.Single(m => m.Name == "Rewrite"), "Volund.Checking.HealthRewrite", "Apply"));
 
+        using var hooks = new HitHooks();
+        var parts = hooks.Installed().Where(p => p.Kind == "Transpiler" && p.Method.DeclaringType.FullName == health.FullName &&
+            (p.Target.Id.StartsWith("health.tick.", StringComparison.Ordinal) || p.Target.Id == "health.tomb")).ToList();
+        Assert.Equal(new[] { "health.tick.burning", "health.tick.poison", "health.tick.smoke", "health.tick.stats", "health.tick.wet", "health.tomb" },
+            parts.Select(p => p.Target.Id).OrderBy(id => id, StringComparer.Ordinal));
+        foreach (var part in parts)
+        {
+            Assert.Contains(part.Method.Body.Instructions, i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference f &&
+                $"{f.DeclaringType.Name}.{f.Name}" == part.Target.Handle);
+            Assert.True(ReachesPart(part.Method, 3), $"{part.Method.Name} would turn all of health off");
+        }
+        var partHook = health.Methods.Single(m => m.Name == "InstallPart");
+        Assert.Contains(partHook.Body.Instructions, i => i.OpCode == OpCodes.Ldftn &&
+            Calls(((MethodReference)i.Operand).Resolve(), "Volund.Checking.HealthRewrite", "SwitchOff"));
+
+        static bool ReachesPart(MethodDefinition method, int depth) => !Calls(method, "Volund.Health", "Rewrite") &&
+            (Calls(method, "Volund.Health", "RewritePart") || depth > 0 && method.Body.Instructions.Any(i => i.OpCode == OpCodes.Call &&
+                i.Operand is MethodReference m && m.DeclaringType.FullName == "Volund.Health" && ReachesPart(m.Resolve(), depth - 1)));
+
         static bool Calls(MethodDefinition caller, string type, string name) => caller.Body.Instructions.Any(i =>
             i.OpCode == OpCodes.Call && i.Operand is MethodReference m && m.DeclaringType.FullName == type && m.Name == name);
     }

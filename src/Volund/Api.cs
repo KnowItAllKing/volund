@@ -511,12 +511,13 @@ namespace Volund
             }
         }
 
+        internal static bool NamesPart(string service, string part) => GetChecked(service).Failures.Any(f => f.EntryId == part);
+
         internal static void Degrade(string service, string part, string what, Exception e)
         {
             lock (s_lock)
             {
-                if (service == null || !s_checked.ContainsKey(service) ||
-                    s_faults.TryGetValue(service, out var fault) && fault.Failures.Any(f => f.EntryId == part)) return;
+                if (service == null || !s_checked.ContainsKey(service) || NamesPart(service, part)) return;
                 var failure = new DependencyFailure(part, false, "no exception", e?.GetType().Name,
                     $"{what} threw {e?.GetType().Name}: {e?.Message}", "faulted", (e as DependencyUnavailableException)?.Entry?.DeclaredAt);
                 RecordFault(service, ServiceState.Degraded, failure,

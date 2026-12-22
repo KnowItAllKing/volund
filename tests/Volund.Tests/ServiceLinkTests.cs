@@ -287,12 +287,13 @@ namespace Volund.Tests
         }
 
         [Fact]
-        public void HealthRequiresNothingThatOnlyFloorsOrStatusDamageUse()
+        public void HealthRequiresNothingThatOnlyOneOfItsPartsUses()
         {
             var optional = Catalog.Main.Entries.Where(e => e.Needs.Any(n => n.Service == ServiceCatalog.Health && n.Kind == NeedKind.Optional)).Select(e => e.Id).OrderBy(s => s, StringComparer.Ordinal).ToArray();
             Assert.Equal(new[] { "credit.find-effect", "credit.manager", "credit.poison-left", "health.enemy-difficulty", "health.game",
-                "health.loaded-character", "health.loaded-characters", "health.player-damage-rate", "health.split-fire", "health.split-poison",
-                "health.split-spirit", "health.taken-rate", "seman.hash-poison" }, optional);
+                "health.loaded-character", "health.loaded-characters", "health.player-damage-rate", "health.setuptomb", "health.split-fire",
+                "health.split-poison", "health.split-spirit", "health.taken-rate", "health.tick.burning", "health.tick.poison", "health.tick.smoke",
+                "health.tick.stats", "health.tick.wet", "health.tomb", "seman.hash-poison" }, optional);
             var results = Catalog.Main.Entries.Select(e => optional.Contains(e.Id)
                 ? new EntryResult(e, EntryOutcome.Missing, detail: "not found")
                 : new EntryResult(e, EntryOutcome.Ok)).ToList();

@@ -1,6 +1,8 @@
 using System.Reflection;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Volund.Check;
+using Volund.Checking;
 using Volund.Control;
 using Volund.Registry.Dependencies;
 
@@ -142,6 +144,57 @@ public class GameCallTests : IDisposable
             Assert.Same(delivery, _deliveries.Get(_victim, _hit));
         }));
         Assert.True(delivery.Applied);
+    }
+
+    [Theory]
+    [InlineData("health.tick.wet")]
+    [InlineData("health.tomb")]
+    public void APartWhoseCodeDoesNotMatchIsNamedOnceAndHealthGoesOn(string id)
+    {
+        var part = (Registry.MethodDependency)Registry.Catalog.Main.Find(id);
+        var target = id == "health.tomb" ? HealthDependencies.SetupTomb : HealthDependencies.Damage;
+        List<Instruction> Rewrite(MethodReference wrapped)
+        {
+            using var view = new CecilView(RegistryTests.Managed);
+            var code = Assert.IsType<MethodDefinition>(EntryChecker.Check(part, view, CheckMode.Offline).Native).Body.Instructions.ToList();
+            var native = Assert.IsType<MethodDefinition>(EntryChecker.Check(target, view, CheckMode.Offline).Native);
+            bool Calls(Instruction i) => i.OpCode.FlowControl == FlowControl.Call && i.Operand == native;
+            int call = HealthRewrite.CallIndex(code, Calls, target, 1);
+            if (wrapped != null) code[call] = Instruction.Create(OpCodes.Call, wrapped);
+            var result = HealthRewrite.ApplyPart(part, code, () => { HealthRewrite.CallIndex(code, Calls, target, 1); return new List<Instruction>(); });
+            Assert.True(result.Count == 0 || ReferenceEquals(result, code));
+            return result;
+        }
+
+        Assert.Empty(Rewrite(null));
+        Assert.True(StaysOn);
+        using var other = ModuleDefinition.CreateModule("other", ModuleKind.Dll);
+        var wrapper = new MethodReference("Wrapper", other.TypeSystem.Void, other.TypeSystem.Object);
+        Assert.NotEmpty(Rewrite(wrapper));
+        Assert.NotEmpty(Rewrite(wrapper));
+        Assert.NotEmpty(Rewrite(null));
+        Assert.Equal(ServiceState.Degraded, Api.GetState(ServiceNames.Health));
+        Assert.Equal(id, Assert.Single(Api.GetStatus(ServiceNames.Health).Failures).EntryId);
+        Assert.Equal(ServiceState.Available, Api.GetState(ServiceNames.DamageCredit));
+        Assert.Contains(id, Assert.Single(_log));
+
+        PayHalf();
+        Assert.True(TryHit(_hit, routed: false));
+        Assert.Equal(95, _health);
+        var floors = new HealthFloors(_guard, _log.Add);
+        floors.Add(new Source("test", "floor"), _ => true, 1);
+        Assert.Equal(1, floors.Minimum(_victim, _ => true));
+        Assert.Equal(5, HealthBoundary.AdmitHeal(20, () => 5));
+    }
+
+    [Fact]
+    public void APartTheCheckAlreadyNamesIsNotNamedAgain()
+    {
+        ServiceStates.Publish(new[] { new ServiceStatus(ServiceNames.Health, ServiceState.Degraded,
+            new[] { new DependencyFailure("health.tomb", false, "", null, "", "missing", null) }, "health: degraded") });
+        HealthRewrite.SwitchOff("health.tomb", "installing the tombstone hook", new InvalidOperationException("missing"));
+        Assert.Single(Api.GetStatus(ServiceNames.Health).Failures);
+        Assert.Equal(ServiceState.Degraded, Api.GetState(ServiceNames.Health));
     }
 
     [Fact]

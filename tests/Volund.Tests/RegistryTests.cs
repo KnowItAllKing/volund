@@ -115,6 +115,27 @@ namespace Volund.Tests
             Assert.Equal(entryId, Assert.Single(bodies.Failures).EntryId);
         }
 
+        [Theory]
+        [InlineData("health.tick.stats", "SE_Stats", "UpdateStatusEffect")]
+        [InlineData("health.tick.wet", "SE_Wet", "UpdateStatusEffect")]
+        [InlineData("health.tick.poison", "SE_Poison", "UpdateStatusEffect")]
+        [InlineData("health.tick.burning", "SE_Burning", "UpdateStatusEffect")]
+        [InlineData("health.tick.smoke", "SE_Smoke", "UpdateStatusEffect")]
+        [InlineData("health.tomb", "Player", "CreateTombStone")]
+        [InlineData("health.setuptomb", "TombStone", "Setup")]
+        public void AMissingTickOrTombstoneMemberCostsOnlyItsPart(string entryId, string type, string name)
+        {
+            using var view = new CecilView(Managed);
+            foreach (var method in view.FindTypeDefinition(Assemblies.Valheim, type).Methods.Where(m => m.Name == name)) method.Name = "RenamedMember";
+
+            var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+            Assert.Equal(entryId, Assert.Single(report.Results, r => r.IsFailure).Entry.Id);
+            var health = report.Services.Single(s => s.Service == ServiceNames.Health);
+            Assert.Equal(ServiceState.Degraded, health.State);
+            Assert.Equal(entryId, Assert.Single(health.Failures).EntryId);
+            Assert.True(report.Services.Single(s => s.Service == ServiceNames.DamageCredit).IsUsable);
+        }
+
         [Fact]
         public void StatusDamageEntriesAreOptionalForHealth()
         {

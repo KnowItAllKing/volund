@@ -71,6 +71,8 @@ internal sealed class HitHooks : IDisposable
     {
         var all = _volund.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody && m.DeclaringType.FullName != HooksType).ToList();
         var helpers = all.Where(m => TakesTargetAndPatch(m) && m.Body.Instructions.Any(IsHooksCall)).ToHashSet();
+        string Kind(MethodReference called) => helpers.FirstOrDefault(h => h == Resolve(called)) is { } helper
+            ? string.Join("/", helper.Body.Instructions.Where(IsHooksCall).Select(i => ((MethodReference)i.Operand).Name).Distinct()) : called.Name;
         var found = new List<Patch>();
         foreach (var method in all.Except(helpers))
         {
@@ -96,7 +98,7 @@ internal sealed class HitHooks : IDisposable
                 if (Method(i) is { } patch) methods.Add(patch);
                 if (!calls.Contains(i)) continue;
                 var pairs = (targets.Count > 0 ? targets : everyTarget)
-                    .SelectMany(t => (methods.Count > 0 ? methods : everyMethod).Select(m => new Patch(((MethodReference)i.Operand).Name, t, m))).ToList();
+                    .SelectMany(t => (methods.Count > 0 ? methods : everyMethod).Select(m => new Patch(Kind((MethodReference)i.Operand), t, m))).ToList();
                 Assert.True(pairs.Count > 0, $"{method.FullName} installs a hook whose target or patch this test cannot read.");
                 found.AddRange(pairs);
                 targets.Clear();

@@ -265,13 +265,15 @@ namespace Volund
         {
             _ = RoutedHit.Call;
             _ = Apply.Call;
-            if (!Application.isBatchMode) _ = TombSetup.Call;
             var s = ServiceCatalog.Health;
             s_floorsInstalled = D.LoadedCharacters.Resolved != null &&
                 Hooks.Postfix(s, D.CharacterAwake, Patch(nameof(CharacterLoaded)),
                     failure: e => SwitchFloorsOff("installing the character load hook", e)) != null;
-            foreach (var tick in new[] { D.Stats, D.Wet }) Hooks.Transpiler(s, tick, Patch(nameof(RoutedStatusIL)));
-            foreach (var tick in new[] { D.Poison, D.Burning, D.Smoke }) Hooks.Transpiler(s, tick, Patch(nameof(DirectStatusIL)));
+            InstallPart(s, D.Stats, nameof(StatsIL));
+            InstallPart(s, D.Wet, nameof(WetIL));
+            InstallPart(s, D.Poison, nameof(PoisonIL));
+            InstallPart(s, D.Burning, nameof(BurningIL));
+            InstallPart(s, D.Smoke, nameof(SmokeIL));
             Hooks.Prefix(s, D.RpcDamage, Patch(nameof(DecodeStatus)), Priority.First);
             Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(EarlyIL)));
             InstallSplit(s);
@@ -282,12 +284,24 @@ namespace Volund
             Hooks.Postfix(s, D.SetHealth, Patch(nameof(ClearOnRecovery)));
             Hooks.Postfix(s, D.CharacterRagdoll, Patch(nameof(RagdollCreated)));
             Hooks.Postfix(s, D.HumanoidRagdoll, Patch(nameof(RagdollCreated)));
-            if (!Application.isBatchMode) Hooks.Transpiler(s, D.Tomb, Patch(nameof(TombIL)));
+            if (!Application.isBatchMode) InstallTomb(s);
             Hooks.Prefix(s, D.Heal, Patch(nameof(BeginHeal)), Priority.First);
             Hooks.Finalizer(s, D.Heal, Patch(nameof(EndHeal)));
             Hooks.Prefix(s, D.RpcHeal, Patch(nameof(BeforeDiversion)), Priority.High - 1);
             Hooks.Transpiler(s, D.RpcHeal, Patch(nameof(HealIL)));
             _installed = Api.IsUsable(ServiceNames.Health);
+        }
+        private static void InstallPart(Service s, MethodDependency part, string rewrite) => Hooks.Transpiler(s, part, Patch(rewrite),
+            e => Checking.HealthRewrite.SwitchOff(part.Id, "installing the hook on " + part.Id, e));
+        private static void InstallTomb(Service s)
+        {
+            try { _ = TombSetup.Call; }
+            catch (Exception e)
+            {
+                Checking.HealthRewrite.SwitchOff(D.Tomb.Id, "finding the tombstone's setup", e);
+                return;
+            }
+            InstallPart(s, D.Tomb, nameof(TombIL));
         }
         internal static void Shutdown() { RemoveSplitBeforeItsCheckpoint(); _installed = false; s_floorsInstalled = false; Rules.Clear(); Floors.Clear(); ResetCredit(); }
 
@@ -414,15 +428,24 @@ namespace Volund
             Apply.Call(victim, hit, text, effects, mod);
         }
 
-        private static IEnumerable<CodeInstruction> RoutedStatusIL(IEnumerable<CodeInstruction> instructions) =>
-            ReplaceCall(instructions, D.Damage, nameof(RoutedStatus));
+        private static IEnumerable<CodeInstruction> StatsIL(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCall(instructions, D.Stats, D.Damage, nameof(RoutedStatus));
+        private static IEnumerable<CodeInstruction> WetIL(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCall(instructions, D.Wet, D.Damage, nameof(RoutedStatus));
+        private static IEnumerable<CodeInstruction> PoisonIL(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCall(instructions, D.Poison, D.Apply, nameof(DirectStatus));
+        private static IEnumerable<CodeInstruction> BurningIL(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCall(instructions, D.Burning, D.Apply, nameof(DirectStatus));
+        private static IEnumerable<CodeInstruction> SmokeIL(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCall(instructions, D.Smoke, D.Apply, nameof(DirectStatus));
 
-        private static IEnumerable<CodeInstruction> DirectStatusIL(IEnumerable<CodeInstruction> instructions) =>
-            ReplaceCall(instructions, D.Apply, nameof(DirectStatus));
+        private static IEnumerable<CodeInstruction> TombIL(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCall(instructions, D.Tomb, D.SetupTomb, nameof(SetupTomb));
 
-        private static IEnumerable<CodeInstruction> ReplaceCall(IEnumerable<CodeInstruction> instructions, MethodDependency target, string replacement)
+        private static IEnumerable<CodeInstruction> ReplaceCall(IEnumerable<CodeInstruction> instructions, MethodDependency part,
+            MethodDependency target, string replacement)
         {
-            return Rewrite(instructions, target, code =>
+            return RewritePart(instructions, part, code =>
             {
                 int call = Anchor(code, target);
                 code.Insert(call, new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[call]));
@@ -480,6 +503,14 @@ namespace Volund
         {
             var original = instructions.ToList();
             return Checking.HealthRewrite.Apply(target, original,
+                () => rewrite(original.Select(i => new CodeInstruction(i)).ToList()));
+        }
+
+        private static IEnumerable<CodeInstruction> RewritePart(IEnumerable<CodeInstruction> instructions, MethodDependency part,
+            Func<List<CodeInstruction>, List<CodeInstruction>> rewrite)
+        {
+            var original = instructions.ToList();
+            return Checking.HealthRewrite.ApplyPart(part, original,
                 () => rewrite(original.Select(i => new CodeInstruction(i)).ToList()));
         }
 
@@ -591,18 +622,6 @@ namespace Volund
         });
 
         private static void RagdollCreated(Character __instance, Ragdoll ragdoll) => CopyCorpse(ragdoll, __instance);
-
-        private static IEnumerable<CodeInstruction> TombIL(IEnumerable<CodeInstruction> instructions)
-        {
-            return Rewrite(instructions, D.Tomb, code =>
-            {
-                int setup = Anchor(code, D.SetupTomb);
-                var player = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[setup]);
-                code[setup] = new CodeInstruction(OpCodes.Call, Patch(nameof(SetupTomb)));
-                code.Insert(setup, player);
-                return code;
-            });
-        }
 
         private static readonly GameMethod<Action<TombStone,string,long>> TombSetup = Bind.Method<Action<TombStone,string,long>>(D.SetupTomb);
         private static void SetupTomb(TombStone tomb, string name, long id, Player player)

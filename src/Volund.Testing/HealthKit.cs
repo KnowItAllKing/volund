@@ -9,8 +9,6 @@ namespace Volund.Testing
     public sealed class HealthKit
     {
         private readonly DamageDeliveries<HealthKit,object> _deliveries = new DamageDeliveries<HealthKit,object>();
-        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery> _splitPayments =
-            new System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery>();
         private readonly CallbackGuard _guard;
         private readonly DamageRules _rules;
         private readonly HealthFloors _floors;
@@ -255,6 +253,7 @@ namespace Volund.Testing
             if (!(amount > 0) || !Ready(this) || !delivery.BeginApply())
             {
                 delivery.EndUnbegun();
+                if (delivery.Ended) delivery.SplitPayment = null;
                 return 0;
             }
             try
@@ -303,6 +302,7 @@ namespace Volund.Testing
             }
             finally
             {
+                delivery.SplitPayment = null;
                 delivery.Settle(_guard, Warnings.Add);
             }
         }
@@ -312,9 +312,9 @@ namespace Volund.Testing
         /// the rules, on the scale of <paramref name="offered"/>, with <see cref="DamageSplit.PoisonRemaining"/> unchanged,
         /// or default when the target is not ready before or after the rules. The game's burning, spirit and poison calls
         /// receive each part divided by the victim's damage-taken rate, capped at <see cref="float.MaxValue"/>. The cause is built as <see cref="HitWithCredit"/>
-        /// builds it. The same <paramref name="identity"/> shares its ID with the last <see cref="Hit"/>, or with the
-        /// next one when none has run, but keeps its own
-        /// payment, as in the game, and a second split for it offers nothing. An offer with no fire, spirit or poison returns
+        /// builds it. A split and the next <see cref="Hit"/> with the same <paramref name="identity"/> are one hit with one ID,
+        /// each with its own payment, as in the game. A second split before that hit has ended offers nothing; one after it
+        /// belongs to a new hit. An offer with no fire, spirit or poison returns
         /// at once and runs no rule, so a later split for the same identity still runs, as in the game. Receipts settle when
         /// this call returns and report true when the target is still ready after the rules, so the kit cannot model a
         /// change of owner during the hit's <see cref="DamageStage.Final"/>, which in game settles a partly paid receipt
@@ -327,8 +327,8 @@ namespace Volund.Testing
                 if (!(part >= 0) || float.IsInfinity(part)) throw new ArgumentOutOfRangeException(nameof(offered));
             if (!Ready(this) || credit.HasValue && (!CreditEnabled || !credit.Value.Fits) || !CreditLedger.Fits(skill, 32)) return default;
             if (!(offered.Total > 0)) return offered;
-            var delivery = identity == null ? new DamageDelivery() : _deliveries.Get(this, identity);
-            var payment = identity == null ? new DamageDelivery() : _splitPayments.GetValue(identity, _ => new DamageDelivery());
+            var delivery = identity == null ? new DamageDelivery() : _deliveries.Next(this, identity);
+            var payment = delivery.SplitPayment ??= new DamageDelivery();
             long player = credit?.PlayerId ?? attackerPlayerId;
             var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, null, false,
                 CreditEnabled ? skill : "", CreditEnabled ? player : 0);

@@ -242,11 +242,32 @@ public class HealthKitTests
         }
         kit.Intercept(Source, DamageStage.BeforeStatusDamage, Pay);
         kit.Intercept(new Source("test", "final"), DamageStage.Final, Pay);
-        Assert.Equal(new DamageSplit(20, 0, 0), kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
-        Assert.Equal(5, kit.Hit("EnemyHit", 10, identity: id));
-        Assert.Equal(2, debits);
-        Assert.Single(hitIds.Distinct());
-        Assert.Equal(default, kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
-        Assert.Equal(2, debits);
+        for (int hits = 1; hits <= 2; hits++)
+        {
+            Assert.Equal(new DamageSplit(20, 0, 0), kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
+            Assert.Equal(default, kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
+            Assert.Equal(5, kit.Hit("EnemyHit", 10, identity: id));
+            Assert.Equal(2 * hits, debits);
+            Assert.Equal(hits, hitIds.Distinct().Count());
+        }
+    }
+
+    [Fact]
+    public void ASplitAfterAnAbsorbedHitBelongsToANewHit()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var ids = new List<Guid>();
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (cause, _) =>
+        {
+            ids.Add(cause.HitId);
+            return DamageChange.Keep;
+        });
+        kit.Intercept(new Source("test", "absorb"), DamageStage.BeforeResistance, (_, _) => DamageChange.Replace(0));
+        var offered = new DamageSplit(40, 0, 0);
+        Assert.Equal(offered, kit.SplitHit("EnemyHit", offered, identity: id));
+        Assert.Equal(0, kit.Hit("EnemyHit", 10, identity: id));
+        Assert.Equal(offered, kit.SplitHit("EnemyHit", offered, identity: id));
+        Assert.Equal(2, ids.Distinct().Count());
     }
 }

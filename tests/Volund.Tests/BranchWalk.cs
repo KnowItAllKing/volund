@@ -13,8 +13,9 @@ internal static class BranchWalk
         return code.IndexOf(target);
     }
 
-    /// <summary>Runs the constant and branch instructions from <paramref name="start"/> with <paramref name="top"/> on the
-    /// stack, and returns the index of the first instruction that is not one of them.</summary>
+    /// <summary>Runs the constant, null-check and branch instructions from <paramref name="start"/> with <paramref name="top"/>
+    /// on the stack (true for a reference that is not null), and returns the index of the first instruction that is not one of
+    /// them.</summary>
     internal static int Land(List<Instruction> code, int start, bool top)
     {
         var stack = new Stack<bool>();
@@ -28,6 +29,8 @@ internal static class BranchWalk
             {
                 case Code.Ldc_I4_0: stack.Push(false); break;
                 case Code.Ldc_I4_1: stack.Push(true); break;
+                case Code.Ldnull when code[at + 1].OpCode.Code == Code.Cgt_Un: at++; break;
+                case Code.Ldnull when code[at + 1].OpCode.Code == Code.Ceq: stack.Push(!stack.Pop()); at++; break;
                 case Code.Ceq when stack.Count >= 2: stack.Push(stack.Pop() == stack.Pop()); break;
                 case Code.Stloc_0 or Code.Stloc_1 or Code.Stloc_2 or Code.Stloc_3 or Code.Stloc_S or Code.Stloc when stack.Count >= 1:
                     locals[Local(i)] = stack.Pop(); break;

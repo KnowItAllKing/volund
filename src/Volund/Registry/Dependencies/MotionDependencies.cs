@@ -198,8 +198,8 @@ namespace Volund.Registry.Dependencies
             Game, "Character", "m_lastGroundTouch", Scope.Instance, "float", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.SurfaceFootprints) });
 
         internal static readonly FieldDependency LastAttachBody = Declare.Field("character.last-attach-body",
-            "The ship the game anchors a standing player to (ship-local position kept in ApplyGroundForce, which a Drive skips); cleared while driven so the game takes a fresh anchor at release.",
-            Game, "Character", "m_lastAttachBody", Scope.Instance, "UnityEngine.Rigidbody", MotionOptional);
+            "The ship the game anchors a standing player or creature to (ship-local position kept in ApplyGroundForce, which a drive skips); cleared while driven so the game takes a fresh anchor at release.",
+            Game, "Character", "m_lastAttachBody", Scope.Instance, "UnityEngine.Rigidbody", MotionAndBodiesOptional);
 
         internal static readonly FieldDependency RootMotion = Declare.Field("character.root-motion",
             "Movement of attack, dodge and emote animations, stored until the walking step applies all of it; zeroed before the first walking step after a Drive, which skips that step.",

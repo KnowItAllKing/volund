@@ -66,6 +66,7 @@ namespace Volund.Game
             Bind.Method<Func<Collision, ContactPoint[], int>>(M.CollisionGetContacts);
         private static readonly ContactPoint[] ContactBuffer = new ContactPoint[32];
 
+        private static readonly GameField<Character, Rigidbody> DeckAnchor = Bind.Field<Character, Rigidbody>(M.LastAttachBody);
         private static readonly GameField<Character, ZSyncAnimation> Animation = Bind.Field<Character, ZSyncAnimation>(M.ZAnim);
         private static readonly GameMethod<Func<string, int>> Hash = Bind.Method<Func<string, int>>(M.AnimatorGetHash);
         private static readonly GameMethod<Action<ZSyncAnimation, int, float>> SetFloat =
@@ -283,6 +284,7 @@ namespace Volund.Game
                 Move.Set(_character, Vector3.zero);
                 Velocity.Set(_body, v);
                 _drove = true;
+                if (M.LastAttachBody.Resolved != null) DeckAnchor.Set(_character, null);
                 RestAnimation();
             }
 

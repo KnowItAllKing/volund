@@ -89,6 +89,7 @@ namespace Volund.Tests
 
         [Theory]
         [InlineData("character.zanim", "Character", "m_zanim")]
+        [InlineData("character.last-attach-body", "Character", "m_lastAttachBody")]
         [InlineData("zsyncanimation.get-hash", "ZSyncAnimation", "GetHash")]
         [InlineData("zsyncanimation.set-float", "ZSyncAnimation", "SetFloat")]
         [InlineData("zsyncanimation.set-bool", "ZSyncAnimation", "SetBool")]

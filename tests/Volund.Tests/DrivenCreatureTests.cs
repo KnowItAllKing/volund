@@ -17,6 +17,22 @@ public class DrivenCreatureTests
     }
 
     [Fact]
+    public void EveryCommandForgetsTheSpotOnTheDeckWhereItsFieldResolved()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var write = Creature(dll, "Write");
+        var code = BranchWalk.WithoutNops(write);
+        int resolved = Call(code, "get_Resolved");
+        Assert.Equal("ldsfld LastAttachBody", Describe(code[resolved - 1]));
+        ReachedOnEveryWay(write, code, resolved);
+
+        int forget = BranchWalk.Land(code, resolved + 1, true), rest = BranchWalk.Land(code, resolved + 1, false);
+        Assert.Equal(new[] { "ldsfld DeckAnchor", "ldarg.0", "ldfld _character", "ldnull", "callvirt Set" },
+            code.Skip(forget).Take(rest - forget).Select(Describe));
+        Assert.Equal(new[] { "ldarg.0", "call RestAnimation", "ret" }, code.Skip(rest).Select(Describe));
+    }
+
+    [Fact]
     public void RestingWritesEachParameterThatHasAnId()
     {
         using var dll = CallbackDisciplineTests.Volund();
@@ -88,6 +104,7 @@ public class DrivenCreatureTests
     [InlineData("Hash", "AnimatorGetHash")]
     [InlineData("SetFloat", "AnimatorSetFloat")]
     [InlineData("SetBool", "AnimatorSetBool")]
+    [InlineData("DeckAnchor", "LastAttachBody")]
     public void EachBindingUsesItsOwnEntry(string field, string entry)
     {
         using var dll = CallbackDisciplineTests.Volund();
@@ -102,7 +119,8 @@ public class DrivenCreatureTests
     [InlineData("Animation", "Creature::.ctor")]
     [InlineData("RestAnimation", "Creature::Write")]
     [InlineData("ReadParameterIds", "CreatureBodies::Claim")]
-    public void NothingElseTouchesTheAnimation(string member, string user)
+    [InlineData("DeckAnchor", "Creature::Write")]
+    public void NothingElseTouchesTheAnimationOrTheSpot(string member, string user)
     {
         using var dll = CallbackDisciplineTests.Volund();
         Assert.Equal(new[] { user }, Users(dll, member));

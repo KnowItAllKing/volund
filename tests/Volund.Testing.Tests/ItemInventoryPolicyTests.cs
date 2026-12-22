@@ -256,6 +256,75 @@ namespace Volund.Testing.Tests
             Assert.True(bag.WorldMergeAllowed(marked,other));
         }
 
+        [Theory]
+        [InlineData("accepts",true)]
+        [InlineData("refuses",false)]
+        [InlineData("throws",false)]
+        public void EqualDropsMergeOnlyWithTheMergeRulesConsent(string rule, bool merges)
+        {
+            var kit = new ItemsKit();
+            var asked = new List<(string, string)>();
+            kit.Session.Register(new Source("test","r"),1,out _,merge:(from,to) =>
+            {
+                asked.Add((from,to));
+                return rule == "throws" ? throw new InvalidOperationException("rule") : rule == "accepts";
+            });
+            var bag = kit.Bag(3);
+            var from = bag.Add(1);
+            var to = bag.Add(1);
+            from.CustomData[Key] = to.CustomData[Key] = "1:same";
+            Assert.Equal(merges,bag.WorldMergeAllowed(from,to));
+            Assert.Equal(new[] { ("same","same") },asked);
+        }
+
+        [Fact]
+        public void EveryMergeRuleOfEqualDropsMustAccept()
+        {
+            var kit = new ItemsKit();
+            kit.Session.Register(new Source("test","r"),1,out _,merge:(_,_) => true);
+            kit.Session.Register(new Source("test","second"),1,out var second,merge:(_,_) => false);
+            var bag = kit.Bag(2);
+            var from = bag.Add(1);
+            var to = bag.Add(1);
+            from.CustomData[Key] = to.CustomData[Key] = "1:same";
+            Assert.True(bag.WorldMergeAllowed(from,to));
+            from.CustomData[second.Key] = to.CustomData[second.Key] = "1:same";
+            Assert.False(bag.WorldMergeAllowed(from,to));
+        }
+
+        [Fact]
+        public void DropsThatDifferAndPlainDropsAskNoMergeRule()
+        {
+            var kit = new ItemsKit();
+            int asked = 0;
+            kit.Session.Register(new Source("test","r"),1,out _,merge:(_,_) => { asked++; return true; });
+            var bag = kit.Bag(3);
+            var from = bag.Add(1);
+            var to = bag.Add(1);
+            from.CustomData["foreign"] = "a";
+            Assert.True(bag.WorldMergeAllowed(from,to));
+            from.CustomData[Key] = to.CustomData[Key] = "1:same";
+            Assert.False(bag.WorldMergeAllowed(from,to));
+            to.CustomData["foreign"] = "a";
+            to.CustomData[Key] = "1:other";
+            Assert.False(bag.WorldMergeAllowed(from,to));
+            Assert.Equal(0,asked);
+        }
+
+        [Fact]
+        public void WithTheItemServiceOffDropsMergeAsInTheGame()
+        {
+            var kit = new ItemsKit();
+            kit.Session.Register(new Source("test","r"),1,out _,merge:(_,_) => false);
+            var bag = kit.Bag(2);
+            var from = bag.Add(1);
+            var to = bag.Add(1);
+            from.CustomData[Key] = "1:value";
+            Assert.False(bag.WorldMergeAllowed(from,to));
+            kit.Disable();
+            Assert.True(bag.WorldMergeAllowed(from,to));
+        }
+
         [Fact]
         public void ThrowingEquipCallbackKeepsItsSchema()
         {

@@ -440,7 +440,7 @@ namespace Volund
         private static bool WorldPair(ItemDrop destination, ItemDrop source)
         {
             if (!Session.Ready) return true;
-            return ItemSession.WorldMerge(B.Custom.Get(B.Drop.Get(source)),B.Custom.Get(B.Drop.Get(destination)));
+            return Session.WorldMerge(B.Custom.Get(B.Drop.Get(source)),B.Custom.Get(B.Drop.Get(destination)));
         }
 
         private static bool GroundSplit(Humanoid __instance, D item, int amount) =>

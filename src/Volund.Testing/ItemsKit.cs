@@ -222,9 +222,10 @@ namespace Volund.Testing
                 return true;
             }
 
-            /// <summary>Whether the records permit two dropped stacks to merge: true when neither stack has a Volund item record,
-            /// or when their custom data is identical. No merge callback runs, and kind and capacity are not checked.</summary>
-            public bool WorldMergeAllowed(Stack from,Stack to) => ItemSession.WorldMerge(from.CustomData,to.CustomData);
+            /// <summary>Whether the records permit two dropped stacks to merge: true when neither stack has a Volund item record or
+            /// items is not usable, otherwise only when their custom data is identical and every registered merge callback
+            /// accepts. A callback that throws refuses. Kind and capacity are not checked.</summary>
+            public bool WorldMergeAllowed(Stack from,Stack to) => _session.WorldMerge(from.CustomData,to.CustomData);
 
             /// <summary>Replace the stack while applying the registered upgrade data rules.</summary>
             public bool Upgrade(Stack old)

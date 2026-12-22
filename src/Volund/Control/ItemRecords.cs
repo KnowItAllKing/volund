@@ -247,7 +247,8 @@ namespace Volund
         /// well-formed text, outside <c>volund.item/</c> and unclaimed by another schema.
         /// Merge receives the source and destination payloads; either is null when that stack has no record. Returning true
         /// accepts keeping the destination payload. Without a merge callback, stacks merge only when their stored values are
-        /// identical. Split receives the payload and the number of units leaving the stack (split off, or consumed by a
+        /// identical. Two drops on the ground merge only when their custom data is equal, and then a merge callback is asked
+        /// for that pair too. Split receives the payload and the number of units leaving the stack (split off, or consumed by a
         /// partial Commit); returning true accepts copying the payload to them. Without a split callback, splits are allowed.
         /// Equip receives the payload and a slot: the game passes <c>equip</c>, the kit the slot the test names. Returning
         /// false from equip vetoes the attempt. A callback that throws vetoes too. Callbacks can run more than once per
@@ -604,8 +605,8 @@ namespace Volund
             return true;
         }
 
-        internal static bool WorldMerge(Dictionary<string,string> from,Dictionary<string,string> to) =>
-            !(from.Keys.Any(ManagedKey) || to.Keys.Any(ManagedKey)) || Equal(from,to);
+        internal bool WorldMerge(Dictionary<string,string> from,Dictionary<string,string> to) =>
+            !Ready || !(from.Keys.Any(ManagedKey) || to.Keys.Any(ManagedKey)) || Equal(from,to) && Allow(from,to,1);
         private static bool ManagedKey(string key) => key.StartsWith("volund.item/",StringComparison.Ordinal);
 
         internal bool Allow(Dictionary<string,string> from, Dictionary<string,string> to, int count)

@@ -525,6 +525,16 @@ public class GameCallTests : IDisposable
     }
 
     [Fact]
+    public void DropsOnTheGroundAskTheSharedMergeDecision()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        List<string> Calls(string type, string method) => dll.GetType(type).Methods.Single(m => m.Name == method).Body.Instructions
+            .Select(i => (i.Operand as MethodReference)?.Name).Where(n => n != null).ToList();
+        Assert.Contains("WorldMerge", Calls("Volund.Items", "WorldPair"));
+        Assert.Contains("Allow", Calls("Volund.ItemSession", "WorldMerge"));
+    }
+
+    [Fact]
     public void OnlyAQuestionWithACountAsksForEveryFreeCell()
     {
         using var dll = CallbackDisciplineTests.Volund();

@@ -121,6 +121,18 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency ContainerOwner = Declare.Method("items.container-owner",
             "Refuse writes after chest ownership changes.", Game, "Container", "IsOwner", Scope.Instance, "bool", new string[0], Needs);
 
+        internal static readonly MethodDependency ContainerLoad = Declare.Method("items.container-load",
+            "Remember the stored contents a chest's live list was read from.", Game, "Container", "Load", Scope.Instance, "bool", new string[0], Optional);
+
+        internal static readonly MethodDependency ContainerSave = Declare.Method("items.container-save",
+            "Remember the stored contents a chest's live list was written to.", Game, "Container", "Save", Scope.Instance, "void", new string[0], Optional);
+
+        internal static readonly FieldDependency ContainerView = Declare.Field("items.container-view",
+            "Read a chest's stored contents before a write.", Game, "Container", "m_nview", Scope.Instance, "ZNetView", Optional);
+
+        internal static readonly FieldDependency StoredItems = Declare.Field("items.stored-items",
+            "Read a chest's stored contents before a write.", Game, "ZDOVars", "s_items", Scope.Static, "int", Optional);
+
         internal static readonly MethodDependency PlayerBag = Declare.Method("items.player-bag",
             "Identify the local bag.", Game, "Humanoid", "GetInventory", Scope.Instance, "Inventory", new string[0], Needs);
 

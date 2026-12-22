@@ -43,6 +43,7 @@ namespace Volund.Testing
                 internal Storage(Inventory inventory) => Inventory = inventory;
                 internal override object Identity => this;
                 internal override bool Owned => Inventory.Owned;
+                internal override bool StoredIsLive => Inventory.StoredIsLive;
                 internal override bool Contains(object item) => Inventory._stacks.Contains((Stack)item);
                 internal override object Revision(object item) => (((Stack)item).Position,((Stack)item).Kind);
                 internal override IEnumerable<object> Candidates(object source, RuleAnswer answer) => Inventory.Search((Stack)source).InOrder(answer);
@@ -90,6 +91,7 @@ namespace Volund.Testing
             public bool Owned { get; set; } = true;
             /// <summary>Number of inventory change notifications delivered.</summary>
             public int Notifications { get; private set; }
+            internal bool StoredIsLive { get; set; } = true;
             internal System.Action BeforeListeners, Listeners;
             internal System.Func<Stack,Stack> PatchedSearch { get; set; }
             private StackSearch<Stack> Search(Stack source) => new StackSearch<Stack>(_stacks.FindAll(s => s.Kind == source.Kind),

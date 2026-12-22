@@ -121,7 +121,10 @@ namespace Volund
         /// <summary>Capture a compare-and-set snapshot in the local bag or the supplied container. Absent with a snapshot:
         /// the item is there without this record, and the snapshot can add one through Commit. Absent without one: no
         /// container was given and there is no local player. UnknownVersion also returns a snapshot, which cannot be edited.
-        /// Stale: the item is not in that inventory. Capture does not check ownership; Commit does.</summary>
+        /// Stale: the item is not in that inventory. Capture does not check ownership; Commit does. Nor does it check whether
+        /// the chest's stored contents are newer than its live list: Commit then answers Stale, also for a new capture, until
+        /// the game has read them, within about a second or once the chest is closed on this machine. Then capture again and
+        /// commit again.</summary>
         public static ItemResult Capture(ItemRecord schema, D item, out ItemRef snapshot, Container container = null)
         {
             try { return CaptureCore(schema, item, out snapshot, container); }
@@ -197,6 +200,7 @@ namespace Volund
             internal override bool Owned => !ReferenceEquals(_container, null)
                 ? _container && B.ContainerOwner.Call(_container) && B.ContainerBag.Call(_container) == _bag
                 : _player && _player == Player && B.PlayerOwner.Call(_player) && B.PlayerBag.Call(_player) == _bag;
+            internal override bool StoredIsLive => ReferenceEquals(_container, null) || ShowsStored(_container);
             internal override bool Contains(object item) => B.List.Call(_bag).Contains((D)item);
             internal override object Revision(object item) =>
                 (B.Quality.Get((D)item), B.World.Get((D)item), B.Prefab.Get((D)item), B.Position.Get((D)item));
@@ -328,6 +332,7 @@ namespace Volund
             foreach (var target in new[] { I.Add,I.AddAt })
                 if (Hooks.Transpiler(ServiceCatalog.Items,target,PatchMethod(nameof(AddEdges))) == null)
                     throw new InvalidOperationException("Inventory allocation hook failed");
+            InstallChests();
             InstallStand(I.StandAttach,I.StandQueue,nameof(StandEdge));
             InstallStand(I.ArmorAttach,I.ArmorQueue,nameof(ArmorEdge));
             Session.Enabled = true;
@@ -338,6 +343,53 @@ namespace Volund
             if (attach.Resolved == null || queue.Resolved == null) return;
             Hooks.Transpiler(ServiceCatalog.Items,attach,PatchMethod(rewrite),
                 error => ItemBoundary.SwitchOff(attach.Id,"installing the hook on " + attach.Id,error));
+        }
+
+        private static void InstallChests()
+        {
+            if (new Dependency[] { I.ContainerView,I.StoredItems,HoldDependencies.Read,I.ContainerLoad,I.ContainerSave }.Any(d => d.Resolved == null)) return;
+            var load = Hooks.Postfix(ServiceCatalog.Items,I.ContainerLoad,PatchMethod(nameof(AfterChestLoad)),
+                failure: error => IgnoreStored(I.ContainerLoad,"installing the hook on " + I.ContainerLoad.Id,error));
+            if (load == null) return;
+            var save = Hooks.Postfix(ServiceCatalog.Items,I.ContainerSave,PatchMethod(nameof(AfterChestSave)),
+                failure: error => IgnoreStored(I.ContainerSave,"installing the hook on " + I.ContainerSave.Id,error));
+            _followsChests = save != null;
+            if (save == null) load.Dispose();
+        }
+
+        private sealed class Contents { internal byte[] Bytes; }
+        private static readonly ConditionalWeakTable<Container,Contents> Shown = new ConditionalWeakTable<Container,Contents>();
+        private static bool _followsChests;
+
+        private static void IgnoreStored(Dependency part, string what, Exception error)
+        {
+            _followsChests = false;
+            ItemBoundary.SwitchOff(part.Id,what,error);
+        }
+
+        private static byte[] Stored(Container chest) =>
+            B.StoredBytes.Call(B.Zdo.Call(B.ContainerView.Get(chest)),B.StoredItems.Get(),null);
+
+        private static void AfterChestLoad(Container __instance, bool __result)
+        {
+            try { if (_followsChests && __result) Shown.GetOrCreateValue(__instance).Bytes = Stored(__instance); }
+            catch (Exception error) { IgnoreStored(I.ContainerLoad,"following a chest's load",error); }
+        }
+
+        private static void AfterChestSave(Container __instance)
+        {
+            try { if (_followsChests) Shown.GetOrCreateValue(__instance).Bytes = Stored(__instance); }
+            catch (Exception error) { IgnoreStored(I.ContainerSave,"following a chest's save",error); }
+        }
+
+        private static bool ShowsStored(Container chest)
+        {
+            try { return !_followsChests || !Shown.TryGetValue(chest,out var shown) || StoredBytes.Same(Stored(chest),shown.Bytes); }
+            catch (Exception error)
+            {
+                IgnoreStored(I.StoredItems,"reading a chest's stored contents",error);
+                return true;
+            }
         }
 
         internal static void InstallEquipCompletion()

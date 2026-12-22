@@ -2848,12 +2848,46 @@
         "field Container.m_inventory"
       ]
     },
+    "items.container-load": {
+      "hash": "5ed5af363f99cedd00cbfebeac63e4aa2f14d9fe4736e6ceca041e72854e6a0d",
+      "instructions": 48,
+      "references": [
+        "call Container.UpdateRows()",
+        "call Inventory.Load(ZPackage)",
+        "call ZDO.GetByteArray(int, byte[])",
+        "call ZDO.get_DataRevision()",
+        "call ZNetView.GetZDO()",
+        "call ZPackage..ctor(byte[])",
+        "field Container.m_inUse",
+        "field Container.m_inventory",
+        "field Container.m_lastRevision",
+        "field Container.m_loading",
+        "field Container.m_nview",
+        "field ZDOVars.s_items"
+      ]
+    },
     "items.container-owner": {
       "hash": "37569537e10289f71a7d44ae13ebca2730176dd437930ff6b4b30d95fe183298",
       "instructions": 4,
       "references": [
         "call ZNetView.IsOwner()",
         "field Container.m_nview"
+      ]
+    },
+    "items.container-save": {
+      "hash": "1fc997f27f898df1f7b0c2f01dc71f5983b32fc1cb712c32f604897aeeb89f5e",
+      "instructions": 22,
+      "references": [
+        "call Inventory.Save(ZPackage)",
+        "call ZDO.Set(int, byte[])",
+        "call ZDO.get_DataRevision()",
+        "call ZNetView.GetZDO()",
+        "call ZPackage..ctor()",
+        "call ZPackage.GetArray()",
+        "field Container.m_inventory",
+        "field Container.m_lastRevision",
+        "field Container.m_nview",
+        "field ZDOVars.s_items"
       ]
     },
     "items.craft": {

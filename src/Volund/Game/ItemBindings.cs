@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Volund.Registry.Dependencies;
 using Shared = ItemDrop.ItemData.SharedData;
 using D = ItemDrop.ItemData;
 using Map = System.Collections.Generic.Dictionary<string,string>;
@@ -47,6 +48,9 @@ namespace Volund.Game
         internal static readonly GameField<Inventory, Action> OnChanged = Bind.Field<Inventory, Action>(I.OnChanged);
         internal static readonly GameMethod<Func<Container, Inventory>> ContainerBag = Bind.Method<Func<Container, Inventory>>(I.ContainerBag);
         internal static readonly GameMethod<Func<Container, bool>> ContainerOwner = Bind.Method<Func<Container, bool>>(I.ContainerOwner);
+        internal static readonly GameField<Container, ZNetView> ContainerView = Bind.Field<Container, ZNetView>(I.ContainerView);
+        internal static readonly GameStaticField<int> StoredItems = Bind.StaticField<int>(I.StoredItems);
+        internal static readonly GameMethod<Func<ZDO, int, byte[], byte[]>> StoredBytes = Bind.Method<Func<ZDO, int, byte[], byte[]>>(HoldDependencies.Read);
         internal static readonly GameMethod<Func<Humanoid, Inventory>> PlayerBag = Bind.Method<Func<Humanoid, Inventory>>(I.PlayerBag);
         internal static readonly GameMethod<Func<Character, bool>> PlayerOwner = Bind.Method<Func<Character, bool>>(I.PlayerOwner);
         internal static readonly GameField<Humanoid, D> Right = Bind.Field<Humanoid, D>(I.Right);

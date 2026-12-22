@@ -19,7 +19,9 @@ namespace Volund
         UnknownVersion,
         /// <summary>The provider or schema is unavailable on this thread.</summary>
         Unusable,
-        /// <summary>The item moved, disappeared or changed after capture.</summary>
+        /// <summary>The item moved, disappeared or changed after capture, or its chest's stored contents are newer than the
+        /// chest's live list. In the second case a new capture is refused too until the game has read them: within about a
+        /// second, or once the chest is closed on this machine.</summary>
         Stale,
         /// <summary>This machine no longer owns the inventory.</summary>
         ForeignOwner,
@@ -179,6 +181,7 @@ namespace Volund
     {
         internal static bool InBounds(int x,int y,int width,int height) => x >= 0 && x < width && y >= 0 && y < height;
         internal abstract bool Owned { get; }
+        internal virtual bool StoredIsLive => true;
         internal abstract object Identity { get; }
         internal abstract bool Contains(object item);
         internal virtual object Revision(object item) => null;
@@ -351,6 +354,7 @@ namespace Volund
             if (!Ready || item?.Schema.Session != this || !item.Schema.Active) return ItemResult.Unusable;
             var bag = item.Bag;
             if (!bag.Owned) return ItemResult.ForeignOwner;
+            if (!bag.StoredIsLive) return ItemResult.Stale;
             if (!bag.Contains(item.Item) || bag.Count(item.Item) != item.Count || !Equals(bag.Revision(item.Item), item.Revision) ||
                 !Equal(bag.Data(item.Item), item.Data)) return ItemResult.Stale;
             bool equipped = bag.Equipped(item.Item);
@@ -376,7 +380,9 @@ namespace Volund
         /// custom data other than its record and its schema's companion keys; consuming part of it also needs its split
         /// callbacks' consent. A payload or companion value that is not well-formed text, such as one with an unpaired
         /// surrogate, returns Invalid before any callback is asked. A spent operation id still returns
-        /// AlreadyCommitted.</summary>
+        /// AlreadyCommitted. A commit on a chest item answers Stale while the chest's stored contents are newer than its live
+        /// list, as just after the chest came from another machine. The game reads them within about a second; while the chest
+        /// is open on this machine it reads them only once it is closed. After that, capture again and commit again.</summary>
         public ItemResult Commit(Guid operation, ItemRef first, string value, ItemRef second = null,
             string secondValue = null, int consume = 0, ReturnedItem returnTemplate = null, bool allowEquippedDestination = false, Dictionary<string,string> firstKeys = null, Dictionary<string,string> secondKeys = null)
         {

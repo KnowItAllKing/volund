@@ -608,6 +608,46 @@ public class GameCallTests : IDisposable
         Assert.Contains(HitHooks.Closures(installs), m => m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "SwitchOff" }));
     }
 
+    [Theory]
+    [InlineData("items.container-load", "AfterChestLoad")]
+    [InlineData("items.container-save", "AfterChestSave")]
+    public void EachChestHookIsOptionalAndRemembersTheRecordsBytes(string id, string patch)
+    {
+        using var hooks = new HitHooks();
+        var hook = Assert.Single(hooks.Installed(), p => p.Target.Id == id);
+        Assert.Equal(("Postfix", patch), (hook.Kind, hook.Method.Name));
+        Assert.Equal(Registry.NeedKind.Optional, Assert.Single(hook.Target.Needs).Kind);
+        var body = hook.Method.Body;
+        var gate = Assert.Single(body.ExceptionHandlers);
+        Assert.Contains(body.Instructions.SkipWhile(i => i != gate.HandlerStart), i => i.Operand is MethodReference { Name: "IgnoreStored" });
+        var kept = Assert.Single(body.Instructions, i => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference { Name: "Bytes" });
+        Assert.Equal("Stored", (kept.Previous.Operand as MethodReference)?.Name);
+        Assert.Equal(id == "items.container-load", body.Instructions.Any(i => i.OpCode == OpCodes.Ldarg_1));
+
+        var items = hooks.Volund.GetType("Volund.Items");
+        Assert.Contains(items.Methods.Single(m => m.Name == "Install").Body.Instructions, i => i.Operand is MethodReference { Name: "InstallChests" });
+        var installs = items.Methods.Single(m => m.Name == "InstallChests");
+        Assert.Equal(2, HitHooks.Closures(installs).Count(m => m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "IgnoreStored" })));
+        Assert.Contains(installs.Body.Instructions, i => i.Operand is MethodReference { Name: "Dispose" });
+        Assert.Contains(items.Methods.Single(m => m.Name == "IgnoreStored").Body.Instructions, i => i.Operand is MethodReference { Name: "SwitchOff" });
+    }
+
+    [Fact]
+    public void AChestIsCheckedAgainstTheBytesInItsRecord()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var items = dll.GetType("Volund.Items");
+        List<string> Names(TypeDefinition type, string method) => type.Methods.Single(m => m.Name == method).Body.Instructions
+            .Select(i => i.Operand is MethodReference m ? m.Name : i.Operand is FieldReference { DeclaringType.Name: "ItemBindings" } f ? f.Name : null)
+            .Where(n => n != null).ToList();
+        Assert.Contains("ShowsStored", Names(dll.GetType("Volund.Items/Bag"), "get_StoredIsLive"));
+        var shows = Names(items, "ShowsStored");
+        Assert.True(shows.IndexOf("TryGetValue") < shows.IndexOf("Stored") && shows.IndexOf("Stored") < shows.IndexOf("Same"));
+        foreach (string read in new[] { "ContainerView", "Zdo", "StoredItems", "StoredBytes" }) Assert.Contains(read, Names(items, "Stored"));
+        var check = Names(dll.GetType("Volund.ItemSession"), "Check");
+        Assert.True(check.IndexOf("get_Owned") < check.IndexOf("get_StoredIsLive") && check.IndexOf("get_StoredIsLive") < check.IndexOf("Contains"));
+    }
+
     [Fact]
     public void OnlyAQuestionWithACountAsksForEveryFreeCell()
     {

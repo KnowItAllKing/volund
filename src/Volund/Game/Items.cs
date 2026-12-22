@@ -846,7 +846,7 @@ namespace Volund
         private static int _observedRevision;
         internal static void Observe()
         {
-            if (!Session.Ready || Session.Guard.InCallback || !Session.Records.Values.Any(r => r.Events != null)) return;
+            if (!Session.Ready || Session.Guard.InCallback || !Observer.Wanted(Session)) return;
             if (!_dirty && _observedPlayer == Player && _observedRevision == Session.RegistrationRevision) return;
             _observedRevision = Session.RegistrationRevision;
             _dirty = false;

@@ -20,6 +20,13 @@ namespace Volund.Control
 
         internal void Clear() => _seen.Clear();
 
+        internal bool Wanted(ItemSession session)
+        {
+            if (session.Records.Values.Any(schema => schema.Events != null)) return true;
+            Clear();
+            return false;
+        }
+
         internal void Observe(ItemSession session, IEnumerable<ObservedItem> bag)
         {
             var current = new Dictionary<Guid,ObservedItem>();

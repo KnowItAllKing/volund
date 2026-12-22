@@ -45,7 +45,8 @@ namespace Volund.Testing.Tests
         private string[] Look()
         {
             heard.Clear();
-            observer.Observe(session, bag.Select(t => new ObservedItem(t, t.Slot, t.Grid, t.Data)));
+            if (observer.Wanted(session))
+                observer.Observe(session, bag.Select(t => new ObservedItem(t, t.Slot, t.Grid, t.Data)));
             return heard.ToArray();
         }
 
@@ -205,6 +206,23 @@ namespace Volund.Testing.Tests
             Assert.Empty(Look());
             Erase(item, "b");
             Assert.Equal(version == 1 ? new[] { "b: Left sword b1 0,0", "b: Unequipped sword b1 right" } : Array.Empty<string>(), Look());
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ASchemaRegisteredAgainLaterHearsTheBagAnew(bool another)
+        {
+            if (another) Register("a");
+            var first = Register("b");
+            Put("sword", null, "b");
+            Put("cape", null, "b");
+            Assert.Equal(2, Look().Length);
+            first.Dispose();
+            Assert.Empty(Look());
+            bag.RemoveAt(1);
+            Register("b");
+            Assert.Equal(new[] { "b: Entered sword b1 0,0" }, Look());
         }
 
         [Fact]

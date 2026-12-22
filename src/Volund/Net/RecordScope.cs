@@ -303,7 +303,10 @@ namespace Volund
         /// <see cref="TryApply(RecordSubject, Guid, Func{RecordView, byte[]})"/> still applies while no connection reports the
         /// character. Returns false and changes nothing when the scope is not ready, the record does not exist, the player ID is
         /// zero, the platform ID is null, empty or not well-formed text, or a change callback of this scope is running. The
-        /// revision and grant history stay the same. No permission is checked and any other string is accepted: check the
+        /// revision and grant history stay the same. On the next Volund update every connected client that reports the
+        /// character with the new account gets the record through <see cref="OwnChanged"/>, with its revision unchanged. The
+        /// old account gets nothing, and nothing is kept for a client that joins later: it calls <see cref="RequestOwn"/>.
+        /// No permission is checked and any other string is accepted: check the
         /// caller before exposing this in a command, and pass the platform ID in the form the server uses for that
         /// connection.</summary>
         public bool Rebind(long playerId, string platformUser)

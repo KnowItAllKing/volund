@@ -568,6 +568,61 @@ public class RecordTests
     }
 
     [Fact]
+    public void ARebindSendsTheRecordOnceToTheNewAccountAndNothingToTheOldOne()
+    {
+        var kit = Network(2);
+        var a = kit.Clients[0];
+        var b = kit.Clients[1];
+        var scope = kit.Server.Records(Source);
+        var heardA = new List<RecordView>();
+        var heardB = new List<RecordView>();
+        a.Records(Source).OwnChanged += heardA.Add;
+        b.Records(Source).OwnChanged += heardB.Add;
+        Put(scope, Subject(a), 6);
+        Put(scope, Subject(a), 7);
+        Steps(kit);
+        Assert.Equal(2, Assert.Single(heardA).Revision);
+        b.ReportedPlayerId = a.ReportedPlayerId;
+        Assert.True(kit.RunUntilServerHasCharacter(b));
+        Steps(kit);
+        Assert.Empty(heardB);
+
+        Assert.True(scope.Rebind(a.ReportedPlayerId, b.PlatformUser));
+        Steps(kit, 100);
+        var view = Assert.Single(heardB);
+        Assert.Equal((Subject(a), 2L), (view.Subject, view.Revision));
+        Assert.Equal(new byte[] { 7 }, view.Bytes);
+        Assert.Single(heardA);
+    }
+
+    [Fact]
+    public void ARebindKeepsNothingForAnAccountThatJoinsLater()
+    {
+        var kit = Network(2);
+        var a = kit.Clients[0];
+        var b = kit.Clients[1];
+        var scope = kit.Server.Records(Source);
+        Put(scope, Subject(a), 7);
+        Steps(kit);
+        kit.Disconnect(b);
+        b.ReportedPlayerId = a.ReportedPlayerId;
+        Assert.True(scope.Rebind(a.ReportedPlayerId, b.PlatformUser));
+        Steps(kit);
+
+        kit.Connect(b);
+        var mirror = b.Records(Source);
+        var heard = new List<RecordView>();
+        mirror.OwnChanged += heard.Add;
+        Assert.True(kit.RunUntilServerHasCharacter(b));
+        Steps(kit, 100);
+        Assert.Empty(heard);
+        var view = Ask(kit, mirror)!.Value;
+        Assert.Equal(1, view.Revision);
+        Assert.Equal(new byte[] { 7 }, view.Bytes);
+        Assert.Empty(heard);
+    }
+
+    [Fact]
     public void ConnectionGrantRechecksTheIdentityAfterConsumerCodeAndRejectsAReusedPeerId()
     {
         var kit = new NetKit(1);

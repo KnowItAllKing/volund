@@ -330,8 +330,9 @@ namespace Volund.Control
                     if (change.Payment != null)
                     {
                         if (stage == DamageStage.BeforeResistance || change.Remaining >= given) continue;
-                        bool open = change.Payment.Call<object>(_guard, null, null, out bool paid, out error);
-                        if (paid) delivery.Accepted(change.Settlement);
+                        bool open, paid = false;
+                        try { open = change.Payment.Call<object>(_guard, null, null, out paid, out error); }
+                        finally { if (paid) delivery.Accepted(change.Settlement); }
                         if (!owned(cause.Victim)) return 0;
                         if (!open) return paid ? change.Remaining : amount;
                         if (error != null) _warn(entry.Source + ": " + error);

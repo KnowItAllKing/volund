@@ -949,6 +949,35 @@ public class HealthFaultTests : IDisposable
         Assert.Equal(Enumerable.Range(1, rules).Select(i => $"payer {i} False"), answers);
     }
 
+    [Theory]
+    [InlineData(DamageStage.FallBeforeShields, true)]
+    [InlineData(DamageStage.Final, true)]
+    [InlineData(DamageStage.BeforeStatusDamage, true)]
+    [InlineData(DamageStage.Final, false)]
+    public void APayerIsToldNotAppliedOnceWhenWorkQueuedInItsDebitThrows(DamageStage stage, bool pays)
+    {
+        var guard = new CallbackGuard(_ => { });
+        var set = new DamageRules(guard, _ => { });
+        var answers = new List<bool>();
+        int debits = 0;
+        set.Add(new Source("test", "payer"), stage, (_, amount) => DamageChange.Paid(amount / 2, () =>
+        {
+            debits++;
+            guard.WhenIdle(() => throw new InvalidOperationException("other mod"));
+            return pays;
+        }, answers.Add));
+        var delivery = new DamageDelivery();
+        var split = new DamageSplit(40, 0, 0);
+        Assert.Throws<InvalidOperationException>(() => set.Run(stage, new DamageCause(new object(), null, "Hit", 0, false), 40,
+            _ => true, delivery, stage == DamageStage.BeforeStatusDamage ? split : null));
+        Assert.Equal(1, debits);
+        Assert.False(delivery.Ruling);
+        delivery.Applied = true;
+        delivery.Settle(guard, _ => { });
+        delivery.Settle(guard, _ => { });
+        Assert.Equal(pays ? new[] { false } : Array.Empty<bool>(), answers);
+    }
+
     [Fact]
     public void ARuleThatThrowsBesideAPaymentLeavesItsAnswer()
     {

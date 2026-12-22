@@ -185,6 +185,26 @@ public class OwnerDeliveryTests
         Assert.Equal(0, calls);
     }
 
+    [Fact]
+    public void AnOwnerWhoseConnectionHasNoLinkYetAnswersOwnerLeftAndIsAskedOnceLinked()
+    {
+        var k = World(); var owner = k.Clients[0];
+        var o = k.Spawn("body", default, owner);
+        Assert.True(k.RunUntilServerHas(o));
+        owner.Requests.Handle(Key, _ => OwnerVerdict.Admit());
+        var answers = new List<OwnerAnswer>();
+
+        k.Server.Protocol.Disconnect(owner.Peer);
+        var t = k.Clients[1].Requests.Send(Key, o.Key, Array.Empty<byte>(), 2, answers.Add);
+        Assert.True(k.RunUntil(() => !t.Pending, 1));
+        k.Server.Protocol.Connect(owner.Peer);
+        k.RunUntil(() => k.Server.Ready.Contains(owner.Peer), 1);
+        t = k.Clients[1].Requests.Send(Key, o.Key, Array.Empty<byte>(), 2, answers.Add);
+        Assert.True(k.RunUntil(() => !t.Pending, 2));
+
+        Assert.Equal(new[] { OwnerAnswerKind.OwnerLeft, OwnerAnswerKind.Admitted }, answers.Select(a => a.Kind));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

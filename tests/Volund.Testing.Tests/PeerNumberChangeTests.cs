@@ -202,6 +202,32 @@ public class PeerNumberChangeTests
     }
 
     [Fact]
+    public void AWaitingConnectionAnswersNotConnectedAndNeverNoPeerSupport()
+    {
+        table.Reconcile(peers, true, server);
+        a.Connect(Host);
+        b.Connect(Host);
+        for (int i = 0; i < 6; i++) Step();
+        using var channel = server.Open(Probe, 64, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+
+        peers[0].Number = A2;
+        for (int i = 0; i < 4; i++)
+        {
+            Step(i == 0 ? 0 : .3);
+            Assert.Equal(new[] { B }, server.Ready);
+            Assert.False(server.TryConnection(A2, out _));
+            Assert.Equal(SendResult.NotConnected, channel.ToPeer(A2, new byte[] { 1 }));
+            Assert.Equal(SendResult.Sent, channel.ToAll(new byte[] { 1 }, out var results));
+            Assert.Equal(new[] { B }, results.Keys);
+        }
+
+        Step(.1);
+        for (int i = 0; i < 4; i++) Step(.02);
+        Assert.Equal(new[] { B, A2 }, server.Ready);
+        Assert.Equal(SendResult.Sent, channel.ToPeer(A2, new byte[] { 1 }));
+    }
+
+    [Fact]
     public void AHelloLostDuringTheWaitStillEndsInAHandshake()
     {
         table.Reconcile(peers, true, server);

@@ -85,6 +85,20 @@ public class HealthAnchorTests
     }
 
     [Fact]
+    public void ASubmittedHitLeavesTheMarkerAndCreditOfARunningOne()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        bool Stores(Instruction i, string field) => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference f && f.DeclaringType.Name == "DamageDelivery" && f.Name == field;
+        var code = Assert.Single(dll.GetTypes().Where(t => t.FullName.StartsWith("Volund.Health", StringComparison.Ordinal)).SelectMany(t => t.Methods),
+            m => m.HasBody && m.Body.Instructions.Any(i => Stores(i, "Marker"))).Body.Instructions.ToList();
+        int asked = code.FindIndex(i => i.Operand is MethodReference { Name: "get_InProgress" });
+        int marker = code.FindIndex(i => Stores(i, "Marker")), credit = code.FindIndex(i => Stores(i, "Credit"));
+        Assert.InRange(asked, 0, marker - 1);
+        Assert.Contains(code.Skip(asked).Take(marker - asked),
+            i => i.OpCode.FlowControl == FlowControl.Cond_Branch && code.IndexOf((Instruction)i.Operand) > Math.Max(marker, credit));
+    }
+
+    [Fact]
     public void ALethalWriteIsJudgedByWhoLivedBeforeItAndWhatItStored()
     {
         using var dll = CallbackDisciplineTests.Volund();

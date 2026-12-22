@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.5 (Valheim 1.0.32)
+
+0.7.5 refuses text that is not well-formed UTF-16, such as an emoji cut in half, before Volund stores it where the game later writes it. The game's writer throws on such text, so one bad string in an object or an item stopped every world save, object sync or character save that included it. Text from another machine is always well-formed, so only a local mod's call could bring it. Every length limit stays as it was. 0.7.5 adds no member and changes no message format, channel, record or hello.
+
+- **Declare the version you need.** No mod needs a new declaration.
+- **Upgrading from 0.7.4:** recompile nothing. Install this release on the server and every client together. The changes a 0.7.4 consumer can notice are listed below.
+
+### Changed for existing consumers
+
+- **Lethal marker.** `Health.TryDamage` with a marker that is not well-formed text applies the hit as before, with the same status, but stores an empty marker on the victim and the corpse. Volund logs one warning the first time this happens in a session. 0.7.4 stored the marker as given, and the victim's object then failed every save and sync.
+- **Item record values.** `ItemSession.Commit`, `EquipmentEdit.Commit` and `Items.PrepareReturn` (and the kit's `PrepareReturn`) answer `ItemResult.Invalid` for a payload or companion value that is not well-formed text. Nothing changes: no stack moves, merges, splits or pays, no event fires, and the operation ID is not spent. 0.7.4 stored the value in the item's custom data.
+- **Item record keys.** `ItemSession.Register` answers `ItemResult.Invalid` for a plugin GUID, source name or companion key that is not well-formed text. 0.7.4 threw for such a GUID or name and accepted such a companion key.
+- **Latch keys.** `RecordScope.TryLatch` and the server's handling of client latches answer `LatchState.Refused` for a key that is not well-formed text; 0.7.4 latched it, and the latch's object then failed every save. `RequestLatch`, `CommitLatch` and `ReleaseLatch` answer `Refused` through the callback before they return; 0.7.4 threw from the send. A `RecordOptions.ClientLatchKeys` or `ClientLatchPrefixes` entry that is not well-formed text makes registration throw `ArgumentException`.
+- **Record scope names.** `ServerRecords.Register` (and the kit's `Records`) throws `ArgumentException` for a plugin GUID or scope name that is not well-formed text. 0.7.4 registered it, and every record object of the scope then failed to save.
+- **Rebind.** `RecordScope.Rebind` returns false and changes nothing for a platform ID that is not well-formed text. 0.7.4 accepted it, and the next save faulted server records.
+
+### Documentation
+
+- The XML summary of `RecordScope.TryLatch` no longer says that a key with an unpaired surrogate is saved altered. Such a key is now refused.
+
 ## 0.7.4 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven, in a game and off-game. 0.7.4 adds two members for the local player, `PlayerKnockback` and `MeleeReach`, with their handles and the kit's counterparts. It changes no message format, channel, record or hello.

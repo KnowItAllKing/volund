@@ -252,6 +252,19 @@ public partial class BodyHoldTests
         EndedOnce(s, NoEndHeard);
     }
 
+    [Fact]
+    public void AReleaseThatIsNeverAnsweredStillEndsTheTicket()
+    {
+        var s = new Setup();
+        var ticket = s.Start();
+        double committed = s.Kit.Elapsed;
+        s.Kit.Link(s.Kit.Server, s.Payer).Disconnected = true;
+        Assert.True(s.PayerScope.Release(ticket.Id));
+        Assert.True(s.Kit.RunUntil(() => s.Outcomes.Count == 2, 20));
+        Assert.InRange(s.Kit.Elapsed - committed, 13.8, 14.2);
+        EndedOnce(s, NoEndHeard);
+    }
+
     [Theory]
     [InlineData(5, 12)]
     [InlineData(15, 15)]

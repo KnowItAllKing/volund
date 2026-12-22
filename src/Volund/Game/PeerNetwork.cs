@@ -108,7 +108,8 @@ namespace Volund
         public static bool IsAdmin(PeerConnection connection) => Game.PeerNetwork.Instance.IsAdmin(connection);
         /// <summary>Ask the server whether this machine is an admin. The callback runs on a later Volund update with the
         /// answer, or with null when none came within five real seconds, the session changed or Volund shut down. On the
-        /// server the answer is true. <paramref name="answered"/> must not be null.</summary>
+        /// server the answer is true. <paramref name="answered"/> must not be null. Throws
+        /// <see cref="ServiceUnavailableException"/> while the peer channel is unusable.</summary>
         public static void AskAdmin(Action<bool?> answered)
         {
             Api.Require(ServiceNames.PeerChannel);
@@ -126,7 +127,8 @@ namespace Volund
     public static class Channels
     {
         /// <summary>Open one channel for this source. The channel is named by the source's GUID and name; priority is
-        /// ignored. Throws <see cref="System.ArgumentException"/> when that name is already open or too long for the
+        /// ignored. Throws <see cref="ServiceUnavailableException"/> while the peer channel is unusable,
+        /// <see cref="System.ArgumentException"/> when that name is already open or too long for the
         /// 512-byte channel key, and <see cref="System.ArgumentOutOfRangeException"/> when <paramref name="maxBytes"/> is
         /// outside 0 to 8,192. Opened inside a Volund callback, it receives from when the callback returns. Dispose before
         /// reusing its name.</summary>
@@ -136,10 +138,11 @@ namespace Volund
             return Game.PeerNetwork.Instance.Protocol.Open(owner, maxBytes, received);
         }
         /// <summary>Open one channel for this source with optional kept-send settings. The channel is named by the source's
-        /// GUID and name; priority is ignored. Throws <see cref="System.ArgumentException"/> when that name is already open
-        /// or too long for the 512-byte channel key, and <see cref="System.ArgumentOutOfRangeException"/> when
-        /// <paramref name="maxBytes"/> is outside 0 to 8,192. Opened inside a Volund callback, it receives from when the
-        /// callback returns. Dispose before reusing its name.</summary>
+        /// GUID and name; priority is ignored. Throws <see cref="ServiceUnavailableException"/> while the peer channel is
+        /// unusable, <see cref="System.ArgumentException"/> when that name is already open or too long for the 512-byte
+        /// channel key, and <see cref="System.ArgumentOutOfRangeException"/> when <paramref name="maxBytes"/> is outside 0 to
+        /// 8,192. Opened inside a Volund callback, it receives from when the callback returns. Dispose before reusing its
+        /// name.</summary>
         public static Channel Open(Source owner, int maxBytes, Action<ChannelMessage> received, ChannelOptions options)
         {
             Api.Require(ServiceNames.PeerChannel);

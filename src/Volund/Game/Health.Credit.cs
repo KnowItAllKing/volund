@@ -99,8 +99,8 @@ namespace Volund
         /// the predicate reads, dispose the floor and register it again. If <paramref name="applies"/> throws, the subject
         /// counts as selected, and it is asked up to three times in all. Floors do not apply while health is unavailable.
         /// <paramref name="minimum"/> must be above zero and finite; a second floor with the same source is ignored with a
-        /// warning. Throws <see cref="InvalidOperationException"/> when floors are unavailable while the rest of health
-        /// works: the game
+        /// warning. Throws <see cref="ServiceUnavailableException"/> while health is unusable, and
+        /// <see cref="InvalidOperationException"/> when floors are unavailable while the rest of health works: the game
         /// members floors need did not check out (health is then degraded and its status names them), or floor
         /// hook installation or floor selection faulted earlier in the session and floors were switched off.
         /// </summary>

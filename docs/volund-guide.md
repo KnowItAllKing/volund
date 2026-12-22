@@ -603,6 +603,8 @@ private void OpenChannel()
 }
 ```
 
+Open channels, record scopes, request handlers and holds when their service is usable, not unconditionally in `Awake`: `Channels.Open`, `ServerRecords.Register`, `OwnerRequests.Handle` and `BodyHolds.Register` throw `ServiceUnavailableException` while it is not. Volund finishes its start-up check before the `Awake` of a mod that declares the dependency and does not announce the result again, so first ask `Api.IsUsable(ServiceNames.PeerChannel)`, or the name of the service you need. If it answers false, subscribe to `Api.StatusChanged` and open them when it reports that service usable.
+
 Call these APIs on the game thread. Use `updates.ToServer(bytes)` to reach the world server and `updates.ToPeer(peer, bytes)` for one destination. On a client, even a send addressed to its own peer ID goes through the server. A host sending to itself receives the message on the next Volund update. `ToAll` attempts every matching remote connection, including those after a failure. It returns `Partial` for mixed success. With a valid payload and no ready peers it returns `Sent` and an empty result map. Use `ToAll(bytes, out var destinations)` for the result of each attempt. A handler runs inside Volund's callback guard, and Volund logs a handler exception and continues with later messages.
 
 The server identifies the sender from the receiving connection. For client-to-client delivery the server stamps that original peer ID. On the receiving client, `Sender` is the origin and `FromServer` says whether the server originated the message. Treat application bytes as input from that sender.

@@ -260,7 +260,7 @@ namespace Volund.Registry.Dependencies
         internal static readonly NamedKeyDependency Falling = Declare.AnimatorParameter("animator.falling",
             "Clear the falling animation while a controller supports the feet.", "falling", AnimatorParameterType.Bool, Game, "Character", MotionOptional);
         internal static readonly NamedKeyDependency OnGround = Declare.AnimatorParameter("animator.on-ground",
-            "Ground or airborne pose for a driven player or creature.", "onGround", AnimatorParameterType.Bool, Game, "Character", MotionAndBodiesOptional);
+            "Ground or airborne pose for a driven player, or a driven creature with the player's animator.", "onGround", AnimatorParameterType.Bool, Game, "Character", MotionAndBodiesOptional);
         internal static readonly NamedKeyDependency Encumbered = Declare.AnimatorParameter("animator.encumbered",
             "Cleared while driven.", "encumbered", AnimatorParameterType.Bool, Game, "Character", MotionOptional);
         internal static readonly NamedKeyDependency Flying = Declare.CreatureAnimatorParameter("animator.flying",

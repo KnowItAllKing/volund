@@ -40,6 +40,8 @@ namespace Volund.Scenarios.Groups
             r.Scenario("volund.credit.status.environment", Environment, 240f);
             r.Scenario("volund.credit.displacement", Displacement, 90f);
             r.Scenario("volund.credit.corpse", Corpse, 90f);
+            r.Scenario(IllFormedRow, IllFormedText, 90f);
+            r.HostOnly(IllFormedRow, "kills a local creature and edits an item record in the local player's bag");
             r.Explicit("volund.credit.victim-facts", "a victim owned by the dedicated server's build: it loads no Character (server Game.cs:667-675)",
                 VictimFacts, 180f);
             r.Scenario("volund.credit.player-victim", PlayerVictim, 240f);
@@ -828,6 +830,76 @@ namespace Volund.Scenarios.Groups
                 SameReport(ctx, report, read, "the ragdoll's report matches the owner's");
                 yield return Waits.Until(ctx, () => ZDOMan.instance.GetZDO(id) == null, 5f, "the creature's record disappears with it");
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private const string IllFormedRow = "volund.text.ill-formed";
+        private const string LoneSurrogate = "\uD800";
+
+        private static bool GameWrites(Action<ZPackage> write, out string error)
+        {
+            error = null;
+            try { write(new ZPackage()); return true; }
+            catch (Exception e) { error = e.GetType().Name + ": " + e.Message; return false; }
+        }
+
+        private static IEnumerator IllFormedText(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            var player = Player.m_localPlayer;
+            if (!player) { ctx.Fail("fixture: no local player"); yield break; }
+            ctx.Assert(!GameWrites(p => p.Write(LoneSurrogate), out var thrown), "the game's writer throws on an unpaired surrogate");
+            ctx.Log("the game's writer on an unpaired surrogate: " + (thrown ?? "no exception"));
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var ragdolls = Ragdolls();
+                ClearRagdolls(scope, ragdolls);
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                if (!v) yield break;
+                SetHp(v, 100f, 100f);
+                var death = scope.Add("death watch", new DeathWatch(v));
+                bool ok = Health.TryDamage(v, Plain(v, Blunt(1000000f)), LoneSurrogate, out var status);
+                ctx.Assert(ok && status == HealthSubmission.Submitted, $"the lethal hit with an ill-formed marker is submitted ({status})");
+                ctx.Assert(v.GetHealth() <= 0f, "the damage is applied");
+                ctx.Assert(Health.TryReadDeath(v, out var lethal) && lethal.Marker == "", "the victim's lethal hit has an empty marker");
+                var victim = Zdo(v);
+                if (victim == null) { ctx.Fail("the victim has no object"); yield break; }
+                ctx.Assert(GameWrites(victim.Save, out var saved), "the victim's object saves: " + saved);
+                ctx.Assert(GameWrites(victim.Serialize, out var synced), "the victim's object syncs: " + synced);
+
+                yield return Waits.Until(ctx, () => death.Died, 5f, "the victim dies");
+                if (!death.Died) yield break;
+                ctx.Assert(death.Report != null && death.Report.Lethal.Marker == "" && death.Report.LethalMarkerComplete,
+                    "the owner's report has an empty, complete marker");
+                Ragdoll corpse = null;
+                yield return Waits.Until(ctx, () => (corpse = NewRagdoll(ragdolls, death.At)) != null, 5f, "the victim's ragdoll is loaded");
+                if (corpse != null)
+                {
+                    var view = corpse.GetComponent<ZNetView>();
+                    ctx.Assert(Health.TryReadDeath(view, out var copied) && copied.Marker == "", "the corpse's lethal hit has an empty marker");
+                    var body = view ? view.GetZDO() : null;
+                    if (body == null) ctx.Fail("the ragdoll has no object");
+                    else ctx.Assert(GameWrites(body.Save, out var corpseSaved), "the ragdoll's object saves: " + corpseSaved);
+                }
+                ctx.Assert(problems.Lines.Count <= 1 && problems.Lines.All(l => l.Contains("lethal marker")),
+                    "at most one Volund warning, about the marker: " + string.Join(" / ", problems.Lines));
+
+                ctx.Assert(Api.IsUsable(ServiceNames.Items), "items usable");
+                ctx.AssertEqual(Items.Session.Register(Src("text"), 1, out var schema), ItemResult.Ok, "the item record registers");
+                if (schema == null) yield break;
+                scope.Undo("the item record", schema.Dispose);
+                scope.Undo("the sword", () => ctx.RemoveItem("SwordBronze"));
+                var sword = ctx.GiveItem("SwordBronze");
+                if (sword == null) { ctx.Fail("no SwordBronze to record on"); yield break; }
+                var before = new Dictionary<string, string>(sword.m_customData);
+                ctx.AssertEqual(Items.Capture(schema, sword, out var snapshot), ItemResult.Absent, "the new sword has no record");
+                ctx.AssertEqual(Items.Session.Commit(Guid.NewGuid(), snapshot, LoneSurrogate), ItemResult.Invalid,
+                    "an ill-formed record value is Invalid");
+                ctx.Assert(before.Count == sword.m_customData.Count && before.All(p => sword.m_customData.TryGetValue(p.Key, out var value) && value == p.Value),
+                    "the sword's data is unchanged");
+                ctx.Assert(GameWrites(player.GetInventory().Save, out var bag), "the player's inventory saves: " + bag);
             }
         }
 

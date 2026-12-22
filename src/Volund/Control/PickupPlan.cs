@@ -9,6 +9,7 @@ namespace Volund
         private T _current;
         private int _left;
         internal bool Fits { get; private set; }
+        internal static readonly PickupPlan<T> Refused = new PickupPlan<T>(1,Array.Empty<T>(),null,null,0);
 
         internal PickupPlan(int count, IEnumerable<T> candidates, Func<T,int> space, Func<T,bool> accepts, int emptyRoom)
         {

@@ -249,18 +249,24 @@ namespace Volund
 
         private static void Armour(D __instance, ref float __result)
         {
-            if (Fixed(__instance, out _, out var value)) __result = value;
+            try { if (Fixed(__instance, out _, out var value)) __result = value; }
+            catch (Exception error) { Fault("reading a fixed armour",error); }
         }
 
         private static void Weight(D __instance, int stackOverride, ref float __result)
         {
-            if (Fixed(__instance, out var unit, out _))
-                __result = unit * (stackOverride < 0 ? B.Stack.Get(__instance) : stackOverride);
+            try
+            {
+                if (Fixed(__instance, out var unit, out _))
+                    __result = unit * (stackOverride < 0 ? B.Stack.Get(__instance) : stackOverride);
+            }
+            catch (Exception error) { Fault("reading a fixed weight",error); }
         }
 
         private static void UnitWeight(D __instance, ref float __result)
         {
-            if (Fixed(__instance, out var value, out _)) __result = value;
+            try { if (Fixed(__instance, out var value, out _)) __result = value; }
+            catch (Exception error) { Fault("reading a fixed weight",error); }
         }
 
         private static string GridSlot(D item)
@@ -375,11 +381,13 @@ namespace Volund
 
         private static void AfterEquipment(Humanoid __instance)
         {
-            if (Session.Ready && __instance == Player) _dirty = true;
+            try { if (Session.Ready && __instance == Player) _dirty = true; }
+            catch (Exception error) { Fault("following an equipment change",error); }
         }
         private static void AfterInventory(Inventory __instance)
         {
-            if (Session.Ready && Player && B.PlayerBag.Call(Player) == __instance) _dirty = true;
+            try { if (Session.Ready && Player && B.PlayerBag.Call(Player) == __instance) _dirty = true; }
+            catch (Exception error) { Fault("following an inventory change",error); }
         }
         private static bool OnEquip(Humanoid __instance, D item)
         {
@@ -528,9 +536,17 @@ namespace Volund
         }
         private static bool FactoryCell(Inventory __instance,ref Vector2i __result)
         {
-            if (_craft?.Creating != true || _craft.Bag != __instance) return true;
-            __result = _craft.Position;
-            return false;
+            try
+            {
+                if (_craft?.Creating != true || _craft.Bag != __instance) return true;
+                __result = _craft.Position;
+                return false;
+            }
+            catch (Exception error)
+            {
+                Fault("placing an upgraded item",error);
+                return true;
+            }
         }
         private static bool ValidCell(Inventory bag, Vector2i pos, D expected)
         {
@@ -563,8 +579,15 @@ namespace Volund
                 if (!B.List.Call(bag).Any(target => B.Name.Get(B.Shared.Get(target)) == name && Managed(target))) return null;
             }
             var candidates = Matches(bag,source).ToArray();
-            if (CustomFinder()) candidates = Confirmed(bag,source,candidates);
-            cell = requested ?? B.Slot.Call(bag,B.TopFirst.Call(bag,source));
+            bool custom = CustomFinder();
+            var slot = B.Slot.Call;
+            var topFirst = B.TopFirst.Call;
+            try
+            {
+                if (custom) candidates = Confirmed(bag,source,candidates);
+                cell = requested ?? slot(bag,topFirst(bag,source));
+            }
+            catch (Exception error) when (!(error is DependencyUnavailableException)) { return PickupPlan<D>.Refused; }
             int emptyRoom = ValidCell(bag,cell,null) ? B.Max.Get(B.Shared.Get(source)) : 0;
             return new PickupPlan<D>(count,candidates,Space,target => Session.Allow(B.Custom.Get(source),B.Custom.Get(target),1),emptyRoom);
         }
@@ -627,20 +650,33 @@ namespace Volund
 
         private static bool BeginAddition(Inventory bag,D item,Vector2i? pos,out Addition state)
         {
-            state = new Addition { Bag = bag, Source = item, Previous = _addition };
-            _addition = state;
-            state.Plan = Plan(bag,item,B.Stack.Get(item),pos,out state.Cell);
-            return state.Plan == null || (Session.Ready && state.Plan.Fits);
+            state = null;
+            try
+            {
+                state = new Addition { Bag = bag, Source = item, Previous = _addition };
+                _addition = state;
+                state.Plan = Plan(bag,item,B.Stack.Get(item),pos,out state.Cell);
+                return state.Plan == null || (Session.Ready && state.Plan.Fits);
+            }
+            catch (Exception error)
+            {
+                Fault("planning a pickup",error);
+                return true;
+            }
         }
 
         private static void EndAdd(Addition __state)
         {
             if (__state == null) return;
-            _addition = __state.Previous;
-            if (!Session.Ready || __state.Counts.Count == 0 || !Player ||
-                !B.PlayerOwner.Call(Player) || B.PlayerBag.Call(Player) != __state.Bag) return;
-            foreach (var pair in __state.Counts)
-                if (B.Stack.Get(pair.Key) > pair.Value) Emit(ItemEventKind.Merged,pair.Key,"inventory");
+            try
+            {
+                _addition = __state.Previous;
+                if (!Session.Ready || __state.Counts.Count == 0 || !Player ||
+                    !B.PlayerOwner.Call(Player) || B.PlayerBag.Call(Player) != __state.Bag) return;
+                foreach (var pair in __state.Counts)
+                    if (B.Stack.Get(pair.Key) > pair.Value) Emit(ItemEventKind.Merged,pair.Key,"inventory");
+            }
+            catch (Exception error) { Fault("reporting merged stacks",error); }
         }
 
         private static IEnumerable<CodeInstruction> AddEdges(IEnumerable<CodeInstruction> instructions)
@@ -664,13 +700,26 @@ namespace Volund
             if (finds != 1) throw new InvalidOperationException("Expected a single automatic stack lookup");
         }
 
-        private static D PickTarget(Inventory bag,string name,int quality,float level)
+        private static D PickTarget(Inventory bag,string name,int quality,float level) =>
+            Planned(bag,out var target) ? target : B.Find.Call(bag,name,quality,level);
+
+        private static bool Planned(Inventory bag,out D target)
         {
-            var state = _addition;
-            if (state?.Bag != bag || state.Plan == null) return B.Find.Call(bag,name,quality,level);
-            var target = state.Plan.Next();
-            if (target != null && !state.Counts.ContainsKey(target)) state.Counts[target] = B.Stack.Get(target);
-            return target;
+            target = null;
+            try
+            {
+                var state = _addition;
+                if (state?.Bag != bag || state.Plan == null) return false;
+                target = state.Plan.Next();
+                if (target != null && !state.Counts.ContainsKey(target)) state.Counts[target] = B.Stack.Get(target);
+                return true;
+            }
+            catch (Exception error)
+            {
+                Fault("choosing a stack",error);
+                target = null;
+                return false;
+            }
         }
         private static Vector2i PickCell(Inventory bag,bool topFirst) =>
             _addition?.Bag == bag && _addition.Plan != null ? _addition.Cell : B.Slot.Call(bag,topFirst);

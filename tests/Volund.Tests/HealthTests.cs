@@ -370,6 +370,276 @@ public class HealAdmissionTests
     }
 }
 
+public class RepeatedHitTests
+{
+    private readonly CallbackGuard _guard = new(_ => { });
+    private readonly DamageRules _rules;
+    private readonly DamageDeliveries<object, object> _deliveries = new();
+    private readonly object _victim = new(), _hit = new();
+    private readonly CreditLedger _ledger = new();
+    private readonly List<DamageCause> _ruled = new();
+    private readonly List<string> _payers = new();
+    private readonly List<KillReport> _reports = new();
+    private string _death = "";
+    private float _health = 100;
+    private bool _owned = true;
+    private Action _duringWrite, _beforeCheckpoint, _effects;
+
+    public RepeatedHitTests() => _rules = new DamageRules(_guard, _ => { });
+
+    private bool Ready(object _) => _owned && _health > 0;
+
+    private DamageCause Cause()
+    {
+        var delivery = _deliveries.Get(_victim, _hit);
+        return new DamageCause(_victim, null, "Hit", 0, false, delivery.Id, delivery.Marker, false, "", delivery.Credit?.PlayerId ?? 0);
+    }
+
+    /// <summary>The game's ApplyDamage with Volund's steps in it, as the hooks run them.</summary>
+    private void ApplyDamage(float amount)
+    {
+        var begun = _deliveries.Next(_victim, _hit);
+        if (!begun.BeginApply()) return;
+        try
+        {
+            if (Ready(_victim)) amount = _rules.Run(DamageStage.Final, Cause(), amount, Ready, _deliveries.Get(_victim, _hit));
+            else return;
+            if (!(amount > 0)) return;
+            float before = _health;
+            SetHealth(Math.Max(0, before - amount));
+            _duringWrite?.Invoke();
+            var delivery = _deliveries.Get(_victim, _hit);
+            delivery.Applied = true;
+            if (_health <= 0)
+            {
+                _death = $"{delivery.Id:N}|Hit|0:0|0|{delivery.Marker}";
+                Assert.True(LethalHit.TryRead(_death, out var lethal));
+                _ledger.Freeze(lethal.HitId, new Volund.Contracts.ObjectKey(1, 1), 0, 0, 0, default);
+                if (_ledger.Report(lethal) is { } report) _reports.Add(report);
+            }
+        }
+        finally { begun.Settle(_guard, _ => { }); }
+    }
+
+    private void SetHealth(float health)
+    {
+        _health = health;
+        if (health <= 0 || _death.Length == 0) return;
+        _death = "";
+        _ledger.Recover();
+    }
+
+    private void TryDamage(float amount, string marker = null, long player = 0)
+    {
+        var delivery = _deliveries.Next(_victim, _hit);
+        if (!delivery.InProgress)
+        {
+            delivery.Marker = marker;
+            delivery.Credit = player == 0 ? null : new CreditTag(player, new Source("test", "credit"));
+        }
+        ApplyDamage(amount);
+    }
+
+    /// <summary>The game's RPC_Damage with Volund's steps in it, as the hooks run them.</summary>
+    private void Routed(float amount, float fire = 0)
+    {
+        var outer = _deliveries.BeginRouted(_victim, _hit);
+        bool threw = true;
+        try
+        {
+            var delivery = _deliveries.Next(_victim, _hit);
+            float early = _rules.Run(DamageStage.BeforeResistance, Cause(), amount, Ready, delivery);
+            if (early > 0)
+            {
+                if (fire > 0)
+                {
+                    delivery = _deliveries.Get(_victim, _hit);
+                    _rules.RunSplitTotal(Cause(), new DamageSplit(fire, 0, 0), Ready, delivery.SplitPayment ??= new DamageDelivery(), delivery);
+                }
+                ApplyDamage(early);
+                _beforeCheckpoint?.Invoke();
+                if (_owned)
+                {
+                    _deliveries.StatusDamageReached(_victim, _hit);
+                    _effects?.Invoke();
+                }
+            }
+            threw = false;
+        }
+        finally { _deliveries.EndRouted(_victim, _hit, outer, threw, _guard, _ => { }); }
+    }
+
+    private static Action Once(Action action)
+    {
+        bool done = false;
+        return () =>
+        {
+            if (done) return;
+            done = true;
+            action();
+        };
+    }
+
+    private void Watch(DamageStage stage = DamageStage.Final) => _rules.Add(new Source("test", "watch " + stage), stage, (cause, _) =>
+    {
+        _ruled.Add(cause);
+        return DamageChange.Keep;
+    });
+
+    private void PayHalf(DamageStage stage) => _rules.Add(new Source("test", "pay " + stage), stage, (cause, amount) =>
+    {
+        string name = $"{stage} {_ruled.Count(c => c.Split.Total > 0) + 1}";
+        _ruled.Add(cause);
+        return DamageChange.Paid(amount / 2, () => true, applied => _payers.Add(name + (applied ? " applied" : " not applied")));
+    });
+
+    [Fact]
+    public void TheSameHitAppliedAgainIsANewHitWithItsOwnMarkerAndCredit()
+    {
+        Watch();
+        TryDamage(5, "first", 1);
+        TryDamage(5, "second", 2);
+        TryDamage(5);
+        ApplyDamage(5);
+        Assert.Equal(80, _health);
+        Assert.Equal(new[] { ("first", 1L), ("second", 2L), (null, 0L), (null, 0L) }, _ruled.Select(c => (c.Marker, c.CreditPlayerId)));
+        Assert.Equal(4, _ruled.Select(c => c.HitId).Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData(DamageStage.BeforeResistance)]
+    [InlineData(DamageStage.BeforeStatusDamage)]
+    [InlineData(DamageStage.Final)]
+    public void TheSameHitFromInsideARuleIsBlocked(DamageStage stage)
+    {
+        var ids = new List<Guid>();
+        _rules.Add(new Source("test", "nested"), stage, (cause, _) =>
+        {
+            ids.Add(_deliveries.Get(_victim, _hit).Id);
+            ApplyDamage(50);
+            ids.Add(_deliveries.Get(_victim, _hit).Id);
+            return DamageChange.Keep;
+        });
+        Routed(5, 1);
+        Assert.Equal(95, _health);
+        Assert.Equal(2, ids.Count);
+        Assert.Single(ids.Distinct());
+    }
+
+    [Fact]
+    public void TheSameHitDuringItsApplicationIsBlockedAndLeavesItsMarkerAndCredit()
+    {
+        _duringWrite = Once(() => TryDamage(5, "inner", 2));
+        TryDamage(100, "outer", 1);
+        Assert.Equal("outer", Assert.Single(_reports).Lethal.Marker);
+        Assert.Equal(1, _deliveries.Get(_victim, _hit).Credit?.PlayerId);
+    }
+
+    [Fact]
+    public void ARoutedHitAbsorbedBeforeItsApplicationIsRuledAgain()
+    {
+        _rules.Add(new Source("test", "absorb"), DamageStage.BeforeResistance, (cause, _) =>
+        {
+            _ruled.Add(cause);
+            return _ruled.Count == 1 ? DamageChange.Replace(0) : DamageChange.Keep;
+        });
+        Routed(5);
+        Assert.Equal(100, _health);
+        Routed(5);
+        Assert.Equal(95, _health);
+        Assert.Equal(2, _ruled.Select(c => c.HitId).Distinct().Count());
+    }
+
+    [Fact]
+    public void EachPaidApplicationOfTheSameHitIsSettledOnce()
+    {
+        PayHalf(DamageStage.Final);
+        TryDamage(10);
+        TryDamage(10);
+        Assert.Equal(90, _health);
+        Assert.Equal(new[] { "Final 1 applied", "Final 1 applied" }, _payers);
+    }
+
+    [Theory]
+    [InlineData(false, false, " applied")]
+    [InlineData(false, true, " applied")]
+    [InlineData(true, false, " not applied")]
+    public void AnOpenStatusPaymentIsAnsweredOnceWhenItsHitIsAppliedAgain(bool loseOwner, bool inEffects, string answer)
+    {
+        PayHalf(DamageStage.BeforeStatusDamage);
+        Action again = Once(() => { TryDamage(5); _owned = !loseOwner; });
+        if (inEffects) _effects = again;
+        else _beforeCheckpoint = again;
+        Routed(5, 40);
+        Assert.Equal(90, _health);
+        Assert.Equal(new[] { DamageStage.BeforeStatusDamage + " 1" + answer }, _payers);
+        TryDamage(5);
+        _owned = true;
+        Routed(5, 40);
+        Assert.Equal(2, _payers.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnOpenStatusPaymentIsAnsweredWhenTheHitIsSentAgainAndThrows(bool begun)
+    {
+        PayHalf(DamageStage.BeforeStatusDamage);
+        _effects = Once(() =>
+        {
+            if (begun)
+            {
+                _duringWrite = () => throw new InvalidOperationException("other mod");
+                Assert.Throws<InvalidOperationException>(() => TryDamage(5));
+            }
+            else _deliveries.Next(_victim, _hit).Marker = "not begun";
+            _deliveries.DropFailed(_victim, _hit);
+            Assert.Null(_deliveries.Get(_victim, _hit).Marker);
+        });
+        Routed(5, 40);
+        Assert.Equal(new[] { DamageStage.BeforeStatusDamage + " 1 applied" }, _payers);
+    }
+
+    [Fact]
+    public void ARoutedHitInsideItsOwnRoutedCallAnswersOnlyItsOwnPayment()
+    {
+        PayHalf(DamageStage.BeforeStatusDamage);
+        _beforeCheckpoint = Once(() =>
+        {
+            Routed(5, 20);
+            Assert.Equal(new[] { DamageStage.BeforeStatusDamage + " 2 applied" }, _payers);
+            _owned = false;
+        });
+        Routed(5, 40);
+        Assert.Equal(new[] { DamageStage.BeforeStatusDamage + " 2 applied", DamageStage.BeforeStatusDamage + " 1 not applied" }, _payers);
+    }
+
+    [Fact]
+    public void ALethalHitAppliedTwiceGivesOneReportAndASecondOnlyAfterARecovery()
+    {
+        TryDamage(1000, "first");
+        string death = _death;
+        TryDamage(1000, "second");
+        ApplyDamage(1000);
+        Assert.Equal("first", Assert.Single(_reports).Lethal.Marker);
+        Assert.Equal(death, _death);
+        SetHealth(100);
+        TryDamage(1000, "third");
+        Assert.Equal(new[] { "first", "third" }, _reports.Select(r => r.Lethal.Marker));
+        Assert.Equal(2, _reports.Select(r => r.KillId).Distinct().Count());
+    }
+
+    [Fact]
+    public void OnlyWhatPreparesOrBeginsAnApplicationAsksForTheNextDelivery()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var callers = dll.GetTypes().Where(t => t.FullName.StartsWith("Volund.Health", StringComparison.Ordinal)).SelectMany(t => t.Methods)
+            .Where(m => m.HasBody && m.Body.Instructions.Any(i => i.Operand is Mono.Cecil.MethodReference { Name: "Next" } r && r.DeclaringType.Name == "DamageDeliveries`2"))
+            .Select(m => m.Name.StartsWith('<') ? m.Name.Substring(1, m.Name.IndexOf('>') - 1) : m.Name).Distinct().OrderBy(n => n, StringComparer.Ordinal);
+        Assert.Equal(new[] { "BeginApply", "DecodeStatus", "Early", "MarkTick", "Submit" }, callers);
+    }
+}
+
 public class LethalMarkerTests
 {
     private static readonly string[] IllFormed = { "\uD800", "\uDC00", "mark\uD800", "\uDC00\uD800", "\uD800mark" };

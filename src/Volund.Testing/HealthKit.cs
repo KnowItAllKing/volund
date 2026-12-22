@@ -8,8 +8,7 @@ namespace Volund.Testing
     /// <summary>Drive one owner-local target through the same ranked rules and payment guard used in game.</summary>
     public sealed class HealthKit
     {
-        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery> _deliveries =
-            new System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery>();
+        private readonly DamageDeliveries<HealthKit,object> _deliveries = new DamageDeliveries<HealthKit,object>();
         private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery> _splitPayments =
             new System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery>();
         private readonly CallbackGuard _guard;
@@ -245,13 +244,17 @@ namespace Volund.Testing
             if (!Ready(this) || credit.HasValue && (!CreditEnabled || !credit.Value.Fits) || !CreditLedger.Fits(skill, 32)) return 0;
             if (_floors.Any) _floors.Minimum(this, Ready);
             if (!Ready(this)) return 0;
-            var delivery = identity == null ? new DamageDelivery() : _deliveries.GetValue(identity, _ => new DamageDelivery());
+            var delivery = identity == null ? new DamageDelivery() : _deliveries.Next(this, identity);
             long player = credit?.PlayerId ?? (statusTick && CreditEnabled ? OwnerLedger.Applier(effect) : attackerPlayerId);
             var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, null, statusTick,
                 CreditEnabled ? skill : "", CreditEnabled ? player : 0);
             if (!direct && attacker != null && players.TryGetValue(attacker, out var named)) attackerFlags.Add(named.Name);
             if (!direct) amount = _rules.Run(DamageStage.BeforeResistance, cause, amount, Ready, delivery);
-            if (!(amount > 0) || !Ready(this) || !delivery.BeginApply()) return 0;
+            if (!(amount > 0) || !Ready(this) || !delivery.BeginApply())
+            {
+                delivery.EndUnbegun();
+                return 0;
+            }
             try
             {
                 if (cause.IsFall)
@@ -321,7 +324,7 @@ namespace Volund.Testing
                 if (!(part >= 0) || float.IsInfinity(part)) throw new ArgumentOutOfRangeException(nameof(offered));
             if (!Ready(this) || credit.HasValue && (!CreditEnabled || !credit.Value.Fits) || !CreditLedger.Fits(skill, 32)) return default;
             if (!(offered.Total > 0)) return offered;
-            var delivery = identity == null ? new DamageDelivery() : _deliveries.GetValue(identity, _ => new DamageDelivery());
+            var delivery = identity == null ? new DamageDelivery() : _deliveries.Get(this, identity);
             var payment = identity == null ? new DamageDelivery() : _splitPayments.GetValue(identity, _ => new DamageDelivery());
             long player = credit?.PlayerId ?? attackerPlayerId;
             var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, null, false,

@@ -184,13 +184,18 @@ namespace Volund.Control
         private int _stages;
         internal bool Applied;
         private bool _beganApply;
-        private bool _settled;
-        internal bool InProgress => _beganApply && !_settled;
+        internal bool Ruling;
+        internal bool Ended { get; private set; }
+        internal bool InProgress => !Ended && (_beganApply || Ruling);
         internal bool BeginApply()
         {
-            if (_beganApply) return false;
+            if (Ended || InProgress) return false;
             _beganApply = true;
             return true;
+        }
+        internal void EndUnbegun()
+        {
+            if (!InProgress) Ended = true;
         }
         internal bool PaymentAccepted;
         private System.Collections.Generic.List<ConsumerAction<bool>> _receipts;
@@ -208,7 +213,7 @@ namespace Volund.Control
 
         internal void Settle(CallbackGuard guard, Action<string> warn)
         {
-            _settled = true;
+            Ended = true;
             var receipts = _receipts;
             _receipts = null;
             if (receipts == null) return;
@@ -279,49 +284,56 @@ namespace Volund.Control
             return after == total ? offered : offered.Scaled(after, total);
         }
 
-        internal float RunSplitTotal(DamageCause cause, DamageSplit offered, Func<object, bool> owned, DamageDelivery delivery) =>
-            Run(DamageStage.BeforeStatusDamage, cause, offered.Total, owned, delivery, offered);
+        internal float RunSplitTotal(DamageCause cause, DamageSplit offered, Func<object, bool> owned, DamageDelivery delivery,
+            DamageDelivery hit = null) =>
+            Run(DamageStage.BeforeStatusDamage, cause, offered.Total, owned, delivery, offered, hit);
 
         internal float Run(DamageStage stage, DamageCause cause, float amount, Func<object, bool> owned, DamageDelivery delivery = null,
-            DamageSplit? offered = null)
+            DamageSplit? offered = null, DamageDelivery hit = null)
         {
             float total = amount;
             if (!owned(cause.Victim)) return 0;
             delivery ??= new DamageDelivery();
             if (!delivery.Enter(stage)) return 0;
             if (_guard.InCallback || _guard.ShutdownPending) return amount;
-            foreach (var entry in Set(stage).Snapshot)
+            hit ??= delivery;
+            hit.Ruling = true;
+            try
             {
-                if (!(amount > 0)) break;
-                var seen = offered.HasValue ? cause.WithSplit(amount == total ? offered.Value : offered.Value.Scaled(amount, total)) : cause;
-                float given = offered.HasValue ? seen.Split.Total : amount;
-                if (!entry.Value.Callback.Call(_guard, seen, given, owned, cause.Victim, out var change, out string error))
-                    return _guard.ShutdownPending && owned(cause.Victim) ? amount : 0;
-                if (error != null) { _warn(entry.Source + ": " + error); continue; }
-                if (!change.Changes || !(change.Remaining >= 0) || float.IsInfinity(change.Remaining) || change.Remaining == given) continue;
-                if (change.Equipment != null)
+                foreach (var entry in Set(stage).Snapshot)
                 {
-                    if (stage == DamageStage.BeforeResistance || change.Remaining >= given ||
-                        change.Equipment.Commit() != ItemResult.Ok) continue;
-                    delivery.Accepted(null);
-                    if (!owned(cause.Victim)) return 0;
-                }
-                if (change.Payment != null)
-                {
-                    if (stage == DamageStage.BeforeResistance || change.Remaining >= given) continue;
-                    bool proceed = change.Payment.Call(_guard, owned, cause.Victim, out bool paid, out error);
-                    if (paid) delivery.Accepted(change.Settlement);
-                    if (!proceed)
+                    if (!(amount > 0)) break;
+                    var seen = offered.HasValue ? cause.WithSplit(amount == total ? offered.Value : offered.Value.Scaled(amount, total)) : cause;
+                    float given = offered.HasValue ? seen.Split.Total : amount;
+                    if (!entry.Value.Callback.Call(_guard, seen, given, owned, cause.Victim, out var change, out string error))
+                        return _guard.ShutdownPending && owned(cause.Victim) ? amount : 0;
+                    if (error != null) { _warn(entry.Source + ": " + error); continue; }
+                    if (!change.Changes || !(change.Remaining >= 0) || float.IsInfinity(change.Remaining) || change.Remaining == given) continue;
+                    if (change.Equipment != null)
                     {
-                        if (!_guard.ShutdownPending || !owned(cause.Victim)) return 0;
-                        return paid ? change.Remaining : amount;
+                        if (stage == DamageStage.BeforeResistance || change.Remaining >= given ||
+                            change.Equipment.Commit() != ItemResult.Ok) continue;
+                        delivery.Accepted(null);
+                        if (!owned(cause.Victim)) return 0;
                     }
-                    if (error != null) _warn(entry.Source + ": " + error);
-                    if (!paid) continue;
+                    if (change.Payment != null)
+                    {
+                        if (stage == DamageStage.BeforeResistance || change.Remaining >= given) continue;
+                        bool proceed = change.Payment.Call(_guard, owned, cause.Victim, out bool paid, out error);
+                        if (paid) delivery.Accepted(change.Settlement);
+                        if (!proceed)
+                        {
+                            if (!_guard.ShutdownPending || !owned(cause.Victim)) return 0;
+                            return paid ? change.Remaining : amount;
+                        }
+                        if (error != null) _warn(entry.Source + ": " + error);
+                        if (!paid) continue;
+                    }
+                    amount = delivery.PaymentAccepted ? Math.Min(amount, change.Remaining) : change.Remaining;
                 }
-                amount = delivery.PaymentAccepted ? Math.Min(amount, change.Remaining) : change.Remaining;
+                return amount;
             }
-            return amount;
+            finally { hit.Ruling = false; }
         }
 
         internal bool HasFallRules => _fall.Count != 0;

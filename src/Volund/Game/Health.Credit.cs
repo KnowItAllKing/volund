@@ -421,7 +421,7 @@ namespace Volund
         {
             try
             {
-                var delivery = Delivery(c, hit);
+                var delivery = Deliveries.Next(c, hit);
                 delivery.StatusTick = true;
                 delivery.TickPlayer = ServiceGate.Run(CreditService, "reading the tick applier",
                     () => Owned(c) && effect ? State(c).Ledger.Applier(NameHash.Call(effect)) : 0L, 0L);

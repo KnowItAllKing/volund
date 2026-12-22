@@ -41,7 +41,7 @@ public class GameCallTests : IDisposable
     /// <summary>The game's ApplyDamage with Volund's steps in it, as the hooks run them.</summary>
     private void ApplyDamage(object hit, Action beforeWrite, Action afterWrite, Action afterRecord)
     {
-        var delivery = _deliveries.Get(_victim, hit);
+        var delivery = _deliveries.Next(_victim, hit);
         if (!delivery.BeginApply()) return;
         try
         {
@@ -94,6 +94,18 @@ public class GameCallTests : IDisposable
         Assert.Equal(afterWrite ? 90 : 95, _health);
         Assert.Equal(new[] { "not applied", "applied" }, _payers);
         Assert.Single(_log);
+    }
+
+    [Fact]
+    public void ALandedHitSentAgainLandsAgainAndEachPaymentIsAnswered()
+    {
+        PayHalf();
+        Assert.True(TryHit(_hit, routed: false));
+        Assert.False(TryHit(_hit, routed: false, beforeWrite: Throws));
+        Assert.True(TryHit(_hit, routed: false));
+        Assert.Equal(90, _health);
+        Assert.Equal(new[] { "applied", "not applied", "applied" }, _payers);
+        Assert.True(StaysOn);
     }
 
     [Theory]

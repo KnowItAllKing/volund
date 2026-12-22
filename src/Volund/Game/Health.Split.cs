@@ -108,7 +108,7 @@ namespace Volund
             float total = offered.Total;
             if (!(total > 0)) return;
             var payment = delivery.SplitPayment ??= new DamageDelivery();
-            float after = Rules.RunSplitTotal(Cause(c, hit, delivery), offered, Ready, payment);
+            float after = Rules.RunSplitTotal(Cause(c, hit, delivery), offered, Ready, payment, delivery);
             if (after == 0 && Ready(c) && payment.PaymentAccepted) payment.Applied = true;
             if (after == total) return;
             boxed = channels;
@@ -129,19 +129,11 @@ namespace Volund
             return effect is SE_Poison poison ? Math.Max(0, Remaining.Get(poison)) : 0;
         }
 
-        private static void SplitReached(Character c, HitData hit)
-        {
-            if (hit != null && Deliveries.TryGet(c, hit, out var delivery) && delivery.SplitPayment != null)
-                delivery.SplitPayment.Applied = true;
-        }
-
-        private static void EndRouted(Character __instance, HitData hit, Exception __exception)
+        private static void EndRouted(Character __instance, HitData hit, DamageDelivery __state, Exception __exception)
         {
             try
             {
-                if (hit == null || !Deliveries.TryGet(__instance, hit, out var delivery) || delivery.SplitPayment == null) return;
-                if (__exception != null) delivery.SplitPayment.Applied = false;
-                delivery.SplitPayment.Settle(Callbacks.Guard, VolundPlugin.Warn);
+                if (hit != null) Deliveries.EndRouted(__instance, hit, __state, __exception != null, Callbacks.Guard, VolundPlugin.Warn);
             }
             catch (Exception e) { HealthBoundary.Fault("settling status damage", e); }
         }

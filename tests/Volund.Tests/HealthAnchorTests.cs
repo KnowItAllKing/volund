@@ -137,10 +137,15 @@ public class HealthAnchorTests
         var end = dll.GetType("Volund.Health").Methods.Single(m => m.Name == "EndRouted");
         var thrown = Assert.Single(end.Parameters, p => p.Name == "__exception");
         Assert.Equal("System.Exception", thrown.ParameterType.FullName);
-        var code = end.Body.Instructions.ToList();
-        int clear = code.FindIndex(i => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference f && f.Name == "Applied" && i.Previous.OpCode == OpCodes.Ldc_I4_0);
-        int settle = code.FindIndex(i => i.Operand is MethodReference m && m.Name == "Settle");
-        Assert.InRange(clear, 0, settle - 1);
+        Assert.Contains(end.Body.Instructions, i => i.Operand is MethodReference { Name: "EndRouted", DeclaringType.Name: "DamageDeliveries`2" });
+
+        var deliveries = new DamageDeliveries<object, object>();
+        object victim = new(), hit = new();
+        var payment = deliveries.Get(victim, hit).SplitPayment = new DamageDelivery { Applied = true };
+        var answers = new List<bool>();
+        payment.Accepted(new ConsumerAction<bool>(answers.Add));
+        deliveries.EndRouted(victim, hit, null, true, new CallbackGuard(_ => { }), _ => { });
+        Assert.Equal(new[] { false }, answers);
     }
 
     [Fact]

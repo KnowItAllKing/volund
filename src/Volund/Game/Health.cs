@@ -129,8 +129,12 @@ namespace Volund
                     finally { routedCredit = previous; }
                 }
                 var apply = Apply.Call;
-                Delivery(target, hit).Marker = Markers.Accept(marker);
-                Delivery(target, hit).Credit = credit;
+                var delivery = Deliveries.Next(target, hit);
+                if (!delivery.InProgress)
+                {
+                    delivery.Marker = Markers.Accept(marker);
+                    delivery.Credit = credit;
+                }
                 outcome = HealthSubmission.Submitted;
                 return HealthBoundary.Submit(Deliveries, target, hit, "Character.ApplyDamage",
                     () => apply(target, hit, false, false, HitData.DamageModifier.Normal));
@@ -317,7 +321,7 @@ namespace Volund
             if (!Installed || hit == null) return true;
             try
             {
-                var delivery = Delivery(__instance, hit);
+                var delivery = Deliveries.Next(__instance, hit);
                 if (!delivery.BeginApply()) return false;
                 __state = delivery;
                 ObserveFloors(__instance);
@@ -366,7 +370,7 @@ namespace Volund
                 ObserveFloors(c);
                 if (!Ready(c)) return false;
             }
-            var delivery = Delivery(c, hit);
+            var delivery = Deliveries.Next(c, hit);
             ref var channels = ref Channels.Ref(hit);
             float original = Total.Call(ref channels);
             if (original > 0)
@@ -397,13 +401,15 @@ namespace Volund
         [ThreadStatic] private static Character routedStatusVictim;
         [ThreadStatic] private static StatusEffect routedEffect;
 
-        private static void DecodeStatus(Character __instance, HitData hit)
+        private static void DecodeStatus(Character __instance, HitData hit, out DamageDelivery __state)
         {
+            __state = null;
             try
             {
+                if (hit != null) __state = Deliveries.BeginRouted(__instance, hit);
                 if (hit != null && ReferenceEquals(routedCredit.Victim, __instance))
                 {
-                    Delivery(__instance, hit).Credit = routedCredit.Credit;
+                    Deliveries.Next(__instance, hit).Credit = routedCredit.Credit;
                     routedCredit = default;
                 }
                 if (!ReferenceEquals(routedStatusVictim, __instance) || hit == null) return;
@@ -466,7 +472,7 @@ namespace Volund
             ServiceGate.Run(ServiceNames.Health, "returning to routed damage", () =>
             {
                 if (!Owned(target)) return false;
-                SplitReached(target, hit);
+                Deliveries.StatusDamageReached(target, hit);
                 return true;
             }, true);
 

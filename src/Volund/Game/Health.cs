@@ -22,7 +22,7 @@ namespace Volund
         Refused,
         /// <summary>The request entered the ordinary game path. When the call answers false, or a heal restored less than
         /// expected, the game's call may have thrown: that costs only this call, and the service stays on. It does not say
-        /// whether the damage landed, so do not send the hit again on the strength of it.</summary>
+        /// whether the damage landed, so do not send the hit again on the strength of it: a repeat is a second hit.</summary>
         Submitted,
         /// <summary>The credit source, marker or hit skill is too long or not valid text. The GUID and name together
         /// (with '/' and '%' counted as three bytes) and the marker each take at most 64 UTF-8 bytes, the skill 32.</summary>

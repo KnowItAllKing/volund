@@ -19,6 +19,7 @@ namespace Volund.Game
     {
         private static readonly Dictionary<Character, Creature> Held = new Dictionary<Character, Creature>();
         private static readonly Dictionary<BaseAI, Creature> ByAI = new Dictionary<BaseAI, Creature>();
+        private static readonly BodySubjects Subjects = new BodySubjects(Callbacks.Guard, VolundPlugin.Warn);
         private static bool _installed;
         private static readonly GameField<Character, Rigidbody> Body = Bind.Field<Character, Rigidbody>(M.Body);
         private static readonly GameField<Character, ZNetView> View = Bind.Field<Character, ZNetView>(M.NView);
@@ -102,7 +103,8 @@ namespace Volund.Game
         /// authority check, a held claim ends with <see cref="MotionEnd.Blocked"/> if one of these conditions persists, the
         /// creature is still owned here and the service is still usable. A true answer does not evaluate claim gates or rule
         /// out a same-source duplicate.</summary>
-        public static bool CanClaim(Character character, Source source) => Resolve(character)?.Subject.CanClaim(source) == true;
+        public static bool CanClaim(Character character, Source source) =>
+            Resolve(character) is Creature creature && (creature.Subject == null || creature.Subject.CanClaim(source));
 
         /// <summary>Measures the owned body without reserving or mutating it.</summary>
         public static bool TryMeasure(Character character, out BodyFrame frame)
@@ -123,9 +125,11 @@ namespace Volund.Game
         {
             var creature = Resolve(character);
             if (creature == null) return null;
-            var lease = creature.Subject.Claim(source, step, ended);
+            var subject = creature.LoadedSubject;
+            var lease = subject.Claim(creature, source, step, ended);
             if (lease == null) return null;
             ReadParameterIds();
+            creature.Subject = subject;
             Held[character] = creature;
             ByAI[creature.AI] = creature;
             return lease;
@@ -194,12 +198,14 @@ namespace Volund.Game
             foreach (var c in Held.Values.ToArray()) c.Subject.Close();
             Held.Clear();
             ByAI.Clear();
+            Subjects.Forget();
         }
 
         private sealed class Creature : IBodyAdapter, IBodyLocomotion
         {
             internal readonly BaseAI AI;
-            internal readonly BodySubject Subject;
+            internal BodySubject Subject;
+            internal BodySubject LoadedSubject => Subject ?? Subjects.For(_character, _view, _zdo);
             private readonly Character _character;
             private readonly Rigidbody _body;
             private readonly ZNetView _view;
@@ -231,7 +237,6 @@ namespace Volund.Game
                 _view = View.Get(character);
                 _zdo = _view == null ? null : ViewData.Call(_view);
                 _animation = M.ZAnim.Resolved == null ? null : Animation.Get(character);
-                Subject = new BodySubject(this, Callbacks.Guard, VolundPlugin.Warn);
             }
 
             private bool Owns => _installed && !Callbacks.Guard.ShutdownPending && _character != null && _body != null &&

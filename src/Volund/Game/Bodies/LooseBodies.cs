@@ -16,6 +16,7 @@ namespace Volund.Game
     public static partial class LooseBodies
     {
         private static readonly Dictionary<ItemDrop, Loose> Held = new Dictionary<ItemDrop, Loose>();
+        private static readonly BodySubjects Subjects = new BodySubjects(Callbacks.Guard, VolundPlugin.Warn);
         private static readonly GameField<ItemDrop, ItemDrop.ItemData> Data = Bind.Field<ItemDrop, ItemDrop.ItemData>(I.Drop);
         private static readonly GameField<ItemDrop.ItemData, int> Count = Bind.Field<ItemDrop.ItemData, int>(I.Stack);
         private static bool _running;
@@ -44,6 +45,7 @@ namespace Volund.Game
             _running = false;
             foreach (var a in Held.Values.ToArray()) a.Subject.Close();
             Held.Clear();
+            Subjects.Forget();
         }
         internal static void FixedStep(float dt)
         {
@@ -126,7 +128,8 @@ namespace Volund.Game
 
         /// <summary>Whether this source may acquire control of the owned drop. A true answer does not evaluate claim gates
         /// or rule out a same-source duplicate.</summary>
-        public static bool CanClaim(ItemDrop item, Source source) => Resolve(item)?.Subject.CanClaim(source) == true;
+        public static bool CanClaim(ItemDrop item, Source source) =>
+            Resolve(item) is Loose a && (a.Subject == null || a.Subject.CanClaim(source));
         /// <summary>Request fixed-step control of the owned drop. Returns null if admission fails. The lease starts dormant:
         /// call Activate on it before expecting fixed-step commands.</summary>
         public static BodyLease Claim(ItemDrop item, Source source, Func<BodyFrame, float, N> step, Action<MotionEnd> ended)
@@ -138,9 +141,12 @@ namespace Volund.Game
             bool observeCharacterOverlaps)
         {
             var a = Resolve(item);
-            var lease = a?.Subject.Claim(source, step, ended);
+            if (a == null) return null;
+            var subject = a.LoadedSubject;
+            var lease = subject.Claim(a, source, step, ended);
             if (lease != null)
             {
+                a.Subject = subject;
                 a.Listen(observeCharacterOverlaps);
                 Held[item] = a;
             }
@@ -211,7 +217,8 @@ namespace Volund.Game
                     c = _listener.Contacts.Dequeue();
                 return c != null;
             }
-            internal readonly BodySubject Subject;
+            internal BodySubject Subject;
+            internal BodySubject LoadedSubject => Subject ?? Subjects.For(_item, _view, _zdo);
             internal Loose(ItemDrop item)
             {
                 _item = item;
@@ -223,7 +230,6 @@ namespace Volund.Game
                 _id = B.Identity.Get(_zdo);
                 _parts = item.GetComponentsInChildren<Collider>().Where(p => p.enabled && !p.isTrigger &&
                     p.attachedRigidbody == _body).ToArray();
-                Subject = new BodySubject(this, Callbacks.Guard, VolundPlugin.Warn);
             }
             internal bool HasShape
             {

@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using Volund.Bodies;
 using Volund.Testing;
 using Xunit;
 
@@ -194,6 +195,96 @@ namespace Volund.Tests
             Assert.Equal(0, kit.Writes);
             Assert.Equal(expected, why);
             Assert.False(lease.IsActive);
+        }
+
+        private static readonly Source First = new Source("consumer", "first"), Second = new Source("consumer", "second", 1);
+        private static readonly Source Gatekeeper = new Source("consumer", "gatekeeper");
+
+        private static BodyLease Claim(BodyKit kit, Source source, Action<MotionEnd> ended = null) =>
+            kit.Claim(source, (frame, dt) => Vector3.UnitX, ended);
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void AGateOutlivesTheLeaseItWasRegisteredThrough(bool loose, bool stackChanges)
+        {
+            var kit = loose ? BodyKit.Loose(null) : new BodyKit();
+            var lease = Claim(kit, First);
+            int asked = 0;
+            var gate = lease.Subject.Gate(Gatekeeper, new[] { Second }, body => { asked++; return "mine"; });
+            Assert.Null(Claim(kit, Second));
+            Assert.Equal(1, asked);
+            lease.Dispose();
+            if (stackChanges) kit.Stack = 2;
+            Assert.Null(Claim(kit, Second));
+            Assert.Equal(2, asked);
+            var again = Claim(kit, First);
+            Assert.Same(lease.Subject, again.Subject);
+            Assert.True(again.Activate());
+            Assert.True(kit.Tick(.02f));
+            Assert.Equal((1, 2), (kit.Writes, asked));
+            again.Dispose();
+            gate.Dispose();
+            Assert.NotNull(Claim(kit, Second));
+            Assert.Equal(2, asked);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ABodyLoadedAgainHasNoGateAndNoLease(bool ticksWhileUnloaded)
+        {
+            var kit = new BodyKit();
+            var ends = new System.Collections.Generic.List<MotionEnd>();
+            var lease = Claim(kit, First, ends.Add);
+            var unloaded = lease.Subject;
+            unloaded.Gate(Gatekeeper, null, body => "mine");
+            kit.Present = false;
+            if (ticksWhileUnloaded) kit.Tick(.02f);
+            Assert.Null(Claim(kit, Second));
+            kit.Present = true;
+            Assert.False(lease.IsActive);
+            Assert.Equal(new[] { MotionEnd.OwnershipLost }, ends);
+            Assert.NotSame(unloaded, kit.Subject);
+            var next = Claim(kit, Second);
+            Assert.NotNull(next);
+            Assert.Same(kit.Subject, next.Subject);
+        }
+
+        [Fact]
+        public void ABodyLoadedAgainInTheStepIsNotWritten()
+        {
+            var kit = new BodyKit();
+            MotionEnd? why = null;
+            var lease = kit.Claim(First, (frame, dt) => { kit.Present = false; kit.Present = true; return Vector3.UnitX; }, reason => why = reason);
+            Assert.True(lease.Activate());
+            Assert.True(kit.Tick(.02f));
+            Assert.Equal((0, MotionEnd.OwnershipLost), (kit.Writes, why));
+            Assert.NotNull(Claim(kit, First));
+        }
+
+        [Fact]
+        public void AGateInAWorldStaysWithTheLoadedBodyOnly()
+        {
+            var world = new NetKit(1);
+            var client = world.Clients[0];
+            var record = world.Spawn("Boar", default, client);
+            Assert.True(world.RunUntilServerHas(record));
+            var lease = Claim(record.Loaded(client).Motion, First);
+            lease.Subject.Gate(Gatekeeper, null, body => "mine");
+            Assert.Null(Claim(record.Loaded(client).Motion, Second));
+            world.Handoff(record, world.Server, client);
+            world.Step(.02f);
+            Assert.False(lease.IsActive);
+            Assert.True(world.RunUntil(() => record.OwnerSeenBy(world.Server) == world.Server.Peer, 2));
+            world.Handoff(record, client, world.Server);
+            Assert.True(world.RunUntil(() => record.OwnerSeenBy(client) == client.Peer, 2));
+            world.Step(.02f);
+            Assert.Null(Claim(record.Loaded(client).Motion, Second));
+            world.Unload(client, record);
+            world.Load(client, record);
+            Assert.NotNull(Claim(record.Loaded(client).Motion, Second));
         }
 
         [Fact]

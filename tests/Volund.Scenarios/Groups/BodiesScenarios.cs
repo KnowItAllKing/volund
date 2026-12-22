@@ -20,6 +20,7 @@ namespace Volund.Scenarios.Groups
         private const string CapturePast = "volund.bodies.capture-past-body";
         private const string WiderClearance = "volund.bodies.wider-clearance";
         private const string ShiftedClearance = "volund.bodies.shifted-clearance";
+        private const string GateOutlivesLease = "volund.bodies.gate-outlives-lease";
         private const string StandingSeam = "volund.bodies.standing-seam";
         private const string DrivePose = "volund.bodies.drive-pose";
         private const string DeckRelease = "volund.bodies.deck-release";
@@ -64,6 +65,8 @@ namespace Volund.Scenarios.Groups
         private const int LandedSteps = 5, ReleasedSteps = 25, LogEvery = 5;
 
         private static readonly Source Driver = new Source("volund.test", "bodies");
+        private static readonly Source Rival = new Source("volund.test", "bodies.rival", 1);
+        private static readonly Source Gatekeeper = new Source("volund.test", "bodies.gatekeeper");
         private static readonly FieldInfo LastAttachBody = AccessTools.Field(typeof(Character), "m_lastAttachBody");
         private static readonly FieldInfo LastAttachPos = AccessTools.Field(typeof(Character), "m_lastAttachPos");
 
@@ -80,6 +83,8 @@ namespace Volund.Scenarios.Groups
             r.HostOnly(WiderClearance, "drops an item and builds a floor beside it");
             r.Scenario(ShiftedClearance, ShiftedClearanceBody, 90f);
             r.HostOnly(ShiftedClearance, "drops an item, builds a floor beside it and removes the floor again");
+            r.Scenario(GateOutlivesLease, GateOutlivesLeaseBody, 90f);
+            r.HostOnly(GateOutlivesLease, "claims a local creature and a dropped item");
             r.Scenario(StandingSeam, StandingSeamBody, 120f);
             r.HostOnly(StandingSeam, "moves the local player between terrain tiles and measures its own standing route");
             r.Scenario(DrivePose, DrivePoseBody, 120f);
@@ -370,6 +375,78 @@ namespace Volund.Scenarios.Groups
                     "control: with the floor gone, the prepared strip over the same ground is certified");
                 ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
             }
+        }
+
+        private static IEnumerator GateOutlivesLeaseBody(TestContext ctx)
+        {
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var ground = ClearSpot(ctx, "creature", 60f, -SpotStep, CreatureHalf);
+                if (ground == null) yield break;
+                Character creature = null;
+                yield return Creatures.Spawn(ctx, Creatures.Boar, ground.Value + Vector3.up * Drop, c => creature = c);
+                if (creature == null) yield break;
+                bool standing = false;
+                yield return Stand(ctx, creature, IsTerrain, "the creature stands on the terrain", ok => standing = ok);
+                if (!standing) yield break;
+                yield return GateAcrossLeases(ctx, scope, "the " + Creatures.Boar,
+                    source => CreatureBodies.Claim(creature, source, (frame, dt) => System.Numerics.Vector3.Zero, null),
+                    source => creature && CreatureBodies.CanClaim(creature, source), null);
+                if (ctx.Failed) yield break;
+
+                var spot = ClearSpot(ctx, "item", 210f, SpotStep, CreatureHalf);
+                if (spot == null) yield break;
+                var item = ctx.SpawnPrefab(Item, spot.Value + Vector3.up * .3f);
+                if (item == null) yield break;
+                FixtureScenery.Track(ctx, item, Item);
+                var drop = item.GetComponent<ItemDrop>();
+                var itemBody = item.GetComponent<Rigidbody>();
+                if (drop == null || itemBody == null) { ctx.Fail($"fixture: the {Item} item has no ItemDrop or rigidbody"); yield break; }
+                bool rested = false;
+                yield return Rest(ctx, itemBody, ok => rested = ok);
+                if (!rested) yield break;
+                int stack = LooseBodies.Stack(drop);
+                yield return GateAcrossLeases(ctx, scope, "the dropped " + Item,
+                    source => LooseBodies.Claim(drop, source, (frame, dt) => System.Numerics.Vector3.Zero, null),
+                    source => drop && LooseBodies.CanClaim(drop, source), () =>
+                    {
+                        drop.SetStack(stack + 1);
+                        ctx.AssertEqual(LooseBodies.Stack(drop), stack + 1, $"fixture: the {Item} stack is changed between the leases");
+                    });
+                ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
+            }
+        }
+
+        private static IEnumerator GateAcrossLeases(TestContext ctx, Scope scope, string what, System.Func<Source, BodyLease> claim,
+            System.Func<Source, bool> free, System.Action between)
+        {
+            yield return Waits.Until(ctx, () => free(Driver), 5f, $"fixture: {what} can be claimed");
+            if (ctx.Failed) yield break;
+            var first = scope.Add("the first lease on " + what, claim(Driver));
+            if (first == null) { ctx.Fail($"fixture: the first claim on {what} was refused"); yield break; }
+            int asked = 0;
+            var gate = scope.Add("the gate on " + what, first.Subject.Gate(Gatekeeper, new[] { Rival }, _ => { asked++; return "kept"; }));
+            ctx.Assert(claim(Rival) == null, $"{what}: with the first lease held, the gate refuses the rival");
+            ctx.AssertEqual(asked, 1, $"{what}: the gate was asked once for the first refused claim");
+            ctx.Assert(first.IsActive, $"{what}: the first lease is still held");
+            first.Dispose();
+            between?.Invoke();
+            yield return Waits.FixedSteps(2);
+            yield return Waits.Until(ctx, () => free(Rival), 5f, $"fixture: {what} is free for the rival, gates aside");
+            if (ctx.Failed) yield break;
+
+            ctx.Assert(claim(Rival) == null, $"{what}: with no lease left, the gate still refuses the rival");
+            ctx.AssertEqual(asked, 2, $"{what}: the gate was asked once for the second refused claim");
+            gate.Dispose();
+            var second = scope.Add("the rival's lease on " + what, claim(Rival));
+            ctx.Assert(second != null, $"{what}: with the gate disposed, the rival is admitted");
+            ctx.AssertEqual(asked, 2, $"{what}: a disposed gate is not asked");
+            if (second == null) yield break;
+            ctx.Assert(ReferenceEquals(first.Subject, second.Subject), $"{what}: both leases are on the same loaded body");
+            ctx.Assert(second.Activate(), $"{what}: the rival's lease is activated");
+            yield return Waits.Until(ctx, () => second.CommandsApplied > 0, 5f, $"{what}: the rival's lease moves the body");
+            second.Dispose();
         }
 
         private static Vector3 Unity(System.Numerics.Vector3 v) => new Vector3(v.X, v.Y, v.Z);

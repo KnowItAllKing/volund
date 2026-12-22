@@ -214,11 +214,8 @@ namespace Volund
                 B.Stack.Set((D)item, count);
                 if (count == 0) _publish.Remove((D)item);
             }
-            internal override IEnumerable<object> Candidates(object item)
-            {
-                var matches = Matches(_bag,(D)item).ToArray();
-                return CustomFinder() ? Confirmed(_bag,(D)item,matches) : matches;
-            }
+            internal override IEnumerable<object> Candidates(object item, RuleAnswer named) =>
+                Search(_bag,(D)item,Matches(_bag,(D)item).ToArray(),CustomFinder()).InOrder(named);
             internal override int Room(object target) => Space((D)target);
             internal override object PrepareReturn(object template, object freed)
             {
@@ -617,11 +614,8 @@ namespace Volund
                 B.World.Get(i) == B.World.Get(source) && B.Name.Get(B.Shared.Get(i)) == name && B.SameType.Call(i,source));
         }
         private static bool CustomFinder() => Harmony.GetPatchInfo((MethodInfo)I.FreeStack.Resolved)?.Owners.Count > 0;
-        private static D[] Confirmed(Inventory bag,D source,D[] candidates)
-        {
-            var found = B.Find.Call(bag,B.Name.Get(B.Shared.Get(source)),B.Quality.Get(source),B.World.Get(source));
-            return found != null && Array.IndexOf(candidates,found) >= 0 ? new[]{found} : Array.Empty<D>();
-        }
+        private static StackSearch<D> Search(Inventory bag,D source,D[] matches,bool patched) => new StackSearch<D>(matches,
+            patched ? () => B.Find.Call(bag,B.Name.Get(B.Shared.Get(source)),B.Quality.Get(source),B.World.Get(source)) : (Func<D>)null);
 
         private static PickupPlan<D> Plan(Inventory bag,D source,int count,Vector2i? requested,bool everyCell,out Vector2i cell)
         {
@@ -632,15 +626,14 @@ namespace Volund
                 string name = B.Name.Get(B.Shared.Get(source));
                 if (!B.List.Call(bag).Any(target => B.Name.Get(B.Shared.Get(target)) == name && Managed(target))) return null;
             }
-            D[] candidates;
+            StackSearch<D> search;
             int cells;
             bool custom = CustomFinder();
             var slot = B.Slot.Call;
             var topFirst = B.TopFirst.Call;
             try
             {
-                candidates = Matches(bag,source).ToArray();
-                if (custom) candidates = Confirmed(bag,source,candidates);
+                search = Search(bag,source,Matches(bag,source).ToArray(),custom);
                 cell = requested ?? slot(bag,topFirst(bag,source));
                 cells = everyCell ? B.Empty.Call(bag) : 1;
             }
@@ -650,7 +643,7 @@ namespace Volund
                 return PickupPlan<D>.Refused;
             }
             long emptyRoom = PickupPlan<D>.EmptyRoom(ValidCell(bag,cell,null),cells,B.Max.Get(B.Shared.Get(source)));
-            return new PickupPlan<D>(count,candidates,Space,target => Session.Allow(B.Custom.Get(source),B.Custom.Get(target),1),emptyRoom);
+            return new PickupPlan<D>(count,search,Space,target => Session.Allow(B.Custom.Get(source),B.Custom.Get(target),1),emptyRoom);
         }
         private static void CanAdd(Inventory __instance,D item,int stack,ref bool __result)
         {

@@ -190,7 +190,7 @@ namespace Volund
         internal abstract void Changed();
         internal virtual Action Listeners => null;
         internal virtual void AfterChanged() { }
-        internal abstract IEnumerable<object> Candidates(object source);
+        internal abstract IEnumerable<object> Candidates(object source, RuleAnswer named);
         internal abstract int Room(object target);
         internal abstract object PrepareReturn(object template, object freed);
         internal abstract void Insert(object prepared);
@@ -428,7 +428,9 @@ namespace Volund
             if (returnTemplate != null)
             {
                 if (returnTemplate.Schema.Session != this || !returnTemplate.Schema.Active) return ItemResult.Unusable;
-                foreach (var target in returnTemplate.RequireOwnSlot ? Enumerable.Empty<object>() : first.Bag.Candidates(returnTemplate.Template))
+                var answer = new RuleAnswer();
+                foreach (var target in returnTemplate.RequireOwnSlot ? Enumerable.Empty<object>() :
+                    first.Bag.Candidates(returnTemplate.Template,answer))
                 {
                     bool source = target == second?.Item;
                     if (source && consume == second.Count || first.Bag.Room(target) + (source ? consume : 0) < 1) continue;
@@ -445,7 +447,8 @@ namespace Volund
                         var extras = source ? secondExtra : firstExtra;
                         if (extras != null) foreach (var pair in extras) Publish(projected,pair.Key,pair.Value);
                     }
-                    if (!Allow(first.Bag.Data(returnTemplate.Template),projected,1)) continue;
+                    answer.Refused = !Allow(first.Bag.Data(returnTemplate.Template),projected,1);
+                    if (answer.Refused) continue;
                     mergeData = data;
                     mergeRevision = revision;
                     mergeTarget = target;

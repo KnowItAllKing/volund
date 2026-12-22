@@ -3,20 +3,54 @@ using System.Collections.Generic;
 
 namespace Volund
 {
+    internal sealed class RuleAnswer
+    {
+        internal bool Refused;
+    }
+
+    internal sealed class StackSearch<T> where T : class
+    {
+        private readonly IReadOnlyList<T> _matches;
+        private readonly bool _patched;
+        private readonly T _named;
+
+        internal StackSearch(IReadOnlyList<T> matches, Func<T> patchedSearch = null)
+        {
+            _matches = matches;
+            _patched = patchedSearch != null;
+            var named = patchedSearch?.Invoke();
+            foreach (var match in matches) if (ReferenceEquals(match,named)) _named = match;
+        }
+
+        internal IEnumerable<T> InOrder(RuleAnswer named)
+        {
+            if (_patched)
+            {
+                if (_named == null) yield break;
+                yield return _named;
+                if (!named.Refused) yield break;
+            }
+            foreach (var match in _matches) if (!ReferenceEquals(match,_named)) yield return match;
+        }
+    }
+
     internal sealed class PickupPlan<T> where T : class
     {
         private readonly Queue<(T Target,int Units)> _allocations = new Queue<(T,int)>();
         private T _current;
         private int _left;
         internal bool Fits { get; private set; }
-        internal static readonly PickupPlan<T> Refused = new PickupPlan<T>(1,Array.Empty<T>(),null,null,0);
+        internal static readonly PickupPlan<T> Refused = new PickupPlan<T>(1,new StackSearch<T>(Array.Empty<T>()),null,null,0);
 
-        internal PickupPlan(int count, IEnumerable<T> candidates, Func<T,int> space, Func<T,bool> accepts, long emptyRoom)
+        internal PickupPlan(int count, StackSearch<T> search, Func<T,int> space, Func<T,bool> accepts, long emptyRoom)
         {
-            foreach (var candidate in candidates)
+            var answer = new RuleAnswer();
+            foreach (var candidate in search.InOrder(answer))
             {
                 int units = Math.Min(count,space(candidate));
-                if (units <= 0 || !accepts(candidate)) continue;
+                if (units <= 0) continue;
+                answer.Refused = !accepts(candidate);
+                if (answer.Refused) continue;
                 _allocations.Enqueue((candidate,units));
                 count -= units;
                 if (count == 0) break;

@@ -508,7 +508,7 @@ public class GameCallTests : IDisposable
 
     [Theory]
     [InlineData("Plan", "Matches", "Forgive")]
-    [InlineData("Plan", "Confirmed", "Forgive")]
+    [InlineData("Plan", "Search", "Forgive")]
     [InlineData("CanAdd", "Plan", "Fault")]
     [InlineData("BeginAddition", "Plan", "Fault")]
     public void NothingThrownWhileAPickupIsPlannedReachesTheGame(string method, string call, string handled)
@@ -629,6 +629,19 @@ public class GameCallTests : IDisposable
         var empty = Assert.Single(body.Instructions, i => i.Operand is FieldReference { Name: "Empty", DeclaringType.Name: "ItemBindings" });
         Assert.InRange(empty.Offset, handler.TryStart.Offset, handler.TryEnd.Offset);
         Assert.Contains(body.Instructions, i => i.Operand is MethodReference { Name: "EmptyRoom" });
+    }
+
+    [Fact]
+    public void APickupAndAReturnedUnitUseTheSharedStackSearch()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var items = dll.GetType("Volund.Items");
+        var candidates = dll.GetType("Volund.Items/Bag").Methods.Single(m => m.Name == "Candidates");
+        foreach (var method in new[] { items.Methods.Single(m => m.Name == "Plan"), candidates })
+            Assert.Single(method.Body.Instructions, i => i.Operand is MethodReference { Name: "Search", DeclaringType.Name: "Items" });
+        Assert.Contains(candidates.Body.Instructions, i => i.Operand is MethodReference { Name: "InOrder" });
+        Assert.Contains(HitHooks.Closures(items.Methods.Single(m => m.Name == "Search")), m => m.Body.Instructions.Any(i =>
+            i.Operand is FieldReference { Name: "Find", DeclaringType.Name: "ItemBindings" }));
     }
 
     [Fact]

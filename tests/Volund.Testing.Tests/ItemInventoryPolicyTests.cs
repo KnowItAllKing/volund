@@ -44,7 +44,7 @@ namespace Volund.Testing.Tests
         private const string Key = "volund.item/test/r";
 
         private static PickupPlan<ItemsKit.Stack> Plan(ItemsKit kit, ItemsKit.Inventory bag, ItemsKit.Stack source, int count, int cells) =>
-            new PickupPlan<ItemsKit.Stack>(count,bag.Stacks,s => s.Limit - s.Count,s => kit.Session.Allow(source.CustomData,s.CustomData,1),
+            new PickupPlan<ItemsKit.Stack>(count,new StackSearch<ItemsKit.Stack>(bag.Stacks),s => s.Limit - s.Count,s => kit.Session.Allow(source.CustomData,s.CustomData,1),
                 PickupPlan<ItemsKit.Stack>.EmptyRoom(cells > 0,cells,source.Limit));
 
         [Theory]
@@ -124,7 +124,7 @@ namespace Volund.Testing.Tests
         [Fact]
         public void ARaisedStackSizeNearTheLargestNumberStillHasRoom()
         {
-            var plan = new PickupPlan<object>(int.MaxValue,Array.Empty<object>(),null,null,PickupPlan<object>.EmptyRoom(true,5,int.MaxValue - 1));
+            var plan = new PickupPlan<object>(int.MaxValue,new StackSearch<object>(Array.Empty<object>()),null,null,PickupPlan<object>.EmptyRoom(true,5,int.MaxValue - 1));
             Assert.True(plan.Fits);
         }
 
@@ -357,6 +357,76 @@ namespace Volund.Testing.Tests
             if (recorded) data[Key] = "1:value";
             Assert.True(kit.Session.MaySplit(data,stack,leaving));
             Assert.Equal(0,asked);
+        }
+
+        private static (ItemsKit Kit, ItemsKit.Inventory Bag, ItemRecord Schema, List<string> Asked) Searched(string named, string accepted)
+        {
+            var kit = new ItemsKit();
+            var asked = new List<string>();
+            kit.Session.Register(new Source("test","r"),1,out var schema,merge:(_,to) => { asked.Add(to); return accepted.Contains(to); });
+            var bag = kit.Bag(5);
+            foreach (var (value, count) in new[] { ("a",48),("b",45),("c",49) })
+                bag.Add(count).CustomData[Key] = "1:" + value;
+            var elsewhere = kit.Bag(1).Add(1);
+            bag.PatchedSearch = _ => named == "elsewhere" ? elsewhere : bag.Stacks.Take(3).FirstOrDefault(s => s.CustomData[Key] == "1:" + named);
+            return (kit,bag,schema,asked);
+        }
+
+        private static int[] Counts(ItemsKit.Inventory bag) => bag.Stacks.Select(s => s.Count).ToArray();
+
+        [Theory]
+        [InlineData("b","abc","b",new[] { 48,50,49,1 })]
+        [InlineData("b","ac","b,a,c",new[] { 50,45,50,3 })]
+        [InlineData("b","c","b,a,c",new[] { 48,45,50,5 })]
+        [InlineData("b","","b,a,c",new[] { 48,45,49,6 })]
+        [InlineData("c","ab","c,a,b",new[] { 50,49,49 })]
+        [InlineData("none","abc","",new[] { 48,45,49,6 })]
+        [InlineData("elsewhere","abc","",new[] { 48,45,49,6 })]
+        public void TheStackAnotherModsSearchNamesComesFirst(string named, string accepted, string order, int[] counts)
+        {
+            var (kit,bag,_,asked) = Searched(named,accepted);
+            var ground = kit.Bag(1).Add(6);
+            Assert.True(bag.Pickup(ground));
+            Assert.Equal(order,string.Join(",",asked));
+            Assert.Equal(counts,Counts(bag));
+        }
+
+        [Fact]
+        public void AFullStackNamedByAnotherModsSearchGivesANewCell()
+        {
+            var (kit,bag,_,asked) = Searched("c","abc");
+            bag.Stacks[2].Limit = 49;
+            Assert.True(bag.Pickup(kit.Bag(1).Add(1)));
+            Assert.Empty(asked);
+            Assert.Equal(new[] { 48,45,49,1 },Counts(bag));
+        }
+
+        [Fact]
+        public void WithoutAnotherModsSearchEachStackIsTriedInTheBagsOrder()
+        {
+            var (kit,bag,_,asked) = Searched("c","bc");
+            bag.PatchedSearch = null;
+            Assert.True(bag.Pickup(kit.Bag(1).Add(6)));
+            Assert.Equal(new[] { "a","b","c" },asked);
+            Assert.Equal(new[] { 48,50,50 },Counts(bag));
+        }
+
+        [Theory]
+        [InlineData("b","abc","b",new[] { 48,46,49,1 })]
+        [InlineData("b","c","b,a,c",new[] { 48,45,50,1 })]
+        [InlineData("b","","b,a,c",new[] { 48,45,49,1,1 })]
+        [InlineData("none","abc","",new[] { 48,45,49,1,1 })]
+        [InlineData("elsewhere","abc","",new[] { 48,45,49,1,1 })]
+        public void AReturnedUnitTriesTheNamedStackFirst(string named, string accepted, string order, int[] counts)
+        {
+            var (kit,bag,schema,asked) = Searched(named,accepted);
+            var blade = bag.Add(1);
+            blade.Kind = "blade";
+            bag.Capture(schema,blade,out var edited);
+            bag.PrepareReturn(schema,kit.Bag(1).Add(1),null,out var returned);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),edited,"value",returnTemplate:returned));
+            Assert.Equal(order,string.Join(",",asked));
+            Assert.Equal(counts,Counts(bag));
         }
 
         [Fact]

@@ -16,7 +16,8 @@ namespace Volund.Testing
         /// invalid owner or a null or blank prefix, or one containing a space. Unlike the game, it accepts a registration while
         /// records are stopped.</summary>
         public IDisposable ProtectWorldKeys(Source owner, string prefix) => protectedKeys.Protect(owner, prefix);
-        /// <summary>Model the server's decision on a set or remove received from this endpoint.</summary>
+        /// <summary>Model the server's decision on a set or remove received from this endpoint. The kit compares the key's
+        /// text only: it does not read a number or a comma list as one of the game's modifiers.</summary>
         public bool ChangeWorldKey(string key, bool set)
         {
             if (!Connected || !kit.Server.protectedKeys.Allows(key, this != kit.Server)) return false;

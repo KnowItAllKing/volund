@@ -31,7 +31,8 @@ namespace Volund
     public static class WorldKeys
     {
         /// <summary>Protect a prefix until the registration is disposed. Register on the server, on the game thread: the
-        /// server's registrations decide which incoming key changes it refuses. Throws
+        /// server's registrations decide which incoming key changes it refuses. An incoming key that the game reads as one
+        /// of its own modifiers, by name, by number or as a comma list, is judged by that modifier's name too. Throws
         /// <see cref="ServiceUnavailableException"/> while server records is unusable, and <see cref="ArgumentException"/>
         /// for an invalid owner or a null or blank prefix, or one containing a space.
         /// Prefixes and incoming keys are lower-cased with the game thread's current culture each time; use prefixes of ASCII
@@ -49,7 +50,7 @@ namespace Volund.Game
     internal sealed partial class RecordService : IRecordEndpoint, IRecordVehicles
     {
         internal static RecordService Current { get; private set; } = new RecordService();
-        internal readonly ProtectedKeys Keys = new ProtectedKeys();
+        internal readonly ProtectedKeys Keys = new ProtectedKeys(ModifierName);
         private readonly List<RecordScope> scopes = new List<RecordScope>();
         private readonly VehicleVisibility<ZDOID, ZDO> visibility = new VehicleVisibility<ZDOID, ZDO>(zdo => Id.Get(zdo));
         private HashSet<ZDOID> privateIds => visibility.Ids;
@@ -152,6 +153,7 @@ namespace Volund.Game
             if (!Api.IsUsable(ServiceNames.PeerChannel)) throw new InvalidOperationException("Records require peer-channel.");
             var s = Current;
             ResolveFilters();
+            _ = KeyValue.Call;
             sectorIndex = Bind.Constructor<uint, ZoneSystem.SectorIndex>(D.SectorIndex);
             s.vehicleHash = Hash.Call(VehicleName);
             s.destroyHash = Hash.Call("DestroyZDO");

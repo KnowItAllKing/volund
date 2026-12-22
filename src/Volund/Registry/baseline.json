@@ -4050,6 +4050,17 @@
         "field ZoneSystem.SectorZero"
       ]
     },
+    "records.key-value": {
+      "hash": "f01375ec8871500103271fb8ac5f720e69a08cfd0ac9b8e11d75f47a3586bbd4",
+      "instructions": 37,
+      "references": [
+        "call System.Enum.TryParse<GlobalKeys>(string, bool, ref !!0)",
+        "call string.IndexOf(char)",
+        "call string.Substring(int)",
+        "call string.Substring(int, int)",
+        "call string.ToLower()"
+      ]
+    },
     "records.local-player-id": {
       "hash": "076349238b2e74840fc50b119c6e1c6e85edf518d7c121fe8dc44b7f4aefa9be",
       "instructions": 15,

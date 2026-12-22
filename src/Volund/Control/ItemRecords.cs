@@ -253,7 +253,8 @@ namespace Volund
         /// of a larger stack asks it for that unit: when it refuses, the stand stays empty and the stack keeps the unit. Without a split callback, splits are allowed.
         /// Equip receives the payload and a slot: the game passes <c>equip</c>, the kit the slot the test names. Returning
         /// false from equip vetoes the attempt. A callback that throws vetoes too. Callbacks can run more than once per
-        /// operation. An item keeps a record whose schema is not registered, but that schema's callbacks and upgrade policy
+        /// operation. A merge, split or equip callback only decides: it must not change an item, a bag, a drop or a stand. Merge and
+        /// split are not asked about a record of another version: equal ones merge, and units leave the stack. An item keeps a record whose schema is not registered, but that schema's callbacks and upgrade policy
         /// are not asked, and an upgrade keeps companion keys only for records whose schema is registered.</summary>
         public ItemResult Register(Source source, int version, out ItemRecord schema, Func<string,string,bool> merge = null,
             Func<string,int,bool> split = null, Func<string,string,bool> equip = null, Action<ItemEvent> events = null, string[] ownedKeys = null, UpgradePolicy upgrade = UpgradePolicy.Carry)

@@ -63,7 +63,7 @@ Rules for every run:
    - No Volund warning or error.
 
 9. **`items.ground-merge`** (`SP`, host only)
-   - Two equal `Coal` drops of one unit lie side by side, and the row calls the game's private `ItemDrop.AutoStackItems` on one of them, because it cannot load the 200 drops that make the game do so. The row's merge rule counts its calls.
+   - Two equal `Coal` drops of one unit lie side by side, and the row calls the game's private `ItemDrop.AutoStackItems` on one of them, because the game does so only with more than 200 drops loaded, which a row cannot arrange. The row's merge rule counts its calls.
    - Control: two drops without a record become one of two units, and the rule is not asked, although it would refuse.
    - Two drops with equal records: a rule that refuses leaves both, each with one unit and its record; a rule that accepts makes them one of two units with the record. The rule is asked once each time.
    - No Volund warning or error.
@@ -82,7 +82,7 @@ Rules for every run:
 
 ## The smallest set before release
 
-For 0.7.0, every runnable row in this set must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
+A row added after 0.7.0 must pass on the library of the release that adds it. For 0.7.0, every runnable row that the set had then must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
 
 | Service | Scenarios |
 |---|---|

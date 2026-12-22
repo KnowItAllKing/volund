@@ -93,7 +93,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Items | `items.foreign-throw`, `items.batch-room`, `items.ground-merge`, `items.stand-split`, `items.patched-search` |
 | Owner requests | `owner-request.local`, `server.owner-request.unloaded` |
 | Server records | `records.local`, `records.local.unregistered`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
-| Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
+| Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `holds.local.pause`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
 | Driven creatures, loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam`, `bodies.drive-pose`, `bodies.deck-release` |
 | Player holds | `player.knockback`, `player.melee-reach` |
 | Motion | `player.drive-release` |

@@ -46,6 +46,7 @@ namespace Volund.Scenarios.Groups
         {
             Host(r, "rebuild", ctx => Rebuild(ctx, false), 180f);
             Host(r, "expiry", Expiry);
+            Host(r, "pause", Pause);
             Host(r, "save-load", ctx => ReloadHost(ctx, false), 180f);
             Host(r, "sleep", Sleep);
             r.Explicit(Local + "pause-locomotion", PauseGaps, PauseLocomotion);
@@ -754,6 +755,47 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(Note(fixture.Data) == null, "raw note absent one frame after the deadline, before Serialize");
             ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "no observation after expiry");
             ctx.AssertEqual(OtherByteArrays(fixture.Data), baseline, "no library byte-array field left besides the removed note");
+        }
+
+        private static IEnumerator Pause(TestContext ctx)
+        {
+            const double seconds = 6;
+            const float pausedSeconds = 14f;
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            var problems = LogCapture.VolundProblems(scope);
+            Fixture fixture = null;
+            yield return Spawn(ctx, found => fixture = found);
+            if (fixture == null) yield break;
+            var trace = Watch(scope, fixture);
+            trace.Request(seconds);
+            yield return Committed(ctx, trace);
+            if (ctx.Failed) yield break;
+            yield return Waits.Until(ctx, () => trace.Writes.Count != 0 && trace.Writes.Last().World - trace.Writes[0].World >= 1, 4,
+                "the hold wrote for a second");
+            if (ctx.Failed) yield break;
+
+            scope.Undo("unpause the game", ValheimGame.Unpause);
+            ValheimGame.Pause();
+            yield return Waits.Until(ctx, () => ValheimGame.IsPaused() && Time.timeScale == 0f, 5, "the game is paused");
+            if (ctx.Failed) yield break;
+            int writes = trace.Writes.Count;
+            double? world = Observe.WorldTime;
+            ctx.Assert(world < trace.Deadline && !trace.Finished, "the pause began before the deadline, with the hold alive");
+            yield return Waits.Never(ctx, () => !ValheimGame.IsPaused() || trace.Outcomes.Count != 1 || trace.Writes.Count != writes ||
+                Observe.WorldTime != world, pausedSeconds, "no ending, no write and no world time while the game is paused");
+            ctx.Log($"after the pause: {trace.Outcomes.Count} outcomes, {trace.Writes.Count - writes} new writes, world time {world:R} then {Observe.WorldTime:R}");
+            if (ctx.Failed) yield break;
+
+            ValheimGame.Unpause();
+            yield return Waits.Until(ctx, () => trace.Writes.Count > writes, 2, "the hold writes again after the pause");
+            yield return Waits.Until(ctx, () => trace.Finished, (float)seconds + 2, "the hold ended after the pause");
+            if (ctx.Failed) yield break;
+            yield return Waits.Never(ctx, () => trace.Outcomes.Count != 2, 3, "no outcome after the ending");
+            EndedAtDeadline(ctx, trace);
+            LastWrite(ctx, trace, trace.Deadline);
+            ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
         }
 
         private static readonly Source OutageSource = new Source("volund.test", "hold-outage");

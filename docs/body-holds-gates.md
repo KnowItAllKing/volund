@@ -195,6 +195,15 @@ These need a second account and cannot run today. Synchronize the machines' cloc
     - Probes and waits are bounded and reported as in `server.holds.relog-slots`; for the control the bound is the earliest of the remaining three deadlines.
     - The ragdoll, any tombstone and the death pin are removed and skills restored.
 
+## A paused game in single player
+
+27. **`holds.local.pause`**
+    - Request a 6 s hold on a creature. Once it is `Committed` and has written for a second, pause the game with `Game.Pause()` and wait until `Game.IsPaused()` is true and `Time.timeScale` is 0. The game pauses only while no other player is connected.
+    - Keep it paused for 14 s of real time, longer than the hold's time left plus twice `ConfirmSeconds`. In that time there is no `Ended` and no write, and `ZNet.instance.GetTimeSeconds()` does not change.
+    - Unpause. The hold writes again, and its last write is within one fixed step of the deadline.
+    - `outcome` runs once more with `Ended` and `Reason == "Deadline reached"`, with the deadline from `Committed`. There is one debit and no refund.
+    - Volund logs no warning and no error. The game is unpaused on every way out.
+
 ## Summary
 
 | Scenario | Side | In the smallest set before release |
@@ -203,6 +212,7 @@ These need a second account and cannot run today. Synchronize the machines' cloc
 | `holds.local.expiry` | single player or host | yes |
 | `holds.local.save-load` | single player or host | yes |
 | `holds.local.sleep` | single player or host | no |
+| `holds.local.pause` | single player | yes |
 | `server.holds.rebuild-alive` | one client on a dedicated server | yes |
 | `server.holds.from-server` | one client on a dedicated server | yes |
 | `server.holds.relog-payer` | one client on a dedicated server | no |

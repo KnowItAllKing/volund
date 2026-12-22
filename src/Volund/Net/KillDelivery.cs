@@ -356,14 +356,17 @@ namespace Volund.Net
             for (int i = retries.Count; i > 0; i--)
             {
                 var r = retries.Dequeue();
-                if (r.Until <= world.Now || r.Kill.Sent.Contains(r.Peer)) continue;
+                if (r.Kill.Sent.Contains(r.Peer)) continue;
                 var result = destinations.TryGetValue(r.Player, out var only) && only == r.Peer
                     ? notice.ToPeer(r.Peer, r.Bytes) : SendResult.NotConnected;
                 if (result == SendResult.NotConnected)
                 {
                     if (r.HoldUntil > world.Now) Hold((r.Player, r.Bytes, r.HoldUntil, r.Kill));
                 }
-                else if (result == SendResult.RateLimited) retries.Enqueue(r);
+                else if (result == SendResult.RateLimited)
+                {
+                    if (r.Until > world.Now) retries.Enqueue(r);
+                }
                 else if (result == SendResult.Sent || result == SendResult.Queued) r.Kill.Sent.Add(r.Peer);
             }
         }

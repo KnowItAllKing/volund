@@ -316,6 +316,55 @@ public class KillNoticeHoldTests
         Assert.Equal((0, 0), (server.Delivery.PendingNotices, server.Delivery.HeldNotices));
     }
 
+    [Theory]
+    [InlineData("closed")]
+    [InlineData("room")]
+    [InlineData("full")]
+    public void ARetryIsTriedOnceMoreWhenItsTimeIsUp(string socket)
+    {
+        var server = new ClosingServer();
+        server.Join(2, ClosingServer.Player);
+        server.Queue = 8192;
+        server.Kill(ClosingServer.Player);
+        server.Steps(3);
+        server.Steps(4, 1);
+        Assert.Equal((1, 0), (server.Delivery.PendingNotices, server.Delivery.HeldNotices));
+
+        if (socket == "closed") server.Closed.Add(2);
+        if (socket != "full") server.Queue = 0;
+        server.Step(1.5);
+        Assert.Equal((0, socket == "closed" ? 1 : 0), (server.Delivery.PendingNotices, server.Delivery.HeldNotices));
+        Assert.Equal(socket == "room" ? new[] { 2L } : new long[0], server.Notices);
+        if (socket != "closed") return;
+
+        server.Steps(53, 1);
+        Assert.Equal(1, server.Delivery.HeldNotices);
+        server.Peers.Disconnect(2);
+        server.Characters.Remove(2);
+        server.Join(3, ClosingServer.Player);
+        server.Steps(1, 1);
+        Assert.Equal(new[] { 3L }, server.Notices);
+        server.Steps(3, 1);
+        Assert.Equal((0, 0, 1), (server.Delivery.PendingNotices, server.Delivery.HeldNotices, server.Notices.Count));
+    }
+
+    [Fact]
+    public void ARetryThatEndsOnAClosedConnectionKeepsItsHoldTime()
+    {
+        var server = new ClosingServer();
+        server.Join(2, ClosingServer.Player);
+        server.Queue = 8192;
+        server.Kill(ClosingServer.Player);
+        server.Steps(3);
+        server.Closed.Add(2);
+        server.Queue = 0;
+        server.Step(5.5);
+        server.Steps(54, 1);
+        Assert.Equal(1, server.Delivery.HeldNotices);
+        server.Steps(1, 1);
+        Assert.Equal(0, server.Delivery.HeldNotices);
+    }
+
     [Fact]
     public void AClosedConnectionDoesNotHoldUpOrDuplicateTheOtherHeldNotices()
     {

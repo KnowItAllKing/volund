@@ -5,8 +5,11 @@ namespace Volund.Net
 {
     internal sealed class PeerTable<TPeer, TConnection> where TConnection : class
     {
+        private const double RelinkSeconds = 1;
         private readonly Dictionary<long, TConnection> connected = new Dictionary<long, TConnection>();
         private readonly List<long> departed = new List<long>();
+        private readonly Dictionary<TConnection, double> unlinkedAt = new Dictionary<TConnection, double>();
+        private readonly List<TConnection> released = new List<TConnection>();
         private readonly Func<TPeer, bool> ready;
         private readonly Func<TConnection, bool> open;
         private readonly Func<TPeer, long> numberOf;
@@ -34,7 +37,11 @@ namespace Volund.Net
 
         internal bool IsReadyAndOpen(TPeer peer) => ready(peer) && open(connectionOf(peer));
 
-        internal void Clear() => connected.Clear();
+        internal void Clear()
+        {
+            connected.Clear();
+            unlinkedAt.Clear();
+        }
 
         internal void Reconcile(List<TPeer> list, bool isServer, PeerProtocol protocol)
         {
@@ -48,19 +55,38 @@ namespace Volund.Net
             }
             foreach (long peer in departed)
             {
-                connected.Remove(peer);
+                connected.Remove(peer, out var connection);
+                if (Lists(list, connection)) unlinkedAt[connection] = protocol.Now;
                 protocol.Disconnect(peer);
             }
+            if (unlinkedAt.Count != 0) ReleaseWaiting(list, protocol.Now);
             foreach (var peer in list)
             {
                 if (!ready(peer)) continue;
                 long number = numberOf(peer);
-                if ((!isServer && number != protocol.Server) || connected.ContainsKey(number) || !protocol.Admits(number)) continue;
                 var connection = connectionOf(peer);
+                if ((!isServer && number != protocol.Server) || connected.ContainsKey(number) || unlinkedAt.ContainsKey(connection) ||
+                    !protocol.Admits(number)) continue;
                 connected.Add(number, connection);
                 register(number, connection);
                 protocol.Connect(number);
             }
+        }
+
+        private bool Lists(List<TPeer> list, TConnection connection)
+        {
+            foreach (var peer in list)
+                if (ReferenceEquals(connectionOf(peer), connection)) return true;
+            return false;
+        }
+
+        private void ReleaseWaiting(List<TPeer> list, double now)
+        {
+            released.Clear();
+            foreach (var pair in unlinkedAt)
+                if (pair.Value <= now - RelinkSeconds || !Lists(list, pair.Key)) released.Add(pair.Key);
+            foreach (var connection in released) unlinkedAt.Remove(connection);
+            released.Clear();
         }
     }
 }

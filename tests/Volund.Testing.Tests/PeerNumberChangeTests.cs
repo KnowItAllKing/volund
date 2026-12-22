@@ -5,7 +5,7 @@ namespace Volund.Tests;
 
 public class PeerNumberChangeTests
 {
-    private const long Host = 1, A = 2, B = 3, A2 = 4;
+    private const long Host = 1, A = 2, B = 3, A2 = 4, A3 = 5;
     private static readonly Source Probe = new("example.peers", "renumber");
     private static readonly string[] Kinds = { "Hello", "Ack", "Data", "Relay", "Delivered", "Ask", "Answer", "Joined", "Left" };
 
@@ -13,12 +13,14 @@ public class PeerNumberChangeTests
     {
         private readonly Func<long, byte[], bool> send;
         private readonly Func<long, int> queued;
-        internal Transport(Func<long, byte[], bool> send, Func<long, int> queued = null)
+        private readonly Func<double> now;
+        internal Transport(Func<double> now, Func<long, byte[], bool> send, Func<long, int> queued = null)
         {
+            this.now = now;
             this.send = send;
             this.queued = queued ?? (_ => 0);
         }
-        public double Now => 0;
+        public double Now => now();
         public bool Available => true;
         public bool Transmit(long peer, byte[] frame) => send(peer, frame);
         public bool Admin(long peer) => false;
@@ -40,6 +42,8 @@ public class PeerNumberChangeTests
         internal Wire Wire;
     }
 
+    private double now;
+    private int accepted;
     private readonly List<string> log = new();
     private readonly Queue<Action> pending = new();
     private readonly PeerProtocol server, a, b;
@@ -50,7 +54,7 @@ public class PeerNumberChangeTests
     public PeerNumberChangeTests()
     {
         peers = new List<Entry> { new() { Number = A, Wire = wireA }, new() { Number = B, Wire = wireB } };
-        server = new PeerProtocol(new Transport(ServerSends, peer => peers.Find(p => p.Number == peer)?.Wire.QueuedBytes ?? 0),
+        server = new PeerProtocol(new Transport(() => now, ServerSends, peer => peers.Find(p => p.Number == peer)?.Wire.QueuedBytes ?? 0),
             new CallbackGuard(_ => { })) { Local = Host, Server = Host };
         a = Client(A, wireA);
         b = Client(B, wireB);
@@ -62,7 +66,7 @@ public class PeerNumberChangeTests
 
     private PeerProtocol Client(long number, Wire wire)
     {
-        var client = new PeerProtocol(new Transport((peer, frame) =>
+        var client = new PeerProtocol(new Transport(() => now, (peer, frame) =>
         {
             log.Add($"{number}>{peer} {Kinds[frame[0]]}");
             pending.Enqueue(() => wire.Handler?.Invoke(wire, frame));
@@ -88,8 +92,9 @@ public class PeerNumberChangeTests
         log.Add($"register {number} on {(wire == wireA ? "wire A" : "wire B")}");
         wire.Handler = (actual, frame) =>
         {
-            if (table.TryGet(number, out var live) && ReferenceEquals(live, actual) && server.Admit(number, frame.Length))
-                server.Receive(number, frame);
+            if (!table.TryGet(number, out var live) || !ReferenceEquals(live, actual) || !server.Admit(number, frame.Length)) return;
+            accepted++;
+            server.Receive(number, frame);
         };
     }
 
@@ -99,8 +104,9 @@ public class PeerNumberChangeTests
         protocol.Listen(false, c => log.Add($"{name} left {c.Peer}"), true);
     }
 
-    private void Step()
+    private void Step(double seconds = 0)
     {
+        now += seconds;
         table.Reconcile(peers, true, server);
         server.Update();
         for (int i = pending.Count; i > 0; i--) pending.Dequeue()();
@@ -131,12 +137,14 @@ public class PeerNumberChangeTests
 
         peers[0].Number = A2;
         Step();
-        Assert.Equal(new[]
-        {
-            "1>3 Left 2", "register 4 on wire A", "1>4 Hello",
-            "server left 2", "server dropped kept to 2: Disconnected",
-            "2>1 Ack", "B left 2",
-        }, log);
+        Assert.Equal(new[] { "1>3 Left 2", "server left 2", "server dropped kept to 2: Disconnected", "B left 2" }, log);
+        log.Clear();
+        for (int i = 0; i < 3; i++) Step(.25);
+        Assert.Empty(log);
+        Assert.False(server.HasLink(A2));
+        Assert.False(table.TryGet(A2, out _));
+        Step(.25);
+        Assert.Equal(new[] { "register 4 on wire A", "1>4 Hello", "2>1 Ack" }, log);
         log.Clear();
         Step();
         Assert.Equal(new[] { "1>3 Joined 4", "1>4 Joined 3" }, log);
@@ -160,5 +168,62 @@ public class PeerNumberChangeTests
         Step();
         Step();
         Assert.Equal(A2, Assert.Single(messages).Sender);
+    }
+
+    private int Accepted(int frames, int size)
+    {
+        table.Reconcile(peers, true, server);
+        int before = accepted;
+        for (int i = 0; i < frames; i++) wireA.Handler(wireA, new byte[size]);
+        return accepted - before;
+    }
+
+    [Theory]
+    [InlineData(new[] { A2 }, 32, 200)]
+    [InlineData(new[] { A2, A3 }, 32, 200)]
+    [InlineData(new[] { A2, A }, 32, 200)]
+    [InlineData(new[] { A2 }, 8192, 8)]
+    public void AConnectionKeepsItsLimitAcrossANewNumber(long[] numbers, int size, int limit)
+    {
+        Step();
+        now = 5;
+        Assert.Equal(limit, Accepted(limit, size));
+        for (int i = 0; i < numbers.Length; i++)
+        {
+            peers[0].Number = numbers[i];
+            Assert.Equal(0, Accepted(limit, size));
+            now += .25;
+        }
+        now = 5.875;
+        Assert.Equal(0, Accepted(limit, size));
+        now = 6;
+        Assert.Equal(limit, Accepted(limit + 1, size));
+        Assert.True(server.HasLink(numbers[^1]));
+    }
+
+    [Fact]
+    public void AHelloLostDuringTheWaitStillEndsInAHandshake()
+    {
+        table.Reconcile(peers, true, server);
+        a.Connect(Host);
+        b.Connect(Host);
+        for (int i = 0; i < 6; i++) Step();
+
+        peers[0].Number = A2;
+        a.Reset();
+        a.Local = A2;
+        a.Server = Host;
+        a.Connect(Host);
+        for (int i = 0; i < 4; i++) Step(.1);
+        Assert.Empty(a.Ready);
+        Assert.Equal(new[] { B }, server.Ready);
+
+        Step(.7);
+        for (int i = 0; i < 4; i++) Step(.02);
+        Assert.Equal(new[] { Host }, a.Ready);
+        Assert.Equal(new[] { B, A2 }, server.Ready);
+        Assert.True(a.TryConnection(B, out _));
+        Assert.True(b.TryConnection(A2, out _));
+        Assert.Single(log, "server joined 4");
     }
 }

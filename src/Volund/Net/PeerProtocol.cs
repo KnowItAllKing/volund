@@ -204,6 +204,7 @@ namespace Volund.Net
 
         internal bool MatchesMembership(long peer, long serverGeneration) =>
             members.TryGetValue(peer, out long stamp) && stamp == serverGeneration;
+        internal double Now => transport.Now;
         internal bool HasLink(long peer) => links.ContainsKey(peer);
         internal long Session => session;
         internal bool TryConnection(long peer, out PeerConnection connection)

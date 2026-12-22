@@ -197,4 +197,78 @@ public class PeerTableTests
         Assert.False(table.IsReadyAndOpen(peer));
         Assert.False(table.TryGetOpen(5, out _));
     }
+
+    [Fact]
+    public void ANewNumberOnTheSameConnectionLinksASecondAfterTheOldLinkEnded()
+    {
+        var protocol = Protocol(1, 1);
+        var peer = new Peer { Number = 5 };
+        var list = new List<Peer> { peer };
+        table.Reconcile(list, true, protocol);
+
+        peer.Number = 6;
+        transport.Now = 10;
+        table.Reconcile(list, true, protocol);
+        Assert.False(protocol.HasLink(5));
+        Assert.False(protocol.HasLink(6));
+
+        peer.Number = 7;
+        transport.Now = 10.75;
+        table.Reconcile(list, true, protocol);
+        Assert.False(protocol.HasLink(7));
+
+        transport.Now = 11;
+        table.Reconcile(list, true, protocol);
+        Assert.True(protocol.HasLink(7));
+        Assert.Equal(new[] { (5L, peer.Connection), (7L, peer.Connection) }, registered);
+
+        peer.Number = 5;
+        transport.Now = 11.5;
+        table.Reconcile(list, true, protocol);
+        transport.Now = 12.25;
+        table.Reconcile(list, true, protocol);
+        Assert.False(protocol.HasLink(5));
+        transport.Now = 12.5;
+        table.Reconcile(list, true, protocol);
+        Assert.True(protocol.HasLink(5));
+    }
+
+    [Fact]
+    public void AnotherConnectionTakesAFreedNumberAtOnce()
+    {
+        var protocol = Protocol(1, 1);
+        var renumbered = new Peer { Number = 5 };
+        var list = new List<Peer> { renumbered };
+        table.Reconcile(list, true, protocol);
+
+        var next = new Peer { Number = 5 };
+        renumbered.Number = 6;
+        list.Add(next);
+        table.Reconcile(list, true, protocol);
+
+        Assert.True(table.TryGet(5, out var connection));
+        Assert.Same(next.Connection, connection);
+        Assert.True(protocol.HasLink(5));
+        Assert.False(protocol.HasLink(6));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AConnectionThatLeftTheListOrAClearedTableWaitsForNothing(bool clear)
+    {
+        var protocol = Protocol(1, 1);
+        var peer = new Peer { Number = 5 };
+        var list = new List<Peer> { peer };
+        table.Reconcile(list, true, protocol);
+        peer.Number = 6;
+        table.Reconcile(list, true, protocol);
+        Assert.False(protocol.HasLink(6));
+
+        if (clear) table.Clear();
+        else table.Reconcile(new List<Peer>(), true, protocol);
+        table.Reconcile(list, true, protocol);
+
+        Assert.True(protocol.HasLink(6));
+    }
 }

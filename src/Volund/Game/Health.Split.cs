@@ -131,7 +131,7 @@ namespace Volund
 
         private static void SplitReached(Character c, HitData hit)
         {
-            if (hit != null && Deliveries.TryGetValue(c, out var hits) && hits.TryGetValue(hit, out var delivery) && delivery.SplitPayment != null)
+            if (hit != null && Deliveries.TryGet(c, hit, out var delivery) && delivery.SplitPayment != null)
                 delivery.SplitPayment.Applied = true;
         }
 
@@ -139,8 +139,7 @@ namespace Volund
         {
             try
             {
-                if (hit == null || !Deliveries.TryGetValue(__instance, out var hits) || !hits.TryGetValue(hit, out var delivery) ||
-                    delivery.SplitPayment == null) return;
+                if (hit == null || !Deliveries.TryGet(__instance, hit, out var delivery) || delivery.SplitPayment == null) return;
                 if (__exception != null) delivery.SplitPayment.Applied = false;
                 delivery.SplitPayment.Settle(Callbacks.Guard, VolundPlugin.Warn);
             }

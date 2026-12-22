@@ -450,7 +450,7 @@ namespace Volund
             WarnSafely(line);
         }
 
-        private static void WarnSafely(string line)
+        internal static void WarnSafely(string line)
         {
             try { Warn?.Invoke(line); }
             catch { }

@@ -183,6 +183,8 @@ namespace Volund.Control
         private int _stages;
         internal bool Applied;
         private bool _beganApply;
+        private bool _settled;
+        internal bool InProgress => _beganApply && !_settled;
         internal bool BeginApply()
         {
             if (_beganApply) return false;
@@ -205,6 +207,7 @@ namespace Volund.Control
 
         internal void Settle(CallbackGuard guard, Action<string> warn)
         {
+            _settled = true;
             var receipts = _receipts;
             _receipts = null;
             if (receipts == null) return;

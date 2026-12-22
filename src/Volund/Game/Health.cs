@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
 using Volund.Control;
@@ -21,7 +20,9 @@ namespace Volund
         Unavailable,
         /// <summary>The request failed its eligibility checks.</summary>
         Refused,
-        /// <summary>The request entered the ordinary game path.</summary>
+        /// <summary>The request entered the ordinary game path. When the call answers false, or a heal restored less than
+        /// expected, the game's call may have thrown: that costs only this call, and the service stays on. It does not say
+        /// whether the damage landed, so do not send the hit again on the strength of it.</summary>
         Submitted,
         /// <summary>The credit source, marker or hit skill is too long or not valid text. The GUID and name together
         /// (with '/' and '%' counted as three bytes) and the marker each take at most 64 UTF-8 bytes, the skill 32.</summary>
@@ -64,11 +65,9 @@ namespace Volund
         private static bool Owned(ZNetView view) => view && Valid.Call(view) && Owner.Call(view);
         private static bool Owned(object subject) => subject is Character c && c && Owned(View.Get(c));
         private static bool Ready(object subject) => Owned(subject) && !Dead.Call((Character)subject) && Hp.Call((Character)subject) > 0;
-        private static readonly ConditionalWeakTable<Character,ConditionalWeakTable<HitData,DamageDelivery>> Deliveries =
-            new ConditionalWeakTable<Character,ConditionalWeakTable<HitData,DamageDelivery>>();
+        private static readonly DamageDeliveries<Character,HitData> Deliveries = new DamageDeliveries<Character,HitData>();
 
-        private static DamageDelivery Delivery(Character c, HitData hit) =>
-            Deliveries.GetOrCreateValue(c).GetValue(hit, _ => new DamageDelivery());
+        private static DamageDelivery Delivery(Character c, HitData hit) => Deliveries.Get(c, hit);
 
         private static DamageCause Cause(Character c, HitData hit, DamageDelivery delivery)
         {
@@ -91,7 +90,9 @@ namespace Volund
         public static bool TryHit(Character target, HitData hit) => TryHit(target, hit, out _);
 
         /// <summary>Route an owned hit through the ordinary damage RPC. Returns true when the game call returned normally;
-        /// <paramref name="status"/> is <see cref="HealthSubmission.Submitted"/> once the game was called, even if that call threw.</summary>
+        /// <paramref name="status"/> is <see cref="HealthSubmission.Submitted"/> once the game was called, even if that call
+        /// threw. An exception from the game or another mod costs that hit and leaves the service on. False with Submitted
+        /// does not say whether the damage landed, so do not send the hit again on the strength of it.</summary>
         public static bool TryHit(Character target, HitData hit, out HealthSubmission status) =>
             Submit(target, hit, null, true, out status);
 
@@ -101,8 +102,10 @@ namespace Volund
             TryDamage(target, hit, marker, out _);
 
         /// <summary>Apply owned direct damage. Returns true when the game call returned normally; <paramref name="status"/>
-        /// is <see cref="HealthSubmission.Submitted"/> once the game was called, even if that call threw. A marker that is
-        /// not well-formed text is replaced by an empty marker; the first one in a session logs a warning.</summary>
+        /// is <see cref="HealthSubmission.Submitted"/> once the game was called, even if that call threw. An exception from
+        /// the game or another mod costs that hit and leaves the service on. False with Submitted does not say whether the
+        /// damage landed, so do not send the hit again on the strength of it. A marker that is not well-formed text is
+        /// replaced by an empty marker; the first one in a session logs a warning.</summary>
         public static bool TryDamage(Character target, HitData hit, string marker, out HealthSubmission status) =>
             Submit(target, hit, marker, false, out status);
 
@@ -122,18 +125,15 @@ namespace Volund
                     outcome = HealthSubmission.Submitted;
                     var previous = routedCredit;
                     routedCredit = credit.HasValue ? (target, credit) : default;
-                    try { send(target, hit); }
+                    try { return HealthBoundary.Submit(Deliveries, target, hit, "Character.Damage", () => send(target, hit)); }
                     finally { routedCredit = previous; }
                 }
-                else
-                {
-                    var apply = Apply.Call;
-                    Delivery(target, hit).Marker = Markers.Accept(marker);
-                    Delivery(target, hit).Credit = credit;
-                    outcome = HealthSubmission.Submitted;
-                    apply(target, hit, false, false, HitData.DamageModifier.Normal);
-                }
-                return true;
+                var apply = Apply.Call;
+                Delivery(target, hit).Marker = Markers.Accept(marker);
+                Delivery(target, hit).Credit = credit;
+                outcome = HealthSubmission.Submitted;
+                return HealthBoundary.Submit(Deliveries, target, hit, "Character.ApplyDamage",
+                    () => apply(target, hit, false, false, HitData.DamageModifier.Normal));
             }, false);
             status = outcome;
             return ok;
@@ -162,7 +162,9 @@ namespace Volund
 
         /// <summary>Return observed HP gain and distinguish an unavailable provider from a refused heal.
         /// <see cref="HealthSubmission.Submitted"/> can come with a gain of 0, for example when the payment refuses or the
-        /// target is at full health.</summary>
+        /// target is at full health. An exception from the game or another mod costs that heal and leaves the service on;
+        /// the gain is what the target really gained. If <paramref name="tryPay"/> had accepted before such an exception, it
+        /// has paid: a gain of 0 with Submitted is the sign to give the payment back.</summary>
         public static float TryHeal(Character target, float amount, Source cause, out HealthSubmission status,
             HealScaling scaling = HealScaling.Respect, bool showText = false, Func<float,bool> tryPay = null)
         {
@@ -182,7 +184,11 @@ namespace Volund
                 float before = Hp.Call(target);
                 var previous = pendingHeal;
                 pendingHeal = new HealRequest { Target = target, Cause = cause, Amount = amount, Scaling = scaling, Payment = payment };
-                try { outcome = HealthSubmission.Submitted; heal(target, amount, showText); }
+                try
+                {
+                    outcome = HealthSubmission.Submitted;
+                    GameCalls.Try("Character.Heal", () => heal(target, amount, showText));
+                }
                 finally { pendingHeal = previous; }
                 return Owned(target) ? Math.Max(0, Hp.Call(target) - before) : 0f;
             }, 0f);

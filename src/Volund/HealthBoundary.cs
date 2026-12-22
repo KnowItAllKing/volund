@@ -1,4 +1,5 @@
 using System;
+using Volund.Control;
 
 namespace Volund
 {
@@ -7,6 +8,14 @@ namespace Volund
         internal static void Fault(string what, Exception e)
         {
             if (ServiceStates.UsableWithoutTestOutages(ServiceNames.Health)) ServiceStates.Fault(ServiceNames.Health, what, e);
+        }
+
+        internal static bool Submit<TVictim, THit>(DamageDeliveries<TVictim, THit> deliveries, TVictim victim, THit hit,
+            string place, Action call) where TVictim : class where THit : class
+        {
+            if (GameCalls.Try(place, call)) return true;
+            deliveries.DropFailed(victim, hit);
+            return false;
         }
 
         internal static bool BeforeResistance(Func<bool> apply) =>

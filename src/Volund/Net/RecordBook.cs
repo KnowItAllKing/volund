@@ -63,12 +63,12 @@ namespace Volund
         /// <summary>Allow clients to request this scope's world record.</summary>
         public bool WorldRecordPublic { get; set; }
         /// <summary>Exact, case-sensitive latch keys that clients may request, each 1 to 64 UTF-8 bytes. Copied on
-        /// registration. Default is empty, and null counts as empty. A null, empty or longer entry makes registration throw
-        /// <see cref="ArgumentException"/>.</summary>
+        /// registration. Default is empty, and null counts as empty. A null, empty or longer entry, or one that is not
+        /// well-formed text, makes registration throw <see cref="ArgumentException"/>.</summary>
         public IReadOnlyList<string> ClientLatchKeys { get; set; } = Array.Empty<string>();
         /// <summary>Case-sensitive key prefixes that clients may request, each 1 to 64 UTF-8 bytes. Copied on registration.
-        /// Default is empty, and null counts as empty. A null, empty or longer entry makes registration throw
-        /// <see cref="ArgumentException"/>.</summary>
+        /// Default is empty, and null counts as empty. A null, empty or longer entry, or one that is not well-formed text,
+        /// makes registration throw <see cref="ArgumentException"/>.</summary>
         public IReadOnlyList<string> ClientLatchPrefixes { get; set; } = Array.Empty<string>();
     }
 

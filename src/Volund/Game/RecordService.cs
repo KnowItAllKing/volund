@@ -17,9 +17,9 @@ namespace Volund
     {
         /// <summary>Register a scope on every participating machine, on the game thread. Null options use the defaults.
         /// Throws <see cref="ServiceUnavailableException"/> while server records or the peer channel is unusable,
-        /// <see cref="ArgumentException"/> for an invalid source, a source with an open scope on this machine, or an invalid
-        /// client latch key or prefix, and <see cref="ArgumentOutOfRangeException"/> for an out-of-range
-        /// <see cref="RecordOptions.MaxBytes"/>.</summary>
+        /// <see cref="ArgumentException"/> for an invalid source, a source whose GUID or name is not well-formed text, a
+        /// source with an open scope on this machine, or an invalid client latch key or prefix, and
+        /// <see cref="ArgumentOutOfRangeException"/> for an out-of-range <see cref="RecordOptions.MaxBytes"/>.</summary>
         public static RecordScope Register(Source scope, RecordOptions options = null)
         {
             Api.Require(ServiceNames.ServerRecords);

@@ -104,8 +104,8 @@ namespace Volund.Testing
                 return stack;
             }
             /// <summary>Prepare a detached single item from the template and its record value. The template must not be null.
-            /// The copy keeps its custom data and gets value as its record, or loses it when value is null; a record of another
-            /// version returns UnknownVersion.</summary>
+            /// The copy keeps its custom data and gets value as its record, or loses it when value is null. A value that is not
+            /// well-formed text returns Invalid; a record of another version returns UnknownVersion.</summary>
             public ItemResult PrepareReturn(ItemRecord schema, Stack template, string value, out ReturnedItem output)
             {
                 var detached = Copy(template,1);

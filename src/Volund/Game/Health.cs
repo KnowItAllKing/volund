@@ -36,6 +36,7 @@ namespace Volund
         public static bool Installed => _installed && Api.IsUsable(ServiceNames.Health);
         private const string DeathKey = "volund.health.death.v1";
         private static readonly DamageRules Rules = new DamageRules(Callbacks.Guard, VolundPlugin.Warn);
+        private static readonly LethalMarkers Markers = new LethalMarkers(VolundPlugin.Warn);
         private static readonly GameField<Character,ZNetView> View = Bind.Field<Character,ZNetView>(M.NView);
         private static readonly GameMethod<Func<ZNetView,bool>> Valid = Bind.Method<Func<ZNetView,bool>>(M.ZNetViewIsValid);
         private static readonly GameMethod<Func<ZNetView,bool>> Owner = Bind.Method<Func<ZNetView,bool>>(M.ZNetViewIsOwner);
@@ -94,12 +95,14 @@ namespace Volund
         public static bool TryHit(Character target, HitData hit, out HealthSubmission status) =>
             Submit(target, hit, null, true, out status);
 
-        /// <summary>Apply direct damage with an optional lethal-hit marker.</summary>
+        /// <summary>Apply direct damage with an optional lethal-hit marker. A marker that is not well-formed text is replaced
+        /// by an empty marker; the first one in a session logs a warning.</summary>
         public static bool TryDamage(Character target, HitData hit, string marker = null) =>
             TryDamage(target, hit, marker, out _);
 
         /// <summary>Apply owned direct damage. Returns true when the game call returned normally; <paramref name="status"/>
-        /// is <see cref="HealthSubmission.Submitted"/> once the game was called, even if that call threw.</summary>
+        /// is <see cref="HealthSubmission.Submitted"/> once the game was called, even if that call threw. A marker that is
+        /// not well-formed text is replaced by an empty marker; the first one in a session logs a warning.</summary>
         public static bool TryDamage(Character target, HitData hit, string marker, out HealthSubmission status) =>
             Submit(target, hit, marker, false, out status);
 
@@ -125,7 +128,7 @@ namespace Volund
                 else
                 {
                     var apply = Apply.Call;
-                    Delivery(target, hit).Marker = marker;
+                    Delivery(target, hit).Marker = Markers.Accept(marker);
                     Delivery(target, hit).Credit = credit;
                     outcome = HealthSubmission.Submitted;
                     apply(target, hit, false, false, HitData.DamageModifier.Normal);

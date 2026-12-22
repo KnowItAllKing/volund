@@ -211,7 +211,7 @@ namespace Volund
 
         /// <summary>Validate every equipped snapshot before publishing any record. Retry is harmless. The snapshots must be
         /// distinct, captured while equipped, still equipped and unchanged, and in the same locally owned inventory. A null
-        /// payload removes that record.</summary>
+        /// payload removes that record. A payload that is not well-formed text returns Invalid and changes nothing.</summary>
         public ItemResult Commit() => Items[0]?.Schema.Session.CommitEquipment(this) ?? ItemResult.Invalid;
     }
 
@@ -240,9 +240,9 @@ namespace Volund
             Register(source,version,out schema,merge,split,equip,events,null,UpgradePolicy.Carry);
 
         /// <summary>Register one schema on the session's thread, outside Volund callbacks (Busy there). Returns Invalid
-        /// unless <paramref name="source"/> is valid, <paramref name="version"/> is at least 1, no active schema has the same
-        /// plugin GUID and source name, and each companion key is nonempty, outside <c>volund.item/</c> and unclaimed by
-        /// another schema.
+        /// unless <paramref name="source"/> is valid and its GUID and name are well-formed text, <paramref name="version"/>
+        /// is at least 1, no active schema has the same plugin GUID and source name, and each companion key is nonempty,
+        /// well-formed text, outside <c>volund.item/</c> and unclaimed by another schema.
         /// Merge receives the source and destination payloads; either is null when that stack has no record. Returning true
         /// accepts keeping the destination payload. Without a merge callback, stacks merge only when their stored values are
         /// identical. Split receives the payload and the number of units leaving the stack (split off, or consumed by a
@@ -256,7 +256,8 @@ namespace Volund
             schema = null;
             if (!Ready) return ItemResult.Unusable;
             if (Guard.InCallback) return ItemResult.Busy;
-            if (!source.IsValid || version < 1 || !Enum.IsDefined(typeof(UpgradePolicy),upgrade)) return ItemResult.Invalid;
+            if (!source.IsValid || version < 1 || !Enum.IsDefined(typeof(UpgradePolicy),upgrade) ||
+                !WellFormed.Text(source.PluginGuid) || !WellFormed.Text(source.Name)) return ItemResult.Invalid;
             string key = "volund.item/" + Uri.EscapeDataString(source.PluginGuid) + "/" + Uri.EscapeDataString(source.Name);
             if (Records.ContainsKey(key)) return ItemResult.Invalid;
             schema = new ItemRecord(this, key, version, merge, split, equip, events);
@@ -265,7 +266,7 @@ namespace Volund
             {
                 foreach (string owned in ownedKeys)
                 {
-                    if (string.IsNullOrEmpty(owned) || owned.StartsWith("volund.item/",StringComparison.Ordinal) ||
+                    if (string.IsNullOrEmpty(owned) || !WellFormed.Text(owned) || owned.StartsWith("volund.item/",StringComparison.Ordinal) ||
                         Records.Values.Any(r => r.OwnedKeys.Contains(owned))) { schema = null; return ItemResult.Invalid; }
                     schema.OwnedKeys.Add(owned);
                 }
@@ -331,6 +332,7 @@ namespace Volund
         {
             output = null;
             if (!Ready || schema?.Session != this || !schema.Active) return ItemResult.Unusable;
+            if (!WellFormed.Text(value)) return ItemResult.Invalid;
             if (schema.Decode(data, out _) == ItemResult.UnknownVersion) return ItemResult.UnknownVersion;
             if (value == null) data.Remove(schema.Key);
             else data[schema.Key] = schema.Prefix + value;
@@ -366,7 +368,8 @@ namespace Volund
         /// <paramref name="allowEquippedDestination"/>. Each companion-key dictionary may hold only keys its operand's schema
         /// claimed (Refused otherwise); a null value removes the key. Consuming is refused when the second stack carries
         /// custom data other than its record and its schema's companion keys; consuming part of it also needs its split
-        /// callbacks' consent.</summary>
+        /// callbacks' consent. A payload or companion value that is not well-formed text, such as one with an unpaired
+        /// surrogate, returns Invalid before anything changes.</summary>
         public ItemResult Commit(Guid operation, ItemRef first, string value, ItemRef second = null,
             string secondValue = null, int consume = 0, ReturnedItem returnTemplate = null, bool allowEquippedDestination = false, Dictionary<string,string> firstKeys = null, Dictionary<string,string> secondKeys = null)
         {
@@ -383,7 +386,8 @@ namespace Volund
             string secondValue, int consume, ReturnedItem returnTemplate, bool allowEquippedDestination, Dictionary<string,string> firstKeys, Dictionary<string,string> secondKeys)
         {
             if (Guard.InCallback) return ItemResult.Busy;
-            if (operation == Guid.Empty || first == null) return ItemResult.Invalid;
+            if (operation == Guid.Empty || first == null || !WellFormed.Text(value) || !WellFormed.Text(secondValue))
+                return ItemResult.Invalid;
             if (_done.Contains(operation)) return ItemResult.AlreadyCommitted;
             var result = Check(first,allowEquippedDestination);
             if (result != ItemResult.Ok) return result;
@@ -406,6 +410,7 @@ namespace Volund
             }
             var firstExtra = firstKeys?.ToArray();
             var secondExtra = secondKeys?.ToArray();
+            if (!WellValued(firstExtra) || !WellValued(secondExtra)) return ItemResult.Invalid;
             if (firstExtra != null && firstExtra.Any(p => !first.Schema.OwnedKeys.Contains(p.Key)) ||
                 secondExtra != null && (second == null || secondExtra.Any(p => !second.Schema.OwnedKeys.Contains(p.Key))))
                 return ItemResult.Refused;
@@ -478,6 +483,7 @@ namespace Volund
             if (!Ready) return ItemResult.Unusable;
             if (Guard.InCallback) return ItemResult.Busy;
             if (edit.Published) return ItemResult.AlreadyCommitted;
+            if (!edit.Values.All(WellFormed.Text)) return ItemResult.Invalid;
             try
             {
                 var bag = edit.Items[0].Bag;
@@ -509,6 +515,8 @@ namespace Volund
             }
             catch (Exception e) { Health?.Fault(e); return ItemResult.Unusable; }
         }
+
+        private static bool WellValued(KeyValuePair<string,string>[] keys) => keys == null || keys.All(p => WellFormed.Text(p.Value));
 
         private static string Encode(ItemRef item, Dictionary<string,string> data, string value)
         {

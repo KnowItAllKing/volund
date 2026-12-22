@@ -74,6 +74,17 @@ public class HealthAnchorTests
     }
 
     [Fact]
+    public void EveryStoredLethalMarkerIsTheAcceptedOne()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var stores = dll.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions)
+            .Where(i => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference f && f.DeclaringType.Name == "DamageDelivery" && f.Name == "Marker")
+            .ToList();
+        Assert.NotEmpty(stores);
+        Assert.All(stores, i => Assert.True(i.Previous.Operand is MethodReference m && m.DeclaringType.Name == "LethalMarkers" && m.Name == "Accept"));
+    }
+
+    [Fact]
     public void TeardownRemovesTheStageBeforeItsCheckpoint()
     {
         using var dll = CallbackDisciplineTests.Volund();

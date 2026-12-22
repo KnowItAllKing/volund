@@ -50,13 +50,14 @@ namespace Volund
 
         internal RecordScope(IRecordEndpoint endpoint, Source source, RecordOptions options)
         {
-            if (!source.IsValid) throw new ArgumentException("Expected a valid record scope.", nameof(source));
+            if (!source.IsValid || !WellFormed.Text(source.PluginGuid) || !WellFormed.Text(source.Name))
+                throw new ArgumentException("Expected a valid record scope of well-formed text.", nameof(source));
             options ??= new RecordOptions();
             if (options.MaxBytes < 0 || options.MaxBytes > 16384) throw new ArgumentOutOfRangeException(nameof(options));
             clientLatchKeys = new HashSet<string>(options.ClientLatchKeys ?? Array.Empty<string>(), StringComparer.Ordinal);
             clientLatchPrefixes = (options.ClientLatchPrefixes ?? Array.Empty<string>()).ToArray();
             if (clientLatchKeys.Concat(clientLatchPrefixes).Any(key => !ValidKey(key)))
-                throw new ArgumentException("Expected client latch keys and prefixes of 1 to 64 UTF-8 bytes.", nameof(options));
+                throw new ArgumentException("Expected client latch keys and prefixes of well-formed text, 1 to 64 UTF-8 bytes.", nameof(options));
             this.endpoint = endpoint;
             publicWorld = options.WorldRecordPublic;
             maxBytes = options.MaxBytes;
@@ -286,12 +287,14 @@ namespace Volund
         /// <see cref="TryRead(RecordSubject, out RecordView)"/> does not check it, and
         /// <see cref="TryApply(RecordSubject, Guid, Func{RecordView, byte[]})"/> still applies while no connection reports the
         /// character. Returns false and changes nothing when the scope is not ready, the record does not exist, the player ID is
-        /// zero, the platform ID is null or empty, or a change callback of this scope is running. The revision and grant
-        /// history stay the same. No permission is checked and any nonempty string is accepted: check the caller before
-        /// exposing this in a command, and pass the platform ID in the form the server uses for that connection.</summary>
+        /// zero, the platform ID is null, empty or not well-formed text, or a change callback of this scope is running. The
+        /// revision and grant history stay the same. No permission is checked and any other string is accepted: check the
+        /// caller before exposing this in a command, and pass the platform ID in the form the server uses for that
+        /// connection.</summary>
         public bool Rebind(long playerId, string platformUser)
         {
-            if (changing || playerId == 0 || string.IsNullOrEmpty(platformUser) || Ledger == null || !Ledger.Rows.TryGetValue(playerId, out var row)) return false;
+            if (changing || playerId == 0 || string.IsNullOrEmpty(platformUser) || !WellFormed.Text(platformUser) || Ledger == null ||
+                !Ledger.Rows.TryGetValue(playerId, out var row)) return false;
             row.Platform = platformUser;
             dirty.Add(playerId);
             return true;
@@ -313,15 +316,15 @@ namespace Volund
         private int LiveClaims(long peer, double now) => claims.Values.Count(c => c.Peer == peer && now < c.Until);
         private bool ClientMayLatch(string key) =>
             clientLatchKeys.Contains(key) || clientLatchPrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal));
-        internal static bool ValidKey(string key) => !string.IsNullOrEmpty(key) && key.Length <= 64 && Encoding.UTF8.GetByteCount(key) <= 64;
+        internal static bool ValidKey(string key) =>
+            !string.IsNullOrEmpty(key) && key.Length <= 64 && WellFormed.Text(key) && Encoding.UTF8.GetByteCount(key) <= 64;
         /// <summary>Commit a world latch unless another caller already holds or has claimed it. Call on the ready server with a
-        /// nonzero holder ID and a key of 1 to 64 UTF-8 bytes, compared case-sensitively; otherwise
+        /// nonzero holder ID and a key of well-formed text, 1 to 64 UTF-8 bytes, compared case-sensitively; otherwise
         /// <see cref="LatchState.Refused"/>. A new latch is refused once the scope holds 4,096. A
         /// <see cref="LatchState.Busy"/> answer reserves the key for the server until 60 seconds after the blocking claim ends
         /// (or is released, or its client leaves); the claim can still commit meanwhile if the scope holds fewer than 4,096
         /// latches (a commit to a full scope is refused and the claim stays live). A latch is kept in memory and written to the
-        /// world at the next save.
-        /// Use keys of well-formed text: a key containing an unpaired surrogate is not kept as written when the world is saved.</summary>
+        /// world at the next save.</summary>
         public LatchAnswer TryLatch(string key, long holderPlayerId) => Latch(Op.Take, key, holderPlayerId, 0, "", 0, 0);
 
         private LatchAnswer Latch(Op op, string key, long player, long peer, string platform, long token, double ttl)

@@ -280,6 +280,48 @@ public class HealthFailureTests
     }
 }
 
+public class LethalMarkerTests
+{
+    private static readonly string[] IllFormed = { "\uD800", "\uDC00", "mark\uD800", "\uDC00\uD800", "\uD800mark" };
+    private const string Emoji = "\uD83D\uDE00";
+
+    private static void WritesStrictly(string text)
+    {
+        using var writer = new BinaryWriter(new MemoryStream(), new System.Text.UTF8Encoding(false, true));
+        writer.Write(text);
+    }
+
+    [Fact]
+    public void IllFormedMarkersBecomeEmptyWithOneWarning()
+    {
+        var warnings = new List<string>();
+        var markers = new LethalMarkers(warnings.Add);
+        foreach (var marker in IllFormed)
+        {
+            Assert.False(WellFormed.Text(marker));
+            Assert.Throws<System.Text.EncoderFallbackException>(() => WritesStrictly(marker));
+            string kept = markers.Accept(marker);
+            Assert.Equal("", kept);
+            WritesStrictly(FormattableString.Invariant($"{Guid.NewGuid():N}|Hit|0:0|0|{kept}"));
+        }
+        Assert.Single(warnings);
+    }
+
+    [Fact]
+    public void WellFormedMarkersAreKeptWithoutAWarning()
+    {
+        var warnings = new List<string>();
+        var markers = new LethalMarkers(warnings.Add);
+        foreach (var marker in new[] { Emoji, "mark" + Emoji, "", null, "plain" })
+        {
+            Assert.True(WellFormed.Text(marker));
+            Assert.Same(marker, markers.Accept(marker));
+            if (marker != null) WritesStrictly(marker);
+        }
+        Assert.Empty(warnings);
+    }
+}
+
 public class HealthSettlementTests
 {
     [Theory]

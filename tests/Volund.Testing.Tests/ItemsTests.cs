@@ -269,6 +269,95 @@ namespace Volund.Testing.Tests
                 events.Select(e => (e.Kind,e.Identity,e.Slot)).Single());
         }
 
+        private static readonly string[] IllFormed = { "\uD800", "\uDC00", "edge\uD800", "\uDC00\uD800" };
+        private const string Emoji = "\uD83D\uDE00";
+
+        private static void WritesStrictly(string text)
+        {
+            using var writer = new BinaryWriter(new MemoryStream(), new System.Text.UTF8Encoding(false, true));
+            writer.Write(text);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void IllFormedPayloadsAreInvalidAndChangeNothing(int index)
+        {
+            string text = IllFormed[index];
+            kit.Session.Register(new Source("sample","kept"),1,out var kept,ownedKeys:new[]{"companion"});
+            bag.Capture(kept,stones,out var keptSource);
+            bag.PrepareReturn(record,stones,"old",out var displaced);
+            var before = bag.Save();
+            var id = Guid.NewGuid();
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,weapon,text));
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,weapon,"1",source,text,1));
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,weapon,text,source,null,2,displaced));
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,keptSource,"1",firstKeys:new(){["companion"]=text}));
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,weapon,"1",keptSource,null,secondKeys:new(){["companion"]=text}));
+            Assert.Equal(before,bag.Save());
+            Assert.Equal(2,stones.Count);
+            Assert.Equal(0,bag.Notifications);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(id,weapon,"1",source,null,2,displaced));
+        }
+
+        [Fact]
+        public void AnEmojiPayloadIsStoredAndSaves()
+        {
+            kit.Session.Register(new Source("sample","kept"),1,out var kept,ownedKeys:new[]{"companion"});
+            bag.Capture(kept,blade,out var keptBlade);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),keptBlade,Emoji,firstKeys:new(){["companion"]=Emoji}));
+            bag.Capture(record,blade,out var captured);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),captured,Emoji));
+            Assert.Equal(ItemResult.Ok,bag.PrepareReturn(record,stones,Emoji,out _));
+            foreach (var pair in blade.CustomData) { WritesStrictly(pair.Key); WritesStrictly(pair.Value); }
+            bag.Load(bag.Save());
+            Assert.Equal(ItemResult.Ok,bag.Capture(record,bag.Stacks[0],out var loaded));
+            Assert.Equal(Emoji,loaded.Value);
+            Assert.Equal(Emoji,bag.Stacks[0].CustomData["companion"]);
+        }
+
+        [Fact]
+        public void PreparingAnIllFormedReturnIsInvalid()
+        {
+            foreach (var text in IllFormed)
+            {
+                Assert.Equal(ItemResult.Invalid,bag.PrepareReturn(record,stones,text,out var output));
+                Assert.Null(output);
+            }
+        }
+
+        [Fact]
+        public void AnIllFormedEquipmentPayloadIsInvalid()
+        {
+            blade.Equipped = true;
+            bag.Capture(record,blade,out var worn);
+            var before = bag.Save();
+            foreach (var text in IllFormed)
+                Assert.Equal(ItemResult.Invalid,new EquipmentEdit(new[] { worn },new[] { text }).Commit());
+            Assert.Equal(before,bag.Save());
+            Assert.Equal(ItemResult.Ok,new EquipmentEdit(new[] { worn },new[] { Emoji }).Commit());
+            Assert.Equal(ItemResult.Ok,bag.Capture(record,blade,out var paid));
+            Assert.Equal(Emoji,paid.Value);
+        }
+
+        [Fact]
+        public void IllFormedRegistrationTextIsInvalid()
+        {
+            foreach (var text in IllFormed)
+            {
+                Assert.Equal(ItemResult.Invalid,kit.Session.Register(new Source(text,"name"),1,out var byGuid));
+                Assert.Null(byGuid);
+                Assert.Equal(ItemResult.Invalid,kit.Session.Register(new Source("guid",text),1,out var byName));
+                Assert.Null(byName);
+                Assert.Equal(ItemResult.Invalid,kit.Session.Register(new Source("guid","keys"),1,out var byKey,ownedKeys:new[]{text}));
+                Assert.Null(byKey);
+            }
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source(Emoji,Emoji),1,out _,ownedKeys:new[]{Emoji}));
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source("guid","keys"),1,out _));
+        }
+
         [Fact]
         public void OperationsRefuseACellOutsideTheGrid()
         {

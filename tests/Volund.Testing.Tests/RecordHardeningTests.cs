@@ -501,6 +501,88 @@ public class RecordHardeningTests
         Assert.NotNull(kit.Server.Records(Source, new RecordOptions { ClientLatchPrefixes = new[] { new string('é', 32) } }));
     }
 
+    private static readonly string[] IllFormed = { "\uD800", "\uDC00", "gate\uD800", "\uDC00\uD800" };
+    private const string Emoji = "\uD83D\uDE00";
+
+    private static void WritesStrictly(string text)
+    {
+        using var writer = new BinaryWriter(new MemoryStream(), new System.Text.UTF8Encoding(false, true));
+        writer.Write(text);
+    }
+
+    [Fact]
+    public void LatchKeysOfIllFormedTextAreRefusedOnEveryPath()
+    {
+        var kit = new NetKit(1);
+        Steps(kit);
+        var server = kit.Server.Records(Source, new RecordOptions { ClientLatchPrefixes = new[] { "gate" } });
+        var client = kit.Clients[0].Records(Source);
+        foreach (var key in IllFormed)
+        {
+            Assert.Equal(LatchState.Refused, server.TryLatch(key, 4).State);
+            var answers = new List<LatchState>();
+            client.RequestLatch(key, 0, a => answers.Add(a.State));
+            client.RequestLatch(key, 5, a => answers.Add(a.State));
+            client.CommitLatch(key, a => answers.Add(a.State));
+            client.ReleaseLatch(key, a => answers.Add(a.State));
+            Assert.Equal(Enumerable.Repeat(LatchState.Refused, 4), answers);
+            Assert.Throws<ArgumentException>(() => kit.Server.Records(new Source("keys", "listed"), new RecordOptions { ClientLatchKeys = new[] { key } }));
+            Assert.Throws<ArgumentException>(() => kit.Server.Records(new Source("keys", "prefixed"), new RecordOptions { ClientLatchPrefixes = new[] { key } }));
+        }
+        Assert.Equal(LatchState.Latched, server.TryLatch(Emoji, 4).State);
+        Assert.Equal(LatchState.Latched, Latch(kit, client, "gate" + Emoji, 0).State);
+        WritesStrictly(Emoji);
+        kit.SaveWorld();
+        kit.RestartServer();
+        Steps(kit);
+        var reloaded = kit.Server.Records(Source);
+        Assert.Equal(4, reloaded.TryLatch(Emoji, 5).Holder);
+        Assert.Equal(kit.Clients[0].ReportedPlayerId, reloaded.TryLatch("gate" + Emoji, 5).Holder);
+        Assert.NotNull(kit.Server.Records(new Source("emoji", "keys"), new RecordOptions { ClientLatchKeys = new[] { Emoji } }));
+    }
+
+    [Fact]
+    public void AScopeOfIllFormedTextIsRefusedAtRegistration()
+    {
+        var kit = new NetKit(0);
+        foreach (var text in IllFormed)
+        {
+            Assert.Throws<ArgumentException>(() => kit.Server.Records(new Source(text, "progress")));
+            Assert.Throws<ArgumentException>(() => kit.Server.Records(new Source("example", text)));
+        }
+        var scope = kit.Server.Records(new Source(Emoji, Emoji));
+        Assert.Equal(RecordWrite.Applied, scope.TryApply(RecordSubject.World, Guid.NewGuid(), _ => new byte[] { 3 }));
+        WritesStrictly(Emoji.Length + "/" + Emoji + Emoji);
+        kit.SaveWorld();
+        kit.RestartServer();
+        Steps(kit);
+        Assert.True(kit.Server.Records(new Source(Emoji, Emoji)).TryRead(RecordSubject.World, out var view));
+        Assert.Equal(new byte[] { 3 }, view.Bytes);
+    }
+
+    [Fact]
+    public void ARebindToIllFormedTextChangesNothing()
+    {
+        var kit = new NetKit(1);
+        Steps(kit);
+        var c = kit.Clients[0];
+        var s = kit.Server.Records(Source);
+        Assert.Equal(RecordWrite.Applied, s.TryApply(Character(c), Guid.NewGuid(), _ => new byte[] { 4 }));
+        foreach (var text in IllFormed) Assert.False(s.Rebind(c.ReportedPlayerId, text));
+        kit.SaveWorld();
+        kit.CrashServer();
+        Steps(kit);
+        var reloaded = kit.Server.Records(Source);
+        Assert.Equal(RecordWrite.Applied, reloaded.TryApply(Character(c), Guid.NewGuid(), _ => new byte[] { 5 }));
+        Assert.True(reloaded.Rebind(c.ReportedPlayerId, Emoji));
+        WritesStrictly(Emoji);
+        kit.SaveWorld();
+        kit.CrashServer();
+        Steps(kit);
+        c.PlatformUser = Emoji;
+        Assert.Equal(RecordWrite.Applied, kit.Server.Records(Source).TryApply(Character(c), Guid.NewGuid(), _ => new byte[] { 6 }));
+    }
+
     [Fact]
     public void ClientLatchesUnderAPrefixShareTheScopesBound()
     {

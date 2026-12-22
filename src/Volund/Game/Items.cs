@@ -144,8 +144,8 @@ namespace Volund
 
         /// <summary>Snapshot a prefab or detached item and its returned payload before attempting a socket swap. The
         /// template must have a prefab (Invalid otherwise). The copy is unequipped, keeps the template's other custom data,
-        /// and gets <paramref name="value"/> as its record, or loses the record when value is null. A record of another
-        /// version returns UnknownVersion.</summary>
+        /// and gets <paramref name="value"/> as its record, or loses the record when value is null. A value that is not
+        /// well-formed text returns Invalid. A record of another version returns UnknownVersion.</summary>
         public static ItemResult PrepareReturn(ItemRecord schema, D template, string value, out ReturnedItem output)
         {
             try { return PrepareReturnCore(schema, template, value, out output); }

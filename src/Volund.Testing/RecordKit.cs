@@ -59,9 +59,9 @@ namespace Volund.Testing
         }
         /// <summary>Register this endpoint's record scope. Throws <see cref="InvalidOperationException"/> between
         /// <see cref="StopRecords"/> and <see cref="StartRecords"/>, as registering does in a game while server records are
-        /// unusable (there, its subclass <c>ServiceUnavailableException</c>). Throws as the game does for invalid options or a
-        /// source already open here. Unlike the game, it also registers when the server has no record book (record protection
-        /// unavailable or version 0); the server's scope then never becomes ready.
+        /// unusable (there, its subclass <c>ServiceUnavailableException</c>). Throws as the game does for an invalid source,
+        /// invalid options or a source already open here. Unlike the game, it also registers when the server has no record
+        /// book (record protection unavailable or version 0); the server's scope then never becomes ready.
         /// On a dedicated-server fixture the server machine still reports its own <see cref="ReportedPlayerId"/> for its own
         /// connection, which a dedicated game server never does; set the server's ReportedPlayerId to 0 to model one.</summary>
         public RecordScope Records(Source scope, RecordOptions options = null)

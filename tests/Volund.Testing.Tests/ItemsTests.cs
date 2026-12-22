@@ -340,6 +340,48 @@ namespace Volund.Testing.Tests
             Assert.Equal(ItemResult.Ok,kit.Session.Commit(id,weapon,"1",source,null,2,displaced));
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void IllFormedTextIsInvalidBeforeAnySplitCallback(bool allowed)
+        {
+            int asked = 0;
+            kit.Session.Register(new Source("sample","counted"),1,out var counted,split:(_,_) => { asked++; return allowed; },ownedKeys:new[]{"companion"});
+            bag.Capture(counted,stones,out var plain);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),plain,"1"));
+            bag.Capture(counted,stones,out var paying);
+            bag.Capture(counted,blade,out var target);
+            foreach (var text in IllFormed)
+            {
+                var companion = new Dictionary<string,string> { ["companion"] = text };
+                Assert.Equal(ItemResult.Invalid,kit.Session.Commit(Guid.NewGuid(),target,text,paying,"1",1));
+                Assert.Equal(ItemResult.Invalid,kit.Session.Commit(Guid.NewGuid(),target,"1",paying,text,1));
+                Assert.Equal(ItemResult.Invalid,kit.Session.Commit(Guid.NewGuid(),target,"1",paying,"1",1,firstKeys:companion));
+                Assert.Equal(ItemResult.Invalid,kit.Session.Commit(Guid.NewGuid(),target,"1",paying,"1",1,secondKeys:companion));
+            }
+            Assert.Equal(0,asked);
+            Assert.Equal(allowed ? ItemResult.Ok : ItemResult.Refused,kit.Session.Commit(Guid.NewGuid(),target,"1",paying,"1",1));
+            Assert.Equal(1,asked);
+        }
+
+        [Fact]
+        public void ASpentOperationIsAlreadyCommittedWhateverItsText()
+        {
+            kit.Session.Register(new Source("sample","kept"),1,out var kept,ownedKeys:new[]{"companion"});
+            bag.Capture(kept,blade,out var target);
+            bag.Capture(kept,stones,out var paying);
+            var id = Guid.NewGuid();
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(id,target,"1"));
+            foreach (var text in IllFormed)
+            {
+                var companion = new Dictionary<string,string> { ["companion"] = text };
+                Assert.Equal(ItemResult.AlreadyCommitted,kit.Session.Commit(id,target,text));
+                Assert.Equal(ItemResult.AlreadyCommitted,kit.Session.Commit(id,target,"1",paying,text));
+                Assert.Equal(ItemResult.AlreadyCommitted,kit.Session.Commit(id,target,"1",firstKeys:companion));
+                Assert.Equal(ItemResult.AlreadyCommitted,kit.Session.Commit(id,target,"1",paying,secondKeys:companion));
+            }
+        }
+
         [Fact]
         public void AnEmojiPayloadIsStoredAndSaves()
         {

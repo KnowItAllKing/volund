@@ -370,7 +370,8 @@ namespace Volund
         /// claimed (Refused otherwise); a null value removes the key. Consuming is refused when the second stack carries
         /// custom data other than its record and its schema's companion keys; consuming part of it also needs its split
         /// callbacks' consent. A payload or companion value that is not well-formed text, such as one with an unpaired
-        /// surrogate, returns Invalid before anything changes.</summary>
+        /// surrogate, returns Invalid before any callback is asked. A spent operation id still returns
+        /// AlreadyCommitted.</summary>
         public ItemResult Commit(Guid operation, ItemRef first, string value, ItemRef second = null,
             string secondValue = null, int consume = 0, ReturnedItem returnTemplate = null, bool allowEquippedDestination = false, Dictionary<string,string> firstKeys = null, Dictionary<string,string> secondKeys = null)
         {
@@ -387,9 +388,12 @@ namespace Volund
             string secondValue, int consume, ReturnedItem returnTemplate, bool allowEquippedDestination, Dictionary<string,string> firstKeys, Dictionary<string,string> secondKeys)
         {
             if (Guard.InCallback) return ItemResult.Busy;
-            if (operation == Guid.Empty || first == null || !WellFormed.Text(value) || !WellFormed.Text(secondValue))
-                return ItemResult.Invalid;
+            if (operation == Guid.Empty || first == null) return ItemResult.Invalid;
             if (_done.Contains(operation)) return ItemResult.AlreadyCommitted;
+            var firstExtra = firstKeys?.ToArray();
+            var secondExtra = secondKeys?.ToArray();
+            if (!WellFormed.Text(value) || !WellFormed.Text(secondValue) || !WellValued(firstExtra) || !WellValued(secondExtra))
+                return ItemResult.Invalid;
             var result = Check(first,allowEquippedDestination);
             if (result != ItemResult.Ok) return result;
             if (consume < 0 || consume > (second?.Count ?? 0)) return ItemResult.InvalidCount;
@@ -409,9 +413,6 @@ namespace Volund
                 result = Check(second);
                 if (result != ItemResult.Ok) return result;
             }
-            var firstExtra = firstKeys?.ToArray();
-            var secondExtra = secondKeys?.ToArray();
-            if (!WellValued(firstExtra) || !WellValued(secondExtra)) return ItemResult.Invalid;
             if (firstExtra != null && firstExtra.Any(p => !first.Schema.OwnedKeys.Contains(p.Key)) ||
                 secondExtra != null && (second == null || secondExtra.Any(p => !second.Schema.OwnedKeys.Contains(p.Key))))
                 return ItemResult.Refused;

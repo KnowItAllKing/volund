@@ -94,6 +94,7 @@ namespace Volund.Net
             }
             if (entries.Count == 0) return delivered;
             var sent = renewals.ToPeer(owner.Peer, HoldRenewals.Encode(Peers.Server, World.WorldUid, entries));
+            if (sent == SendResult.NotConnected) return delivered;
             if (sent != SendResult.Sent && sent != SendResult.Queued) { delivered.Clear(); return delivered; }
             for (int i = 0; i < delivered.Count; i++)
             {

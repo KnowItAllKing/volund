@@ -86,6 +86,7 @@ namespace Volund.Net
                 if (!sent.TryGetValue(group.Key, out var times))
                     sent.Add(group.Key, times = new Queue<double>());
                 var waiting = new Queue<Target>(group);
+                // A target that send or renew does not report comes again on the next update, a reported one after its interval.
                 while (waiting.Count > 0 && times.Count < PerSecond)
                 {
                     var t = waiting.Dequeue();

@@ -284,7 +284,8 @@ namespace Volund
                     !service.Authority.Allows(this, clear, to, World.Now)) return false;
                 service.Stamp(clear, to);
                 clear.ConfirmFor = confirm;
-                if (!Sent(channel.ToPeer(to.Peer, clear.Encode()))) return false;
+                var cleared = channel.ToPeer(to.Peer, clear.Encode());
+                if (!Sent(cleared)) return cleared == SendResult.NotConnected;
                 service.Authority.Confirm(this, clear, to, World.Now);
                 return true;
             }
@@ -294,7 +295,8 @@ namespace Volund
             var f = op.Frame.Copy(HoldOp.Live);
             service.Stamp(f, to);
             f.ConfirmFor = confirm;
-            if (!Sent(channel.ToPeer(to.Peer, f.Encode()))) return false;
+            var sent = channel.ToPeer(to.Peer, f.Encode());
+            if (!Sent(sent)) return sent == SendResult.NotConnected;
             op.LastSent = World.Now;
             op.DriveGrantSent = true;
             service.Authority.Confirm(this, f, to, World.Now);

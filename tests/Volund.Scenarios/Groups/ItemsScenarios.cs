@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Bench.Harness;
 using HarmonyLib;
+using UnityEngine;
 using Volund.Scenarios.Framework;
 
 [assembly: ScenarioGroup(typeof(Volund.Scenarios.Groups.ItemsScenarios))]
@@ -28,6 +29,13 @@ namespace Volund.Scenarios.Groups
         private static bool s_throwNext;
         private static int s_throwRuns, s_throws;
 
+        private const string BatchRoom = "volund.items.batch-room", GroundMerge = "volund.items.ground-merge",
+            StandSplit = "volund.items.stand-split", PatchedSearch = "volund.items.patched-search";
+        private const string Filler = "Club", Coal = "Coal", ItemStandPrefab = "itemstandh", ArmorStandPrefab = "ArmorStand", Armour = "ArmorBronzeChest";
+        private const int FreeCells = 5;
+        private const float StandWait = 5f, StandRest = .5f;
+        private static int s_searchRuns;
+
         private static Humanoid s_owner;
         private static ItemDrop.ItemData s_item;
         private static Player.MinorActionData s_action;
@@ -41,7 +49,17 @@ namespace Volund.Scenarios.Groups
             r.HostOnly(CompletionOutage, "puts the local equip-completion service into a test outage");
             r.Scenario(ForeignThrow, ForeignThrowBody, 130f);
             r.HostOnly(ForeignThrow, "makes the local game's inventory notice throw for a local chest");
+            r.Scenario(BatchRoom, BatchRoomBody, 60f);
+            r.HostOnly(BatchRoom, "fills a chest this machine owns");
+            r.Scenario(GroundMerge, GroundMergeBody, 60f);
+            r.HostOnly(GroundMerge, "merges drops this machine owns");
+            r.Scenario(StandSplit, StandSplitBody, 90f);
+            r.HostOnly(StandSplit, "fills stands this machine owns from the local player's bag");
+            r.Scenario(PatchedSearch, PatchedSearchBody, 60f);
+            r.HostOnly(PatchedSearch, "patches the local game's search for a stack");
             r.FixturePrefab(Chest);
+            r.FixturePrefab(ItemStandPrefab);
+            r.FixturePrefab(ArmorStandPrefab);
         }
 
         private static void SeeEquip(Humanoid __instance, ItemDrop.ItemData item)
@@ -255,6 +273,253 @@ namespace Volund.Scenarios.Groups
                 if (ctx.Failed) yield break;
                 Round("throw", throws: true);
                 yield return ThrowWarnings.One(ctx, problems, "Inventory.Changed");
+            }
+        }
+
+        private static IEnumerator OwnChest(TestContext ctx, Scope scope, float degrees, Action<Container> found)
+        {
+            var piece = ctx.SpawnPrefab(Chest, ctx.PointNearHome(5f, degrees));
+            if (piece == null) yield break;
+            FixtureScenery.Track(ctx, piece, Chest);
+            var chest = piece.GetComponent<Container>();
+            var view = piece.GetComponent<ZNetView>();
+            if (chest == null || view == null) { ctx.Fail($"fixture: {Chest} has no Container or no ZNetView"); yield break; }
+            bool ready = false;
+            yield return Waits.Until(ctx, () => view.IsValid() && chest.IsOwner() && chest.GetInventory() != null, 5f, "the chest is owned here", ok => ready = ok);
+            if (!ready) yield break;
+            scope.Undo("the chest's contents", () => { if (chest) chest.GetInventory().RemoveAll(); });
+            found(chest);
+        }
+
+        private static bool Record(TestContext ctx, ItemRecord schema, ItemDrop.ItemData item, string value, Container chest = null)
+        {
+            Items.Capture(schema, item, out var snapshot, chest);
+            var result = snapshot == null ? ItemResult.Absent : Items.Session.Commit(Guid.NewGuid(), snapshot, value);
+            if (result != ItemResult.Ok) ctx.Fail($"fixture: {item.m_shared.m_name} took no record ({result})");
+            return result == ItemResult.Ok;
+        }
+
+        private static string Recorded(ItemRecord schema, ItemDrop.ItemData item)
+        {
+            Items.Read(schema, item, out string value);
+            return value;
+        }
+
+        private static IEnumerator BatchRoomBody(TestContext ctx)
+        {
+            if (!Api.IsUsable(ServiceNames.Items)) { ctx.Fail("fixture: items is not usable at the start"); yield break; }
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                Container chest = null;
+                yield return OwnChest(ctx, scope, 60f, c => chest = c);
+                if (chest == null) yield break;
+                var bag = chest.GetInventory();
+                var prefab = ObjectDB.instance.GetItemPrefab(Sword);
+                if (prefab == null || prefab.GetComponent<ItemDrop>().m_itemData.m_shared.m_maxStackSize != 1)
+                { ctx.Fail($"fixture: {Sword} is missing or stacks"); yield break; }
+                ctx.AssertEqual(Items.Session.Register(new Source("volund.test", "items-batch-room"), 1, out var schema), ItemResult.Ok, "the item record registers");
+                if (schema == null) yield break;
+                scope.Undo("the item record", schema.Dispose);
+
+                foreach (bool recorded in new[] { false, true })
+                {
+                    string what = recorded ? "recorded" : "control";
+                    bag.RemoveAll();
+                    var copy = bag.AddItem(Sword, 1, 1, 0, 0L, "", false);
+                    if (copy == null) { ctx.Fail($"fixture: the chest took no {Sword}"); yield break; }
+                    if (recorded && !Record(ctx, schema, copy, "kept", chest)) yield break;
+                    for (int i = bag.GetEmptySlots(); i > FreeCells; i--) bag.AddItem(Filler, 1, 1, 0, 0L, "", false);
+                    if (bag.GetEmptySlots() != FreeCells) { ctx.Fail($"fixture: {what}: the chest has {bag.GetEmptySlots()} free cells"); yield break; }
+
+                    ctx.AssertEqual(bag.CanAddItem(prefab, FreeCells), true, what + $": room for {FreeCells}");
+                    ctx.AssertEqual(bag.CanAddItem(prefab, FreeCells + 1), false, what + $": room for {FreeCells + 1}");
+                    ctx.Assert(bag.AddItem(Sword, FreeCells, 1, 0, 0L, "", false) != null, what + ": the batch is added");
+                    ctx.AssertEqual(bag.CountItems(copy.m_shared.m_name), FreeCells + 1, what + ": every sword is in the chest");
+                    ctx.AssertEqual(bag.GetEmptySlots(), 0, what + ": the free cells are used");
+                    ctx.AssertEqual(Recorded(schema, copy), recorded ? "kept" : null, what + ": the first sword's record");
+                }
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static IEnumerator GroundMergeBody(TestContext ctx)
+        {
+            if (!Api.IsUsable(ServiceNames.Items)) { ctx.Fail("fixture: items is not usable at the start"); yield break; }
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                Container chest = null;
+                yield return OwnChest(ctx, scope, 60f, c => chest = c);
+                if (chest == null) yield break;
+                var coal = chest.GetInventory().AddItem(Coal, 1, 1, 0, 0L, "", false);
+                if (coal == null || !coal.m_shared.m_autoStack || coal.m_shared.m_maxStackSize < 2)
+                { ctx.Fail($"fixture: the chest took no {Coal}, or its drops do not merge"); yield break; }
+                var merge = AccessTools.DeclaredMethod(typeof(ItemDrop), "AutoStackItems");
+
+                int asked = 0;
+                bool allow = false;
+                ctx.AssertEqual(Items.Session.Register(new Source("volund.test", "items-ground-merge"), 1, out var schema,
+                    merge: (_, _) => { asked++; return allow; }), ItemResult.Ok, "the item record registers");
+                if (schema == null) yield break;
+                scope.Undo("the item record", schema.Dispose);
+
+                IEnumerator Round(string what, string record, bool accepts, bool merges, int asks)
+                {
+                    ItemDrop Lay(float side)
+                    {
+                        var drop = ItemDrop.DropItem(coal, 1, ctx.PointNearHome(9f, 150f) + new Vector3(side, .3f, 0f), Quaternion.identity);
+                        drop.m_autoPickup = false;
+                        scope.Undo("a drop", () =>
+                        {
+                            var view = drop ? drop.GetComponent<ZNetView>() : null;
+                            if (view && view.IsValid() && view.IsOwner()) ZNetScene.instance.Destroy(drop.gameObject);
+                        });
+                        return drop;
+                    }
+                    var target = Lay(-.3f);
+                    var source = Lay(.3f);
+                    asked = 0;
+                    allow = accepts;
+                    yield return Waits.FixedSteps(2);
+                    merge.Invoke(target, null);
+                    yield return ctx.WaitFrames(2);
+                    ctx.AssertEqual(asked, asks, what + ": the rule's calls");
+                    ctx.AssertEqual(target.m_itemData.m_stack, merges ? 2 : 1, what + ": the first drop's units");
+                    ctx.AssertEqual(Recorded(schema, target.m_itemData), record, what + ": the first drop's record");
+                    ctx.AssertEqual((bool)source, !merges, what + ": the second drop is still there");
+                    if (source)
+                    {
+                        ctx.AssertEqual(source.m_itemData.m_stack, 1, what + ": the second drop's units");
+                        ctx.AssertEqual(Recorded(schema, source.m_itemData), record, what + ": the second drop's record");
+                        ZNetScene.instance.Destroy(source.gameObject);
+                    }
+                    ZNetScene.instance.Destroy(target.gameObject);
+                    yield return ctx.WaitFrames(2);
+                }
+
+                yield return Round("control", null, accepts: false, merges: true, asks: 0);
+                if (!Record(ctx, schema, coal, "equal", chest)) yield break;
+                yield return Round("refused", "equal", accepts: false, merges: false, asks: 1);
+                yield return Round("accepted", "equal", accepts: true, merges: true, asks: 1);
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static IEnumerator StandSplitBody(TestContext ctx)
+        {
+            var player = ctx.Player;
+            if (player == null) { ctx.Fail("fixture: no local player"); yield break; }
+            if (!Api.IsUsable(ServiceNames.Items)) { ctx.Fail("fixture: items is not usable at the start"); yield break; }
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var asked = new List<(string Value, int Units)>();
+                bool allow = false;
+                ctx.AssertEqual(Items.Session.Register(new Source("volund.test", "items-stand-split"), 1, out var schema,
+                    split: (value, units) => { asked.Add((value, units)); return allow; }), ItemResult.Ok, "the item record registers");
+                if (schema == null) yield break;
+                scope.Undo("the item record", schema.Dispose);
+
+                IEnumerator Rounds(string kind, string prefab, MonoBehaviour stand, Func<ItemDrop.ItemData, bool> use, Func<bool> holds,
+                    Func<string> held, Action clear)
+                {
+                    var queue = AccessTools.DeclaredField(stand.GetType(), "m_queuedItem");
+                    scope.Undo(kind + "'s item in the bag", () => ctx.RemoveItem(prefab));
+                    var item = ctx.GiveItem(prefab);
+                    if (item == null || !Record(ctx, schema, item, "kept")) yield break;
+                    item.m_stack = 2;
+
+                    IEnumerator Attach(string what, bool accepts, int asks, bool taken, int left)
+                    {
+                        what = kind + ", " + what;
+                        asked.Clear();
+                        allow = accepts;
+                        ctx.Assert(use(item), what + ": the stand answers the player");
+                        ctx.Assert(ReferenceEquals(queue.GetValue(stand), item), what + ": the item is queued");
+                        yield return Waits.Until(ctx, () => !stand.IsInvoking("UpdateAttach"), StandWait, what + ": the game's repeating call has stopped");
+                        yield return ctx.WaitRealtime(StandRest);
+                        ctx.AssertEqual(asked.Count, asks, what + ": the rule's calls");
+                        ctx.Assert(asked.TrueForAll(a => a == ("kept", 1)), what + ": the rule was asked for one unit of the record");
+                        ctx.Assert(queue.GetValue(stand) == null, what + ": nothing is queued");
+                        ctx.AssertEqual(holds(), taken, what + ": the stand holds the item");
+                        if (taken) ctx.AssertEqual(held(), "kept", what + ": the stand's record");
+                        ctx.AssertEqual(player.GetInventory().ContainsItem(item), left > 0, what + ": the item is in the bag");
+                        if (left > 0) ctx.AssertEqual((item.m_stack, Recorded(schema, item)), (left, "kept"), what + ": the bag's units and record");
+                    }
+
+                    yield return Attach("refused", accepts: false, asks: 1, taken: false, left: 2);
+                    if (ctx.Failed) yield break;
+                    yield return Attach("accepted", accepts: true, asks: 1, taken: true, left: 1);
+                    clear();
+                    yield return Waits.Until(ctx, () => !holds(), StandWait, kind + ": the stand is empty again");
+                    if (ctx.Failed) yield break;
+                    yield return Attach("last unit", accepts: false, asks: 0, taken: true, left: 0);
+                }
+
+                ItemDrop.ItemData Template(string prefab) => ObjectDB.instance.GetItemPrefab(prefab).GetComponent<ItemDrop>().m_itemData;
+
+                var piece = ctx.SpawnPrefab(ItemStandPrefab, ctx.PointNearHome(4f, 60f));
+                if (piece == null) yield break;
+                FixtureScenery.Track(ctx, piece, ItemStandPrefab);
+                var stand = piece.GetComponentInChildren<ItemStand>();
+                if (stand == null) { ctx.Fail($"fixture: {ItemStandPrefab} has no ItemStand"); yield break; }
+                yield return Rounds("item stand", Sword, stand, item => stand.UseItem(player, item), stand.HaveAttachment,
+                    () => { Items.Read(schema, stand, Template(Sword), out string value); return value; }, stand.DestroyAttachment);
+                if (ctx.Failed) yield break;
+
+                piece = ctx.SpawnPrefab(ArmorStandPrefab, ctx.PointNearHome(4f, 120f));
+                if (piece == null) yield break;
+                FixtureScenery.Track(ctx, piece, ArmorStandPrefab);
+                var armor = piece.GetComponentInChildren<ArmorStand>();
+                int slot = armor == null ? -1 : armor.m_slots.FindIndex(s => s.m_switch &&
+                    (s.m_supportedTypes.Count == 0 || s.m_supportedTypes.Contains(ItemDrop.ItemData.ItemType.Chest)));
+                if (slot < 0) { ctx.Fail($"fixture: {ArmorStandPrefab} has no slot for chest armour"); yield break; }
+                yield return Rounds("armor stand", Armour, armor, item => armor.m_slots[slot].m_switch.UseItem(player, item), () => armor.HaveAttachment(slot),
+                    () => { Items.Read(schema, armor, slot, Template(Armour), out string value); return value; }, () => armor.DestroyAttachment(slot));
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static void SeeSearch() => s_searchRuns++;
+
+        private static IEnumerator PatchedSearchBody(TestContext ctx)
+        {
+            if (!Api.IsUsable(ServiceNames.Items)) { ctx.Fail("fixture: items is not usable at the start"); yield break; }
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                Container chest = null;
+                yield return OwnChest(ctx, scope, 60f, c => chest = c);
+                if (chest == null) yield break;
+                var bag = chest.GetInventory();
+                ctx.AssertEqual(Items.Session.Register(new Source("volund.test", "items-patched-search"), 1, out var schema), ItemResult.Ok, "the item record registers");
+                if (schema == null) yield break;
+                scope.Undo("the item record", schema.Dispose);
+
+                var harmony = new Harmony(ScenarioPlugin.Guid + ".items.patched-search");
+                scope.Undo("the search's patch", harmony.UnpatchSelf);
+                foreach (bool patched in new[] { false, true })
+                {
+                    string what = patched ? "patched" : "control";
+                    if (patched) harmony.Patch(AccessTools.DeclaredMethod(typeof(Inventory), "FindFreeStackItem"),
+                        postfix: new HarmonyMethod(typeof(ItemsScenarios), nameof(SeeSearch)));
+                    bag.RemoveAll();
+                    var recorded = bag.AddItem(Wood, WoodCount, 1, 0, 0L, "", false);
+                    if (recorded == null || !Record(ctx, schema, recorded, "kept", chest)) { ctx.Fail($"fixture: {what}: no recorded {Wood}"); yield break; }
+                    var plain = bag.AddItem(Wood, WoodCount, 1, 0, 0L, "", false);
+                    var order = bag.GetAllItems();
+                    if (order.Count != 2 || !ReferenceEquals(order[0], recorded) || !ReferenceEquals(order[1], plain))
+                    { ctx.Fail($"fixture: {what}: the chest does not hold the recorded stack first and a plain one second"); yield break; }
+
+                    s_searchRuns = 0;
+                    ctx.Assert(bag.AddItem(Wood, 1, 1, 0, 0L, "", false) != null, what + ": the plain unit is added");
+                    ctx.AssertEqual(s_searchRuns > 0, patched, what + ": the row's patch ran");
+                    ctx.AssertEqual(bag.NrOfItems(), 2, what + ": no new cell is taken");
+                    ctx.AssertEqual(plain.m_stack, WoodCount + 1, what + ": the plain stack's units");
+                    ctx.AssertEqual((recorded.m_stack, Recorded(schema, recorded)), (WoodCount, "kept"), what + ": the recorded stack");
+                }
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }
         }
     }

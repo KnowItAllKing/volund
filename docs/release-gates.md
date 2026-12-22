@@ -57,6 +57,29 @@ Rules for every run:
    - The next commit consumes one wood. While the split rule refuses, it answers `Refused` and takes nothing; when the rule allows, it answers `Ok`, and the saved bytes hold the new record and one wood less. The rule was asked both times.
    - The control logs no Volund warning or error. The throw logs exactly one warning, naming `Inventory.Changed` and the exception and saying that the service stays on, and no error. A repeat in one game names the count and the last exception instead. Within a minute of that place's last line it is counted first, and the row waits up to 65 s for its line.
 
+8. **`items.batch-room`** (`SP`, host only)
+   - A chest that the host owns holds one `SwordBronze`, which does not stack, and enough other tools to leave five free cells. The row runs twice with the same checks, first without a record on the sword.
+   - `Inventory.CanAddItem` answers true for five more swords and false for six. The game's `AddItem` then places the five: the chest holds six swords and has no free cell, and the first sword still has its record.
+   - No Volund warning or error.
+
+9. **`items.ground-merge`** (`SP`, host only)
+   - Two equal `Coal` drops of one unit lie side by side, and the row calls the game's private `ItemDrop.AutoStackItems` on one of them, because it cannot load the 200 drops that make the game do so. The row's merge rule counts its calls.
+   - Control: two drops without a record become one of two units, and the rule is not asked, although it would refuse.
+   - Two drops with equal records: a rule that refuses leaves both, each with one unit and its record; a rule that accepts makes them one of two units with the record. The rule is asked once each time.
+   - No Volund warning or error.
+
+10. **`items.stand-split`** (`SP`, host only)
+    - An item stand (`itemstandh`) and an armor stand (`ArmorStand`) each get an item from the local player's bag through their own `UseItem`, the armor stand through its slot's switch. The item, a `SwordBronze` or an `ArmorBronzeChest`, carries the row's record. The row sets its count to two itself, because neither item stacks in the game. The row's split rule counts its calls.
+    - Refused: the rule is asked once, for one unit. The game's repeating `UpdateAttach` has stopped, nothing is queued, the stand is empty and the bag keeps both units.
+    - Accepted: the rule is asked once. The stand holds one unit with the record, and the bag the other with the record.
+    - The stand is emptied and the last unit goes on it without the rule being asked, although it would refuse.
+    - No Volund warning or error.
+
+11. **`items.patched-search`** (`SP`, host only)
+    - A chest holds a stack of 5 `Wood` with a record first and a stack of 5 without one second. The row adds one plain `Wood`, first as a control, then with a Harmony postfix of its own on `Inventory.FindFreeStackItem` that only counts its runs.
+    - Both times the plain stack grows to 6, the recorded stack is unchanged and no new cell is taken. The postfix ran only in the second run.
+    - No Volund warning or error.
+
 ## The smallest set before release
 
 For 0.7.0, every runnable row in this set must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
@@ -67,7 +90,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Peer channel | `channel.local`, `server.channel.hello`, `server.channel.loopback`, `server.channel.admin`, `server.channel.closed-socket` |
 | World clock | `clock.sleep-limit`, `server.clock.sleep-limit`, `server.clock.validity`, `server.clock.headless` |
 | Damage credit and floors | `credit.direct`, `credit.status.poison`, `credit.corpse`, `health.floor.paths`, `server.health.floor`, `server.credit.request-own`, `server.credit.credited`, `health.split.full`, `health.split.part`, `health.split.poison`, `health.foreign-throw`, `health.stale-heal`, `health.hit-twice`, `health.lethal-write` |
-| Items | `items.foreign-throw` |
+| Items | `items.foreign-throw`, `items.batch-room`, `items.ground-merge`, `items.stand-split`, `items.patched-search` |
 | Owner requests | `owner-request.local`, `server.owner-request.unloaded` |
 | Server records | `records.local`, `records.local.unregistered`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |

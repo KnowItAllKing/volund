@@ -97,7 +97,9 @@ namespace Volund
             Submit(target, hit, null, true, out status);
 
         /// <summary>Apply direct damage with an optional lethal-hit marker. A marker that is not well-formed text is replaced
-        /// by an empty marker; the first one in a session logs a warning.</summary>
+        /// by an empty marker; the first one in a session logs a warning. Once the call has ended, the same
+        /// <see cref="HitData"/> can be applied again: it is then a new hit with a new <see cref="DamageCause.HitId"/>, and it
+        /// carries whatever the game and the rules changed in it the first time.</summary>
         public static bool TryDamage(Character target, HitData hit, string marker = null) =>
             TryDamage(target, hit, marker, out _);
 
@@ -105,7 +107,9 @@ namespace Volund
         /// is <see cref="HealthSubmission.Submitted"/> once the game was called, even if that call threw. An exception from
         /// the game or another mod costs that hit and leaves the service on. False with Submitted does not say whether the
         /// damage landed, so do not send the hit again on the strength of it. A marker that is not well-formed text is
-        /// replaced by an empty marker; the first one in a session logs a warning.</summary>
+        /// replaced by an empty marker; the first one in a session logs a warning. Once the call has ended, the same
+        /// <see cref="HitData"/> can be applied again: it is then a new hit with a new <see cref="DamageCause.HitId"/>, and it
+        /// carries whatever the game and the rules changed in it the first time.</summary>
         public static bool TryDamage(Character target, HitData hit, string marker, out HealthSubmission status) =>
             Submit(target, hit, marker, false, out status);
 

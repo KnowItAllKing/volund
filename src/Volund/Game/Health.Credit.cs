@@ -205,7 +205,8 @@ namespace Volund
 
         /// <summary>Submit direct damage with the caller's credit and the existing independent lethal marker. Returns true
         /// when the game call returned normally; <paramref name="status"/> is <see cref="HealthSubmission.Submitted"/> once
-        /// the game was called, even if that call threw. Such an exception and the lethal marker are handled as by
+        /// the game was called, even if that call threw. Such an exception, the lethal marker and a <see cref="HitData"/>
+        /// that is applied again are handled as by
         /// <see cref="TryDamage(Character, HitData, string, out HealthSubmission)"/>.</summary>
         public static bool TryDamage(Character target, HitData hit, string marker, CreditTag credit, out HealthSubmission status) =>
             SubmitCredit(target, hit, marker, credit, false, out status);

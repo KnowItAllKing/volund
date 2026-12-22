@@ -228,7 +228,9 @@ namespace Volund.Testing
 
         private bool Ready(object subject) => ReferenceEquals(this, subject) && Owned && Exists && Health > 0;
 
-        /// <summary>One incoming hit. Supply the retained fraction after base-game resistance/shields, or skip the early stage for a direct tick.</summary>
+        /// <summary>One incoming hit. Supply the retained fraction after base-game resistance/shields, or skip the early stage for a direct tick.
+        /// The same <paramref name="identity"/> stands for the same hit object: while its hit runs, another call with it does
+        /// nothing, and once that hit has ended the next call is a new hit with a new ID, as in the game.</summary>
         public float Hit(string kind, float amount, float retained = 1, bool direct = false, object attacker = null, bool statusTick = false, object identity = null)
         {
             return HitWithCredit(kind, amount, null, retained, direct, attacker, statusTick, identity);
@@ -236,7 +238,7 @@ namespace Volund.Testing
 
         /// <summary>Simulate a hit with the attacker's observed player ID and the status effect hash when applicable. Only
         /// <paramref name="attacker"/> gives the hit an attacker; <paramref name="contributor"/> only sets the recorded
-        /// contributor key.</summary>
+        /// contributor key. The same <paramref name="identity"/> is handled as by <see cref="Hit"/>.</summary>
         public float HitWithCredit(string kind, float amount, CreditTag? credit, float retained = 1, bool direct = false,
             object attacker = null, bool statusTick = false, object identity = null, long attackerPlayerId = 0,
             ObjectKey contributor = default, string skill = "", int effect = 0)
@@ -310,7 +312,8 @@ namespace Volund.Testing
         /// the rules, on the scale of <paramref name="offered"/>, with <see cref="DamageSplit.PoisonRemaining"/> unchanged,
         /// or default when the target is not ready before or after the rules. The game's burning, spirit and poison calls
         /// receive each part divided by the victim's damage-taken rate, capped at <see cref="float.MaxValue"/>. The cause is built as <see cref="HitWithCredit"/>
-        /// builds it. The same <paramref name="identity"/> shares the hit's ID with <see cref="Hit"/> but keeps its own
+        /// builds it. The same <paramref name="identity"/> shares its ID with the last <see cref="Hit"/>, or with the
+        /// next one when none has run, but keeps its own
         /// payment, as in the game, and a second split for it offers nothing. An offer with no fire, spirit or poison returns
         /// at once and runs no rule, so a later split for the same identity still runs, as in the game. Receipts settle when
         /// this call returns and report true when the target is still ready after the rules, so the kit cannot model a

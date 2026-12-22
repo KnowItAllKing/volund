@@ -305,7 +305,7 @@ namespace Volund.Scenarios.Groups
             using (var scope = Scope.Open(ctx))
             {
                 var problems = LogCapture.VolundProblems(scope);
-                var spot = ClearSpot(ctx, "clearance", 210f, SpotStep, ClearanceHalf);
+                var spot = LevelSpot(ctx, "clearance", ClearanceHalf);
                 if (spot == null) yield break;
                 FloorBeside beside = null;
                 yield return BuildFloorBeside(ctx, spot.Value, b => beside = b);

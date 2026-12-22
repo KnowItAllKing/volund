@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Reflection;
 using Bench.Harness;
@@ -19,11 +20,17 @@ namespace Volund.Scenarios.Groups
         private const float TargetRanges = 1.5f, PlacementSlack = 0.3f, RangeTolerance = 1e-4f;
         private static readonly string[] OtherKinds = { "AxeBronze", "MaceBronze", "Club", "KnifeCopper", "AxeFlint", "KnifeFlint" };
 
+        private const string DriveRelease = "volund.player.drive-release";
+        private const float Lift = 0.05f, RootMotionScale = 55f, MinStoredSpeed = 2f, SpeedTolerance = 0.1f;
+        private const int SettleSteps = 25, StoreSteps = 100;
+
         private static readonly Source Holder = new Source("volund.test", "player");
+        private static readonly Source Taker = new Source("volund.test", "player.taker", 1);
         private static readonly FieldInfo PushForce = AccessTools.Field(typeof(Character), "m_pushForce");
         private static readonly FieldInfo CurrentAttack = AccessTools.Field(typeof(Humanoid), "m_currentAttack");
+        private static readonly FieldInfo RootMotion = AccessTools.Field(typeof(Character), "m_rootMotion");
 
-        private static int s_triggers;
+        private static int s_triggers, s_walks;
 
         public override string Name => "player";
 
@@ -34,6 +41,8 @@ namespace Volund.Scenarios.Groups
             r.Scenario(Reach, ReachBody, 120f);
             r.HostOnly(Reach, "holds melee reach factors on the local player's sword and swings at a still boar");
             r.FixturePrefab(Creatures.Boar);
+            r.Scenario(DriveRelease, DriveReleaseBody, 60f);
+            r.HostOnly(DriveRelease, "drives the local player at rest while it swings a sword");
         }
 
         private static float Push(Character c) => ((Vector3)PushForce.GetValue(c)).magnitude;
@@ -201,6 +210,110 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(handle.IsActive, $"the {Sword} handle is still held");
                 handle.Dispose();
                 ctx.AssertEqual(MeleeReach.Factor(player, sword), 1f, "released: the factor reads 1");
+
+                yield return ctx.WaitFrames(1);
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static void CountWalk(Character __instance, bool __runOriginal)
+        {
+            if (__runOriginal && __instance == Player.m_localPlayer) s_walks++;
+        }
+
+        private static float Horizontal(Vector3 v) => new Vector2(v.x, v.z).magnitude;
+
+        private static float StoredSpeed(Player player) => Horizontal((Vector3)RootMotion.GetValue(player)) * RootMotionScale;
+
+        private static MotionCommand Rest(in MotionFrame frame) =>
+            MotionCommand.Drive(Vector3.zero, BodyMode.EngineGravity, MotionCommand.GameFriction, FallMode.Vanilla, MotionPose.Airborne);
+
+        private static MotionCommand Walk(in MotionFrame frame) => MotionCommand.Walk(Vector3.zero);
+
+        private static MotionLease Claim(TestContext ctx, Scope scope, Player player, Source source, MotionStep step, string label)
+        {
+            if (PlayerMotion.TryStart(player, source, step, null, out var lease)) return scope.Add($"{label}: the lease of {source}", lease);
+            ctx.Fail($"{label}: the lease of {source} was refused ({PlayerMotion.LastRefusal ?? "no reason given"})");
+            return null;
+        }
+
+        private static IEnumerator FirstWalkAfterDrive(TestContext ctx, Scope scope, Player player, Vector3 start, string label,
+            bool swing, bool takeOver, Action<float> speed)
+        {
+            yield return Waits.Until(ctx, () => !player.InAttack(), 5f, $"{label}: no swing in progress");
+            if (ctx.Failed) yield break;
+            var body = player.GetComponent<Rigidbody>();
+            Vector3 above = start + Vector3.up * Lift;
+            body.linearVelocity = Vector3.zero;
+            body.position = above;
+            player.transform.position = above;
+            Physics.SyncTransforms();
+
+            var drive = Claim(ctx, scope, player, Holder, Rest, label);
+            if (drive == null) yield break;
+            yield return Waits.FixedSteps(SettleSteps);
+            if (swing && !player.StartAttack(null, false)) { ctx.Fail($"{label}: StartAttack refused the swing"); yield break; }
+            int steps = 0;
+            do yield return new WaitForFixedUpdate();
+            while (swing && StoredSpeed(player) < MinStoredSpeed && ++steps < StoreSteps);
+
+            float stored = StoredSpeed(player);
+            ctx.Log($"{label}: before the release the stored movement is worth {Observe.Text(stored)} m/s");
+            ctx.Assert(drive.IsActive, $"{label}: the drive lasts until the release");
+            ctx.Assert(player.IsOnGround(), $"{label}: the game counts the player as on the ground, where a walking step applies stored movement");
+            if (swing) ctx.Assert(stored >= MinStoredSpeed, $"{label}: the swing stored movement worth at least {MinStoredSpeed} m/s during the drive");
+            else ctx.AssertEqual(stored, 0f, $"{label}: nothing is stored without a swing");
+            if (ctx.Failed) yield break;
+
+            int walks = s_walks;
+            if (takeOver)
+            {
+                if (Claim(ctx, scope, player, Taker, Walk, label) == null) yield break;
+                ctx.Assert(drive.EndReason == MotionEnd.Preempted, $"{label}: the drive ended as {drive.EndReason}");
+            }
+            else drive.Dispose();
+            yield return new WaitForFixedUpdate();
+            float after = Horizontal(body.linearVelocity);
+            ctx.AssertEqual(s_walks - walks, 1, $"{label}: the game ran one walking step since");
+            ctx.Log($"{label}: horizontal speed {Observe.Text(after)} m/s after the first walking step");
+            speed(after);
+        }
+
+        private static IEnumerator DriveReleaseBody(TestContext ctx)
+        {
+            var player = ctx.Player;
+            if (player == null) { ctx.Fail("fixture: no local player"); yield break; }
+            if (!Api.IsUsable(ServiceNames.Motion))
+            {
+                ctx.Fail("motion is not usable at the start");
+                yield break;
+            }
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var harmony = new Harmony(ScenarioPlugin.Guid + ".player.drive-release");
+                scope.Undo("the walking-step postfix", () => { harmony.UnpatchSelf(); s_walks = 0; });
+                harmony.Patch(AccessTools.Method(typeof(Character), "UpdateWalking"),
+                    postfix: new HarmonyMethod(typeof(PlayerScenarios), nameof(CountWalk)));
+
+                scope.Undo("the weapon", () => ctx.RemoveItem(Sword));
+                var sword = ctx.GiveItem(Sword);
+                if (sword == null) { ctx.Fail($"fixture: no {Sword}"); yield break; }
+                yield return Equip(ctx, player, sword, Sword);
+                if (ctx.Failed) yield break;
+
+                Vector3 start = player.transform.position;
+                float control = 0f, released = 0f, taken = 0f;
+                yield return FirstWalkAfterDrive(ctx, scope, player, start, "no swing, released", false, false, v => control = v);
+                if (ctx.Failed) yield break;
+                yield return FirstWalkAfterDrive(ctx, scope, player, start, "a swing, released", true, false, v => released = v);
+                if (ctx.Failed) yield break;
+                ctx.AssertApprox(released, control, SpeedTolerance,
+                    $"released: the swing adds no speed ({Observe.Text(released)} against {Observe.Text(control)})");
+                yield return FirstWalkAfterDrive(ctx, scope, player, start, "a swing, taken over", true, true, v => taken = v);
+                if (ctx.Failed) yield break;
+                ctx.AssertApprox(taken, control, SpeedTolerance,
+                    $"taken over: the swing adds no speed ({Observe.Text(taken)} against {Observe.Text(control)})");
 
                 yield return ctx.WaitFrames(1);
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));

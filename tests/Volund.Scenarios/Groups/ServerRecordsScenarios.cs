@@ -82,6 +82,8 @@ namespace Volund.Scenarios.Groups
             r.HostOnly("volund.records.local.no-save", "local host quit without save and reload");
             r.Scenario("volund.records.local.host-connection", RecordsLocalHostConnection, 90f);
             r.HostOnly("volund.records.local.host-connection", "host loopback PeerConnection grant");
+            r.Scenario("volund.records.local.unregistered", RecordsLocalUnregistered, 360f);
+            r.HostOnly("volund.records.local.unregistered", "local host records kept through a session without their scope");
             r.Scenario("volund.latch.local", LatchLocal, 180f);
             r.HostOnly("volund.latch.local", "local host latch persistence across save and reload");
 
@@ -1953,6 +1955,105 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(!dupCbRan, "AlreadyApplied callback does not run");
 
                 rec.Remove(subject);
+            }
+
+            CheckLocalLogsClean(ctx, logMark);
+        }
+
+        private static bool IsScopeOpen(Source source)
+        {
+            var service = typeof(ServerRecords).Assembly.GetType("Volund.Game.RecordService", throwOnError: true);
+            var current = AccessTools.Property(service, "Current").GetValue(null);
+            var open = (IEnumerable<RecordScope>)Field(service, "scopes").GetValue(current);
+            var name = Field(typeof(RecordScope), "scope");
+            return open.Any(s => (string)name.GetValue(s) == EncodedScope(source));
+        }
+
+        private static void CheckHeldWithoutScope(TestContext ctx, Source source, int expected, string when)
+        {
+            ctx.Assert(Api.GetStatus(ServiceNames.ServerRecords).IsUsable, "server-records usable " + when);
+            ctx.Assert(!IsScopeOpen(source), "no scope of that name is open " + when);
+            string encoded = EncodedScope(source);
+            var held = VehiclesInStorage().Where(v => v.GetString(ScopeKey, "") == encoded).ToList();
+            ctx.AssertEqual(held.Count, expected, "objects of the unregistered scope in storage " + when);
+            long session = ZDOMan.GetSessionID();
+            ctx.AssertEqual(held.Count(v => v.GetOwner() == session), expected, "of them kept by the loaded records " + when);
+        }
+
+        private static IEnumerator RecordsLocalUnregistered(TestContext ctx)
+        {
+            long logMark = s_log.Mark();
+            ctx.Assert(Api.GetStatus(ServiceNames.ServerRecords).IsUsable, "server-records usable before first write");
+            if (ctx.Failed) yield break;
+
+            long playerId = Player.m_localPlayer.GetPlayerID();
+            var character = RecordSubject.Character(playerId);
+            string token = RunToken();
+            var absent = ScopeSource("absent-" + token);
+            var neighbour = ScopeSource("neighbour-" + token);
+            Guid worldGrant = Guid.NewGuid(), characterGrant = Guid.NewGuid(), latestGrant = Guid.NewGuid();
+            byte[] worldBytes = { 21, 22, 23 }, characterBytes = { 31, 32 }, neighbourBytes = { 41 };
+
+            using (var scope = Scope.Open(ctx))
+            {
+                var rec = scope.Add("scope to be left out", ServerRecords.Register(absent));
+                ctx.Assert(rec.Ready, "scope is ready");
+                ctx.AssertEqual(rec.TryApply(RecordSubject.World, worldGrant, _ => worldBytes), RecordWrite.Applied, "world grant applied");
+                ctx.AssertEqual(rec.TryApply(character, characterGrant, _ => new byte[] { 30 }), RecordWrite.Applied, "first character grant applied");
+                ctx.AssertEqual(rec.TryApply(character, latestGrant, _ => characterBytes), RecordWrite.Applied, "second character grant applied");
+                ctx.AssertEqual(rec.TryLatch("k", playerId).State, LatchState.Latched, "latch taken");
+                ctx.Assert(IsScopeOpen(absent), "the check for an open scope sees this one");
+            }
+            if (ctx.Failed) yield break;
+
+            yield return ReloadLocalHost(ctx, saveOnLogout: true);
+            if (ctx.Failed) yield break;
+
+            CheckHeldWithoutScope(ctx, absent, 3, "after the first reload");
+            using (var scope = Scope.Open(ctx))
+            {
+                var rec = scope.Add("neighbour scope", ServerRecords.Register(neighbour));
+                yield return Waits.Until(ctx, () => rec.Ready, 10f, "neighbour scope is ready");
+                ctx.AssertEqual(rec.TryApply(RecordSubject.World, Guid.NewGuid(), _ => neighbourBytes), RecordWrite.Applied,
+                    "neighbour grant applied, so the next save writes the storage chunk again");
+            }
+            CheckHeldWithoutScope(ctx, absent, 3, "before the second save");
+            if (ctx.Failed) yield break;
+
+            yield return ReloadLocalHost(ctx, saveOnLogout: true);
+            if (ctx.Failed) yield break;
+
+            CheckHeldWithoutScope(ctx, absent, 3, "after the second reload");
+            using (var scope = Scope.Open(ctx))
+            {
+                var near = scope.Add("reloaded neighbour scope", ServerRecords.Register(neighbour));
+                var rec = scope.Add("scope registered again", ServerRecords.Register(absent));
+                yield return Waits.Until(ctx, () => near.Ready && rec.Ready, 10f, "both scopes are ready");
+                ctx.Assert(near.TryRead(RecordSubject.World, out var nearView) && BytesEqual(nearView.Bytes, neighbourBytes),
+                    "neighbour record is there, so the session without the scope was saved");
+
+                ctx.Assert(rec.TryRead(RecordSubject.World, out var world), "world record is there");
+                ctx.Assert(BytesEqual(world.Bytes, worldBytes), $"world payload as written ({Hex(world.Bytes)})");
+                ctx.AssertEqual(world.Revision, 1L, "world revision as written");
+                ctx.Assert(rec.TryRead(character, out var own), "character record is there");
+                ctx.Assert(BytesEqual(own.Bytes, characterBytes), $"character payload as written ({Hex(own.Bytes)})");
+                ctx.AssertEqual(own.Revision, 2L, "character revision as written");
+
+                int asked = 0;
+                byte[] Again(RecordView _) { asked++; return new byte[] { 99 }; }
+                ctx.AssertEqual(rec.TryApply(RecordSubject.World, worldGrant, Again), RecordWrite.AlreadyApplied, "world grant already applied");
+                ctx.AssertEqual(rec.TryApply(character, characterGrant, Again), RecordWrite.AlreadyApplied, "first character grant already applied");
+                ctx.AssertEqual(rec.TryApply(character, latestGrant, Again), RecordWrite.AlreadyApplied, "second character grant already applied");
+                ctx.AssertEqual(asked, 0, "callbacks run for spent grants");
+
+                var latch = rec.TryLatch("k", playerId + 1001L);
+                ctx.AssertEqual(latch.State, LatchState.AlreadyLatched, "latch still taken");
+                ctx.AssertEqual(latch.Holder, playerId, "latch holder as written");
+
+                rec.Remove(RecordSubject.World);
+                rec.Remove(character);
+                near.Remove(RecordSubject.World);
+                ZNet.instance.Save(sync: true);
             }
 
             CheckLocalLogsClean(ctx, logMark);

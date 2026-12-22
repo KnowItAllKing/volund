@@ -197,6 +197,13 @@ The game saves the world by chunk and writes no chunk left without objects, even
     - The server's `Peers.TryIdentify` gives the client's own `Player.m_localPlayer.GetPlayerID()`, read from its character.
     - `TryApply(connection, ...)` with the client's live connection returns `Applied` and runs its callback. The server reads revision 1 under that player ID, and `RequestOwn` on the client returns the same bytes.
 
+## A session without the scope
+
+31. **`records.local.unregistered`** (single player or a listen host)
+    - In a new scope, write the world record once and the character's record twice, and take a latch. Save and reload the world.
+    - In that session nobody registers the scope. Server records is usable, no scope of that name is open, and the scope's three objects are in Storage, owned by `ZDOMan.GetSessionID()`, which only the loaded records set. A second scope writes a record, so the next save writes the storage chunk again. Save and reload.
+    - The second scope's record is there. Register the first scope: both payloads, revisions 1 and 2 and the latch's holder are as written, and each of the three grants answers `AlreadyApplied` without running its callback.
+
 ## What each scenario catches
 
 | What a broken or missing part removes or adds | Scenario |
@@ -238,3 +245,4 @@ The game saves the world by chunk and writes no chunk left without objects, even
 | the load log's byte and line limits | 19 |
 | the keeper that keeps the storage chunk from emptying | 28 |
 | an update to a record loaded from the save | 29 |
+| keeping the records and latches of a scope that is not registered | 31 |

@@ -21,6 +21,11 @@
 - The XML summary of `RecordScope.TryLatch` no longer says that a key with an unpaired surrogate is saved altered. Such a key is now refused.
 - The guide says that records and latches whose scope is not registered in a session are kept and saved unchanged. The XML summary of `ItemSession.Register` says what happens to an item record whose schema is not registered. Neither behaviour changed.
 
+### Known limits
+
+- That clients are never sent the records of a scope the server has not registered was read from the code, not seen in a game. `server.records.request` shows on a dedicated server that a client asking for the objects of a registered scope gets none. The filter goes by the objects the server found when the world loaded, whether or not their scope is registered. `records.local.unregistered` checks in single player that such records are kept.
+- The limits listed for 0.7.4 still hold.
+
 ## 0.7.4 (Valheim 1.0.32)
 
 The [release gates](docs/release-gates.md) list the game runs for this release and the cases still unproven, in a game and off-game. 0.7.4 adds two members for the local player, `PlayerKnockback` and `MeleeReach`, with their handles and the kit's counterparts. It changes no message format, channel, record or hello.

@@ -207,6 +207,7 @@ namespace Volund
 
         private static void EndHeal(HealRequest __state) => currentHeal = __state;
 
+        private static readonly GameField<Character,float> LastHealth = Bind.Field<Character,float>(D.LastHealth);
         private static readonly GameMethod<Func<Character,float>> MaxHp = Bind.Method<Func<Character,float>>(D.MaxHp);
 
         private static void BeforeDiversion(Character __instance, ref float hp)
@@ -230,7 +231,7 @@ namespace Volund
                 return HealthBoundary.AdmitHeal(scaled, () =>
                     HealAdmission.Admit(before, MaxHp.Call(target), HealAdmission.Amount(request.Scaling, request.Amount, scaled),
                         request.Payment, request.Cause, Callbacks.Guard, c => Ready(c) && Hp.Call((Character)c) == before,
-                        target, VolundPlugin.Warn));
+                        target, VolundPlugin.Warn, health => { if (D.LastHealth.Resolved != null) LastHealth.Set(target, health); }));
             }
             catch (Exception e)
             {

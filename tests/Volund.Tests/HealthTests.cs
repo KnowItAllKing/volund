@@ -280,6 +280,96 @@ public class HealthFailureTests
     }
 }
 
+public class HealAdmissionTests
+{
+    /// <summary>The game's SetHealth, which skips a value equal to the last one this machine wrote.</summary>
+    private sealed class Wounded
+    {
+        internal float Health, LastHealth;
+        internal void SetHealth(float health)
+        {
+            if (health.Equals(LastHealth)) return;
+            LastHealth = health;
+            Health = health;
+        }
+    }
+
+    private readonly CallbackGuard _guard = new(_ => { });
+    private readonly List<string> _log = new();
+    private readonly Wounded _victim = new() { Health = 60, LastHealth = 100 };
+    private bool _valid = true;
+
+    private float Heal(float amount, Func<float, bool> tryPay)
+    {
+        float before = _victim.Health;
+        var payment = tryPay == null ? null : ConsumerFunc<float, Source, bool>.Narrowed<float>(tryPay);
+        float admitted = HealAdmission.Admit(before, 100, amount, payment, new Source("test", "heal"), _guard, _ => _valid, _victim, _log.Add,
+            health => { _log.Add("remembered " + health); _victim.LastHealth = health; });
+        if (admitted > 0) _victim.SetHealth(before + admitted);
+        return _victim.Health - before;
+    }
+
+    [Theory]
+    [InlineData(1000, 40)]
+    [InlineData(40, 40)]
+    [InlineData(10, 10)]
+    public void APaidHealGainsWhatWasPaidOverAStaleHealth(float amount, float expected)
+    {
+        float paid = 0;
+        Assert.Equal(expected, Heal(amount, gain => { _log.Add("paid"); paid += gain; return true; }));
+        Assert.Equal(expected, paid);
+        Assert.Equal(new[] { "paid", "remembered 60" }, _log);
+    }
+
+    [Fact]
+    public void AnAdmittedHealWithoutAPaymentIsWrittenOverAStaleHealth()
+    {
+        Assert.Equal(40, Heal(1000, null));
+        Assert.Equal(new[] { "remembered 60" }, _log);
+    }
+
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("throws")]
+    [InlineData("invalid")]
+    public void AHealThatIsNotAdmittedLeavesTheRememberedHealth(string payment)
+    {
+        Assert.Equal(0, Heal(1000, _ =>
+        {
+            if (payment == "throws") throw new InvalidOperationException("payment");
+            _valid = payment != "invalid";
+            return payment == "invalid";
+        }));
+        Assert.Equal(100, _victim.LastHealth);
+        Assert.DoesNotContain(_log, l => l.StartsWith("remembered", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHealAtFullHealthLeavesTheRememberedHealth(bool paid)
+    {
+        _victim.Health = 100;
+        _victim.LastHealth = 80;
+        Assert.Equal(0, Heal(10, paid ? _ => true : null));
+        Assert.Equal(80, _victim.LastHealth);
+        Assert.Empty(_log);
+    }
+
+    [Fact]
+    public void TheGameSideWritesTheRememberedHealthOnlyThroughTheAdmission()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var users = dll.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody && !m.IsConstructor && m.Body.Instructions.Any(i =>
+            i.Operand is Mono.Cecil.FieldReference { Name: "LastHealth", DeclaringType.Name: "Health" })).ToList();
+        var writer = Assert.Single(users);
+        Assert.Contains(writer.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference { Name: "Set" });
+        var makers = dll.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions
+            .Where(i => i.OpCode == Mono.Cecil.Cil.OpCodes.Ldftn && ((Mono.Cecil.MethodReference)i.Operand).Resolve() == writer).Select(_ => m)).ToList();
+        Assert.Contains(Assert.Single(makers).Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference { Name: "Admit", DeclaringType.Name: "HealAdmission" });
+    }
+}
+
 public class LethalMarkerTests
 {
     private static readonly string[] IllFormed = { "\uD800", "\uDC00", "mark\uD800", "\uDC00\uD800", "\uD800mark" };

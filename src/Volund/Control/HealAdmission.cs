@@ -25,6 +25,14 @@ namespace Volund.Control
             mode == HealScaling.Exact ? request : mode == HealScaling.AllowDiversion ? Math.Min(request, remaining) : remaining;
 
         internal static float Admit(float before, float max, float amount, ConsumerFunc<float,Source,bool> payment,
+            Source cause, CallbackGuard guard, Func<object,bool> valid, object subject, Action<string> warn, Action<float> remember = null)
+        {
+            float admitted = Decide(before, max, amount, payment, cause, guard, valid, subject, warn);
+            if (admitted > 0) remember?.Invoke(before);
+            return admitted;
+        }
+
+        private static float Decide(float before, float max, float amount, ConsumerFunc<float,Source,bool> payment,
             Source cause, CallbackGuard guard, Func<object,bool> valid, object subject, Action<string> warn)
         {
             float restored = Math.Min(max, before + amount) - before;

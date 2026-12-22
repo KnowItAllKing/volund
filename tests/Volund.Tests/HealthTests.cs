@@ -402,8 +402,10 @@ public class RepeatedHitTests
         if (!begun.BeginApply()) return;
         try
         {
-            if (Ready(_victim)) amount = _rules.Run(DamageStage.Final, Cause(), amount, Ready, _deliveries.Get(_victim, _hit));
-            else return;
+            if (!Ready(_victim)) return;
+            var ruled = _deliveries.Get(_victim, _hit);
+            amount = _rules.Run(DamageStage.Final, Cause(), amount, Ready, ruled);
+            if (amount == 0 && Ready(_victim) && ruled.PaymentAccepted) ruled.Applied = true;
             if (!(amount > 0)) return;
             float before = _health;
             SetHealth(Math.Max(0, before - amount));
@@ -504,6 +506,47 @@ public class RepeatedHitTests
         Assert.Equal(80, _health);
         Assert.Equal(new[] { ("first", 1L), ("second", 2L), (null, 0L), (null, 0L) }, _ruled.Select(c => (c.Marker, c.CreditPlayerId)));
         Assert.Equal(4, _ruled.Select(c => c.HitId).Distinct().Count());
+    }
+
+    [Fact]
+    public void ARoutedHitSentAgainAsksEveryStageAgain()
+    {
+        var stages = new[] { DamageStage.BeforeResistance, DamageStage.BeforeStatusDamage, DamageStage.Final };
+        var asked = new List<(DamageStage Stage, Guid Hit)>();
+        foreach (var stage in stages)
+            _rules.Add(new Source("test", "ask " + stage), stage, (cause, _) =>
+            {
+                asked.Add((stage, cause.HitId));
+                return DamageChange.Keep;
+            });
+        Routed(5, 40);
+        Routed(5, 40);
+        Assert.Equal(90, _health);
+        Assert.Equal(stages.Concat(stages), asked.Select(a => a.Stage));
+        Assert.Equal(new[] { 3, 3 }, asked.GroupBy(a => a.Hit).Select(g => g.Count()));
+    }
+
+    [Fact]
+    public void ADirectHitSentAgainAsksTheFinalRuleAgain()
+    {
+        Watch();
+        ApplyDamage(5);
+        ApplyDamage(5);
+        Assert.Equal(90, _health);
+        Assert.Equal(2, _ruled.Select(c => c.HitId).Distinct().Count());
+    }
+
+    [Fact]
+    public void ARuleThatPaysToStopAHitPaysForEachApplication()
+    {
+        int paid = 0;
+        _rules.Add(new Source("test", "stop"), DamageStage.Final, (_, _) => DamageChange.Paid(0, () => { paid++; return true; },
+            applied => _payers.Add(applied ? "applied" : "not applied")));
+        ApplyDamage(5);
+        ApplyDamage(5);
+        Assert.Equal(100, _health);
+        Assert.Equal(2, paid);
+        Assert.Equal(new[] { "applied", "applied" }, _payers);
     }
 
     [Theory]

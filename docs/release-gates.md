@@ -60,10 +60,12 @@ Rules for every run:
 8. **`items.batch-room`** (`SP`, host only)
    - A chest that the host owns holds one `SwordBronze`, which does not stack, and enough other tools to leave five free cells. The row runs twice with the same checks, first without a record on the sword.
    - `Inventory.CanAddItem` answers true for five more swords and false for six. The game's `AddItem` then places the five: the chest holds six swords and has no free cell, and the first sword still has its record.
+   - The same with a stackable item, again first without a record: a stack of `Wood`, a plain stack four short of full, and two free cells. The stack is full without a record, and holds five with one. The chest answers true for two full stacks and four units and false for one more. `AddItem` splits the batch into three parts: every unit is in the chest, no cell is free, the first stack is unchanged and nothing lies on the ground.
    - No Volund warning or error.
 
 9. **`items.ground-merge`** (`SP`, host only)
    - Two equal `Coal` drops of one unit lie side by side, and the row calls the game's private `ItemDrop.AutoStackItems` on one of them, because the game does so only with more than 200 drops loaded, which a row cannot arrange. The row's merge rule counts its calls.
+   - Another `Coal` drop within 6 m fails the row as a fixture, because the game would merge it too.
    - Control: two drops without a record become one of two units, and the rule is not asked, although it would refuse.
    - Two drops with equal records: a rule that refuses leaves both, each with one unit and its record; a rule that accepts makes them one of two units with the record. The rule is asked once each time.
    - No Volund warning or error.

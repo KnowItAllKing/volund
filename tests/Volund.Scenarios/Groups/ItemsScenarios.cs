@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Bench.Harness;
 using HarmonyLib;
 using UnityEngine;
@@ -32,7 +33,8 @@ namespace Volund.Scenarios.Groups
         private const string BatchRoom = "volund.items.batch-room", GroundMerge = "volund.items.ground-merge",
             StandSplit = "volund.items.stand-split", PatchedSearch = "volund.items.patched-search";
         private const string Filler = "Club", Coal = "Coal", ItemStandPrefab = "itemstandh", ArmorStandPrefab = "ArmorStand", Armour = "ArmorBronzeChest";
-        private const int FreeCells = 5;
+        private const int FreeCells = 5, StackCells = 2, LastPart = 4;
+        private const float MergeReach = 6f;
         private const float StandWait = 5f, StandRest = .5f;
         private static int s_searchRuns;
 
@@ -339,9 +341,47 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(bag.GetEmptySlots(), 0, what + ": the free cells are used");
                     ctx.AssertEqual(Recorded(schema, copy), recorded ? "kept" : null, what + ": the first sword's record");
                 }
+
+                foreach (bool recorded in new[] { false, true })
+                {
+                    string what = recorded ? "stacks, recorded" : "stacks, control";
+                    bag.RemoveAll();
+                    var wood = ObjectDB.instance.GetItemPrefab(Wood);
+                    int size = wood == null ? 0 : wood.GetComponent<ItemDrop>().m_itemData.m_shared.m_maxStackSize;
+                    if (size <= WoodCount + LastPart) { ctx.Fail($"fixture: {Wood} is missing or its stack is too small"); yield break; }
+                    var copy = bag.AddItem(Wood, WoodCount, 1, 0, 0L, "", false);
+                    if (copy == null || recorded && !Record(ctx, schema, copy, "kept", chest)) { ctx.Fail($"fixture: {what}: the first {Wood}"); yield break; }
+                    if (!recorded) copy.m_stack = size;
+                    var partly = bag.AddItem(Wood, size - LastPart, 1, 0, 0L, "", false);
+                    for (int i = bag.GetEmptySlots(); i > StackCells; i--) bag.AddItem(Filler, 1, 1, 0, 0L, "", false);
+                    if (partly == null || bag.GetEmptySlots() != StackCells)
+                    { ctx.Fail($"fixture: {what}: the chest has {bag.GetEmptySlots()} free cells"); yield break; }
+                    int before = bag.CountItems(copy.m_shared.m_name), first = copy.m_stack, room = StackCells * size + LastPart;
+
+                    ctx.AssertEqual(bag.CanAddItem(wood, room), true, what + $": room for {room}");
+                    ctx.AssertEqual(bag.CanAddItem(wood, room + 1), false, what + $": room for {room + 1}");
+                    var drops = Drops(copy.m_shared.m_name);
+                    ctx.Assert(bag.AddItem(Wood, room, 1, 0, 0L, "", false) != null, what + ": the batch is added");
+                    yield return ctx.WaitFrames(2);
+                    var fallen = Drops(copy.m_shared.m_name).Except(drops).ToList();
+                    foreach (var drop in fallen) UndoDrop(scope, drop);
+                    ctx.AssertEqual(fallen.Count, 0, what + ": nothing lies on the ground");
+                    ctx.AssertEqual(bag.CountItems(copy.m_shared.m_name), before + room, what + ": every unit is in the chest");
+                    ctx.AssertEqual(bag.GetEmptySlots(), 0, what + ": the free cells are used");
+                    ctx.AssertEqual((copy.m_stack, Recorded(schema, copy)), (first, recorded ? "kept" : null), what + ": the first stack");
+                }
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }
         }
+
+        private static List<ItemDrop> Drops(string name) => UnityEngine.Object.FindObjectsByType<ItemDrop>(FindObjectsSortMode.None)
+            .Where(d => d.m_itemData.m_shared.m_name == name).ToList();
+
+        private static void UndoDrop(Scope scope, ItemDrop drop) => scope.Undo("a drop", () =>
+        {
+            var view = drop ? drop.GetComponent<ZNetView>() : null;
+            if (view && view.IsValid() && view.IsOwner()) ZNetScene.instance.Destroy(drop.gameObject);
+        });
 
         private static IEnumerator GroundMergeBody(TestContext ctx)
         {
@@ -370,11 +410,7 @@ namespace Volund.Scenarios.Groups
                     {
                         var drop = ItemDrop.DropItem(coal, 1, ctx.PointNearHome(9f, 150f) + new Vector3(side, .3f, 0f), Quaternion.identity);
                         drop.m_autoPickup = false;
-                        scope.Undo("a drop", () =>
-                        {
-                            var view = drop ? drop.GetComponent<ZNetView>() : null;
-                            if (view && view.IsValid() && view.IsOwner()) ZNetScene.instance.Destroy(drop.gameObject);
-                        });
+                        UndoDrop(scope, drop);
                         return drop;
                     }
                     var target = Lay(-.3f);
@@ -382,6 +418,9 @@ namespace Volund.Scenarios.Groups
                     asked = 0;
                     allow = accepts;
                     yield return Waits.FixedSteps(2);
+                    if (Drops(coal.m_shared.m_name).Any(d => d != target && d != source &&
+                        Vector3.Distance(d.transform.position, target.transform.position) < MergeReach))
+                    { ctx.Fail($"fixture: {what}: another {Coal} drop lies near"); yield break; }
                     merge.Invoke(target, null);
                     yield return ctx.WaitFrames(2);
                     ctx.AssertEqual(asked, asks, what + ": the rule's calls");

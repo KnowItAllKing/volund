@@ -568,7 +568,7 @@ namespace Volund
             return found != null && Array.IndexOf(candidates,found) >= 0 ? new[]{found} : Array.Empty<D>();
         }
 
-        private static PickupPlan<D> Plan(Inventory bag,D source,int count,Vector2i? requested,out Vector2i cell)
+        private static PickupPlan<D> Plan(Inventory bag,D source,int count,Vector2i? requested,bool everyCell,out Vector2i cell)
         {
             cell = default;
             if (!Session.Ready) return null;
@@ -578,6 +578,7 @@ namespace Volund
                 if (!B.List.Call(bag).Any(target => B.Name.Get(B.Shared.Get(target)) == name && Managed(target))) return null;
             }
             D[] candidates;
+            int cells;
             bool custom = CustomFinder();
             var slot = B.Slot.Call;
             var topFirst = B.TopFirst.Call;
@@ -586,19 +587,20 @@ namespace Volund
                 candidates = Matches(bag,source).ToArray();
                 if (custom) candidates = Confirmed(bag,source,candidates);
                 cell = requested ?? slot(bag,topFirst(bag,source));
+                cells = everyCell ? B.Empty.Call(bag) : 1;
             }
             catch (Exception error)
             {
                 GameCalls.Forgive(ServiceNames.Items,"The inventory's search for a stack or a cell",error);
                 return PickupPlan<D>.Refused;
             }
-            int emptyRoom = ValidCell(bag,cell,null) ? B.Max.Get(B.Shared.Get(source)) : 0;
+            long emptyRoom = PickupPlan<D>.EmptyRoom(ValidCell(bag,cell,null),cells,B.Max.Get(B.Shared.Get(source)));
             return new PickupPlan<D>(count,candidates,Space,target => Session.Allow(B.Custom.Get(source),B.Custom.Get(target),1),emptyRoom);
         }
         private static void CanAdd(Inventory __instance,D item,int stack,ref bool __result)
         {
             if (!__result || item == null) return;
-            try { __result = Plan(__instance,item,stack <= 0 ? B.Stack.Get(item) : stack,null,out _)?.Fits ?? true; }
+            try { __result = Plan(__instance,item,stack <= 0 ? B.Stack.Get(item) : stack,null,stack > 0,out _)?.Fits ?? true; }
             catch (Exception error) { Fault("checking room for a pickup",error); }
         }
         private static void BeforeMove(Inventory __instance, Inventory fromInventory, D item, int amount, int x, int y, out bool __state)
@@ -660,7 +662,7 @@ namespace Volund
             {
                 state = new Addition { Bag = bag, Source = item, Previous = _addition };
                 _addition = state;
-                state.Plan = Plan(bag,item,B.Stack.Get(item),pos,out state.Cell);
+                state.Plan = Plan(bag,item,B.Stack.Get(item),pos,false,out state.Cell);
                 return state.Plan == null || (Session.Ready && state.Plan.Fits);
             }
             catch (Exception error)

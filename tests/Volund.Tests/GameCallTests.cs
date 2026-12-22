@@ -525,6 +525,29 @@ public class GameCallTests : IDisposable
     }
 
     [Fact]
+    public void OnlyAQuestionWithACountAsksForEveryFreeCell()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        MethodDefinition Method(string name) => dll.GetType("Volund.Items").Methods.Single(m => m.Name == name);
+        Instruction EveryCell(string caller)
+        {
+            var plan = Assert.Single(Method(caller).Body.Instructions, i => i.Operand is MethodReference { Name: "Plan", DeclaringType.Name: "Items" });
+            Assert.Equal("everyCell", ((MethodReference)plan.Operand).Resolve().Parameters[^2].Name);
+            return plan.Previous.Previous;
+        }
+        Assert.Equal(Code.Cgt, EveryCell("CanAdd").OpCode.Code);
+        var pickup = Method("BeginAddition").Body.Instructions;
+        var cell = Assert.Single(pickup, i => i.OpCode == OpCodes.Ldflda && i.Operand is FieldReference { Name: "Cell" });
+        Assert.Equal(Code.Ldc_I4_0, cell.Previous.Previous.Previous.OpCode.Code);
+
+        var body = Method("Plan").Body;
+        var handler = Assert.Single(body.ExceptionHandlers);
+        var empty = Assert.Single(body.Instructions, i => i.Operand is FieldReference { Name: "Empty", DeclaringType.Name: "ItemBindings" });
+        Assert.InRange(empty.Offset, handler.TryStart.Offset, handler.TryEnd.Offset);
+        Assert.Contains(body.Instructions, i => i.Operand is MethodReference { Name: "EmptyRoom" });
+    }
+
+    [Fact]
     public void ARoutedCallWrapsWhatItsReceiverThrows()
     {
         using var game = ModuleDefinition.ReadModule(Path.Combine(RegistryTests.Managed, "assembly_valheim.dll"));

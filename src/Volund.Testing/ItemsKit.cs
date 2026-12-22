@@ -198,7 +198,7 @@ namespace Volund.Testing
                 int cell = FreeCell();
                 var plan = new PickupPlan<Stack>(ground.Count,_stacks.Where(s => s.Kind == ground.Kind),
                     s => s.Limit - s.Count,s => _session.Allow(ground.CustomData,s.CustomData,1),
-                    _stacks.Count < Capacity && InGrid(cell) ? ground.Limit : 0);
+                    PickupPlan<Stack>.EmptyRoom(_stacks.Count < Capacity && InGrid(cell),1,ground.Limit));
                 if (!plan.Fits) return false;
                 var merged = new List<Stack>();
                 while (ground.Count > 0)

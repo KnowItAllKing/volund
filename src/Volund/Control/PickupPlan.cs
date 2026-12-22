@@ -11,7 +11,7 @@ namespace Volund
         internal bool Fits { get; private set; }
         internal static readonly PickupPlan<T> Refused = new PickupPlan<T>(1,Array.Empty<T>(),null,null,0);
 
-        internal PickupPlan(int count, IEnumerable<T> candidates, Func<T,int> space, Func<T,bool> accepts, int emptyRoom)
+        internal PickupPlan(int count, IEnumerable<T> candidates, Func<T,int> space, Func<T,bool> accepts, long emptyRoom)
         {
             foreach (var candidate in candidates)
             {
@@ -23,6 +23,9 @@ namespace Volund
             }
             Fits = count <= emptyRoom;
         }
+
+        internal static long EmptyRoom(bool usableCell, int cells, int stackSize) =>
+            usableCell ? (long)Math.Max(1,cells) * stackSize : 0;
 
         internal T Next()
         {

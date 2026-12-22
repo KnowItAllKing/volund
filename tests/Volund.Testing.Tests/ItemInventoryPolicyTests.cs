@@ -41,6 +41,93 @@ namespace Volund.Testing.Tests
             Assert.Equal(0,drop.Count);
         }
 
+        private const string Key = "volund.item/test/r";
+
+        private static PickupPlan<ItemsKit.Stack> Plan(ItemsKit kit, ItemsKit.Inventory bag, ItemsKit.Stack source, int count, int cells) =>
+            new PickupPlan<ItemsKit.Stack>(count,bag.Stacks,s => s.Limit - s.Count,s => kit.Session.Allow(source.CustomData,s.CustomData,1),
+                PickupPlan<ItemsKit.Stack>.EmptyRoom(cells > 0,cells,source.Limit));
+
+        [Theory]
+        [InlineData(5,5,true)]
+        [InlineData(6,5,false)]
+        [InlineData(1,1,true)]
+        [InlineData(2,1,false)]
+        [InlineData(1,0,false)]
+        public void EachFreeCellTakesOneToolBesideARecordedCopy(int count, int cells, bool fits)
+        {
+            var kit = new ItemsKit();
+            var bag = kit.Bag(6);
+            var recorded = bag.Add(1);
+            recorded.Limit = 1;
+            recorded.CustomData[Key] = "1:R";
+            var tool = kit.Bag(1).Add(1);
+            tool.Limit = 1;
+            Assert.Equal(fits,Plan(kit,bag,tool,count,cells).Fits);
+        }
+
+        [Theory]
+        [InlineData("1:R",23,true)]
+        [InlineData("1:R",24,false)]
+        [InlineData("1:other",20,true)]
+        [InlineData("1:other",21,false)]
+        public void RoomCountsWhatTheRuleAcceptsAndEveryFreeCell(string held, int count, bool fits)
+        {
+            var kit = new ItemsKit();
+            var bag = kit.Bag(3);
+            var partly = bag.Add(7);
+            var source = kit.Bag(1).Add(1);
+            partly.Limit = source.Limit = 10;
+            partly.CustomData[Key] = held;
+            source.CustomData[Key] = "1:R";
+            Assert.Equal(fits,Plan(kit,bag,source,count,2).Fits);
+        }
+
+        [Fact]
+        public void WhatFitsCanBePlacedStackByStack()
+        {
+            for (int cells = 0; cells <= 3; cells++)
+                for (int count = 1; count <= 40; count++)
+                {
+                    var kit = new ItemsKit();
+                    kit.Session.Register(new Source("test","r"),1,out _,merge:(_,to) => to == "accepts");
+                    var bag = kit.Bag(2 + cells);
+                    foreach (string value in new[] { "1:refuses","1:accepts" })
+                    {
+                        var held = bag.Add(7);
+                        held.Limit = 10;
+                        held.CustomData[Key] = value;
+                    }
+                    var batch = kit.Bag(1).Add(1);
+                    batch.Limit = 10;
+                    bool fits = Plan(kit,bag,batch,count,cells).Fits;
+                    Assert.Equal(count <= 3 + cells * 10,fits);
+                    if (!fits) continue;
+                    for (int left = count; left > 0; left -= 10)
+                    {
+                        var part = kit.Bag(1).Add(Math.Min(left,10));
+                        part.Limit = 10;
+                        Assert.True(bag.Pickup(part),$"{count} units, {cells} cells, {left} left");
+                    }
+                    Assert.Equal(14 + count,bag.Stacks.Sum(s => s.Count));
+                }
+        }
+
+        [Theory]
+        [InlineData(true,5,1,5L)]
+        [InlineData(true,1,50,50L)]
+        [InlineData(true,0,50,50L)]
+        [InlineData(false,5,50,0L)]
+        [InlineData(true,32,int.MaxValue,32L * int.MaxValue)]
+        public void EmptyRoomIsAFullStackForEachCell(bool usable, int cells, int stackSize, long room) =>
+            Assert.Equal(room,PickupPlan<object>.EmptyRoom(usable,cells,stackSize));
+
+        [Fact]
+        public void ARaisedStackSizeNearTheLargestNumberStillHasRoom()
+        {
+            var plan = new PickupPlan<object>(int.MaxValue,Array.Empty<object>(),null,null,PickupPlan<object>.EmptyRoom(true,5,int.MaxValue - 1));
+            Assert.True(plan.Fits);
+        }
+
         [Fact]
         public void DisplacedUnitCanRejoinMatchingRemainderOfPreviouslyFullStack()
         {

@@ -39,12 +39,14 @@ public class HealthAnchorTests
             Assert.Contains(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "SwitchSplitOff");
             Assert.DoesNotContain(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Fault");
         }
-        var install = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions.ToList();
-        int Hook(string name) => install.FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == name
-            && m.Parameters.Any(p => p.Name == "failure"));
-        Assert.InRange(Hook("Finalizer"), 0, Hook("Transpiler") - 1);
-        Assert.Contains(install, i => i.OpCode == OpCodes.Ldftn && ((MethodReference)i.Operand).Resolve().Body.Instructions
-            .Any(c => c.Operand is MethodReference m && m.Name == "SwitchSplitOff"));
+        foreach (var (name, hook) in new[] { ("InstallRoutedEnd", "Finalizer"), ("InstallSplit", "Transpiler") })
+        {
+            var install = health.Methods.Single(m => m.Name == name).Body.Instructions;
+            Assert.Contains(install, i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == hook
+                && m.Parameters.Any(p => p.Name == "failure"));
+            Assert.Contains(install, i => i.OpCode == OpCodes.Ldftn && ((MethodReference)i.Operand).Resolve().Body.Instructions
+                .Any(c => c.Operand is MethodReference m && m.Name == "SwitchSplitOff"));
+        }
         var hooks = dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == "Install");
         var handler = Assert.Single(hooks.Body.ExceptionHandlers, h => h.HandlerType == ExceptionHandlerType.Catch);
         var caught = new List<Instruction>();
@@ -54,6 +56,20 @@ public class HealthAnchorTests
         Assert.Contains(dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == Assert.IsType<MethodDefinition>(
                 caught[Call(m => m.DeclaringType.Name == "Hooks" && m.Name != "Install")].Operand).Name).Body.Instructions,
             i => i.Operand is MethodReference m && m.DeclaringType.Name == "Harmony" && m.Name == "Unpatch");
+    }
+
+    [Fact]
+    public void ARoutedHitEndsWhetherOrNotTheStageIsInstalled()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var end = health.Methods.Single(m => m.Name == "InstallRoutedEnd").Body.Instructions.ToList();
+        Assert.Contains(health.Methods.Single(m => m.Name == "Install").Body.Instructions, i => i.Operand is MethodReference { Name: "InstallRoutedEnd" });
+        Assert.Contains(end, i => Equals(i.Operand, "EndRouted"));
+        int finalizer = end.FindIndex(i => i.Operand is MethodReference { Name: "Finalizer", DeclaringType.Name: "Hooks" });
+        Assert.InRange(finalizer, 0, end.FindIndex(i => i.Operand is MethodReference { Name: "InstallSplit" }) - 1);
+        Assert.DoesNotContain(end.Take(finalizer), i => i.Operand is MethodReference { Name: "get_Resolved" or "FirstOrDefault" });
+        Assert.DoesNotContain(end.Take(finalizer), i => i.OpCode.FlowControl == FlowControl.Return);
     }
 
     [Fact]
@@ -67,7 +83,7 @@ public class HealthAnchorTests
         var install = health.Methods.Single(m => m.Name == "Install").Body.Instructions.ToList();
         int early = install.FindIndex(i => Equals(i.Operand, "EarlyIL"));
         Assert.True(install[early + 2].Operand is MethodReference first && first.DeclaringType.Name == "Hooks" && first.Name == "Transpiler");
-        Assert.InRange(early, 0, install.FindIndex(i => i.Operand is MethodReference m && m.Name == "InstallSplit") - 1);
+        Assert.InRange(early, 0, install.FindIndex(i => i.Operand is MethodReference m && m.Name == "InstallRoutedEnd") - 1);
         var stage = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions;
         Assert.Contains(stage, i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == "Transpiler"
             && !m.Parameters.Any(p => p.Name == "priority"));

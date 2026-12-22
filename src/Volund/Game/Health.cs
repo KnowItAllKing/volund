@@ -285,7 +285,7 @@ namespace Volund
             InstallPart(s, D.Smoke, nameof(SmokeIL));
             Hooks.Prefix(s, D.RpcDamage, Patch(nameof(DecodeStatus)), Priority.First);
             Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(EarlyIL)));
-            InstallSplit(s);
+            InstallRoutedEnd(s);
             Hooks.Prefix(s, D.Apply, Patch(nameof(BeginApply)), Priority.First);
             Hooks.Prefix(s, D.Apply, Patch(nameof(FallPrefix)), Priority.Normal);
             Hooks.Transpiler(s, D.Apply, Patch(nameof(FinalIL)));

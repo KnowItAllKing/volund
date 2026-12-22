@@ -25,6 +25,12 @@ namespace Volund
         private static string s_splitFault;
         private static Hook s_splitHook;
 
+        private static void InstallRoutedEnd(Service s)
+        {
+            if (Hooks.Finalizer(s, D.RpcDamage, Patch(nameof(EndRouted)),
+                failure: e => SwitchSplitOff("installing the end of a routed hit", e)) != null) InstallSplit(s);
+        }
+
         private static void InstallSplit(Service s)
         {
             var missing = new Dependency[] { D.SplitFire, D.SplitSpirit, D.SplitPoison, D.TakenRate, D.PlayerDamageRate, D.GameInstance,
@@ -34,9 +40,8 @@ namespace Volund
                 SwitchSplitOff("installing the status-damage stage", new DependencyUnavailableException(missing, "it did not pass the start-up self-check."));
                 return;
             }
-            Action<Exception> off = e => SwitchSplitOff("installing the status-damage stage", e);
-            if (Hooks.Finalizer(s, D.RpcDamage, Patch(nameof(EndRouted)), failure: off) != null)
-                s_splitHook = Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(SplitIL)), off);
+            s_splitHook = Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(SplitIL)),
+                e => SwitchSplitOff("installing the status-damage stage", e));
         }
 
         private static void RemoveSplitBeforeItsCheckpoint()

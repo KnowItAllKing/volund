@@ -629,6 +629,8 @@ public class GameCallTests : IDisposable
         var empty = Assert.Single(body.Instructions, i => i.Operand is FieldReference { Name: "Empty", DeclaringType.Name: "ItemBindings" });
         Assert.InRange(empty.Offset, handler.TryStart.Offset, handler.TryEnd.Offset);
         Assert.Contains(body.Instructions, i => i.Operand is MethodReference { Name: "EmptyRoom" });
+        var counted = Assert.Single(body.Instructions, i => i.Operand is MethodReference { Name: "CellsCounted" });
+        Assert.Contains(body.Instructions.TakeWhile(i => i != counted).TakeLast(4), i => i.Operand is MethodReference { Name: "Managed" });
     }
 
     [Fact]

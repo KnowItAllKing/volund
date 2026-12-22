@@ -113,6 +113,47 @@ namespace Volund.Testing.Tests
         }
 
         [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ABatchWithACellForEachStackFitsWhateverTheSearchOrTheRuleSays(bool patched)
+        {
+            for (int cells = 1; cells <= 3; cells++)
+                for (int count = 1; count <= 40; count++)
+                {
+                    var kit = new ItemsKit();
+                    kit.Session.Register(new Source("test","r"),1,out _,merge:(_,to) => to == "accepts");
+                    var bag = kit.Bag(1 + cells);
+                    var held = bag.Add(7);
+                    held.Limit = 10;
+                    if (patched) bag.PatchedSearch = _ => held;
+                    else held.CustomData[Key] = "1:accepts";
+                    ItemsKit.Stack Part(int units)
+                    {
+                        var part = kit.Bag(1).Add(units);
+                        part.Limit = 10;
+                        if (!patched) part.CustomData[Key] = "1:incoming";
+                        return part;
+                    }
+                    var search = new StackSearch<ItemsKit.Stack>(bag.Stacks,patched ? () => held : null);
+                    long room = PickupPlan<ItemsKit.Stack>.EmptyRoom(true,PickupPlan<ItemsKit.Stack>.CellsCounted(count,cells,10,true),10);
+                    bool aCellEach = count <= cells * 10;
+                    Assert.Equal(aCellEach || count <= 3 + 10,new PickupPlan<ItemsKit.Stack>(count,search,s => s.Limit - s.Count,(_,_) => true,room).Fits);
+                    if (!aCellEach) continue;
+                    for (int left = count; left > 0; left -= 10)
+                        Assert.True(bag.Pickup(Part(Math.Min(left,10))),$"{count} units, {cells} cells, {left} left");
+                    Assert.Equal(7 + count,bag.Stacks.Sum(s => s.Count));
+                }
+        }
+
+        [Theory]
+        [InlineData(24,2,true,1)]
+        [InlineData(20,2,true,2)]
+        [InlineData(21,2,true,1)]
+        [InlineData(24,2,false,2)]
+        public void WhenPartsMayStayApartCellsCountOnlyIfEachStackHasOne(int count, int cells, bool apart, int counted) =>
+            Assert.Equal(counted,PickupPlan<object>.CellsCounted(count,cells,10,apart));
+
+        [Theory]
         [InlineData(true,5,1,5L)]
         [InlineData(true,1,50,50L)]
         [InlineData(true,0,50,50L)]

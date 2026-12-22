@@ -63,6 +63,9 @@ namespace Volund
         internal static long EmptyRoom(bool usableCell, int cells, int stackSize) =>
             usableCell ? (long)Math.Max(1,cells) * stackSize : 0;
 
+        internal static int CellsCounted(int count, int cells, int stackSize, bool partsMayStayApart) =>
+            partsMayStayApart && (long)cells * stackSize < count ? 1 : cells;
+
         internal T Next()
         {
             if (_left == 0)

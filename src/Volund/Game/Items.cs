@@ -642,7 +642,9 @@ namespace Volund
                 GameCalls.Forgive(ServiceNames.Items,"The inventory's search for a stack or a cell",error);
                 return PickupPlan<D>.Refused;
             }
-            long emptyRoom = PickupPlan<D>.EmptyRoom(ValidCell(bag,cell,null),cells,B.Max.Get(B.Shared.Get(source)));
+            int stackSize = B.Max.Get(B.Shared.Get(source));
+            cells = PickupPlan<D>.CellsCounted(count,cells,stackSize,custom || Managed(source));
+            long emptyRoom = PickupPlan<D>.EmptyRoom(ValidCell(bag,cell,null),cells,stackSize);
             return new PickupPlan<D>(count,search,Space,
                 (target,passedOver) => Session.MayJoin(B.Custom.Get(source),B.Custom.Get(target),passedOver),emptyRoom);
         }

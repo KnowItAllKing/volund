@@ -188,6 +188,51 @@ public class GameCallTests : IDisposable
     }
 
     [Theory]
+    [InlineData("", "applied")]
+    [InlineData("off", "applied")]
+    [InlineData("check throws", "applied")]
+    [InlineData("lost", "not applied")]
+    [InlineData("hit throws", "not applied")]
+    public void AStatusPaymentIsAppliedWhereverTheGameGoesOnToTheEffects(string happens, string answer)
+    {
+        _rules.Add(new Source("test", "status"), DamageStage.BeforeStatusDamage, (_, damage) =>
+            DamageChange.Paid(damage / 2, () => true, applied => _payers.Add(applied ? "applied" : "not applied")));
+        bool effects = false;
+        void Receive()
+        {
+            var outer = _deliveries.BeginRouted(_victim, _hit);
+            bool threw = true;
+            try
+            {
+                var delivery = _deliveries.Next(_victim, _hit);
+                _rules.RunSplitTotal(new DamageCause(_victim, null, "Hit", 0, false), new DamageSplit(40, 0, 0), _ => true,
+                    delivery.SplitPayment ??= new DamageDelivery(), delivery);
+                ApplyDamage(_hit, happens == "hit throws" ? Throws : null, () =>
+                {
+                    if (happens == "off") ServiceStates.Fault(ServiceNames.Health, "a step", new InvalidOperationException("Volund's own"));
+                }, null);
+                effects = HealthBoundary.ContinueRouted(_deliveries, _victim, _hit, _ =>
+                    happens == "check throws" ? throw new InvalidOperationException("Volund's own") : happens != "lost");
+                threw = false;
+            }
+            finally { _deliveries.EndRouted(_victim, _hit, outer, threw, _guard, _log.Add); }
+        }
+        if (happens == "hit throws") Assert.Throws<InvalidOperationException>(Receive);
+        else Receive();
+        Assert.Equal(answer == "applied", effects);
+        Assert.Equal(new[] { answer }, _payers);
+        Assert.Equal(happens is "off" or "check throws" ? ServiceState.Disabled : ServiceState.Available, Api.GetState(ServiceNames.Health));
+    }
+
+    [Fact]
+    public void TheRoutedCheckpointIsTheSharedOne()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        Assert.Contains(dll.GetType("Volund.Health").Methods.Single(m => m.Name == "ContinueRouted").Body.Instructions,
+            i => i.Operand is MethodReference { Name: "ContinueRouted", DeclaringType.Name: "HealthBoundary" });
+    }
+
+    [Theory]
     [InlineData("health.tick.wet")]
     [InlineData("health.tomb")]
     public void APartWhoseCodeDoesNotMatchIsNamedOnceAndHealthGoesOn(string id)

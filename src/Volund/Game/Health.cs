@@ -468,13 +468,8 @@ namespace Volund
             labels.Add(label);
         }
 
-        private static bool ContinueRouted(Character target, HitData hit) => !Api.IsUsable(ServiceNames.Health) ||
-            ServiceGate.Run(ServiceNames.Health, "returning to routed damage", () =>
-            {
-                if (!Owned(target)) return false;
-                Deliveries.StatusDamageReached(target, hit);
-                return true;
-            }, true);
+        private static readonly Func<Character,bool> OwnedVictim = c => Owned(c);
+        private static bool ContinueRouted(Character target, HitData hit) => HealthBoundary.ContinueRouted(Deliveries, target, hit, OwnedVictim);
 
         private static IEnumerable<CodeInstruction> EarlyIL(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {

@@ -577,12 +577,13 @@ namespace Volund
                 string name = B.Name.Get(B.Shared.Get(source));
                 if (!B.List.Call(bag).Any(target => B.Name.Get(B.Shared.Get(target)) == name && Managed(target))) return null;
             }
-            var candidates = Matches(bag,source).ToArray();
+            D[] candidates;
             bool custom = CustomFinder();
             var slot = B.Slot.Call;
             var topFirst = B.TopFirst.Call;
             try
             {
+                candidates = Matches(bag,source).ToArray();
                 if (custom) candidates = Confirmed(bag,source,candidates);
                 cell = requested ?? slot(bag,topFirst(bag,source));
             }
@@ -596,8 +597,9 @@ namespace Volund
         }
         private static void CanAdd(Inventory __instance,D item,int stack,ref bool __result)
         {
-            if (__result && item != null)
-                __result = Plan(__instance,item,stack <= 0 ? B.Stack.Get(item) : stack,null,out _)?.Fits ?? true;
+            if (!__result || item == null) return;
+            try { __result = Plan(__instance,item,stack <= 0 ? B.Stack.Get(item) : stack,null,out _)?.Fits ?? true; }
+            catch (Exception error) { Fault("checking room for a pickup",error); }
         }
         private static void BeforeMove(Inventory __instance, Inventory fromInventory, D item, int amount, int x, int y, out bool __state)
         {

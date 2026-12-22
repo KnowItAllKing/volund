@@ -477,6 +477,24 @@ public class GameCallTests : IDisposable
         Assert.True(Calls(dll.GetType("Volund.Items").Methods.Single(m => m.Name == "Plan"), "Volund.GameCalls", "Forgive"));
     }
 
+    [Theory]
+    [InlineData("Plan", "Matches", "Forgive")]
+    [InlineData("Plan", "Confirmed", "Forgive")]
+    [InlineData("CanAdd", "Plan", "Fault")]
+    [InlineData("BeginAddition", "Plan", "Fault")]
+    public void NothingThrownWhileAPickupIsPlannedReachesTheGame(string method, string call, string handled)
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var body = dll.GetType("Volund.Items").Methods.Single(m => m.Name == method).Body;
+        var code = body.Instructions;
+        var handler = Assert.Single(body.ExceptionHandlers, h => h.HandlerType == ExceptionHandlerType.Catch && h.CatchType.Name == "Exception");
+        int at = code.IndexOf(Assert.Single(code, i => i.Operand is MethodReference m && m.Name == call && m.DeclaringType.Name == "Items"));
+        Assert.InRange(at, code.IndexOf(handler.TryStart), code.IndexOf(handler.TryEnd));
+        if (call == "Matches") Assert.Equal("ToArray", ((MethodReference)code[at + 1].Operand).Name);
+        Assert.Contains(code.Skip(code.IndexOf(handler.HandlerStart)).TakeWhile(i => i != handler.HandlerEnd),
+            i => i.Operand is MethodReference m && m.Name == handled);
+    }
+
     [Fact]
     public void ARoutedCallWrapsWhatItsReceiverThrows()
     {

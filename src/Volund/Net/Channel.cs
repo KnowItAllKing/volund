@@ -90,7 +90,8 @@ namespace Volund
         Sent,
         /// <summary>Scheduled for the next update, or kept for transmission once outbound queue room returns.</summary>
         Queued,
-        /// <summary>No connection to the destination.</summary>
+        /// <summary>No connection to the destination, or its socket has closed and the game has not removed it yet. Nothing
+        /// was sent or kept.</summary>
         NotConnected,
         /// <summary>The peer has not announced a matching version. On a client, also a send to another client before the server
         /// has told this client that client joined (see <c>Peers.Joined</c>).</summary>

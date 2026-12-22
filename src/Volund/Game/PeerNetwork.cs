@@ -25,8 +25,9 @@ namespace Volund
         /// client, once its server connection is ready); a direct connection that announced the matching protocol; on a
         /// client, another client only once the server has told this client that client joined, a round trip after both are
         /// ready on the server. A send to that client before then returns <see cref="SendResult.NoPeerSupport"/>, or
-        /// <see cref="SendResult.NotConnected"/> while this client has no server connection. False, with a default
-        /// connection, when the peer channel is unavailable.</summary>
+        /// <see cref="SendResult.NotConnected"/> while this client has no server connection. A connection whose socket has
+        /// closed answers true until <see cref="Left"/>, but a send to it returns <see cref="SendResult.NotConnected"/>.
+        /// False, with a default connection, when the peer channel is unavailable.</summary>
         public static bool TryConnection(long peer, out PeerConnection connection)
         {
             connection = default;
@@ -34,14 +35,16 @@ namespace Volund
         }
         /// <summary>A connection became available for channels: a direct connection, or on a client another client the
         /// server announced. Delivered during Volund Update, so the connection may have left already; a send on it then
-        /// returns <see cref="SendResult.NotConnected"/>.</summary>
+        /// returns <see cref="SendResult.NotConnected"/>. When the peer ID of a live connection changes, the new ID joins
+        /// a second after the old one left.</summary>
         public static event Action<PeerConnection> Joined
         {
             add => Game.PeerNetwork.Instance.Protocol.Listen(true, value, true);
             remove => Game.PeerNetwork.Instance.Protocol.Listen(true, value, false);
         }
-        /// <summary>A matching connection left, including another client the server reported gone. Delivered during Volund
-        /// Update.</summary>
+        /// <summary>A matching connection left, including another client the server reported gone, or its peer ID changed.
+        /// Delivered during Volund Update. A connection whose socket has closed leaves once the game has removed it; until
+        /// then sends to it return <see cref="SendResult.NotConnected"/>.</summary>
         public static event Action<PeerConnection> Left
         {
             add => Game.PeerNetwork.Instance.Protocol.Listen(false, value, true);
@@ -73,7 +76,8 @@ namespace Volund
         /// client's own counts.</summary>
         public static PeerChannelCounters Counters => Game.PeerNetwork.Instance.Protocol.Counters;
         /// <summary>Look up the socket identity and client reports for a live remote connection on the server. False on a
-        /// client, for this machine's own ID, and until the game has finished the connection's handshake.</summary>
+        /// client, for this machine's own ID, until the game has finished the connection's handshake, and once the
+        /// connection's socket has closed, even before <see cref="Left"/>.</summary>
         public static bool TryIdentify(long peer, out PeerIdentity who)
         {
             PeerIdentity value = default;
@@ -82,7 +86,8 @@ namespace Volund
             who = value;
             return found;
         }
-        /// <summary>Read identity only while this observed server-side connection still owns its route.</summary>
+        /// <summary>Read identity only while this observed server-side connection still owns its route and its socket is
+        /// open.</summary>
         public static bool TryIdentify(PeerConnection connection, out PeerIdentity who)
         {
             who = default;
@@ -90,7 +95,8 @@ namespace Volund
             return network.Protocol.IsCurrent(connection) && network.HasRoute(connection.Peer) && TryIdentify(connection.Peer, out who);
         }
         /// <summary>Use the game's admin check. On backends that take the list ID from the client, this answer has the same assurance as the game's own admin system.
-        /// While the <c>admin-list-guard</c> service is unavailable, remote answers are false. This machine's own ID
+        /// While the <c>admin-list-guard</c> service is unavailable, remote answers are false. A connection whose socket
+        /// has closed answers false. This machine's own ID
         /// answers true only on a server with a local player. Use a Volund ID from <see cref="ChannelMessage.Sender"/>
         /// or <see cref="PeerConnection"/>. Never pass a routed call's sender because the game forwards it unchecked.
         /// The <see cref="IsAdmin(PeerConnection)"/> overload is safe against peer ID reuse.</summary>

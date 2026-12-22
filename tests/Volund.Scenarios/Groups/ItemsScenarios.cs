@@ -31,11 +31,13 @@ namespace Volund.Scenarios.Groups
         private static int s_throwRuns, s_throws;
 
         private const string BatchRoom = "volund.items.batch-room", GroundMerge = "volund.items.ground-merge",
-            StandSplit = "volund.items.stand-split", PatchedSearch = "volund.items.patched-search";
+            StandSplit = "volund.items.stand-split", PatchedSearch = "volund.items.patched-search",
+            StaleChest = "volund.items.stale-chest", RecordEvents = "volund.items.record-events";
         private const string Filler = "Club", Coal = "Coal", ItemStandPrefab = "itemstandh", ArmorStandPrefab = "ArmorStand", Armour = "ArmorBronzeChest";
         private const int FreeCells = 5, StackCells = 2, LastPart = 4;
         private const float MergeReach = 6f;
         private const float StandWait = 5f, StandRest = .5f;
+        private const float ReadWait = 3f, OpenWait = 2.5f;
         private static int s_searchRuns;
 
         private static Humanoid s_owner;
@@ -59,6 +61,10 @@ namespace Volund.Scenarios.Groups
             r.HostOnly(StandSplit, "fills stands this machine owns from the local player's bag");
             r.Scenario(PatchedSearch, PatchedSearchBody, 60f);
             r.HostOnly(PatchedSearch, "patches the local game's search for a stack");
+            r.Scenario(StaleChest, StaleChestBody, 60f);
+            r.HostOnly(StaleChest, "writes newer contents into a chest this machine owns");
+            r.Scenario(RecordEvents, RecordEventsBody, 60f);
+            r.HostOnly(RecordEvents, "edits and wears an item in the local player's bag");
             r.FixturePrefab(Chest);
             r.FixturePrefab(ItemStandPrefab);
             r.FixturePrefab(ArmorStandPrefab);
@@ -560,6 +566,171 @@ namespace Volund.Scenarios.Groups
                 }
                 ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
             }
+        }
+
+        private static IEnumerator StaleChestBody(TestContext ctx)
+        {
+            if (!Api.IsUsable(ServiceNames.Items)) { ctx.Fail("fixture: items is not usable at the start"); yield break; }
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                Container chest = null, other = null;
+                yield return OwnChest(ctx, scope, 60f, c => chest = c);
+                if (chest == null) yield break;
+                yield return OwnChest(ctx, scope, 120f, c => other = c);
+                if (other == null) yield break;
+                var bag = chest.GetInventory();
+                var record = chest.GetComponent<ZNetView>().GetZDO();
+                ctx.AssertEqual(Items.Session.Register(new Source("volund.test", "items-stale-chest"), 1, out var schema), ItemResult.Ok, "the item record registers");
+                if (schema == null) yield break;
+                scope.Undo("the item record", schema.Dispose);
+                scope.Undo("the chest's use", () =>
+                {
+                    if (!chest) return;
+                    chest.SetInUse(false);
+                    record.Set(ZDOVars.s_inUse, 0);
+                });
+
+                bool Fill(Container into, string prefab, int count, string filler)
+                {
+                    var item = into.GetInventory().AddItem(prefab, count, 1, 0, 0L, "", false);
+                    if (item == null || into.GetInventory().AddItem(filler, 1, 1, 0, 0L, "", false) == null)
+                    { ctx.Fail($"fixture: a chest took no {prefab} or no {filler}"); return false; }
+                    return Record(ctx, schema, item, prefab, into);
+                }
+                byte[] Bytes(Container of) => of.GetComponent<ZNetView>().GetZDO().GetByteArray(ZDOVars.s_items);
+                List<string> Held(Inventory of) => of.GetAllItems()
+                    .Select(i => $"{i.m_shared.m_name} x{i.m_stack} at {i.m_gridPos.x},{i.m_gridPos.y} [{Recorded(schema, i)}]").OrderBy(line => line, StringComparer.Ordinal).ToList();
+                List<string> Stored(byte[] bytes)
+                {
+                    var copy = new Inventory("read back", null, bag.GetWidth(), bag.GetHeight());
+                    copy.Load(new ZPackage(bytes));
+                    return Held(copy);
+                }
+                ItemRef Take(string what)
+                {
+                    Items.Capture(schema, bag.GetAllItems().First(i => Recorded(schema, i) != null), out var snapshot, chest);
+                    ctx.Assert(snapshot != null, what + " is captured");
+                    return snapshot;
+                }
+
+                if (!Fill(chest, Sword, 1, Filler) || !Fill(other, Wood, WoodCount, Coal)) yield break;
+                byte[] first = (byte[])Bytes(chest).Clone(), second = (byte[])Bytes(other).Clone();
+                if (Held(bag).SequenceEqual(Stored(second))) { ctx.Fail("fixture: both chests hold the same"); yield break; }
+
+                IEnumerator Round(string what, byte[] newer, bool open)
+                {
+                    var expected = Stored(newer);
+                    void Refused(string when, ItemRef snapshot)
+                    {
+                        ctx.AssertEqual(Items.Session.Commit(Guid.NewGuid(), snapshot, "refused"), ItemResult.Stale, $"{what}: {when}");
+                        ctx.Assert(StructuralComparisons.StructuralEqualityComparer.Equals(Bytes(chest), newer), $"{what}: {when}: the stored contents are still the newer ones");
+                    }
+                    if (open)
+                    {
+                        chest.SetInUse(true);
+                        ctx.Assert(chest.IsInUse(), what + ": the chest is open");
+                    }
+                    var early = Take(what + ": the item before the write");
+                    record.Set(ZDOVars.s_items, (byte[])newer.Clone());
+                    Refused("a commit in the same frame", early);
+                    Refused("a new capture in the same frame", Take(what + ": the item after the write"));
+                    if (open)
+                    {
+                        yield return ctx.WaitRealtime(OpenWait);
+                        Refused("a new capture while the chest is still open", Take(what + ": the item in the open chest"));
+                        chest.SetInUse(false);
+                    }
+                    bool read = false;
+                    yield return Waits.Until(ctx, () => Held(bag).SequenceEqual(expected), ReadWait, what + ": the game has read the newer contents", ok => read = ok);
+                    if (!read) yield break;
+                    var fresh = Take(what + ": the item the game has read");
+                    ctx.AssertEqual(Items.Session.Commit(Guid.NewGuid(), fresh, what), ItemResult.Ok, what + ": a commit after the read");
+                    var edited = expected.Select(line => line.Replace($"[{fresh.Value}]", $"[{what}]"));
+                    ctx.AssertEqual(string.Join("; ", Stored(Bytes(chest))), string.Join("; ", edited), what + ": the stored contents after the commit");
+                }
+
+                uint revision = record.DataRevision;
+                record.Set(ZDOVars.s_inUse, 1);
+                ctx.Assert(record.DataRevision != revision, "control: the record's revision has moved");
+                ctx.AssertEqual(Items.Session.Commit(Guid.NewGuid(), Take("control: the item"), "control"), ItemResult.Ok, "control: a commit after another change of the record");
+                record.Set(ZDOVars.s_inUse, 0);
+
+                yield return Round("closed", second, open: false);
+                if (ctx.Failed) yield break;
+                yield return Round("open", first, open: true);
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+        }
+
+        private static IEnumerator RecordEventsBody(TestContext ctx)
+        {
+            var player = ctx.Player;
+            if (player == null) { ctx.Fail("fixture: no local player"); yield break; }
+            if (!Api.IsUsable(ServiceNames.Items)) { ctx.Fail("fixture: items is not usable at the start"); yield break; }
+            var bag = player.GetInventory();
+            if (bag.GetAllItems().Any(i => i.m_dropPrefab && i.m_dropPrefab.name == Armour)) { ctx.Fail($"fixture: the player already has {Armour}"); yield break; }
+            var worn = bag.GetEquippedItems().ToList();
+            int items = bag.NrOfItems();
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var heard = new[] { new List<string>(), new List<string>() };
+                var schemas = new ItemRecord[2];
+                for (int i = 0; i < schemas.Length; i++)
+                {
+                    var events = heard[i];
+                    ctx.AssertEqual(Items.Session.Register(new Source("volund.test", "items-record-events-" + i), 1, out schemas[i],
+                        events: e => events.Add($"{e.Kind} {e.Value} {e.Slot}")), ItemResult.Ok, "an item record registers");
+                    if (schemas[i] == null) yield break;
+                    scope.Undo("an item record", schemas[i].Dispose);
+                }
+
+                ItemDrop.ItemData item = null;
+                scope.Undo("the player's gear", () =>
+                {
+                    if (item != null) player.UnequipItem(item, false);
+                    ctx.RemoveItem(Armour);
+                    foreach (var piece in worn) if (!player.IsItemEquiped(piece)) player.EquipItem(piece, false);
+                });
+                item = ctx.GiveItem(Armour);
+                if (item == null) yield break;
+                string cell = item.m_gridPos.x + "," + item.m_gridPos.y;
+
+                IEnumerator Hear(string what, string[] first, string[] second)
+                {
+                    yield return ctx.WaitFrames(3);
+                    ctx.AssertEqual(string.Join("; ", heard[0]), string.Join("; ", first), what + ": the first source's events");
+                    ctx.AssertEqual(string.Join("; ", heard[1]), string.Join("; ", second), what + ": the second source's events");
+                    foreach (var events in heard) events.Clear();
+                }
+                ItemResult Edit(string value, bool equipped)
+                {
+                    Items.Capture(schemas[0], item, out var snapshot);
+                    if (snapshot == null) return ItemResult.Absent;
+                    return equipped ? new EquipmentEdit(new[] { snapshot }, new[] { value }).Commit() : Items.Session.Commit(Guid.NewGuid(), snapshot, value);
+                }
+                var none = Array.Empty<string>();
+
+                if (!Record(ctx, schemas[0], item, "one") || !Record(ctx, schemas[1], item, "other")) yield break;
+                yield return Hear("both records added", new[] { "Entered one " + cell }, new[] { "Entered other " + cell });
+                ctx.AssertEqual(Edit(null, false), ItemResult.Ok, "the first record is removed");
+                yield return Hear("removed", new[] { "Left one " + cell }, none);
+                ctx.AssertEqual(Edit("two", false), ItemResult.Ok, "the first record is added again");
+                yield return Hear("added again", new[] { "Entered two " + cell }, none);
+                if (ctx.Failed) yield break;
+
+                yield return Waits.Until(ctx, () => !player.InAttack() && !player.InDodge(), 5f, "the player can put the item on");
+                ctx.Assert(player.EquipItem(item, false), "the item is put on");
+                yield return Hear("put on", new[] { "Equipped two chest" }, new[] { "Equipped other chest" });
+                ctx.AssertEqual(Edit(null, true), ItemResult.Ok, "the worn item's first record is removed");
+                yield return Hear("worn, removed", new[] { "Left two " + cell, "Unequipped two chest" }, none);
+                ctx.AssertEqual(Edit("three", true), ItemResult.Ok, "the worn item's first record is added again");
+                yield return Hear("worn, added again", new[] { "Entered three " + cell, "Equipped three chest" }, none);
+                ctx.Assert(player.IsItemEquiped(item), "the item is still worn");
+                ctx.AssertEqual(problems.Lines.Count, 0, "no Volund warning or error: " + string.Join(" / ", problems.Lines));
+            }
+            ctx.Assert(bag.NrOfItems() == items && new HashSet<ItemDrop.ItemData>(worn).SetEquals(bag.GetEquippedItems()), "the player's gear is as it was");
         }
     }
 }

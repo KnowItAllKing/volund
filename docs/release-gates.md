@@ -82,6 +82,21 @@ Rules for every run:
     - Both times the plain stack grows to 6, the recorded stack is unchanged and no new cell is taken. The postfix ran only in the second run.
     - No Volund warning or error.
 
+12. **`items.stale-chest`** (`SP`, host only)
+    - Two chests that the host owns hold different items. In each, one item carries the row's record.
+    - Control: only `s_inUse` is written into the first chest's network record, so its data revision moves. A commit on the chest's item answers `Ok`.
+    - The second chest's stored bytes are written into the first chest's record, as an update from another machine would do. In the same frame a commit with a snapshot from before the write answers `Stale`, and so does one with a new capture. After each, the stored bytes are still the second chest's.
+    - Within 3 s the game has read those bytes into the chest's live list. A new capture then commits with `Ok`, and the stored bytes hold every item and the new record.
+    - The same with the first chest's own bytes while it is in use (`Container.SetInUse(true)`): a new capture is still refused after 2.5 s. Once the chest is let go, the game reads the bytes and a new capture commits as above.
+    - No Volund warning or error.
+
+13. **`items.record-events`** (`SP`, host only)
+    - An `ArmorBronzeChest` in the local player's bag carries the records of two test sources, and both listen to item events. The row fails as a fixture when the player already has one.
+    - A commit removes the first record: only the first source hears `Left`, once, with the old payload and the item's cell. A commit adds it again: only the first source hears `Entered`.
+    - The item is put on, and each source hears `Equipped` once. An `EquipmentEdit` removes the first record: only the first source hears `Left` and then `Unequipped`. A second one adds it again: only the first source hears `Entered` and then `Equipped`.
+    - Afterwards the item is gone and the player wears what they wore before.
+    - No Volund warning or error.
+
 ## The smallest set before release
 
 A row added after 0.7.0 must pass on the library of the release that adds it. For 0.7.0, every runnable row that the set had then must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
@@ -92,7 +107,7 @@ A row added after 0.7.0 must pass on the library of the release that adds it. Fo
 | Peer channel | `channel.local`, `server.channel.hello`, `server.channel.loopback`, `server.channel.admin`, `server.channel.closed-socket` |
 | World clock | `clock.sleep-limit`, `server.clock.sleep-limit`, `server.clock.validity`, `server.clock.headless` |
 | Damage credit and floors | `credit.direct`, `credit.status.poison`, `credit.corpse`, `health.floor.paths`, `server.health.floor`, `server.credit.request-own`, `server.credit.credited`, `health.split.full`, `health.split.part`, `health.split.poison`, `health.foreign-throw`, `health.stale-heal`, `health.hit-twice`, `health.lethal-write` |
-| Items | `items.foreign-throw`, `items.batch-room`, `items.ground-merge`, `items.stand-split`, `items.patched-search` |
+| Items | `items.foreign-throw`, `items.batch-room`, `items.ground-merge`, `items.stand-split`, `items.patched-search`, `items.stale-chest`, `items.record-events` |
 | Owner requests | `owner-request.local`, `server.owner-request.unloaded` |
 | Server records | `records.local`, `records.local.unregistered`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `holds.local.pause`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |

@@ -916,9 +916,9 @@ namespace Volund.Scenarios.Groups
                 if (!death.Died) yield break;
                 ctx.Assert(death.Report != null && death.Report.Lethal.Marker == "" && death.Report.LethalMarkerComplete,
                     "the owner's report has an empty, complete marker");
+                yield return NoWorldSave(ctx);
                 Ragdoll corpse = null;
                 yield return Waits.Until(ctx, () => (corpse = NewRagdoll(ragdolls, death.At)) != null, 5f, "the victim's ragdoll is loaded");
-                yield return NoWorldSave(ctx);
                 if (corpse != null)
                 {
                     var view = corpse.GetComponent<ZNetView>();

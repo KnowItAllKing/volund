@@ -630,7 +630,9 @@ public class GameCallTests : IDisposable
         Assert.InRange(empty.Offset, handler.TryStart.Offset, handler.TryEnd.Offset);
         Assert.Contains(body.Instructions, i => i.Operand is MethodReference { Name: "EmptyRoom" });
         var counted = Assert.Single(body.Instructions, i => i.Operand is MethodReference { Name: "CellsCounted" });
-        Assert.Contains(body.Instructions.TakeWhile(i => i != counted).TakeLast(4), i => i.Operand is MethodReference { Name: "Managed" });
+        var apart = body.Instructions.TakeWhile(i => i != counted).TakeLast(6).ToList();
+        Assert.Contains(apart, i => i.Operand is MethodReference { Name: "Managed" });
+        Assert.Contains(apart, i => i.OpCode.Code is Code.Brtrue or Code.Brtrue_S);
     }
 
     [Fact]

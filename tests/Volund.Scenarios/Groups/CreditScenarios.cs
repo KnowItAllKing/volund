@@ -55,6 +55,8 @@ namespace Volund.Scenarios.Groups
             r.Scenario("volund.health.split.full", SplitFull, 180f);
             r.Scenario("volund.health.split.part", SplitPart, 240f);
             r.Scenario("volund.health.split.poison", SplitPoison, 240f);
+            r.Scenario(ForeignThrowRow, ForeignThrow, 60f);
+            r.HostOnly(ForeignThrowRow, "makes the local game's damage call throw for a local creature");
             r.Explicit("volund.pair.health.split", "a second client on the dedicated server: A hits a creature that B owns", PairSplit, 240f);
             s_splitServer = r.Query("volund-split", SplitAnswer);
             r.WithTestOutages(OutageUnchanged, OutageUnchangedRun, 420f);
@@ -904,6 +906,86 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(before.Count == sword.m_customData.Count && before.All(p => sword.m_customData.TryGetValue(p.Key, out var value) && value == p.Value),
                     "the sword's data is unchanged");
                 ctx.Assert(GameWrites(player.GetInventory().Save, out var bag), "the player's inventory saves: " + bag);
+            }
+        }
+
+        private const string ForeignThrowRow = "volund.health.foreign-throw";
+        private const float RuledDamage = 7f;
+        private static Character s_throwAt;
+        private static bool s_throwNext;
+        private static int s_throwRuns, s_throws;
+
+        private static void ThrowInApply(Character __instance)
+        {
+            if (!ReferenceEquals(__instance, s_throwAt)) return;
+            s_throwRuns++;
+            if (!s_throwNext) return;
+            s_throwNext = false;
+            s_throws++;
+            throw new InvalidOperationException("thrown by the scenario inside ApplyDamage");
+        }
+
+        private static IEnumerator ForeignThrow(TestContext ctx)
+        {
+            if (!Ready(ctx)) yield break;
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                Character v = null;
+                yield return Spawn(ctx, Boar, 60f, c => v = c);
+                if (!v) yield break;
+                SetHp(v, 100000f, 100000f);
+                int ruled = 0;
+                scope.Add("final rule", Health.Intercept(Src("foreign-throw"), DamageStage.Final, (cause, _) =>
+                {
+                    if (!ReferenceEquals(cause.Victim, v)) return DamageChange.Keep;
+                    ruled++;
+                    return DamageChange.Replace(RuledDamage);
+                }));
+                scope.Undo("the throwing patch's state", () => { s_throwAt = null; s_throwNext = false; });
+                s_throwAt = v;
+                Probes(scope, "foreign-throw").Patch(GameMethod(typeof(Character), nameof(Character.ApplyDamage)),
+                    prefix: Method(nameof(ThrowInApply)).Also(m => m.priority = Priority.Last));
+                var tag = new CreditTag(PlayerB, Src("foreign-throw"), "hit");
+                float Credited() => Sum(Rows(v).Where(r => r.PlayerId == PlayerB));
+
+                void Round(string what, bool throws)
+                {
+                    float hp = v.GetHealth(), credited = Credited();
+                    ruled = s_throwRuns = s_throws = 0;
+                    s_throwNext = throws;
+                    var hit = Plain(v, Blunt(20f));
+                    bool ok = Health.TryDamage(v, hit, null, tag, out var status);
+                    ctx.Log($"{what}: the patch ran {s_throwRuns} time(s) in the first hit and threw {s_throws} time(s)");
+                    ctx.AssertEqual(s_throwRuns, 1, what + ": the patch ran once in the first hit");
+                    ctx.AssertEqual(s_throws, throws ? 1 : 0, what + ": the patch's throws");
+                    ctx.AssertEqual(ok, !throws, what + ": the first hit's answer");
+                    ctx.AssertEqual(status, HealthSubmission.Submitted, what + ": the first hit's status");
+                    ctx.AssertEqual(hp - v.GetHealth(), throws ? 0f : RuledDamage, what + ": HP lost by the first hit");
+                    foreach (string service in new[] { ServiceNames.Health, ServiceNames.DamageCredit })
+                        ctx.AssertEqual(Api.GetState(service), ServiceState.Available, $"{what}: {service} after the first hit");
+
+                    ok = Health.TryDamage(v, hit, null, tag, out status);
+                    ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what}: the same hit object is submitted again ({status})");
+                    ctx.AssertEqual(hp - v.GetHealth(), RuledDamage, what + ": the one hit object landed once, at the rule's amount");
+                    ctx.AssertEqual(ruled, 1, what + ": the rule ran once for the one hit object");
+
+                    ok = Health.TryDamage(v, Plain(v, Blunt(20f)), null, tag, out status);
+                    ctx.Assert(ok && status == HealthSubmission.Submitted, $"{what}: a new hit is submitted ({status})");
+                    ctx.AssertEqual(hp - v.GetHealth(), 2f * RuledDamage, what + ": the new hit landed at the rule's amount");
+                    ctx.AssertEqual(ruled, 2, what + ": the rule ran for the new hit");
+                    ctx.AssertApprox(Credited() - credited, 2f * RuledDamage, 0.01f, what + ": both landed hits are credited");
+                    ctx.Log($"{what}: in all the patch ran {s_throwRuns} time(s) and threw {s_throws} time(s)");
+                    ctx.AssertEqual(s_throws, throws ? 1 : 0, what + ": no further throw");
+                }
+
+                Round("control", throws: false);
+                ctx.AssertEqual(problems.Lines.Count, 0, "control: no Volund warning or error: " + string.Join(" / ", problems.Lines));
+                if (ctx.Failed) yield break;
+                Round("throw", throws: true);
+                ctx.Assert(problems.Lines.Count == 1 && problems.Lines[0].StartsWith("Warning") &&
+                    problems.Lines[0].Contains("Character.ApplyDamage threw InvalidOperationException") && problems.Lines[0].Contains("the service stays on"),
+                    "exactly one Volund warning, of the one throw, and no error: " + string.Join(" / ", problems.Lines));
             }
         }
 

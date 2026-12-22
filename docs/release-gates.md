@@ -51,6 +51,12 @@ Rules for every run:
    - The lease is then released, or taken over by a second lease that walks. The row counts the game's own walking steps and reads the player's horizontal speed after exactly one. In both runs it is within 0.1 m/s of the control.
    - No Volund warning or error.
 
+7. **`items.foreign-throw`** (`SP`, host only)
+   - A chest that the host owns holds a `SwordBronze` and a stack of 5 `Wood` with the row's item record on it, whose split rule counts its calls. A Harmony prefix of the row's own on `Inventory.Changed` counts its runs for that chest's inventory and throws once when told to, before the chest's own listener has run.
+   - The row runs twice with the same checks, first without the throw. It commits a record on the sword. The patch runs once, and throws 0 times in the control and once in the second run. The commit answers `Ok` and `items` stays `Available`. A second inventory loaded from the chest's saved bytes (`ZDOVars.s_items`) holds the new record, which the bytes did not hold before the commit.
+   - The next commit consumes one wood. While the split rule refuses, it answers `Refused` and takes nothing; when the rule allows, it answers `Ok`, and the saved bytes hold the new record and one wood less. The rule was asked both times.
+   - The control logs no Volund warning or error. The throw logs exactly one warning, naming `Inventory.Changed` and the exception and saying that the service stays on, and no error. Leave a minute between two runs in one game: a repeat inside that minute is counted, not written.
+
 ## The smallest set before release
 
 For 0.7.0, every runnable row in this set must pass on the sixth drop's library (`c6be7b3`) or carry forward its fifth-drop single-player pass with a recorded reason. A pass stands when the row uses host identity or otherwise cannot reach the dedicated-server player-ID fix. Rows the tooling cannot run leave the set and are listed below. The [candidate checks](releasing.md) must also pass.
@@ -60,7 +66,8 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Boot ([releasing.md](releasing.md)) | `boot.server`, `boot.client`, `boot.compare-live` (at the release candidate), `boot.host` |
 | Peer channel | `channel.local`, `server.channel.hello`, `server.channel.loopback`, `server.channel.admin` |
 | World clock | `clock.sleep-limit`, `server.clock.sleep-limit`, `server.clock.validity`, `server.clock.headless` |
-| Damage credit and floors | `credit.direct`, `credit.status.poison`, `credit.corpse`, `health.floor.paths`, `server.health.floor`, `server.credit.request-own`, `server.credit.credited`, `health.split.full`, `health.split.part`, `health.split.poison` |
+| Damage credit and floors | `credit.direct`, `credit.status.poison`, `credit.corpse`, `health.floor.paths`, `server.health.floor`, `server.credit.request-own`, `server.credit.credited`, `health.split.full`, `health.split.part`, `health.split.poison`, `health.foreign-throw` |
+| Items | `items.foreign-throw` |
 | Owner requests | `owner-request.local`, `server.owner-request.unloaded` |
 | Server records | `records.local`, `records.local.unregistered`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
@@ -90,6 +97,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 - `holds.local.pause-locomotion`. Needs a public service stop and fixtures for setup timeout, world exit, reload and ownership change. A consumer mod's creature-pause row covers the pause while the hold is live. The endings still need a run. The row stays explicit-only until its endings have fixtures.
 - `holds.local.unload-ending`. Explicit-only: it destroys the Volund plugin object on a listen host while a hold is live. No in-game coverage.
 - A client refusing a link that carries its own number, and not counting itself the server. Producing the case needs a server that announces the client's own number. `PeerSelfConnectionTests` and `PeerAdmissionWiringTests` cover it off-game. No in-game coverage.
+- One of Volund's own hooks throwing inside a hit, a heal or an inventory notice. Nothing in the library can force it, so no row shows it. `HealthGateTests` reads the built `Volund.dll` and fails when a hook that runs there has no gate of its own, and `GameCallTests` and `HealthFaultTests` run the shared code: a fault of a gated step turns the service off, the hit goes on, and every payer is answered once. No in-game coverage.
 - `IBodyPath.Clearance` with a departure and a bystander. The departure exempts only its own player (`departure.Player`); any other player in the way blocks the path. Needs a second client: one player departing and another standing in the path. No in-game coverage. Runs when a second account is available.
 
 What stays unproven until two real clients exist: a relay between clients keeping the true sender, and membership events; credit on another client's creature, the handoff of a ledger summary and status credit across owners; a request to a body another client owns, an owner whose view lags and two machines that both believe they own; the hold fence across a real ownership change (no two machines driving one body), observer notes and forged releases; account isolation, binding and the latch race; client clocks agreeing at a schedule boundary; a floor after an ownership transfer. The off-game kit proves the rules of each, but not the game's real ownership timing.

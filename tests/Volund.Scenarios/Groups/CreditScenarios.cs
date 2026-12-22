@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using Bench.Harness;
 using HarmonyLib;
 using UnityEngine;
@@ -835,12 +836,13 @@ namespace Volund.Scenarios.Groups
 
         private const string IllFormedRow = "volund.text.ill-formed";
         private const string LoneSurrogate = "\uD800";
+        private const string SurrogatePair = "\uD83D\uDE00";
 
-        private static bool GameWrites(Action<ZPackage> write, out string error)
+        private static bool GameWrites(Action<ZPackage> write, out Exception error)
         {
             error = null;
             try { write(new ZPackage()); return true; }
-            catch (Exception e) { error = e.GetType().Name + ": " + e.Message; return false; }
+            catch (Exception e) { error = e; return false; }
         }
 
         private static IEnumerator IllFormedText(TestContext ctx)
@@ -848,8 +850,10 @@ namespace Volund.Scenarios.Groups
             if (!Ready(ctx)) yield break;
             var player = Player.m_localPlayer;
             if (!player) { ctx.Fail("fixture: no local player"); yield break; }
-            ctx.Assert(!GameWrites(p => p.Write(LoneSurrogate), out var thrown), "the game's writer throws on an unpaired surrogate");
-            ctx.Log("the game's writer on an unpaired surrogate: " + (thrown ?? "no exception"));
+            ctx.Assert(GameWrites(p => p.Write(SurrogatePair), out var refused), "the game's writer takes a surrogate pair: " + refused);
+            GameWrites(p => p.Write(LoneSurrogate), out var thrown);
+            ctx.Log("the game's writer on an unpaired surrogate: " + (thrown == null ? "no exception" : thrown.GetType().FullName + ": " + thrown.Message));
+            ctx.Assert(thrown is EncoderFallbackException, "the game's writer throws an encoding exception on an unpaired surrogate");
             using (var scope = Scope.Open(ctx))
             {
                 var problems = LogCapture.VolundProblems(scope);

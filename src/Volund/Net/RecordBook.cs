@@ -294,7 +294,7 @@ namespace Volund.Net
                 if (kept < 0) continue;
                 var copy = copies[kept];
                 var ledger = For(key.Scope);
-                if (key.Latch == "" ? ledger.Rows.Count >= 4096 : ledger.Latches.Count >= RecordScope.MaxLatches)
+                if (key.Latch == "" ? ledger.Rows.Count >= RecordScope.MaxRecords : ledger.Latches.Count >= RecordScope.MaxLatches)
                 {
                     aside.Add((copy.Handle, key.Scope, copy.Player, key.Latch, copy.Data, "over the scope limit"));
                     continue;
@@ -395,7 +395,7 @@ namespace Volund.Net
             }
         }
 
-        private static string Quote(string value)
+        internal static string Quote(string value)
         {
             if (value == null) return "unknown";
             var text = new System.Text.StringBuilder("\"");

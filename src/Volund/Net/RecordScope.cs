@@ -29,10 +29,11 @@ namespace Volund
     {
         private readonly IRecordEndpoint endpoint;
         private readonly Channel channel;
+        private readonly Source source;
         private readonly string scope;
         private readonly bool publicWorld;
         private readonly int maxBytes;
-        private bool closed, changing;
+        private bool closed, changing, fullRecordsWarned, fullLatchesWarned;
         internal bool Closed => closed;
         private readonly HashSet<long> dirty = new HashSet<long>();
         private readonly Dictionary<string, Claim> claims = new Dictionary<string, Claim>();
@@ -59,6 +60,7 @@ namespace Volund
             if (clientLatchKeys.Concat(clientLatchPrefixes).Any(key => !ValidKey(key)))
                 throw new ArgumentException("Expected client latch keys and prefixes of well-formed text, 1 to 64 UTF-8 bytes.", nameof(options));
             this.endpoint = endpoint;
+            this.source = source;
             publicWorld = options.WorldRecordPublic;
             maxBytes = options.MaxBytes;
             scope = source.PluginGuid.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + source.PluginGuid + source.Name;
@@ -112,7 +114,8 @@ namespace Volund
 
         /// <summary>Apply a grant. A first character write needs a connected account. A bound record also accepts grants while
         /// offline, but a connection of another account reporting the character makes the write return
-        /// <see cref="RecordWrite.Refused"/>. A scope holds at most 4,096 records, its world record included.
+        /// <see cref="RecordWrite.Refused"/>. A scope holds at most 4,096 records, its world record included,
+        /// and logs one warning the first time it refuses a write for that reason.
         /// <para>Call on the ready server, outside a change callback of this scope, with a non-null
         /// <paramref name="change"/>; otherwise the call returns <see cref="RecordWrite.Refused"/>, even for a grant ID the
         /// record remembers. Once the binding and the grant ID have been checked, <paramref name="change"/> runs at once with
@@ -162,7 +165,8 @@ namespace Volund
         /// at once with the current record, or with revision zero and empty bytes for a first write, and returns the entire new
         /// payload. A null result, one longer than <see cref="RecordOptions.MaxBytes"/>, an exception, or a scope or binding
         /// that changed during the call gives <see cref="RecordWrite.Refused"/>. An applied write stores a copy of the bytes
-        /// and remembers the grant ID among the record's last 1,024. A scope holds at most 4,096 records.</para>
+        /// and remembers the grant ID among the record's last 1,024. A scope holds at most 4,096 records
+        /// and logs one warning the first time it refuses a write for that reason.</para>
         /// <para>On a listen host, an exception from the game while reading the host's own player or account propagates to the
         /// caller. A remote connection's lookup is handled as any peer-channel call.</para></summary>
         public RecordWrite TryApply(PeerConnection connection, Guid grantId, Func<RecordView, byte[]> change)
@@ -249,7 +253,11 @@ namespace Volund
             if (ledger == null || change == null || changing) return RecordWrite.Refused;
             if (!ledger.Rows.TryGetValue(subject.PlayerId, out var row))
             {
-                if (ledger.Rows.Count >= 4096) return RecordWrite.Refused;
+                if (ledger.Rows.Count >= MaxRecords)
+                {
+                    WarnFull(ref fullRecordsWarned, $"{MaxRecords} records, so a character without one gets none. Removing records makes room.");
+                    return RecordWrite.Refused;
+                }
                 row = new RecordBook.Row();
             }
             if (connection.HasValue)
@@ -282,6 +290,13 @@ namespace Volund
             finally { changing = false; }
         }
 
+        private void WarnFull(ref bool warned, string held)
+        {
+            if (warned) return;
+            warned = true;
+            endpoint.Warn($"server-records: scope {RecordBook.Quote(source.Name)} of {RecordBook.Quote(source.PluginGuid)} holds its {held}");
+        }
+
         /// <summary>Server administrator operation: replace the platform ID a character record is bound to. Connection reads
         /// and writes, and the character's own client requests, then require the new platform ID.
         /// <see cref="TryRead(RecordSubject, out RecordView)"/> does not check it, and
@@ -312,7 +327,7 @@ namespace Volund
             return true;
         }
 
-        internal const int MaxLatches = 4096, MaxClaimsPerConnection = 16, MaxClaimSeconds = 60;
+        internal const int MaxRecords = 4096, MaxLatches = 4096, MaxClaimsPerConnection = 16, MaxClaimSeconds = 60;
         private int LiveClaims(long peer, double now) => claims.Values.Count(c => c.Peer == peer && now < c.Until);
         private bool ClientMayLatch(string key) =>
             clientLatchKeys.Contains(key) || clientLatchPrefixes.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal));
@@ -320,7 +335,8 @@ namespace Volund
             !string.IsNullOrEmpty(key) && key.Length <= 64 && WellFormed.Text(key) && Encoding.UTF8.GetByteCount(key) <= 64;
         /// <summary>Commit a world latch unless another caller already holds or has claimed it. Call on the ready server with a
         /// nonzero holder ID and a key of well-formed text, 1 to 64 UTF-8 bytes, compared case-sensitively; otherwise
-        /// <see cref="LatchState.Refused"/>. A new latch is refused once the scope holds 4,096. A
+        /// <see cref="LatchState.Refused"/>. A new latch is refused once the scope holds 4,096, and the
+        /// first refusal for that reason logs one warning. A
         /// <see cref="LatchState.Busy"/> answer reserves the key for the server until 60 seconds after the blocking claim ends
         /// (or is released, or its client leaves); the claim can still commit meanwhile if the scope holds fewer than 4,096
         /// latches (a commit to a full scope is refused and the claim stays live). A latch is kept in memory and written to the
@@ -333,7 +349,11 @@ namespace Volund
             if (ledger == null || player == 0 || !ValidKey(key)) return new LatchAnswer(LatchState.Refused);
             if (peer != 0 && !ClientMayLatch(key)) return new LatchAnswer(LatchState.Refused);
             if (ledger.Latches.TryGetValue(key, out var latched)) return new LatchAnswer(LatchState.AlreadyLatched, latched.Holder);
-            if (op != Op.Release && ledger.Latches.Count >= MaxLatches) return new LatchAnswer(LatchState.Refused);
+            if (op != Op.Release && ledger.Latches.Count >= MaxLatches)
+            {
+                WarnFull(ref fullLatchesWarned, $"{MaxLatches} latches, so a key without one gets none.");
+                return new LatchAnswer(LatchState.Refused);
+            }
             if (claims.TryGetValue(key, out var claim) && endpoint.Now >= claim.Until)
             {
                 claims.Remove(key);

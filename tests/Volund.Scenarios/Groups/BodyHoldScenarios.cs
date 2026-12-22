@@ -362,7 +362,7 @@ namespace Volund.Scenarios.Groups
             ctx.Fail("Cannot assert pause recovery without " + PauseGaps);
         }
 
-        private static bool FindFollowLane(TestContext ctx, out Vector3 start, out Vector3 goal)
+        internal static bool FindFollowLane(TestContext ctx, out Vector3 start, out Vector3 goal)
         {
             for (int degrees = 0; degrees < 360; degrees += 30)
             {

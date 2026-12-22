@@ -1,7 +1,10 @@
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using Bench.Harness;
+using HarmonyLib;
 using UnityEngine;
 using Volund.Bodies;
 using Volund.Game;
@@ -17,6 +20,8 @@ namespace Volund.Scenarios.Groups
         private const string CapturePast = "volund.bodies.capture-past-body";
         private const string WiderClearance = "volund.bodies.wider-clearance";
         private const string StandingSeam = "volund.bodies.standing-seam";
+        private const string DrivePose = "volund.bodies.drive-pose";
+        private const string DeckRelease = "volund.bodies.deck-release";
         private const string Item = "Stone";
         private const string Floor = "wood_floor";
         private const float Gap = .5f, Tolerance = .1f, Alignment = .5f;
@@ -36,6 +41,26 @@ namespace Volund.Scenarios.Groups
         private static readonly int[][] DiagonalOffsets = Enumerable.Range(1, DiagonalSteps)
             .SelectMany(i => Enumerable.Range(1, DiagonalSteps).Select(j => new[] { i, j }))
             .OrderBy(p => p[0] * p[0] + p[1] * p[1]).ThenBy(p => p[0]).ToArray();
+        private static readonly string[] Runners = { Creatures.Boar, "Wolf", "Greydwarf" };
+        private const string ForwardSpeed = "forward_speed", SidewaySpeed = "sideway_speed", OnGround = "onGround";
+        private const int AnimatorSalt = 438569;
+        private const float Running = .5f, Rested = .05f, SetFloatDeadBand = .01f, LiftSpeed = 1f;
+        private const string Raft = "Raft";
+        private const float ShipHalf = 4f, ShipDrop = .1f, MaxTilt = 10f;
+        private const int LevelBearings = 12;
+        private const float DeckCell = .25f, DeckProbe = 5f, DeckNormal = .7f, DeckStep = .2f;
+        private const int DeckCells = 12, LaneCells = 8;
+        private const float RoomRadius = .6f, RoomBottom = .15f, RoomTop = 1.7f;
+        private const float Hover = .25f, Press = .05f, Arrived = .03f, DriveSpeed = 1.5f, LowerSpeed = .3f;
+        private const float MinMoved = 1.5f, MaxStrayed = .3f;
+        private const int LandedSteps = 5, ReleasedSteps = 25, LogEvery = 5;
+
+        private static readonly Source Driver = new Source("volund.test", "bodies");
+        private static readonly FieldInfo LastAttachBody = AccessTools.Field(typeof(Character), "m_lastAttachBody");
+        private static readonly FieldInfo LastAttachPos = AccessTools.Field(typeof(Character), "m_lastAttachPos");
+
+        private static Character s_walker;
+        private static int s_walks;
 
         public override string Name => "bodies";
 
@@ -47,7 +72,12 @@ namespace Volund.Scenarios.Groups
             r.HostOnly(WiderClearance, "drops an item and builds a floor beside it");
             r.Scenario(StandingSeam, StandingSeamBody, 120f);
             r.HostOnly(StandingSeam, "moves the local player between terrain tiles and measures its own standing route");
-            r.FixturePrefab(Creatures.Boar);
+            r.Scenario(DrivePose, DrivePoseBody, 90f);
+            r.HostOnly(DrivePose, "drives a local creature that runs");
+            r.Scenario(DeckRelease, DeckReleaseBody, 90f);
+            r.HostOnly(DeckRelease, "drives a local creature along a local ship's deck");
+            foreach (string runner in Runners) r.FixturePrefab(runner);
+            r.FixturePrefab(Raft);
             r.FixturePrefab(Item);
             r.FixturePrefab(Floor);
         }
@@ -295,6 +325,246 @@ namespace Volund.Scenarios.Groups
             }
         }
 
+        private static IEnumerator DrivePoseBody(TestContext ctx)
+        {
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                if (!BodyHoldScenarios.FindFollowLane(ctx, out var start, out var goal))
+                {
+                    ctx.Fail("fixture: no level lane near home for a creature to run along");
+                    yield break;
+                }
+                var target = new GameObject("Drive pose follow target");
+                scope.Undo("the follow target", () => Object.Destroy(target));
+                target.transform.position = goal;
+
+                Character creature = null;
+                scope.Undo("the creature", () => Remove(creature ? creature.gameObject : null));
+                foreach (string runner in Runners)
+                {
+                    yield return Creatures.Spawn(ctx, runner, start, c => creature = c);
+                    if (creature == null) yield break;
+                    var sync = creature.GetComponent<ZSyncAnimation>();
+                    if (sync && sync.HasParameter(ForwardSpeed, AnimatorControllerParameterType.Float) &&
+                        sync.HasParameter(SidewaySpeed, AnimatorControllerParameterType.Float) &&
+                        sync.HasParameter(OnGround, AnimatorControllerParameterType.Bool)) break;
+                    ctx.Log(F("{0}'s animator does not have all of {1}, {2} and {3}", runner, ForwardSpeed, SidewaySpeed, OnGround));
+                    Remove(creature.gameObject);
+                    creature = null;
+                }
+                if (creature == null)
+                {
+                    ctx.Fail("fixture: no animator of " + string.Join(", ", Runners) + " has the three parameters");
+                    yield break;
+                }
+                var body = creature.GetComponent<Rigidbody>();
+                var animator = creature.GetComponentInChildren<Animator>();
+                var data = creature.GetComponent<ZNetView>().GetZDO();
+                if (!body || !animator || data == null || !(creature.GetBaseAI() is MonsterAI ai))
+                {
+                    ctx.Fail("fixture: the creature needs a rigidbody, an animator, a ZDO and a MonsterAI");
+                    yield break;
+                }
+                int forward = ZSyncAnimation.GetHash(ForwardSpeed), sideway = ZSyncAnimation.GetHash(SidewaySpeed),
+                    onGround = ZSyncAnimation.GetHash(OnGround);
+
+                ai.MakeTame();
+                ai.SetFollowTarget(target);
+                ai.enabled = true;
+                yield return Waits.Until(ctx, () => creature && creature.IsOnGround() && CreatureBodies.CanClaim(creature, Driver) &&
+                    animator.GetFloat(forward) > Running, 8f, "control: the creature runs and its animator shows it");
+                if (ctx.Failed) yield break;
+
+                var velocity = Vector3.zero;
+                var lease = scope.Add("the lease", CreatureBodies.Claim(creature, Driver, (frame, dt) => Numeric(velocity), null));
+                if (lease == null || !lease.Activate()) { ctx.Fail("the running creature could not be claimed and activated"); yield break; }
+                float caught = animator.GetFloat(forward), sidewayCaught = animator.GetFloat(sideway);
+                ctx.Log(F("{0} caught with {1} {2:R} and {3} {4:R}", creature.name, ForwardSpeed, caught, SidewaySpeed, sidewayCaught));
+                ctx.Assert(caught > Running, F("control: {0} is above {1} when the drive starts", ForwardSpeed, Running));
+
+                int second = Mathf.CeilToInt(1f / Time.fixedDeltaTime);
+                yield return Waits.FixedSteps(second);
+                if (!creature || !lease.IsActive) { ctx.Fail("the drive ended while the creature was held still"); yield break; }
+                float forwardNow = animator.GetFloat(forward), sidewayNow = animator.GetFloat(sideway);
+                float forwardSent = data.GetFloat(AnimatorSalt + forward, float.NaN), sidewaySent = data.GetFloat(AnimatorSalt + sideway, 0f);
+                ctx.Log(F("held still for a second: animator {0:R} forward, {1:R} sideways; ZDO {2:R} forward, {3:R} sideways",
+                    forwardNow, sidewayNow, forwardSent, sidewaySent));
+                ctx.Assert(Mathf.Abs(forwardNow) <= Rested, F("the animator's {0} rests", ForwardSpeed));
+                ctx.Assert(Mathf.Abs(sidewayNow) <= Rested, F("the animator's {0} rests", SidewaySpeed));
+                ctx.AssertEqual(forwardSent, 0f, F("the other clients get {0} 0", ForwardSpeed));
+                // ZSyncAnimation.SetFloat sends nothing while the animator is already within its dead band of the new value.
+                ctx.Assert(sidewaySent == 0f || Mathf.Abs(sidewayCaught) < SetFloatDeadBand && Mathf.Abs(sidewaySent) <= Rested,
+                    F("the other clients get {0} 0", SidewaySpeed));
+                ctx.AssertEqual(animator.GetBool(onGround), creature.IsOnGround(), F("held still: the animator's {0} is the real state", OnGround));
+
+                float from = body.position.y;
+                velocity = Vector3.up * LiftSpeed;
+                yield return Waits.FixedSteps(second);
+                if (!creature || !lease.IsActive) { ctx.Fail("the drive ended while the creature was lifted"); yield break; }
+                ctx.Log(F("lifted {0:0.###} m in a second", body.position.y - from));
+                ctx.Assert(!creature.IsOnGround(), "the lifted creature is not on the ground");
+                ctx.Assert(!animator.GetBool(onGround), F("the lifted creature's animator has {0} false", OnGround));
+                ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
+            }
+        }
+
+        private static IEnumerator DeckReleaseBody(TestContext ctx)
+        {
+            using (var scope = Scope.Open(ctx))
+            {
+                var problems = LogCapture.VolundProblems(scope);
+                var harmony = new Harmony(ScenarioPlugin.Guid + ".bodies.deck-release");
+                scope.Undo("the walking-step postfix", () => { harmony.UnpatchSelf(); s_walker = null; s_walks = 0; });
+                harmony.Patch(AccessTools.Method(typeof(Character), "UpdateWalking"),
+                    postfix: new HarmonyMethod(typeof(BodiesScenarios), nameof(CountWalk)));
+
+                var spot = LevelSpot(ctx, "ship", ShipHalf);
+                if (spot == null) yield break;
+                var raft = ctx.SpawnPrefab(Raft, spot.Value + Vector3.up * DeckProbe);
+                if (raft == null) yield break;
+                FixtureScenery.Track(ctx, raft, Raft);
+                scope.Undo("the ship", () => Remove(raft));
+                var ship = raft.GetComponent<Ship>();
+                var hull = raft.GetComponent<Rigidbody>();
+                if (!ship || !hull) { ctx.Fail($"fixture: the {Raft} has no Ship or rigidbody"); yield break; }
+                SetDown(raft, hull, spot.Value.y + ShipDrop);
+                bool ok = false;
+                yield return Rest(ctx, hull, held => ok = held, "the ship");
+                if (!ok) yield break;
+                float tilt = Vector3.Angle(raft.transform.up, Vector3.up);
+                ctx.Log(F("the {0} rests at {1}, tilted {2:0.##} degrees", Raft, hull.position, tilt));
+                if (tilt > MaxTilt || !ship.IsOwner()) { ctx.Fail("fixture: the ship does not lie flat, or is not owned here"); yield break; }
+                if (!FindDeckLane(hull, out var start, out var end)) { ctx.Fail("fixture: no free lane on the ship's deck"); yield break; }
+                ctx.Log(F("deck lane from {0} to {1} in the ship's space", start, end));
+
+                Character creature = null;
+                yield return Creatures.Spawn(ctx, Creatures.Boar, hull.transform.TransformPoint(start) + Vector3.up * Drop, c => creature = c);
+                if (creature == null) yield break;
+                scope.Undo("the creature", () => Remove(creature ? creature.gameObject : null));
+                var body = creature.GetComponent<Rigidbody>();
+                yield return Stand(ctx, creature, g => g.attachedRigidbody == hull, "the creature stands on the ship's deck", held => ok = held);
+                if (!ok) yield break;
+                yield return Waits.Until(ctx, () => creature && creature.GetStandingOnShip() == ship &&
+                    (Rigidbody)LastAttachBody.GetValue(creature) == hull && CreatureBodies.CanClaim(creature, Driver), 5f,
+                    "control: the game has stored the creature's spot on the ship");
+                if (ctx.Failed) yield break;
+                var stored = (Vector3)LastAttachPos.GetValue(creature);
+
+                var way = new[] { hull.transform.InverseTransformPoint(body.position) + Vector3.up * Hover, end + Vector3.up * Hover, end + Vector3.down * Press };
+                int leg = 0, landing = way.Length - 1;
+                var lease = scope.Add("the lease", CreatureBodies.Claim(creature, Driver, (frame, dt) =>
+                {
+                    var gap = hull.transform.TransformPoint(way[leg]) - body.position;
+                    if (leg < landing && gap.magnitude < Arrived) gap = hull.transform.TransformPoint(way[++leg]) - body.position;
+                    return Numeric(Vector3.ClampMagnitude(gap / dt, leg == landing ? LowerSpeed : DriveSpeed));
+                }, null));
+                if (lease == null || !lease.Activate()) { ctx.Fail("the standing creature could not be claimed and activated"); yield break; }
+                yield return Waits.Until(ctx, () => leg == landing && creature && creature.GetStandingOnShip() == ship, 15f,
+                    "the drive sets the creature down on the deck again");
+                if (ctx.Failed) yield break;
+                yield return Waits.FixedSteps(LandedSteps);
+                if (!creature || !hull || !lease.IsActive) { ctx.Fail("the drive ended before the release"); yield break; }
+
+                var released = hull.transform.InverseTransformPoint(body.position);
+                float moved = Vector3.Distance(released, stored);
+                ctx.Log(F("released at {0} in the ship's space, {1:0.###} m from the stored spot {2}", released, moved, stored));
+                ctx.Assert(creature.GetStandingOnShip() == ship, "at the release the creature stands on the ship");
+                ctx.Assert(moved >= MinMoved, F("at the release the creature is at least {0} m from its stored spot", MinMoved));
+                s_walks = 0;
+                s_walker = creature;
+                lease.Dispose();
+
+                float strayed = float.NaN;
+                for (int step = 0, logged = 0; s_walks < ReleasedSteps && step < 4 * ReleasedSteps; step++)
+                {
+                    yield return new WaitForFixedUpdate();
+                    if (!creature || !hull) { ctx.Fail("the creature or the ship is gone after the release"); yield break; }
+                    strayed = Vector3.Distance(hull.transform.InverseTransformPoint(body.position), released);
+                    if (s_walks < logged + LogEvery) continue;
+                    logged = s_walks;
+                    ctx.Log(F("after {0} walking steps: {1:0.###} m from where it was released", s_walks, strayed));
+                }
+                ctx.AssertEqual(s_walks, ReleasedSteps, "the game ran its walking steps after the release");
+                ctx.Assert(strayed <= MaxStrayed, F("the creature stays within {0} m of where it was released", MaxStrayed));
+                ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
+            }
+        }
+
+        private static void CountWalk(Character __instance, bool __runOriginal)
+        {
+            if (__runOriginal && s_walker && __instance == s_walker) s_walks++;
+        }
+
+        private static System.Numerics.Vector3 Numeric(Vector3 v) => new System.Numerics.Vector3(v.x, v.y, v.z);
+
+        private static void Remove(GameObject placed)
+        {
+            var view = placed ? placed.GetComponent<ZNetView>() : null;
+            if (view && ZNetScene.instance && view.IsValid() && view.IsOwner()) view.Destroy();
+        }
+
+        private static void SetDown(GameObject placed, Rigidbody body, float bottom)
+        {
+            float lowest = placed.GetComponentsInChildren<Collider>().Where(c => c.enabled && !c.isTrigger).Min(c => c.bounds.min.y);
+            var to = placed.transform.position + Vector3.up * (bottom - lowest);
+            body.position = to;
+            placed.transform.position = to;
+            Physics.SyncTransforms();
+        }
+
+        private static Vector3? LevelSpot(TestContext ctx, string what, float half)
+        {
+            Vector3? best = null;
+            float least = float.PositiveInfinity;
+            foreach (float distance in SpotDistances)
+                for (int k = 0; k < LevelBearings; k++)
+                {
+                    var centre = Creatures.Beside(ctx, distance, 360f / LevelBearings * k);
+                    if (Blocker(centre, half, out float height, out float rise) != null || rise >= least) continue;
+                    least = rise;
+                    best = new Vector3(centre.x, height, centre.z);
+                }
+            if (best == null) ctx.Fail(F("fixture: no clear terrain for the {0} near home", what));
+            else ctx.Log(F("{0} spot: {1}, terrain rises {2:0.###} m across it", what, best.Value, least));
+            return best;
+        }
+
+        private static bool FindDeckLane(Rigidbody hull, out Vector3 start, out Vector3 end)
+        {
+            var cells = new Dictionary<(int, int), Vector3?>();
+            Vector3? Cell(int x, int z)
+            {
+                if (!cells.TryGetValue((x, z), out var deck)) cells[(x, z)] = deck = Deck(hull, x * DeckCell, z * DeckCell);
+                return deck;
+            }
+            foreach (var (dx, dz) in new[] { (0, 1), (1, 0) })
+                for (int x = -DeckCells; x <= DeckCells; x++)
+                    for (int z = -DeckCells; z <= DeckCells; z++)
+                    {
+                        if (!(Cell(x, z) is Vector3 first)) continue;
+                        bool Level(int along, int across) =>
+                            Cell(x + dx * along + dz * across, z + dz * along + dx * across) is Vector3 deck && Mathf.Abs(deck.y - first.y) <= DeckStep;
+                        if (!Enumerable.Range(-1, LaneCells + 3).All(along => Enumerable.Range(-1, 3).All(across => Level(along, across)))) continue;
+                        start = first;
+                        end = Cell(x + dx * LaneCells, z + dz * LaneCells).Value;
+                        return true;
+                    }
+            start = end = default;
+            return false;
+        }
+
+        private static Vector3? Deck(Rigidbody hull, float x, float z)
+        {
+            var from = hull.transform.TransformPoint(new Vector3(x, DeckProbe, z));
+            foreach (var hit in Physics.RaycastAll(from, Vector3.down, 2f * DeckProbe, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                .Where(h => h.rigidbody == hull && h.normal.y >= DeckNormal).OrderByDescending(h => h.point.y))
+                if (!Physics.CheckCapsule(hit.point + Vector3.up * (RoomBottom + RoomRadius), hit.point + Vector3.up * (RoomTop - RoomRadius), RoomRadius,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                    return hull.transform.InverseTransformPoint(hit.point);
+            return null;
+        }
+
         private static bool MeasureGrounded(TestContext ctx, C.IStandingRoute route, string where)
         {
             bool clear = route.Measure(out var center, out bool grounded);
@@ -349,7 +619,7 @@ namespace Volund.Scenarios.Groups
                 {
                     float degrees = startDegrees + stepDegrees * k;
                     var centre = Creatures.Beside(ctx, distance, degrees);
-                    last = Blocker(centre, half, out float height);
+                    last = Blocker(centre, half, out float height, out _);
                     if (last == null)
                     {
                         ctx.Log(F("{0} spot: {1:0.#} m at {2:0.#} degrees, terrain up to {3:R}", what, distance, degrees, height));
@@ -362,9 +632,11 @@ namespace Volund.Scenarios.Groups
             return null;
         }
 
-        private static string Blocker(Vector3 centre, float half, out float height)
+        private static string Blocker(Vector3 centre, float half, out float height, out float rise)
         {
             height = float.MinValue;
+            rise = 0f;
+            float lowest = float.MaxValue;
             int n = Mathf.CeilToInt(2f * half / Probe);
             for (int i = 0; i <= n; i++)
                 for (int j = 0; j <= n; j++)
@@ -375,7 +647,9 @@ namespace Volund.Scenarios.Groups
                         return F("nothing within {0:0.#} m below {1}", 2f * Above, from);
                     if (!IsTerrain(hit.collider)) return F("{0} at {1}", Named(hit.collider), hit.point);
                     height = Mathf.Max(height, hit.point.y);
+                    lowest = Mathf.Min(lowest, hit.point.y);
                 }
+            rise = height - lowest;
             return null;
         }
 
@@ -455,7 +729,7 @@ namespace Volund.Scenarios.Groups
             LayerMask.LayerToName(h.collider.gameObject.layer), h.distance, h.rigidbody ? h.rigidbody.name : "none",
             h.rigidbody == own ? " (own body)" : "", h.collider.GetComponentInParent<Piece>() != null, h.point);
 
-        private static IEnumerator Rest(TestContext ctx, Rigidbody body, System.Action<bool> rested)
+        private static IEnumerator Rest(TestContext ctx, Rigidbody body, System.Action<bool> rested, string what = "the dropped item")
         {
             yield return Waits.FixedSteps(10);
             for (int i = 0; i < 50; i++)
@@ -469,7 +743,7 @@ namespace Volund.Scenarios.Groups
                     yield break;
                 }
             }
-            ctx.Fail("fixture: the dropped item did not come to rest");
+            ctx.Fail($"fixture: {what} did not come to rest");
             rested(false);
         }
 

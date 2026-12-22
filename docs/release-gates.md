@@ -1,6 +1,6 @@
 # Release gates: the services together
 
-Each service has its own in-game gate document: [peer channel](peer-channel-gates.md), [owner requests](owner-requests-gates.md), [world clock](world-clock-gates.md), [damage credit and health floors](health-credit-gate.md), [server records](server-records-gates.md), [body holds](body-holds-gates.md) and [loose bodies and standing routes](bodies-gates.md). The boot checks are in [releasing.md](releasing.md). This document adds the scenarios that only make sense with every service installed at once and the rows of services without a gate document of their own, and lists the smallest set of scenarios that must pass before a release is tagged.
+Each service has its own in-game gate document: [peer channel](peer-channel-gates.md), [owner requests](owner-requests-gates.md), [world clock](world-clock-gates.md), [damage credit and health floors](health-credit-gate.md), [server records](server-records-gates.md), [body holds](body-holds-gates.md) and [driven creatures, loose bodies and standing routes](bodies-gates.md). The boot checks are in [releasing.md](releasing.md). This document adds the scenarios that only make sense with every service installed at once and the rows of services without a gate document of their own, and lists the smallest set of scenarios that must pass before a release is tagged.
 
 Rules for every run:
 - Valheim 1.0.32, both builds: a dedicated server and one client (`DS+1`), or single player or a listen host (`SP`).
@@ -64,7 +64,7 @@ For 0.7.0, every runnable row in this set must pass on the sixth drop's library 
 | Owner requests | `owner-request.local`, `server.owner-request.unloaded` |
 | Server records | `records.local`, `records.local.unregistered`, `latch.local`, `server.records.request`, `server.records.tamper`, `server.records.restart`, `server.records.own-read`, `server.latch.once`, `server.worldkeys.protect`, `server.records.oracle`, `server.records.connection-grant`, `server.records.save-cost` |
 | Body holds | `holds.local.rebuild`, `holds.local.expiry`, `holds.local.save-load`, `server.holds.rebuild-alive`, `server.holds.from-server`, `server.holds.owner-relog`, `server.holds.restart`, `server.holds.note-wire`, `server.holds.world-load-sweep`, `server.holds.relog-slots`, `server.holds.payer-death` |
-| Loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam` |
+| Driven creatures, loose bodies and standing routes | `bodies.wider-clearance`, `bodies.standing-seam`, `bodies.drive-pose`, `bodies.deck-release` |
 | Player holds | `player.knockback`, `player.melee-reach` |
 | Motion | `player.drive-release` |
 

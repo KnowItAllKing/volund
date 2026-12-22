@@ -34,6 +34,7 @@
     <Reference Include="$(LibDir)game/assembly_utils.dll" Private="false" />
     <Reference Include="$(LibDir)game/UnityEngine.dll" Private="false" />
     <Reference Include="$(LibDir)game/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(LibDir)game/UnityEngine.AnimationModule.dll" Private="false" />
     <Reference Include="$(LibDir)game/UnityEngine.PhysicsModule.dll" Private="false" />
   </ItemGroup>
 

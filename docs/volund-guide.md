@@ -745,7 +745,7 @@ Supply a non-null `answered` callback. Each ticket receives one final answer whi
 | Answer | Meaning |
 | --- | --- |
 | `Admitted` | The owner accepted. `OwnerSeen` names the answering peer. The reply is the handler’s application data. |
-| `Refused` | The answering owner declined. Its reason can be the consumer’s reason, `NoHandler`, `Handler failed` (including an invalid reply), or `Duplicate or full request window`. |
+| `Refused` | The answering owner declined. Its reason can be the consumer’s reason, `NoHandler`, `Handler failed` (including an invalid reply), or `Duplicate or full request window`. After `Handler failed` the handler may already have done part of the work. |
 | `OwnerChanged` | The answering machine saw no eligible loaded body. `OwnerSeen` is the owner it saw, possibly the requester or zero for an unowned or missing record. If the operation is still wanted, choose a delay and submit a fresh request. |
 | `NoAnswer` | The original deadline expired, including during congestion, packet loss or a wait for identity. An effect can have started and its reply been lost. |
 | `Unavailable` | The request was invalid or cancelled, the service or requester disconnected, a required peer lacked compatible Volund, or the server could not supply the requester’s identity. If the request had already been sent, the owner may have done the work. |
@@ -925,7 +925,7 @@ scope.Release(ticket.Id);
 
 The requester can release its own operation. The server can release any operation in that scope. The owner stops on receipt of release, at its own world deadline or when its last confirmation expires, whichever comes first. Valheim corrects a client's world clock from the server. During a sleep skip a client's clock can trail the server by much more than one physics tick. A local jump past the deadline ends driving on that machine. Confirmation uses monotonic elapsed time. A dropped release can therefore leave at most `ConfirmSeconds` of driving. A delayed snapshot carries the owner's earlier clock sample and cannot grant another full confirmation period on arrival.
 
-A hold's seconds are world seconds, so whatever stops the world's clock holds its end back: a paused single-player game, and a dedicated server with no player on it. On such a server the hold goes on when the next player joins, although a payer that left has already had its `Ended` with `Server connection ended`. A mod that does not want that releases the hold on `Peers.Left`.
+A hold's seconds are world seconds, so whatever stops the world's clock holds its end back: a paused single-player game, and a dedicated server with no player on it. On such a server the hold goes on when the next player joins, although a payer that left may already have had its `Ended` with `Server connection ended`. A mod that does not want that releases the hold on `Peers.Left`.
 
 **Rebuilds and handoffs.** After the first command receipt the server confirms the hold by ID and revision. An owner with the matching incarnation extends its local lease. A rebuilt incarnation asks for the full terms again. On a rebuilt body or a new owner the service acquires a fresh claim and calls `OwnerRestore(snapshot, body)`. Reconstruct and validate the original contact using `Payload` and `OwnerData`. Return false to end the effect and publish the empty record. A successful restore keeps the original operation ID, start, deadline and debit. A handoff becomes eligible when the server observes the new owner. Each machine's view of ownership can be stale for an unbounded time.
 

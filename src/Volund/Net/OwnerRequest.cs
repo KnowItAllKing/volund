@@ -11,7 +11,8 @@ namespace Volund
         /// <summary>The owner accepted the request.</summary>
         Admitted,
         /// <summary>The handler refused, or Volund refused for it: no handler is registered, the handler failed, or the
-        /// owner was overloaded. <see cref="OwnerAnswer.Reason"/> says which.</summary>
+        /// owner was overloaded. <see cref="OwnerAnswer.Reason"/> says which. A handler that failed may already have done part
+        /// of the work.</summary>
         Refused,
         /// <summary>No loaded owner could accept the request.</summary>
         OwnerChanged,

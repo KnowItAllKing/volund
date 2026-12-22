@@ -138,8 +138,9 @@ namespace Volund
         /// server connection ends it itself, with the reason "Server connection ended", once the hold must have ended on
         /// the server: this can come with no world and no local player loaded, for instance at the main menu. A payer still
         /// connected to a server that no longer answers for the hold ends it the same way, with the reason "No ending heard
-        /// from the server", one confirmation later at the earliest and never while the server still confirms the hold: time
-        /// for which the world's clock stood still, as in a paused single-player game, comes on top.</summary>
+        /// from the server", one confirmation later at the earliest and only when three questions in a row stayed without an
+        /// answer. While the server answers, time for which the world's clock stood still, as in a paused single-player game,
+        /// comes on top.</summary>
         Ended
     }
 

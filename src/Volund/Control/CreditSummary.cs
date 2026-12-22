@@ -128,7 +128,8 @@ namespace Volund.Control
             }
             return buffer.ToArray();
         }
-        internal static CreditSummary Decode(byte[] bytes, double now)
+        internal static CreditSummary Decode(byte[] bytes, double now) => Decode(bytes, now, now);
+        internal static CreditSummary Decode(byte[] bytes, double now, double arrival)
         {
             var empty = new CreditSummary();
             if (bytes == null || bytes.Length < 6 || bytes.Length > Maximum) return empty;
@@ -145,6 +146,7 @@ namespace Volund.Control
                 players.Add(id);
             }
             var result = new CreditSummary();
+            uint held = Math.Min(at, Second(arrival));
             for (int i = 0; i < nr; i++)
             {
                 byte key = r.ReadByte(); int player = key & 15;
@@ -152,13 +154,13 @@ namespace Volund.Control
                 byte age = r.ReadByte(); ushort damage = r.ReadUInt16();
                 if (player > np || kind > ContributionKind.Displacement || age >= Lifetime || age > at ||
                     result.rows.Exists(t => t.Player == players[player] && t.Kind == kind)) return empty;
-                result.rows.Add((players[player],kind,at-age,damage));
+                result.rows.Add((players[player],kind,held > age ? held-age : 0,damage));
             }
             for (int i = 0; i < ne; i++)
             {
                 int player = r.ReadByte(); byte age = r.ReadByte(); int hash = r.ReadInt32();
                 if (player == 0 || player > np || age >= Lifetime || age > at || result.effects.Exists(e => e.Hash == hash)) return empty;
-                result.effects.Add((hash,players[player],at-age));
+                result.effects.Add((hash,players[player],held > age ? held-age : 0));
             }
             result.Expire(now);
             return result;

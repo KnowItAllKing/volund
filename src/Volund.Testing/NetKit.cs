@@ -835,10 +835,8 @@ namespace Volund.Testing
                 !Clients.Any(c => c.Connected && c.Peer == o.OwnerSeenBy(Server))).ToArray()) DestroyRecord(record);
             updates.RemoveAll(u => u.From == client || u.To == client);
             foreach (var record in objects.Values)
-            {
                 record.Views.Remove(client);
-                record.ReceivedSummaryExpiry.Remove(client);
-            }
+            client.Summaries.Clear();
             joining.Remove(client);
             registered.Remove((Server, client));
             registered.Remove((client, Server));

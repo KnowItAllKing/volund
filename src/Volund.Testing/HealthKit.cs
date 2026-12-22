@@ -34,6 +34,7 @@ namespace Volund.Testing
                 get => Read(SummaryKey);
                 set => Write(SummaryKey,value);
             }
+            internal abstract CreditSummary ReadSummary(double now);
             internal LethalHit Lethal
             {
                 get
@@ -120,8 +121,9 @@ namespace Volund.Testing
         {
             if (record?.Corpse is byte[] frozen) return CreditLedger.Decode(frozen).Read(into);
             if (Owned) return OwnerLedger.Read(into);
-            return CreditSummary.Decode(record != null ? record.Published : _published,WorldTime).Read(into);
+            return ReplicatedSummary().Read(into);
         }
+        private CreditSummary ReplicatedSummary() => record?.ReadSummary(WorldTime) ?? CreditSummary.Decode(_published,WorldTime);
         internal byte[] Frozen() => Kill == null ? null : CreditLedger.EncodeFrozen(Kill);
         /// <summary>Register an owner health floor. Each peer asks <paramref name="applies"/> once for each creature object,
         /// when the floor is registered (for creatures already loaded) or when the creature loads, and keeps the answer for
@@ -182,7 +184,7 @@ namespace Volund.Testing
         public void TransferToNewOwner()
         {
             _ledger = new CreditLedger();
-            _summary = CreditSummary.Decode(_published,WorldTime);
+            _summary = ReplicatedSummary();
             _summary.Inherit(_ledger);
         }
         /// <summary>Warnings emitted by the guarded callbacks.</summary>

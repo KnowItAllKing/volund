@@ -46,7 +46,6 @@ namespace Volund.Testing
             internal View WithData(Vector3 position, Dictionary<string, byte[]> fields) => new(Revision, Owner, unchecked(DataRevision + 1), position, fields);
         }
         internal readonly Dictionary<KitMachine, View> Views = new();
-        internal readonly Dictionary<KitMachine, double> ReceivedSummaryExpiry = new();
         internal int RevisionSeenBy(KitMachine machine) => Views.TryGetValue(machine, out var view) ? view.Revision : 0;
         internal readonly BodyKit.Kind BodyKind;
 
@@ -93,6 +92,7 @@ namespace Volund.Testing
     {
         private System.Runtime.CompilerServices.ConditionalWeakTable<KitObject,HealthKit.OwnerMemory> healthMemory = new();
         internal void ForgetHealthMemory() => healthMemory = new();
+        internal readonly Control.ReceivedSummaries<KitObject> Summaries = new();
         internal void AttachHealth(HealthKit health, KitObject record)
         {
             health.WorldTime = WorldTime;
@@ -101,7 +101,8 @@ namespace Volund.Testing
         private sealed class HealthReplica(KitMachine machine, KitObject record) : HealthKit.Record
         {
             internal override double Elapsed => machine.kit.Elapsed;
-            internal override void UseOwnerLedger() => record.ReceivedSummaryExpiry.Remove(machine);
+            internal override void UseOwnerLedger() => machine.Summaries.TakeOver(record);
+            internal override Control.CreditSummary ReadSummary(double now) => machine.Summaries.Read(record,record.Key,Published,now);
             protected override byte[] Read(string key) => record.DataSeenBy(machine,key);
             protected override void Write(string key, byte[] bytes)
             {
@@ -133,7 +134,7 @@ namespace Volund.Testing
             var fields = HealthRecord(record);
             if (local != null && fields.Corpse == null) return local.Health.ReadContributions(into);
             return fields.Corpse != null ? Control.CreditLedger.Decode(fields.Corpse).Read(into) :
-                Control.CreditSummary.Decode(fields.Published,WorldTime).Read(into);
+                fields.ReadSummary(WorldTime).Read(into);
         }
         /// <summary>Read a frozen report by its record key on the server.</summary>
         public bool TryReadKill(ObjectKey key, out KillReport report)
@@ -287,7 +288,7 @@ namespace Volund.Testing
             if (value == null) throw new ArgumentNullException(nameof(value));
             var view = OwnedView(record, writer);
             var fields = new Dictionary<string, byte[]>(view.Fields) { [key] = (byte[])value.Clone() };
-            if (key == HealthKit.Record.SummaryKey) record.ReceivedSummaryExpiry.Remove(writer);
+            if (key == HealthKit.Record.SummaryKey) writer.Summaries.Forget(record);
             Publish(record, writer, view.WithData(view.Position, fields));
         }
 
@@ -301,7 +302,7 @@ namespace Volund.Testing
             if (!machine.Connected || !record.Views.TryGetValue(machine, out var view) || !view.Fields.ContainsKey(key)) return false;
             var fields = new Dictionary<string, byte[]>(view.Fields);
             fields.Remove(key);
-            if (key == HealthKit.Record.SummaryKey) record.ReceivedSummaryExpiry.Remove(machine);
+            if (key == HealthKit.Record.SummaryKey) machine.Summaries.Forget(record);
             if (publish && view.Owner == machine.Peer) Publish(record, machine, view.WithData(view.Position, fields));
             else record.Views[machine] = new KitObject.View(view.Revision, view.Owner, view.DataRevision, view.Position, fields);
             if (machine == Server) record.Data.Remove(key);
@@ -443,14 +444,9 @@ namespace Volund.Testing
 
         private static KitObject.View TrackReceivedSummary(KitObject record, KitMachine receiver, KitObject.View view)
         {
-            record.ReceivedSummaryExpiry.Remove(receiver);
-            if (!view.Fields.TryGetValue(HealthKit.Record.SummaryKey,out var bytes)) return view;
-            var summary = Control.CreditSummary.Decode(bytes,receiver.WorldTime);
-            if (!summary.Empty)
-            {
-                record.ReceivedSummaryExpiry[receiver] = summary.Expires;
-                return view;
-            }
+            receiver.Summaries.Forget(record);
+            if (!view.Fields.TryGetValue(HealthKit.Record.SummaryKey,out var bytes) ||
+                receiver.Summaries.Track(record,record.Key,bytes,receiver.WorldTime)) return view;
             var fields = new Dictionary<string, byte[]>(view.Fields);
             fields.Remove(HealthKit.Record.SummaryKey);
             return new KitObject.View(view.Revision,view.Owner,view.DataRevision,view.Position,fields);
@@ -572,6 +568,7 @@ namespace Volund.Testing
             sweepTimer = 0;
             updates.Clear();
             nextObject = 0;
+            foreach (var machine in Clients.Append(Server)) machine.Summaries.Clear();
             if (selectedSave < 0) return;
             var restored = new HashSet<KitObject>();
             foreach (var snapshot in saves[selectedSave])
@@ -580,7 +577,6 @@ namespace Volund.Testing
                 record.Owner = 0;
                 if (Server.Version != 0) record.Data.Remove(Volund.Net.HoldNote.Name);
                 record.Views.Clear();
-                record.ReceivedSummaryExpiry.Clear();
                 if (Server.Version != 0) record.Data.Remove(HealthKit.Record.SummaryKey);
                 record.Views[Server] = new KitObject.View(1, 0, 1, record.Position, record.Data.ToDictionary(p => p.Key, p => (byte[])p.Value?.Clone()));
                 record.Key = new ObjectKey(1, ++nextObject);
@@ -599,10 +595,12 @@ namespace Volund.Testing
                 if (machine.Version == 0) continue;
                 if (pair.Value.Owner == machine.Peer && record.Loaded(machine) == null)
                     machine.FlushUnloadedCredit(record);
-                if (record.ReceivedSummaryExpiry.TryGetValue(machine,out var expires) && machine.WorldTime >= expires)
-                    RemoveData(record,machine,HealthKit.Record.SummaryKey);
             }
+            foreach (var machine in Clients.Append(Server))
+                machine.Summaries.Sweep(machine.WorldTime,CurrentKey,record => RemoveData(record,machine,HealthKit.Record.SummaryKey));
         }
+        private ObjectKey CurrentKey(KitObject record) =>
+            objects.TryGetValue(record.Key,out var live) && ReferenceEquals(live,record) ? record.Key : default;
         private void StepObjects(float seconds)
         {
             drivers.Clear();

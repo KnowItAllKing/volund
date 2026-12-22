@@ -64,7 +64,7 @@ namespace Volund
         private static ConditionalWeakTable<ZDO,VictimState> states = new ConditionalWeakTable<ZDO,VictimState>();
         private static ZNet creditWorld;
         private static readonly HashSet<VictimState> Pending = new HashSet<VictimState>();
-        private static readonly Dictionary<ZDO,(ObjectKey Key,double Expires)> received = new();
+        private static readonly ReceivedSummaries<ZDO> Received = new ReceivedSummaries<ZDO>();
         private static double nextSweep;
         [ThreadStatic] private static (Character Victim, CreditTag? Credit) routedCredit;
         private static double Now => Clock.Call(Net.Get());
@@ -269,9 +269,12 @@ namespace Volund
             var frozen = ReadBytes.Call(data,CreditKey,null);
             if (frozen != null) return CreditLedger.Decode(frozen);
             var ledger = new CreditLedger();
-            CreditSummary.Decode(ReadBytes.Call(data,SummaryKey,null),Now).Inherit(ledger);
+            ReadSummary(data).Inherit(ledger);
             return ledger;
         }
+        private static CreditSummary ReadSummary(ZDO data) =>
+            Received.Read(data,CurrentKey(data),ReadBytes.Call(data,SummaryKey,null),Now);
+        private static ObjectKey CurrentKey(ZDO data) => PeerNetwork.Key(RecordId.Get(data));
 
         /// <summary>Read the report on the victim's owner, or the report copied to a corpse. On other machines the
         /// victim's own view gives no report, even after its death is recorded: read the corpse.</summary>
@@ -298,10 +301,10 @@ namespace Volund
                 creditWorld = world;
             }
             var data = Zdo.Call(View.Get(c));
-            received.Remove(data);
+            Received.TakeOver(data);
             var state = states.GetOrCreateValue(data);
             ushort revision = Revision.Get(data);
-            var key = PeerNetwork.Key(RecordId.Get(data));
+            var key = CurrentKey(data);
             if (state.Ledger == null || !ReferenceEquals(world, state.World) || state.Revision != revision || !key.Equals(state.Key))
             {
                 Pending.Remove(state);
@@ -309,11 +312,10 @@ namespace Volund
                 state.World = world;
                 state.Data = data;
                 state.Revision = revision;
-                var previous = ReadBytes.Call(data, SummaryKey, null);
-                state.Summary = CreditSummary.Decode(previous,Now);
+                state.Summary = ReadSummary(data);
                 state.Ledger = new CreditLedger();
                 state.Summary.Inherit(state.Ledger);
-                if (previous != null) Pending.Add(state);
+                if (ReadBytes.Call(data,SummaryKey,null) != null) Pending.Add(state);
             }
             return state;
         }
@@ -334,6 +336,7 @@ namespace Volund
                         WriteBytes.Call(state.Data,SummaryKey,bytes);
                 }
                 else if (RemoveSummary.Call(state.Data,summaryHash)) DataChanged.Call(state.Data);
+                Received.Forget(state.Data);
                 state.Summary.Published(elapsed);
             }
             if (state.Summary.Empty) Pending.Remove(state);
@@ -342,33 +345,31 @@ namespace Volund
 
         internal static void FlushCredit()
         {
-            if (Pending.Count == 0 && received.Count == 0) return;
+            if (Pending.Count == 0 && !Received.Any) return;
             double elapsed = Realtime.Elapsed.TotalSeconds;
             if (elapsed < nextSweep) return;
             nextSweep = elapsed + .2;
             var world = Net.Get();
             if (!world || !ReferenceEquals(creditWorld, world)) { ResetCredit(); return; }
             double now = Now;
-            foreach (var pair in received.ToArray())
-            {
-                if (pair.Value.Expires > now) continue;
-                received.Remove(pair.Key);
-                if (!PeerNetwork.Key(RecordId.Get(pair.Key)).Equals(pair.Value.Key)) continue;
-                if (RemoveSummary.Call(pair.Key,summaryHash) && OwnerId.Call(pair.Key) == LocalPeer.Call()) DataChanged.Call(pair.Key);
-            }
+            Received.Sweep(now,CurrentKey,ExpireSummary);
             foreach (var state in Pending.ToArray())
             {
                 if (world && ReferenceEquals(state.World, world) && Revision.Get(state.Data) == state.Revision &&
-                    PeerNetwork.Key(RecordId.Get(state.Data)).Equals(state.Key) && OwnerId.Call(state.Data) == LocalPeer.Call())
+                    CurrentKey(state.Data).Equals(state.Key) && OwnerId.Call(state.Data) == LocalPeer.Call())
                     Publish(state);
                 else Pending.Remove(state);
             }
+        }
+        private static void ExpireSummary(ZDO data)
+        {
+            if (RemoveSummary.Call(data,summaryHash) && OwnerId.Call(data) == LocalPeer.Call()) DataChanged.Call(data);
         }
         private static void ResetCredit()
         {
             creditWorld = null;
             Pending.Clear();
-            received.Clear();
+            Received.Clear();
             nextSweep = 0;
             states = new ConditionalWeakTable<ZDO,VictimState>();
         }
@@ -447,7 +448,7 @@ namespace Volund
         private static void BeforeReceive(ZDO __instance) => ServiceGate.TryRun(CreditService,"replacing the received summary",ClearReceivedSummary,__instance);
         private static void ClearReceivedSummary(ZDO __instance)
         {
-            received.Remove(__instance);
+            Received.Forget(__instance);
             RemoveSummary.Call(__instance,summaryHash);
         }
         private static void AfterReceive(ZDO __instance) => ServiceGate.TryRun(CreditService,"expiring received summaries",TrackReceivedSummary,__instance);
@@ -458,9 +459,7 @@ namespace Volund
             var world = Net.Get();
             if (!world) return;
             if (!ReferenceEquals(world,creditWorld)) { ResetCredit(); creditWorld = world; }
-            var summary = CreditSummary.Decode(bytes,Now);
-            if (summary.Empty) RemoveSummary.Call(__instance,summaryHash);
-            else received[__instance] = (PeerNetwork.Key(RecordId.Get(__instance)),summary.Expires);
+            if (!Received.Track(__instance,CurrentKey(__instance),bytes,Now)) RemoveSummary.Call(__instance,summaryHash);
         }
 
         private static bool HasTick(StatusEffect effect) =>

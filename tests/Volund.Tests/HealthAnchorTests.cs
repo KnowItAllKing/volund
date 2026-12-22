@@ -85,6 +85,43 @@ public class HealthAnchorTests
     }
 
     [Fact]
+    public void ALethalWriteIsJudgedByWhoLivedBeforeItAndWhatItStored()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var rewrite = health.Methods.Single(m => m.Name == "RewriteApply").Body.Instructions
+            .TakeWhile(i => !(i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "Total" })).ToList();
+        var put = rewrite.Select(i => i.Operand is FieldReference f && f.DeclaringType.Name == "OpCodes" ? f.Name : i.OpCode == OpCodes.Ldstr ? (string)i.Operand : null)
+            .Where(text => text != null).ToList();
+        Assert.Equal(new[]
+        {
+            "Ldloc", "Ldarg_0", "Ldarg_1", "RecordDeath", "Ldloc", "Ldarg_0", "Ldarg_1", "RecordDecrease",
+            "Ldarg_0", "Ldarg_1", "ClampWrite", "Ldarg_0", "BeforeDecrease", "Stloc", "Ldarg_0", "RecordWhileAlive", "Stloc",
+        }, put);
+        Assert.Equal(new[] { "Single", "String" }, rewrite.Where(i => i.OpCode == OpCodes.Ldtoken && i.Next.Next.Operand is MethodReference { Name: "DeclareLocal" })
+            .Select(i => ((TypeReference)i.Operand).Name));
+        string Signature(string name)
+        {
+            var method = health.Methods.Single(m => m.Name == name);
+            return method.ReturnType.Name + "(" + string.Join(",", method.Parameters.Select(p => p.ParameterType.Name)) + ")";
+        }
+        Assert.Equal("String(Character)", Signature("RecordWhileAlive"));
+        Assert.Equal("Void(String,Character,HitData)", Signature("RecordDeath"));
+        Assert.Contains(health.Methods.Single(m => m.Name == "RecordDeath").Body.Instructions,
+            i => i.Operand is MethodReference { Name: "Records", DeclaringType.Name: "LethalWrite" });
+    }
+
+    [Theory]
+    [InlineData("RecordWhileAlive")]
+    [InlineData("RecordDeath")]
+    public void AnOrdinaryHitsDeathCheckAllocatesNothing(string name)
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        Assert.DoesNotContain(dll.GetType("Volund.Health").Methods.Single(m => m.Name == name).Body.Instructions,
+            i => i.OpCode == OpCodes.Newobj || i.OpCode == OpCodes.Newarr || i.OpCode == OpCodes.Box);
+    }
+
+    [Fact]
     public void TeardownRemovesTheStageBeforeItsCheckpoint()
     {
         using var dll = CallbackDisciplineTests.Volund();

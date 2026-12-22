@@ -525,16 +525,16 @@ namespace Volund
         {
             int write = Anchor(code, D.SetHealth);
             var before = generator.DeclareLocal(typeof(float));
-            var witness = generator.DeclareLocal(typeof(bool));
-            code.InsertRange(write + 1, new[] { new CodeInstruction(OpCodes.Ldloc, witness), new CodeInstruction(OpCodes.Ldarg_0),
+            var record = generator.DeclareLocal(typeof(string));
+            code.InsertRange(write + 1, new[] { new CodeInstruction(OpCodes.Ldloc, record), new CodeInstruction(OpCodes.Ldarg_0),
                 new CodeInstruction(OpCodes.Ldarg_1), CodeInstruction.Call(typeof(Health), nameof(RecordDeath)), new CodeInstruction(OpCodes.Ldloc, before),
                 new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldarg_1),
                 CodeInstruction.Call(typeof(Health), nameof(RecordDecrease)) });
             code.InsertRange(write, new[] { new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldarg_1),
                 CodeInstruction.Call(typeof(Health), nameof(ClampWrite)), new CodeInstruction(OpCodes.Ldarg_0),
                 CodeInstruction.Call(typeof(Health), nameof(BeforeDecrease)), new CodeInstruction(OpCodes.Stloc, before),
-                new CodeInstruction(OpCodes.Dup), new CodeInstruction(OpCodes.Ldarg_0),
-                CodeInstruction.Call(typeof(Health), nameof(CouldKill)), new CodeInstruction(OpCodes.Stloc, witness) });
+                new CodeInstruction(OpCodes.Ldarg_0), CodeInstruction.Call(typeof(Health), nameof(RecordWhileAlive)),
+                new CodeInstruction(OpCodes.Stloc, record) });
             var totalMethod = Bind.Resolved<MethodInfo>(D.Total);
             int total = HealthAnchors.ScaledTotal(code.Count, i => code[i].Calls(totalMethod),
                 i => code[i].opcode == OpCodes.Stloc_1);
@@ -569,21 +569,36 @@ namespace Volund
                 });
         }
 
-        private static bool CouldKill(float proposed, Character target) => proposed <= 0 &&
-            ServiceGate.Run(ServiceNames.Health, "checking lethal damage", () => Ready(target), false);
+        private static string RecordWhileAlive(Character target)
+        {
+            try { return Api.IsUsable(ServiceNames.Health) && Ready(target) ? OwnDeathRecord(target) : null; }
+            catch (Exception e)
+            {
+                HealthBoundary.Fault("checking lethal damage", e);
+                return null;
+            }
+        }
 
-        private static void RecordDeath(bool alive, Character c, HitData hit)
+        private static string OwnDeathRecord(Character c) => Read.Call(Zdo.Call(View.Get(c)), DeathKey, "");
+
+        private static void RecordDeath(string whileAlive, Character c, HitData hit)
         {
             try { Delivery(c, hit).Applied = true; }
             catch (Exception e) { HealthBoundary.Fault("marking a hit as applied", e); }
-            if (alive) ServiceGate.TryRun(ServiceNames.Health, "recording lethal damage", () =>
+            if (whileAlive == null || !Api.IsUsable(ServiceNames.Health)) return;
+            try
             {
-                if (!Owned(c) || Hp.Call(c) > 0) return;
-                var delivery = Delivery(c, hit);
-                var attacker = AttackerId.Get(hit);
-                string record = FormattableString.Invariant($"{delivery.Id:N}|{Kind.Get(hit)}|{IdText.Call(ref attacker)}|{Tier.Get(hit)}|{delivery.Marker}");
-                Write.Call(Zdo.Call(View.Get(c)), DeathKey, record);
-            });
+                if (Owned(c) && LethalWrite.Records(whileAlive, Hp.Call(c), OwnDeathRecord(c))) WriteDeath(c, hit);
+            }
+            catch (Exception e) { HealthBoundary.Fault("recording lethal damage", e); }
+        }
+
+        private static void WriteDeath(Character c, HitData hit)
+        {
+            var delivery = Delivery(c, hit);
+            var attacker = AttackerId.Get(hit);
+            string record = FormattableString.Invariant($"{delivery.Id:N}|{Kind.Get(hit)}|{IdText.Call(ref attacker)}|{Tier.Get(hit)}|{delivery.Marker}");
+            Write.Call(Zdo.Call(View.Get(c)), DeathKey, record);
         }
 
         private static string DeathRecord(ZNetView view) => ServiceGate.Run(ServiceNames.Health, "reading lethal damage",

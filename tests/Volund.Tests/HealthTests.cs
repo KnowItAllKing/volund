@@ -640,6 +640,97 @@ public class RepeatedHitTests
     }
 }
 
+public class LethalWriteTests
+{
+    private readonly CreditLedger _ledger = new();
+    private readonly List<KillReport> _reports = new();
+    private string _record = "";
+    private float _health = 100;
+
+    private static string Record(Guid id) => $"{id:N}|Hit|0:0|0|";
+
+    private KillReport ReadKill() => LethalHit.TryRead(_record, out var lethal) ? _ledger.Report(lethal) : null;
+
+    /// <summary>The write in the game's ApplyDamage with Volund's steps around it; the prefix and postfix are another mod's.</summary>
+    private Guid Hit(float amount, Func<float, float> prefix = null, Action postfix = null)
+    {
+        var id = Guid.NewGuid();
+        string whileAlive = _health > 0 ? _record : null;
+        _health = Math.Max(0, prefix == null ? _health - amount : prefix(_health - amount));
+        postfix?.Invoke();
+        if (!LethalWrite.Records(whileAlive, _health, _record)) return id;
+        _record = Record(id);
+        _ledger.Freeze(id, new Volund.Contracts.ObjectKey(1, 1), 0, 0, 0, default);
+        if (ReadKill() is { } report) _reports.Add(report);
+        return id;
+    }
+
+    [Fact]
+    public void AWriteLoweredToZeroIsReported()
+    {
+        _health = 10;
+        var id = Hit(7, left => left <= 5 ? 0 : left);
+        Assert.Equal(id, Assert.Single(_reports).KillId);
+        Assert.Equal(id, ReadKill().KillId);
+    }
+
+    [Fact]
+    public void AWriteRaisedAboveZeroIsNotReported()
+    {
+        Hit(1000, left => left <= 0 ? 5 : left);
+        Assert.Equal(5, _health);
+        Assert.Empty(_reports);
+        Assert.Empty(_record);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADeathRecordedDuringTheWriteStays(bool olderRecord)
+    {
+        if (olderRecord) _record = Record(Guid.NewGuid());
+        Guid inner = default;
+        var outer = Hit(5, postfix: () => inner = Hit(1000));
+        Assert.NotEqual(outer, inner);
+        Assert.Equal(inner, Assert.Single(_reports).KillId);
+        Assert.Equal(inner, ReadKill().KillId);
+    }
+
+    [Fact]
+    public void ARecordLeftFromAnEarlierLifeIsReplaced()
+    {
+        _record = Record(Guid.NewGuid());
+        var id = Hit(1000);
+        Assert.Equal(id, Assert.Single(_reports).KillId);
+        Assert.Equal(id, ReadKill().KillId);
+    }
+
+    [Fact]
+    public void ADeathThatRecoveredDuringTheWriteDoesNotHideTheNext()
+    {
+        var id = Hit(1000, postfix: () =>
+        {
+            _health = 50;
+            Hit(1000);
+            _health = 50;
+            _record = "";
+            _ledger.Recover();
+            _health = 0;
+        });
+        Assert.Equal(2, _reports.Count);
+        Assert.Equal(id, ReadKill().KillId);
+    }
+
+    [Fact]
+    public void AHitOnTheDeadKeepsTheRecord()
+    {
+        var id = Hit(1000);
+        Hit(1000);
+        Assert.Equal(id, Assert.Single(_reports).KillId);
+        Assert.Equal(id, ReadKill().KillId);
+    }
+}
+
 public class LethalMarkerTests
 {
     private static readonly string[] IllFormed = { "\uD800", "\uDC00", "mark\uD800", "\uDC00\uD800", "\uD800mark" };

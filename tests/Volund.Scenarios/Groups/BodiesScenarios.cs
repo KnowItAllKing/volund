@@ -35,7 +35,9 @@ namespace Volund.Scenarios.Groups
         private const int StandSteps = 15;
         private const float Still = .1f;
         private const float ClearanceHalf = 3.5f, FloorOffset = 2f, ItemFootprint = .1f, NarrowClearance = .1f, Beyond = .2f;
-        private const float NearestFloor = .6f, FarthestFloor = 1.6f;
+        private const float NearestFloor = .6f, FarthestFloor = 1.6f, FloorLift = .26f, LevelRise = .4f;
+        private static readonly Vector3[] FloorSides = { Vector3.right, Vector3.forward, Vector3.left, Vector3.back };
+        private static readonly float[] FloorProbes = { -1f, -.5f, 0f, .5f, 1f };
         private const float ShiftedReach = .75f, Shift = .6f, AboveFloor = .5f, BelowGround = .5f, BareDepth = 1f;
         private const float LeastRise = .05f, SameHeight = .01f;
         private const float ZoneSide = 64f, HighHalf = 18f, HighStep = 6f, HighRise = 4f, OverWater = 1f;
@@ -231,7 +233,7 @@ namespace Volund.Scenarios.Groups
             internal GameObject Floor;
             internal Bounds Extent;
             internal Vector3 Center, Nearest;
-            internal float Gap;
+            internal float Gap, Rise;
         }
 
         private static IEnumerator BuildFloorBeside(TestContext ctx, Vector3 spot, System.Action<FloorBeside> built)
@@ -246,7 +248,7 @@ namespace Volund.Scenarios.Groups
             yield return Rest(ctx, itemBody, ok => rested = ok);
             if (!rested) yield break;
 
-            var floorAt = new Vector3(itemBody.position.x + FloorOffset, spot.y + .2f, itemBody.position.z);
+            var floorAt = FloorPlace(itemBody.position, out float rise);
             var floor = ctx.SpawnPrefab(Floor, floorAt);
             if (floor == null) yield break;
             FixtureScenery.Track(ctx, floor, Floor);
@@ -258,7 +260,8 @@ namespace Volund.Scenarios.Groups
             var center = Unity(control.Center);
             var nearest = floorParts.Select(c => c.ClosestPoint(center)).OrderBy(at => Vector3.Distance(at, center)).First();
             float gap = Vector3.Distance(nearest, center);
-            ctx.Log(F("item centre {0}; floor at {1}, nearest floor collider {2:R} m from the item centre", center, floorAt, gap));
+            ctx.Log(F("item centre {0}; floor at {1} over terrain that rises {2:0.###} m, nearest floor collider {3:R} m from the item centre",
+                center, floorAt, rise, gap));
             if (gap < NearestFloor || gap > FarthestFloor)
             {
                 ctx.Fail(F("fixture: the floor lies {0:R} m from the item, outside {1:0.##}-{2:0.##} m", gap, NearestFloor, FarthestFloor));
@@ -266,7 +269,28 @@ namespace Volund.Scenarios.Groups
             }
             var extent = floorParts[0].bounds;
             foreach (var c in floorParts) extent.Encapsulate(c.bounds);
-            built(new FloorBeside { Drop = drop, Floor = floor, Extent = extent, Center = center, Nearest = nearest, Gap = gap });
+            built(new FloorBeside { Drop = drop, Floor = floor, Extent = extent, Center = center, Nearest = nearest, Gap = gap, Rise = rise });
+        }
+
+        private static Vector3 FloorPlace(Vector3 item, out float rise)
+        {
+            float ground = ZoneSystem.instance.GetGroundHeight(item);
+            var best = FloorSides.Select(side => item + FloorOffset * side)
+                .Select(at => (At: at, Heights: FloorProbes.SelectMany(x => FloorProbes.Select(z =>
+                    ZoneSystem.instance.GetGroundHeight(at + new Vector3(x, 0f, z)))).ToList()))
+                .Select(place => (place.At, Low: place.Heights.Min(), High: place.Heights.Max()))
+                .OrderBy(place => SolidOver(place.At, place.Low, place.High))
+                .ThenBy(place => Mathf.Max(place.High - ground, ground - place.Low)).First();
+            rise = best.High - best.Low;
+            return new Vector3(best.At.x, Mathf.Max(best.High, ground) + FloorLift, best.At.z);
+        }
+
+        private static bool SolidOver(Vector3 at, float low, float high)
+        {
+            float half = FloorProbes.Max();
+            var column = new Bounds();
+            column.SetMinMax(new Vector3(at.x - half, low - BelowGround, at.z - half), new Vector3(at.x + half, high + 2f * AboveFloor, at.z + half));
+            return InStrip(column).Any(c => !c.isTrigger);
         }
 
         private static bool Inspect(TestContext ctx, ItemDrop drop, out BodyFrame frame)
@@ -314,8 +338,16 @@ namespace Volund.Scenarios.Groups
                 yield return BuildFloorBeside(ctx, spot.Value, b => beside = b);
                 if (beside == null) yield break;
 
-                var toward = Vector3.ProjectOnPlane(beside.Nearest - beside.Center, Vector3.up);
-                float clearance = ShiftedReach * toward.magnitude - ItemFootprint;
+                if (beside.Rise > LevelRise)
+                {
+                    ctx.Fail(F("fixture: the terrain under the floor rises {0:0.###} m, more than {1:0.##} m", beside.Rise, LevelRise));
+                    yield break;
+                }
+
+                var toward = beside.Nearest - beside.Center;
+                float clearance = ShiftedReach * Mathf.Max(Mathf.Abs(toward.x), Mathf.Abs(toward.y), Mathf.Abs(toward.z)) - ItemFootprint;
+                ctx.Log(F("the floor lies {0} from the item; radius {1:0.###} m, the shifted point is {2:0.###} m from the floor",
+                    toward, clearance + ItemFootprint, (1f - Shift) * toward.magnitude));
                 var shifted = Numeric(beside.Center + Shift * toward);
                 var item = Numeric(beside.Center);
                 BodyObstacle Clear(IBodyPath path, System.Numerics.Vector3 at) => path.Clearance(at, at, ItemFootprint, clearance, default);
@@ -366,7 +398,7 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(found && Mathf.Abs(height - top) <= SameHeight,
                     F("over the floor the support is its top {0:R} as on a fresh frame: {1:R}, terrain {2:R}", top, height, under.point.y));
                 var strip = new Bounds(above, new Vector3(2f * ItemFootprint, 0f, 2f * ItemFootprint));
-                strip.Encapsulate(under.point);
+                strip.Encapsulate(under.point + Vector3.down * BelowGround);
                 var met = InStrip(strip);
                 ctx.Log("the strip over the floor meets " + Listed(met));
                 if (met.Count == 0 || met.Any(c => !c.transform.IsChildOf(beside.Floor.transform)))

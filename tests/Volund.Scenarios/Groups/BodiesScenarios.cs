@@ -41,15 +41,15 @@ namespace Volund.Scenarios.Groups
         private static readonly int[][] DiagonalOffsets = Enumerable.Range(1, DiagonalSteps)
             .SelectMany(i => Enumerable.Range(1, DiagonalSteps).Select(j => new[] { i, j }))
             .OrderBy(p => p[0] * p[0] + p[1] * p[1]).ThenBy(p => p[0]).ToArray();
-        private static readonly string[] Runners = { Creatures.Boar, "Wolf", "Greydwarf" };
+        private const string Runner = Creatures.Boar, Warrior = "FallenWarrior";
         private const string ForwardSpeed = "forward_speed", SidewaySpeed = "sideway_speed", OnGround = "onGround";
-        private static readonly (string Name, AnimatorControllerParameterType Type)[] PoseParameters =
+        private static readonly (string Name, AnimatorControllerParameterType Type)[] SpeedParameters =
         {
             (ForwardSpeed, AnimatorControllerParameterType.Float), (SidewaySpeed, AnimatorControllerParameterType.Float),
-            (OnGround, AnimatorControllerParameterType.Bool),
         };
         private const int AnimatorSalt = 438569;
-        private const float Running = .5f, Rested = .05f, SetFloatDeadBand = .01f, LiftSpeed = 1f;
+        private const float Running = .5f, Rested = .05f, SetFloatDeadBand = .01f, LiftSpeed = 1f, RunSeconds = 8f;
+        private const int CaughtSteps = 2;
         private const string Raft = "Raft";
         private const float ShipHalf = 4f, ShipDrop = .1f, MaxTilt = 10f;
         private const int LevelBearings = 12;
@@ -77,11 +77,12 @@ namespace Volund.Scenarios.Groups
             r.HostOnly(WiderClearance, "drops an item and builds a floor beside it");
             r.Scenario(StandingSeam, StandingSeamBody, 120f);
             r.HostOnly(StandingSeam, "moves the local player between terrain tiles and measures its own standing route");
-            r.Scenario(DrivePose, DrivePoseBody, 90f);
-            r.HostOnly(DrivePose, "drives a local creature that runs");
+            r.Scenario(DrivePose, DrivePoseBody, 120f);
+            r.HostOnly(DrivePose, "drives local creatures that run");
             r.Scenario(DeckRelease, DeckReleaseBody, 90f);
             r.HostOnly(DeckRelease, "drives a local creature along a local ship's deck");
-            foreach (string runner in Runners) r.FixturePrefab(runner);
+            r.FixturePrefab(Runner);
+            r.FixturePrefab(Warrior);
             r.FixturePrefab(Raft);
             r.FixturePrefab(Item);
             r.FixturePrefab(Floor);
@@ -344,75 +345,95 @@ namespace Volund.Scenarios.Groups
                 scope.Undo("the follow target", () => Object.Destroy(target));
                 target.transform.position = goal;
 
-                Character creature = null;
-                scope.Undo("the creature", () => Remove(creature ? creature.gameObject : null));
-                foreach (string runner in Runners)
-                {
-                    yield return Creatures.Spawn(ctx, runner, start, c => creature = c);
-                    if (creature == null) yield break;
-                    var sync = creature.GetComponent<ZSyncAnimation>();
-                    var missing = PoseParameters.Where(p => !sync || !sync.HasParameter(p.Name, p.Type)).Select(p => p.Type + " " + p.Name).ToList();
-                    if (missing.Count == 0) break;
-                    var parameters = creature.GetComponentsInChildren<Animator>().Take(1).SelectMany(a => a.parameters).Select(p => p.type + " " + p.name).ToList();
-                    ctx.Log(F("{0}'s animator lacks {1}; it has {2}", runner, string.Join(", ", missing),
-                        parameters.Count == 0 ? "none" : string.Join(", ", parameters)));
-                    Remove(creature.gameObject);
-                    creature = null;
-                }
-                if (creature == null)
-                {
-                    ctx.Fail("fixture: no animator of " + string.Join(", ", Runners) + " has the three parameters");
-                    yield break;
-                }
-                var body = creature.GetComponent<Rigidbody>();
-                var animator = creature.GetComponentInChildren<Animator>();
-                var data = creature.GetComponent<ZNetView>().GetZDO();
-                if (!body || !animator || data == null || !(creature.GetBaseAI() is MonsterAI ai))
-                {
-                    ctx.Fail("fixture: the creature needs a rigidbody, an animator, a ZDO and a MonsterAI");
-                    yield break;
-                }
-                int forward = ZSyncAnimation.GetHash(ForwardSpeed), sideway = ZSyncAnimation.GetHash(SidewaySpeed),
-                    onGround = ZSyncAnimation.GetHash(OnGround);
-
-                ai.MakeTame();
-                ai.SetFollowTarget(target);
-                ai.enabled = true;
-                yield return Waits.Until(ctx, () => creature && creature.IsOnGround() && CreatureBodies.CanClaim(creature, Driver) &&
-                    animator.GetFloat(forward) > Running, 8f, "control: the creature runs and its animator shows it");
-                if (ctx.Failed) yield break;
-
-                var velocity = Vector3.zero;
-                var lease = scope.Add("the lease", CreatureBodies.Claim(creature, Driver, (frame, dt) => Numeric(velocity), null));
-                if (lease == null || !lease.Activate()) { ctx.Fail("the running creature could not be claimed and activated"); yield break; }
-                float caught = animator.GetFloat(forward), sidewayCaught = animator.GetFloat(sideway);
-                ctx.Log(F("{0} caught with {1} {2:R} and {3} {4:R}", creature.name, ForwardSpeed, caught, SidewaySpeed, sidewayCaught));
-                ctx.Assert(caught > Running, F("control: {0} is above {1} when the drive starts", ForwardSpeed, Running));
-
-                int second = Mathf.CeilToInt(1f / Time.fixedDeltaTime);
-                yield return Waits.FixedSteps(second);
-                if (!creature || !lease.IsActive) { ctx.Fail("the drive ended while the creature was held still"); yield break; }
-                float forwardNow = animator.GetFloat(forward), sidewayNow = animator.GetFloat(sideway);
-                float forwardSent = data.GetFloat(AnimatorSalt + forward, float.NaN), sidewaySent = data.GetFloat(AnimatorSalt + sideway, 0f);
-                ctx.Log(F("held still for a second: animator {0:R} forward, {1:R} sideways; ZDO {2:R} forward, {3:R} sideways",
-                    forwardNow, sidewayNow, forwardSent, sidewaySent));
-                ctx.Assert(Mathf.Abs(forwardNow) <= Rested, F("the animator's {0} rests", ForwardSpeed));
-                ctx.Assert(Mathf.Abs(sidewayNow) <= Rested, F("the animator's {0} rests", SidewaySpeed));
-                ctx.AssertEqual(forwardSent, 0f, F("the other clients get {0} 0", ForwardSpeed));
-                // ZSyncAnimation.SetFloat sends nothing while the animator is already within its dead band of the new value.
-                ctx.Assert(sidewaySent == 0f || Mathf.Abs(sidewayCaught) < SetFloatDeadBand && Mathf.Abs(sidewaySent) <= Rested,
-                    F("the other clients get {0} 0", SidewaySpeed));
-                ctx.AssertEqual(animator.GetBool(onGround), creature.IsOnGround(), F("held still: the animator's {0} is the real state", OnGround));
-
-                float from = body.position.y;
-                velocity = Vector3.up * LiftSpeed;
-                yield return Waits.FixedSteps(second);
-                if (!creature || !lease.IsActive) { ctx.Fail("the drive ended while the creature was lifted"); yield break; }
-                ctx.Log(F("lifted {0:0.###} m in a second", body.position.y - from));
-                ctx.Assert(!creature.IsOnGround(), "the lifted creature is not on the ground");
-                ctx.Assert(!animator.GetBool(onGround), F("the lifted creature's animator has {0} false", OnGround));
+                yield return DrivenPose(ctx, scope, Runner, start, target, mustRun: true, mustGround: false);
+                yield return DrivenPose(ctx, scope, Warrior, start, target, mustRun: false, mustGround: true);
                 ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
             }
+        }
+
+        private static IEnumerator DrivenPose(TestContext ctx, Scope scope, string prefab, Vector3 start, GameObject target, bool mustRun, bool mustGround)
+        {
+            Character creature = null;
+            scope.Undo("the " + prefab, () => Remove(creature ? creature.gameObject : null));
+            yield return Creatures.Spawn(ctx, prefab, start, c => creature = c);
+            if (creature == null) yield break;
+            var sync = creature.GetComponent<ZSyncAnimation>();
+            var body = creature.GetComponent<Rigidbody>();
+            var animator = creature.GetComponentInChildren<Animator>();
+            var data = creature.GetComponent<ZNetView>().GetZDO();
+            if (!sync || !body || !animator || data == null || !(creature.GetBaseAI() is MonsterAI ai))
+            {
+                ctx.Fail(F("fixture: {0} needs a ZSyncAnimation, a rigidbody, an animator, a ZDO and a MonsterAI", prefab));
+                yield break;
+            }
+            bool hasGround = sync.HasParameter(OnGround, AnimatorControllerParameterType.Bool);
+            var missing = SpeedParameters.Where(p => !sync.HasParameter(p.Name, p.Type)).Select(p => p.Type + " " + p.Name).ToList();
+            if (mustGround && !hasGround) missing.Add(AnimatorControllerParameterType.Bool + " " + OnGround);
+            if (missing.Count != 0)
+            {
+                ctx.Fail(F("fixture: {0}'s animator lacks {1}; it has {2}", prefab, string.Join(", ", missing),
+                    animator.parameterCount == 0 ? "none" : string.Join(", ", animator.parameters.Select(p => p.type + " " + p.name))));
+                yield break;
+            }
+            ctx.Log(F("{0}'s animator has {1}{2}", prefab, hasGround ? "" : "no ", OnGround));
+            int forward = ZSyncAnimation.GetHash(ForwardSpeed), sideway = ZSyncAnimation.GetHash(SidewaySpeed), onGround = ZSyncAnimation.GetHash(OnGround);
+
+            ai.MakeTame();
+            ai.SetFollowTarget(target);
+            ai.enabled = true;
+            bool Stands() => creature && creature.IsOnGround() && CreatureBodies.CanClaim(creature, Driver) && (!hasGround || animator.GetBool(onGround));
+            bool Runs() => Stands() && animator.GetFloat(forward) > Running;
+            bool ran, ready = true;
+            float end = Time.realtimeSinceStartup + RunSeconds;
+            while (!(ran = Runs()) && Time.realtimeSinceStartup < end) yield return null;
+            string who = ran ? prefab : F("{0} (the running part was {1}'s)", prefab, Runner);
+            if (!ran && mustRun)
+            {
+                ctx.Fail(F("control: {0} runs and its animator shows it: not seen within {1} s", prefab, RunSeconds));
+                yield break;
+            }
+            if (!ran) yield return Waits.Until(ctx, Stands, 5f, F("control: {0} stands on the ground and its animator shows it", who), ok => ready = ok);
+            if (!ready) yield break;
+
+            var velocity = Vector3.zero;
+            var lease = scope.Add("the lease on " + prefab, CreatureBodies.Claim(creature, Driver, (frame, dt) => Numeric(velocity), null));
+            if (lease == null || !lease.Activate()) { ctx.Fail(F("{0} could not be claimed and activated", who)); yield break; }
+            float forwardCaught = animator.GetFloat(forward), sidewayCaught = animator.GetFloat(sideway);
+            ctx.Log(F("{0} caught with {1} {2:R} and {3} {4:R}", who, ForwardSpeed, forwardCaught, SidewaySpeed, sidewayCaught));
+            if (ran) ctx.Assert(forwardCaught > Running, F("control: {0}'s {1} is above {2} when the drive starts", who, ForwardSpeed, Running));
+
+            void Rests(string state, string name, int hash, float caught)
+            {
+                float shown = animator.GetFloat(hash), sent = data.GetFloat(AnimatorSalt + hash, Mathf.Abs(caught) > Running ? float.NaN : 0f);
+                ctx.Log(F("{0} {1}: {2} {3:R} on the animator, {4:R} in the ZDO", who, state, name, shown, sent));
+                ctx.Assert(Mathf.Abs(shown) <= Rested, F("{0} {1}: the animator's {2} rests", who, state, name));
+                // ZSyncAnimation.SetFloat sends nothing while the animator is already within its dead band of the new value.
+                ctx.Assert(sent == 0f || Mathf.Abs(caught) < SetFloatDeadBand && Mathf.Abs(sent) <= Rested,
+                    F("{0} {1}: the other clients get {2} 0", who, state, name));
+            }
+
+            yield return Waits.FixedSteps(CaughtSteps);
+            if (hasGround) ctx.Assert(creature && creature.IsOnGround() && animator.GetBool(onGround),
+                F("{0} just caught: on the ground, and the animator's {1} is true", who, OnGround));
+            int second = Mathf.CeilToInt(1f / Time.fixedDeltaTime);
+            yield return Waits.FixedSteps(second);
+            if (!creature || !lease.IsActive) { ctx.Fail(F("the drive ended while {0} was held still", who)); yield break; }
+            Rests("held still", ForwardSpeed, forward, forwardCaught);
+            Rests("held still", SidewaySpeed, sideway, sidewayCaught);
+            ctx.Log(F("{0} held still: on the ground {1}", who, creature.IsOnGround()));
+            if (hasGround) ctx.AssertEqual(animator.GetBool(onGround), creature.IsOnGround(), F("{0} held still: the animator's {1} is the real state", who, OnGround));
+
+            float from = body.position.y;
+            velocity = Vector3.up * LiftSpeed;
+            yield return Waits.FixedSteps(second);
+            if (!creature || !lease.IsActive) { ctx.Fail(F("the drive ended while {0} was lifted", who)); yield break; }
+            ctx.Log(F("{0} lifted {1:0.###} m in a second", who, body.position.y - from));
+            Rests("lifted", ForwardSpeed, forward, forwardCaught);
+            Rests("lifted", SidewaySpeed, sideway, sidewayCaught);
+            ctx.Assert(!creature.IsOnGround(), F("{0} lifted: not on the ground", who));
+            if (hasGround) ctx.Assert(!animator.GetBool(onGround), F("{0} lifted: the animator's {1} is false", who, OnGround));
+            lease.Dispose();
+            Remove(creature.gameObject);
         }
 
         private static IEnumerator DeckReleaseBody(TestContext ctx)

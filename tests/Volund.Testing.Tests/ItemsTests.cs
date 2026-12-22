@@ -139,6 +139,24 @@ namespace Volund.Testing.Tests
             Assert.Equal("lit",kept.Value);
         }
 
+        [Fact]
+        public void AnUpgradeKeepsAnUnregisteredRecordWithoutItsCompanionKeys()
+        {
+            const string key = "volund.item/absent/charge", companion = "absent.companion";
+            var forge = kit.Bag(1);
+            var stack = forge.Add(1);
+            stack.CustomData[key] = "1:lit";
+            stack.CustomData[companion] = "blue";
+            var saved = forge.Save();
+            Assert.True(forge.Upgrade(stack));
+            Assert.Equal(new Dictionary<string,string> { [key] = "1:lit" },forge.Stacks[0].CustomData);
+
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source("absent","charge"),1,out _,ownedKeys:new[]{companion}));
+            forge.Load(saved);
+            Assert.True(forge.Upgrade(forge.Stacks[0]));
+            Assert.Equal(new Dictionary<string,string> { [key] = "1:lit", [companion] = "blue" },forge.Stacks[0].CustomData);
+        }
+
         [Theory]
         [InlineData("move", ItemResult.Stale)]
         [InlineData("metadata", ItemResult.Stale)]

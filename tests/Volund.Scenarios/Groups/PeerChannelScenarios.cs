@@ -547,6 +547,8 @@ namespace Volund.Scenarios.Groups
         private sealed class ClosedSocketJob : IDisposable
         {
             private readonly PeerConnection connection;
+            private const int QueueRoom = 2048;
+            private const float RoomSeconds = 10f;
             private readonly float runAt = Time.realtimeSinceStartup + 1f;
             private RecordScope control;
             private Channel kept;
@@ -573,6 +575,7 @@ namespace Volund.Scenarios.Groups
             internal void Tick()
             {
                 if (Done || Time.realtimeSinceStartup < runAt) return;
+                if (QueueOf(connection.Peer) >= QueueRoom && Time.realtimeSinceStartup < runAt + RoomSeconds) return;
                 Done = true;
                 try { Run(); }
                 catch (Exception e) { Error = $"{e.GetType().Name}: {e.Message}"; }
@@ -585,6 +588,7 @@ namespace Volund.Scenarios.Groups
                 if (rpc == null) throw new InvalidOperationException("the game does not list the peer before the close");
                 var socket = rpc.GetSocket();
 
+                Put("controlQueue", Observe.Text(QueueOf(peer)));
                 Put("controlConnected", rpc.IsConnected());
                 Put("controlIdentified", Peers.TryIdentify(connection, out var who));
                 Put("controlPlatform", who.PlatformUser);
@@ -1784,7 +1788,8 @@ namespace Volund.Scenarios.Groups
                 ctx.AssertEqual(result.Long("controlPlayer"), (long?)Player.m_localPlayer.GetPlayerID(), "control: the identity reports this player");
                 ctx.AssertEqual(result.Bool("controlAdmin"), (bool?)true, "control: Peers.IsAdmin while listed as admin");
                 string controlSend = result.Text("controlSend");
-                ctx.Assert(controlSend == nameof(SendResult.Sent) || controlSend == nameof(SendResult.Queued), $"control: a plain send returns Sent or Queued ({controlSend})");
+                ctx.Assert(controlSend == nameof(SendResult.Sent) || controlSend == nameof(SendResult.Queued),
+                    $"control: a plain send returns Sent or Queued ({controlSend}, with {result.Text("controlQueue")} B in the server's queue)");
                 ctx.AssertEqual(result.Text("controlGrant"), nameof(RecordWrite.Applied), "control: a first grant by connection");
 
                 ctx.Log($"after the close: listed {result.Text("listed")}, connected {result.Text("connected")}, host name {result.Text("hostName")}, " +

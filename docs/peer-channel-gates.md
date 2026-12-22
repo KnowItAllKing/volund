@@ -69,7 +69,7 @@ Rules for every run:
    - If the client rejoins under the same peer ID, the numeric `ToPeer(clientId, bytes)` reaches the new connection while the old handle still returns `NotConnected`.
 
 7. **`server.channel.closed-socket`**
-   - The client is on the server's admin list. It arms a job on the server, which runs one second later from the server's own every-frame step, outside any Volund callback. The whole job is one call, so no game update runs in between.
+   - The client is on the server's admin list. It arms a job on the server, which runs one second later from the server's own every-frame step, outside any Volund callback. The job first waits up to 10 s for the server's queue to the client to fall below 2,048 bytes. The whole job is one call, so no game update runs in between.
    - Control, with the socket open: `Peers.TryIdentify` returns true with a platform account, `Peers.IsAdmin` returns true, a plain `ToPeer` returns `Sent` or `Queued`, and a first grant by connection in a control scope returns `Applied`.
    - The server then closes the client's socket with `m_rpc.GetSocket().Close()`. The row asserts that the game still lists the peer, that the peer's RPC is not connected, and that `Left` has not fired. It logs the closed socket's host name.
    - `Peers.TryIdentify` by handle and by number, and `Peers.IsAdmin`, return false. A plain and a kept `ToPeer` return `NotConnected`. In a second scope, a first grant by connection and one by subject return `Refused`, neither callback runs and there is no record.

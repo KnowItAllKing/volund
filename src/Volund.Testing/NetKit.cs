@@ -94,7 +94,7 @@ namespace Volund.Testing
     {
         private readonly NetKit kit;
         private readonly Action<KitLink> discard;
-        private bool disconnected;
+        private bool disconnected, closed;
         internal KitLink(NetKit kit, Action<KitLink> discard, uint seed)
         {
             this.kit = kit;
@@ -300,16 +300,26 @@ namespace Volund.Testing
         /// this is cleared. The connection itself stays up; <see cref="NetKit.Disconnect"/> ends it.</summary>
         public bool Disconnected
         {
-            get => disconnected;
+            get => disconnected || closed;
             set
             {
-                if (value && !disconnected)
-                {
-                    discard(this);
-                    LastArrival = 0;
-                }
+                if (value) Cut();
                 disconnected = value;
             }
+        }
+        internal bool Closed
+        {
+            set
+            {
+                if (value) Cut();
+                closed = value;
+            }
+        }
+        private void Cut()
+        {
+            if (Disconnected) return;
+            discard(this);
+            LastArrival = 0;
         }
         internal double LastArrival;
         internal bool Held;
@@ -341,7 +351,7 @@ namespace Volund.Testing
                 if (client == null) return 0;
                 var link = machine.kit.Link(machine, client);
                 link.QueueReads++;
-                return link.QueuedBytes;
+                return client.SocketClosed ? 0 : link.QueuedBytes;
             }
             public bool Admin(long peer) => machine == machine.kit.Server && machine.RemoteAdmin(peer);
             public bool HostAdmin() => machine == machine.kit.Server;
@@ -453,7 +463,12 @@ namespace Volund.Testing
             PlayerIdCall = id;
         }
         internal bool HasPeerInfo;
-        internal bool SocketClosed;
+        private bool socketClosed;
+        internal bool SocketClosed
+        {
+            get => socketClosed;
+            set => socketClosed = kit.Link(kit.Server, this).Closed = kit.Link(this, kit.Server).Closed = value;
+        }
         internal double ClientSeconds;
         internal bool BedSleeping;
         internal double LastClockArrival;

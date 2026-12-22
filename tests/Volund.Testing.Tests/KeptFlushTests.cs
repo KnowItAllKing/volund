@@ -425,6 +425,53 @@ public class KeptFlushTests
         Assert.Equal(new byte[] { 7 }, seen);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void AFullQueueDoesNotHideThatTheSocketIsClosed(double keep)
+    {
+        var (kit, closed, _) = WithAClosedSocket();
+        using var server = kit.Server.Open(Source, 64, _ => { }, new ChannelOptions { KeepSeconds = 5 });
+        kit.Link(kit.Server, closed).QueuedBytes = 10240;
+        var connection = kit.Server.Protocol.Connection(closed.Peer);
+        Assert.Equal(SendResult.NotConnected, keep == 0 ? server.ToPeer(connection, One) : server.ToPeer(connection, One, keep));
+        Assert.Equal((0, 0L), (server.Kept, kit.Server.QueueRefusals));
+    }
+
+    [Fact]
+    public void WhatIsUnderWayWhenTheSocketClosesNeverArrives()
+    {
+        var kit = new NetKit(1);
+        for (int i = 0; i < 4; i++) kit.Step();
+        kit.Step(1.01f);
+        var client = kit.Clients[0];
+        int atServer = 0, atClient = 0;
+        using var server = kit.Server.Open(Source, 64, _ => atServer++);
+        using var channel = client.Open(Source, 64, _ => atClient++);
+        void Both()
+        {
+            Assert.Equal(SendResult.Sent, server.ToPeer(client.Peer, One));
+            Assert.Equal(SendResult.Sent, channel.ToServer(One));
+        }
+        Both();
+        kit.RunUntil(() => false, 1);
+        Assert.Equal((1, 1), (atServer, atClient));
+
+        kit.Link(kit.Server, client).Delay = kit.Link(client, kit.Server).Delay = .5;
+        Both();
+        client.SocketClosed = true;
+        kit.JumpWorldTime(1000);
+        kit.RunUntil(() => false, 5);
+        Assert.Equal((1, 1), (atServer, atClient));
+        Assert.InRange(client.ClientSeconds, 0, kit.WorldTime - 900);
+
+        kit.Relog(client);
+        kit.RunUntil(() => false, 2);
+        Both();
+        kit.RunUntil(() => false, 1);
+        Assert.Equal((2, 2), (atServer, atClient));
+    }
+
     [Fact]
     public void AFrameKeptBeforeTheSocketClosedDropsOnceAsDisconnected()
     {
@@ -442,13 +489,14 @@ public class KeptFlushTests
         Assert.Equal(SendResult.Queued, server.ToPeer(connection, One, 5, tag: "kept"));
 
         client.SocketClosed = true;
-        link.QueuedBytes = 0;
         kit.Step();
         Assert.True(kit.Server.Protocol.IsCurrent(connection));
+        var drop = Assert.Single(drops);
+        link.QueuedBytes = 0;
         kit.Relog(client);
         for (int i = 0; i < 4; i++) kit.Step();
 
-        var drop = Assert.Single(drops);
+        Assert.Single(drops);
         Assert.Equal((KeptDropReason.Disconnected, "kept", connection), (drop.Reason, (string)drop.Tag, drop.Connection));
         Assert.Equal((0, 0L, 1L), (sent, server.KeptSent, server.KeptDrops));
         Assert.Equal(SendResult.Sent, server.ToPeer(kit.Server.Protocol.Connection(client.Peer), One, 5));

@@ -80,7 +80,7 @@ public partial class BodyHoldTests
         var link = kit.Link(kit.Server, owner);
         kit.RunUntil(() => false, 1);
         owner.SocketClosed = true;
-        if (frame == "snapshot") kit.Handoff(group.Bodies[0], owner);
+        if (frame == "snapshot") kit.Handoff(group.Bodies[0], owner, kit.Server);
         if (frame == "clear") Assert.True(kit.RunUntil(() => group.Endings.Count == 1, 40));
         kit.RunUntil(() => false, 3);
         Assert.Equal(owner.Peer, group.Bodies[0].OwnerSeenBy(kit.Server));

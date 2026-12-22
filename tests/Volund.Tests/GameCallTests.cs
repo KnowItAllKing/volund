@@ -642,6 +642,7 @@ public class GameCallTests : IDisposable
             .Where(n => n != null).ToList();
         Assert.Contains("ShowsStored", Names(dll.GetType("Volund.Items/Bag"), "get_StoredIsLive"));
         var shows = Names(items, "ShowsStored");
+        Assert.Contains("TryGetValue", shows);
         Assert.True(shows.IndexOf("TryGetValue") < shows.IndexOf("Stored") && shows.IndexOf("Stored") < shows.IndexOf("Same"));
         foreach (string read in new[] { "ContainerView", "Zdo", "StoredItems", "StoredBytes" }) Assert.Contains(read, Names(items, "Stored"));
         var check = Names(dll.GetType("Volund.ItemSession"), "Check");

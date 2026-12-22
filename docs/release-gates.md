@@ -83,7 +83,7 @@ Rules for every run:
     - No Volund warning or error.
 
 12. **`items.stale-chest`** (`SP`, host only)
-    - Two chests that the host owns hold different items. In each, one item carries the row's record.
+    - Two chests that the host owns each hold the same sword with the row's record. Only their other item, which has no record, differs.
     - Control: only `s_inUse` is written into the first chest's network record, so its data revision moves. A commit on the chest's item answers `Ok`.
     - The second chest's stored bytes are written into the first chest's record, as an update from another machine would do. In the same frame a commit with a snapshot from before the write answers `Stale`, and so does one with a new capture. After each, the stored bytes are still the second chest's.
     - Within 3 s the game has read those bytes into the chest's live list. A new capture then commits with `Ok`, and the stored bytes hold every item and the new record.

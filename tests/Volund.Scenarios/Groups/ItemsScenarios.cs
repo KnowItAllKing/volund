@@ -591,12 +591,13 @@ namespace Volund.Scenarios.Groups
                     record.Set(ZDOVars.s_inUse, 0);
                 });
 
-                bool Fill(Container into, string prefab, int count, string filler)
+                const string kept = "kept";
+                bool Fill(Container into, string filler)
                 {
-                    var item = into.GetInventory().AddItem(prefab, count, 1, 0, 0L, "", false);
+                    var item = into.GetInventory().AddItem(Sword, 1, 1, 0, 0L, "", false);
                     if (item == null || into.GetInventory().AddItem(filler, 1, 1, 0, 0L, "", false) == null)
-                    { ctx.Fail($"fixture: a chest took no {prefab} or no {filler}"); return false; }
-                    return Record(ctx, schema, item, prefab, into);
+                    { ctx.Fail($"fixture: a chest took no {Sword} or no {filler}"); return false; }
+                    return Record(ctx, schema, item, kept, into);
                 }
                 byte[] Bytes(Container of) => of.GetComponent<ZNetView>().GetZDO().GetByteArray(ZDOVars.s_items);
                 List<string> Held(Inventory of) => of.GetAllItems()
@@ -614,13 +615,13 @@ namespace Volund.Scenarios.Groups
                     return snapshot;
                 }
 
-                if (!Fill(chest, Sword, 1, Filler) || !Fill(other, Wood, WoodCount, Coal)) yield break;
+                if (!Fill(chest, Filler) || !Fill(other, Coal)) yield break;
                 byte[] first = (byte[])Bytes(chest).Clone(), second = (byte[])Bytes(other).Clone();
-                if (Held(bag).SequenceEqual(Stored(second))) { ctx.Fail("fixture: both chests hold the same"); yield break; }
 
                 IEnumerator Round(string what, byte[] newer, bool open)
                 {
                     var expected = Stored(newer);
+                    ctx.AssertEqual(Held(bag).Intersect(expected).Count(), 1, what + ": only the stack without a record differs");
                     void Refused(string when, ItemRef snapshot)
                     {
                         ctx.AssertEqual(Items.Session.Commit(Guid.NewGuid(), snapshot, "refused"), ItemResult.Stale, $"{what}: {when}");
@@ -648,12 +649,13 @@ namespace Volund.Scenarios.Groups
                     ctx.AssertEqual(Items.Session.Commit(Guid.NewGuid(), fresh, what), ItemResult.Ok, what + ": a commit after the read");
                     var edited = expected.Select(line => line.Replace($"[{fresh.Value}]", $"[{what}]"));
                     ctx.AssertEqual(string.Join("; ", Stored(Bytes(chest))), string.Join("; ", edited), what + ": the stored contents after the commit");
+                    ctx.AssertEqual(Items.Session.Commit(Guid.NewGuid(), Take(what + ": the edited item"), kept), ItemResult.Ok, what + ": the record is put back");
                 }
 
                 uint revision = record.DataRevision;
                 record.Set(ZDOVars.s_inUse, 1);
                 ctx.Assert(record.DataRevision != revision, "control: the record's revision has moved");
-                ctx.AssertEqual(Items.Session.Commit(Guid.NewGuid(), Take("control: the item"), "control"), ItemResult.Ok, "control: a commit after another change of the record");
+                ctx.AssertEqual(Items.Session.Commit(Guid.NewGuid(), Take("control: the item"), kept), ItemResult.Ok, "control: a commit after another change of the record");
                 record.Set(ZDOVars.s_inUse, 0);
 
                 yield return Round("closed", second, open: false);

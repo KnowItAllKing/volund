@@ -17,6 +17,7 @@ namespace Volund.Scenarios.Groups
 
         private const string Reach = "volund.player.melee-reach";
         private const string Sword = "SwordBronze";
+        private const int CopyQuality = 2;
         private const float TargetRanges = 1.5f, PlacementSlack = 0.3f, RangeTolerance = 1e-4f;
         private static readonly string[] OtherKinds = { "AxeBronze", "MaceBronze", "Club", "KnifeCopper", "AxeFlint", "KnifeFlint" };
 
@@ -174,10 +175,20 @@ namespace Volund.Scenarios.Groups
                 harmony.Patch(AccessTools.Method(typeof(Humanoid), nameof(Humanoid.OnAttackTrigger)),
                     postfix: new HarmonyMethod(typeof(PlayerScenarios), nameof(CountTrigger)));
 
-                scope.Undo("the weapons", () => { ctx.RemoveItem(Sword); ctx.RemoveItem(other); });
+                ItemDrop.ItemData copy = null;
+                scope.Undo("the weapons", () =>
+                {
+                    if (copy != null) player.GetInventory().RemoveItem(copy);
+                    ctx.RemoveItem(Sword);
+                    ctx.RemoveItem(other);
+                });
                 var sword = ctx.GiveItem(Sword);
                 var second = ctx.GiveItem(other);
                 if (sword == null || second == null) { ctx.Fail($"fixture: no {Sword} or {other}"); yield break; }
+                copy = player.GetInventory().AddItem(Sword, 1, CopyQuality, 0, 0L, "", false);
+                if (copy == null) { ctx.Fail($"fixture: no second {Sword}"); yield break; }
+                if (copy.m_quality != CopyQuality) { ctx.Fail($"fixture: the second {Sword} has quality {copy.m_quality}"); yield break; }
+                if (ReferenceEquals(sword.m_shared, copy.m_shared)) { ctx.Fail($"fixture: both {Sword} share their data"); yield break; }
                 if (!Melee(sword)) { ctx.Fail($"fixture: {Sword}'s primary attack is {sword.m_shared.m_attack.m_attackType}"); yield break; }
                 if (ReferenceEquals(sword.m_shared, second.m_shared)) { ctx.Fail($"fixture: {Sword} and {other} share their data"); yield break; }
                 ctx.Log($"weapons: {Sword} ({sword.m_shared.m_attack.m_attackType}) and {other} ({second.m_shared.m_attack.m_attackType})");
@@ -203,6 +214,12 @@ namespace Volund.Scenarios.Groups
                 }
 
                 handle.Factor = 2f;
+                yield return Equip(ctx, player, copy, $"the second {Sword}");
+                if (ctx.Failed) yield break;
+                ctx.AssertEqual(MeleeReach.Factor(player, copy), 2f, $"the second {Sword} reads the factor held on the first");
+                yield return SwingAt(ctx, player, copy, boar, hits, $"the second {Sword} while the first holds factor 2", 2f, true);
+                if (ctx.Failed) yield break;
+
                 yield return Equip(ctx, player, second, other);
                 if (ctx.Failed) yield break;
                 ctx.AssertEqual(MeleeReach.Factor(player, second), 1f, $"{other} with no handle of its own reads 1");

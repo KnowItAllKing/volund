@@ -114,24 +114,24 @@ public class PlayerPatchShapeTests
             "callvirt SpeedFactors::Product", "mul", "stind.r4"];
         string[] guard = RegistryTests.Configuration == "Debug"
             ? ["ldarg.1", "brfalse 10", "ldsfld MeleeReachDriver.s_reaches", "callvirt SpeedFactors::get_Count", "brfalse 10", "volatile.",
-               "ldsfld MeleeReachDriver.s_usable", "ldc.i4.0", "ceq", "br 11", "ldc.i4.1", "stloc.0", "ldloc.0", "brfalse 15", "br 77",
+               "ldsfld MeleeReachDriver.s_usable", "ldc.i4.0", "ceq", "br 11", "ldc.i4.1", "stloc.0", "ldloc.0", "brfalse 15", "br 76",
                "ldarg.2", "ldsfld MeleeReachDriver.s_local", "callvirt GameStaticField`1::Get", "bne.un 23", "ldarg.3", "ldnull", "ceq", "br 24",
-               "ldc.i4.1", "stloc.3", "ldloc.3", "brfalse 28", "leave 77",
-               "ldsfld MeleeReachDriver.s_kind", "ldarg.3", "callvirt GameField`2::Get", "stloc.1",
+               "ldc.i4.1", "stloc.3", "ldloc.3", "brfalse 28", "leave 76",
+               "ldarg.3", "call MeleeReachDriver::Kind", "stloc.1",
                "ldsfld MeleeReachDriver.s_reaches", "ldarg.2", "ldloc.1", "callvirt SpeedFactors::Holds", "ldc.i4.0", "ceq", "stloc.s V_4",
-               "ldloc.s V_4", "brfalse 42", "leave 77",
-               "ldsfld MeleeReachDriver.s_type", "ldarg.0", "callvirt GameField`2::Get", "stloc.2", "ldloc.2", "brfalse 54", "ldloc.2",
-               "ldc.i4.1", "ceq", "ldc.i4.0", "ceq", "br 55", "ldc.i4.0", "stloc.s V_5", "ldloc.s V_5", "brfalse 59", "leave 77"]
+               "ldloc.s V_4", "brfalse 41", "leave 76",
+               "ldsfld MeleeReachDriver.s_type", "ldarg.0", "callvirt GameField`2::Get", "stloc.2", "ldloc.2", "brfalse 53", "ldloc.2",
+               "ldc.i4.1", "ceq", "ldc.i4.0", "ceq", "br 54", "ldc.i4.0", "stloc.s V_5", "ldloc.s V_5", "brfalse 58", "leave 76"]
             : ["ldarg.1", "brfalse 8", "ldsfld MeleeReachDriver.s_reaches", "callvirt SpeedFactors::get_Count", "brfalse 8", "volatile.",
                "ldsfld MeleeReachDriver.s_usable", "brtrue 9", "ret",
-               "ldarg.2", "ldsfld MeleeReachDriver.s_local", "callvirt GameStaticField`1::Get", "bne.un 15", "ldarg.3", "brtrue 16", "leave 54",
-               "ldsfld MeleeReachDriver.s_kind", "ldarg.3", "callvirt GameField`2::Get", "stloc.0",
-               "ldsfld MeleeReachDriver.s_reaches", "ldarg.2", "ldloc.0", "callvirt SpeedFactors::Holds", "brtrue 26", "leave 54",
-               "ldsfld MeleeReachDriver.s_type", "ldarg.0", "callvirt GameField`2::Get", "stloc.1", "ldloc.1", "brfalse 36", "ldloc.1",
-               "ldc.i4.1", "beq 36", "leave 54"];
+               "ldarg.2", "ldsfld MeleeReachDriver.s_local", "callvirt GameStaticField`1::Get", "bne.un 15", "ldarg.3", "brtrue 16", "leave 53",
+               "ldarg.3", "call MeleeReachDriver::Kind", "stloc.0",
+               "ldsfld MeleeReachDriver.s_reaches", "ldarg.2", "ldloc.0", "callvirt SpeedFactors::Holds", "brtrue 25", "leave 53",
+               "ldsfld MeleeReachDriver.s_type", "ldarg.0", "callvirt GameField`2::Get", "stloc.1", "ldloc.1", "brfalse 35", "ldloc.1",
+               "ldc.i4.1", "beq 35", "leave 53"];
         string[] fault = RegistryTests.Configuration == "Debug"
-            ? ["leave 77", "stloc.s V_6", "ldstr \"scaling a swing's reach\"", "ldloc.s V_6", "call MeleeReachDriver::Fault", "leave 77", "ret"]
-            : ["leave 54", "stloc.2", "ldstr \"scaling a swing's reach\"", "ldloc.2", "call MeleeReachDriver::Fault", "leave 54", "ret"];
+            ? ["leave 76", "stloc.s V_6", "ldstr \"scaling a swing's reach\"", "ldloc.s V_6", "call MeleeReachDriver::Fault", "leave 76", "ret"]
+            : ["leave 53", "stloc.2", "ldstr \"scaling a swing's reach\"", "ldloc.2", "call MeleeReachDriver::Fault", "leave 53", "ret"];
         Assert.Equal(guard.Concat(scale).Concat(fault), code.Select(i => Describe(i, code)));
         string managed = RegistryTests.Managed;
         if (File.Exists(Path.Combine(managed, Assemblies.Valheim + ".dll")))

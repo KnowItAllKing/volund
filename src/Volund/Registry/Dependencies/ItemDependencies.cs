@@ -52,7 +52,7 @@ namespace Volund.Registry.Dependencies
             "Capture upgrade policy before consuming ingredients.", Game, "InventoryGui", "DoCrafting", Scope.Instance, "void", new[] { "Player" }, Needs);
 
         internal static readonly FieldDependency Shared = Declare.Field("items.shared",
-            "Read the name used by world stacking, and the kind of weapon a reach factor is held on.", Game, "ItemDrop+ItemData", "m_shared",
+            "Read the name used by world stacking, and the kind of a weapon without a prefab for a reach factor.", Game, "ItemDrop+ItemData", "m_shared",
             Scope.Instance, "ItemDrop+ItemData+SharedData", new[] { Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.MeleeReach) });
 
         internal static readonly FieldDependency Name = Declare.Field("items.name",
@@ -65,7 +65,8 @@ namespace Volund.Registry.Dependencies
             "Revalidate world level before a write.", Game, "ItemDrop+ItemData", "m_worldLevel", Scope.Instance, "int", Needs);
 
         internal static readonly FieldDependency Prefab = Declare.Field("items.prefab",
-            "Revalidate the prefab before a write.", Game, "ItemDrop+ItemData", "m_dropPrefab", Scope.Instance, "UnityEngine.GameObject", Needs);
+            "Revalidate the prefab before a write, and name the kind of weapon a reach factor is held on.", Game, "ItemDrop+ItemData", "m_dropPrefab",
+            Scope.Instance, "UnityEngine.GameObject", new[] { Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.MeleeReach) });
 
         internal static readonly FieldDependency Custom = Declare.Field("items.custom",
             "Read and replace the complete item metadata dictionary.", Game, "ItemDrop+ItemData", "m_customData", Scope.Instance, "System.Collections.Generic.Dictionary<string,string>", Needs);

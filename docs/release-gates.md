@@ -43,6 +43,7 @@ Rules for every run:
 5. **`player.melee-reach`** (`SP`, host only)
    - The local player equips `SwordBronze` and holds a `MeleeReach` factor on it. A still boar stands with its near surface at 1.5 times the sword's native `m_attackRange` from the swing's origin, in the player's look direction.
    - The player swings at factors 1, 2 and 0.5. After each `Attack.Start` the row reads the swing's own `m_attackRange`: the factor times the native range, while the shared attack keeps the native range. Each swing's trigger fires; factor 2 hits the boar, factors 1 and 0.5 miss it.
+   - A second `SwordBronze` of quality 2 is in the bag, with an `m_shared` object of its own; if both swords share one, the row fails as a fixture. With the handle on the first sword at factor 2, `MeleeReach.Factor` reads 2 for the second, and a swing with the second has twice its native range and hits the boar.
    - With the sword's handle still at factor 2, the player equips a melee weapon of another kind, holding no handle, and swings at a boar 1.5 times its native range away. The swing keeps the native range and misses.
    - No Volund warning or error.
 

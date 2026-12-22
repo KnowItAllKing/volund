@@ -692,6 +692,25 @@ public class GameCallTests : IDisposable
     }
 
     [Fact]
+    public void EveryReachFactorTakesTheKindOfWeaponFromOneMethod()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var driver = dll.GetType("Volund.Game.MeleeReachDriver");
+        List<string> Reads(string method) => driver.Methods.Single(m => m.Name == method).Body.Instructions
+            .Where(i => i.OpCode == OpCodes.Ldsfld).Select(i => ((FieldReference)i.Operand).Name).Where(n => n is "s_prefab" or "s_shared").ToList();
+        Assert.Equal(new[] { "s_prefab", "s_shared" }, Reads("Kind"));
+        foreach (string user in new[] { "Hold", "Product", "StartPostfix" })
+        {
+            Assert.Single(driver.Methods.Single(m => m.Name == user).Body.Instructions,
+                i => i.Operand is MethodReference { Name: "Kind", DeclaringType.Name: "MeleeReachDriver" });
+            Assert.Empty(Reads(user));
+        }
+        var bound = driver.Methods.Single(m => m.Name == ".cctor").Body.Instructions.Where(i => i.OpCode == OpCodes.Ldsfld)
+            .Select(i => (FieldReference)i.Operand).Where(f => f.DeclaringType.Name == "ItemDependencies").Select(f => f.Name);
+        Assert.Equal(new[] { "Prefab", "Shared" }, bound);
+    }
+
+    [Fact]
     public void ARoutedCallWrapsWhatItsReceiverThrows()
     {
         using var game = ModuleDefinition.ReadModule(Path.Combine(RegistryTests.Managed, "assembly_valheim.dll"));

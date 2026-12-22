@@ -157,6 +157,12 @@ namespace Volund.Tests
             Assert.Equal(NeedKind.Optional, Assert.Single(Catalog.Main.Find("items.on-changed").Needs, n => n.Service == ServiceCatalog.Items).Kind);
 
         [Theory]
+        [InlineData("items.prefab")]
+        [InlineData("items.shared")]
+        public void AReachFactorNeedsWhatNamesTheKindOfWeapon(string entryId) =>
+            Assert.Equal(NeedKind.Required, Assert.Single(Catalog.Main.Find(entryId).Needs, n => n.Service == ServiceCatalog.MeleeReach).Kind);
+
+        [Theory]
         [InlineData("items.stand-attach", "ItemStand", "UpdateAttach")]
         [InlineData("items.stand-queue", "ItemStand", "m_queuedItem")]
         [InlineData("items.armor-attach", "ArmorStand", "UpdateAttach")]

@@ -435,7 +435,8 @@ Call `PlayerKnockback.Hold(player, source, factor)` to scale the pushback the lo
 
 Call `MeleeReach.Hold(player, weapon, source, factor)` to scale the range of the local player's melee swings with a kind of weapon while the returned `ReachHandle` is active:
 
-- The kind is the weapon's shared data, `m_shared`: the factor covers every item of that kind the player swings. Volund never writes the shared data.
+- The kind is the item's prefab, `ItemData.m_dropPrefab`: the factor covers every copy of the weapon the player swings, at any quality, variant or world level, also one picked up, crafted or upgraded later. A weapon without a prefab, the bare fists, is told apart by its shared data, `m_shared`. Volund writes neither the item nor the shared data.
+- Hold one handle for each kind of weapon. Handles taken on two copies of one weapon fall on the same kind and multiply; dispose the old handle before you take the next one.
 - Each swing works on its own copy of the attack. Volund multiplies that copy's `m_attackRange` when the swing starts, for horizontal and vertical attacks only. Area attacks and projectile spawn points keep the native range. On such a swing, everything that reads the copy's range moves with the factor: the hit, a spawned piece's placement, the harvest point and the snow-shovel point.
 - A change of `Factor` applies from the next swing. A swing already started keeps its range.
 - Factors are refused, multiplied and clamped as for speed, per kind: non-finite or negative values are refused, several handles on one kind multiply, and the product is clamped to `[0, 4]`. They are not suspended while a motion lease controls the player.

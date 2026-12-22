@@ -63,8 +63,9 @@ namespace Volund.Testing
         /// knockback factors applied (the prefix on <c>Character.ApplyPushback</c>).</summary>
         public float Pushback(float pushForce) => pushForce * KnockbackFactor;
 
-        /// <summary>As <c>MeleeReach.Hold</c>. <paramref name="kind"/> stands for the weapon's shared data, which every item
-        /// of that kind shares. Null when unusable, the kind is null, or the source or factor is invalid.</summary>
+        /// <summary>As <c>MeleeReach.Hold</c>. <paramref name="kind"/> stands for the item's prefab, which every copy of the
+        /// weapon shares: pass the same object for each copy. Null when unusable, the kind is null, or the source or factor
+        /// is invalid.</summary>
         public KitReach HoldReach(object kind, Source source, float factor)
         {
             if (!Usable || kind == null) return null;

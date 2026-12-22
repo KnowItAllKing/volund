@@ -163,7 +163,7 @@ namespace Volund
         /// <summary>At Final, FallBeforeShields or BeforeStatusDamage, reduce damage after an accepted debit. Ignored,
         /// without calling <paramref name="pay"/>, at BeforeResistance or when <paramref name="remaining"/> is not below the
         /// current amount. <paramref name="settled"/> runs only after an accepted debit and reports whether the hit reached
-        /// its write or was fully mitigated. At BeforeStatusDamage, <paramref name="settled"/> reports whether the lowered
+        /// its write or was fully mitigated; false when one of Volund's own steps failed and the reduction was lost. At BeforeStatusDamage, <paramref name="settled"/> reports whether the lowered
         /// parts reached the game's effect calls or every part was paid to 0.</summary>
         public static DamageChange Paid(float remaining, Func<bool> pay, Action<bool> settled = null) =>
             new DamageChange(remaining, pay ?? throw new ArgumentNullException(nameof(pay)), settled);

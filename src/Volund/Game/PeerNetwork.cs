@@ -19,7 +19,8 @@ namespace Volund
         public static bool IsServer => Game.PeerNetwork.Instance.Available && Game.PeerNetwork.Instance.Protocol.IsServer;
         /// <summary>Local session ID, or zero outside a world or while the peer channel is unavailable.</summary>
         public static long Local => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Local : 0;
-        /// <summary>Direct connections that announced the matching channel protocol. Empty while the peer channel is unavailable.</summary>
+        /// <summary>Direct connections that announced the matching channel protocol. One whose socket has closed stays listed until
+        /// <see cref="Left"/>. Empty while the peer channel is unavailable.</summary>
         public static IReadOnlyList<long> Ready => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Ready : Array.Empty<long>();
         /// <summary>True when this machine may send to <paramref name="peer"/> now, with its current connection: itself (on a
         /// client, once its server connection is ready); a direct connection that announced the matching protocol; on a

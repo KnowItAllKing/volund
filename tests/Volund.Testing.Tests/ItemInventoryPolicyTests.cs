@@ -325,6 +325,40 @@ namespace Volund.Testing.Tests
             Assert.True(bag.WorldMergeAllowed(from,to));
         }
 
+        [Theory]
+        [InlineData("accepts",true)]
+        [InlineData("refuses",false)]
+        [InlineData("throws",false)]
+        public void OneUnitLeavesAStackOnlyWithTheSplitRulesConsent(string rule, bool leaves)
+        {
+            var kit = new ItemsKit();
+            var asked = new List<(string, int)>();
+            kit.Session.Register(new Source("test","r"),1,out _,split:(value,units) =>
+            {
+                asked.Add((value,units));
+                return rule == "throws" ? throw new InvalidOperationException("rule") : rule == "accepts";
+            });
+            var data = new Dictionary<string,string> { [Key] = "1:value" };
+            Assert.Equal(leaves,kit.Session.MaySplit(data,2,1));
+            Assert.Equal(new[] { ("value",1) },asked);
+        }
+
+        [Theory]
+        [InlineData(true,1,1)]
+        [InlineData(true,5,5)]
+        [InlineData(true,5,9)]
+        [InlineData(false,5,1)]
+        public void AWholeStackAndAPlainOneLeaveUnasked(bool recorded, int stack, int leaving)
+        {
+            var kit = new ItemsKit();
+            int asked = 0;
+            kit.Session.Register(new Source("test","r"),1,out _,split:(_,_) => { asked++; return false; });
+            var data = new Dictionary<string,string>();
+            if (recorded) data[Key] = "1:value";
+            Assert.True(kit.Session.MaySplit(data,stack,leaving));
+            Assert.Equal(0,asked);
+        }
+
         [Fact]
         public void ThrowingEquipCallbackKeepsItsSchema()
         {

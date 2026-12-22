@@ -108,6 +108,9 @@ internal sealed class HitHooks : IDisposable
         return found.Distinct().ToList();
     }
 
+    internal static List<MethodDefinition> Closures(MethodDefinition m) => m.Body.Instructions
+        .Where(i => i.OpCode == OpCodes.Ldftn).Select(i => ((MethodReference)i.Operand).Resolve()).ToList();
+
     internal static List<MethodDefinition> Inserted(MethodDefinition transpiler)
     {
         var owner = Outermost(transpiler.DeclaringType);

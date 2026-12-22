@@ -19,6 +19,9 @@ namespace Volund
             return ItemResult.Unusable;
         }
 
+        internal static void SwitchOff(string part, string what, Exception error) =>
+            ServiceStates.Degrade(ServiceNames.Items, part, what, error);
+
         internal static ItemResult Load(Action load) =>
             GameCalls.Try(ServiceNames.Items, "ItemDrop.LoadFromZDO", load) ? ItemResult.Ok : ItemResult.Invalid;
     }

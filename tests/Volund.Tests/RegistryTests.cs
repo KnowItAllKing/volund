@@ -145,7 +145,7 @@ namespace Volund.Tests
                 Assert.Equal(NeedKind.Optional, Catalog.Main.Find(id).Needs.Single(n => n.Service == ServiceCatalog.Health).Kind);
             var split = Assert.IsType<AssumptionDependency>(Catalog.Main.Find("health.assume.split"));
             Assert.Equal("volund.health.split.part", split.Scenario);
-            Assert.Equal(477, Catalog.Main.Entries.Count);
+            Assert.Equal(481, Catalog.Main.Entries.Count);
         }
 
         [Fact]
@@ -155,6 +155,28 @@ namespace Volund.Tests
         [Fact]
         public void TheInventoryListenersAreOptionalForItems() =>
             Assert.Equal(NeedKind.Optional, Assert.Single(Catalog.Main.Find("items.on-changed").Needs, n => n.Service == ServiceCatalog.Items).Kind);
+
+        [Theory]
+        [InlineData("items.stand-attach", "ItemStand", "UpdateAttach")]
+        [InlineData("items.stand-queue", "ItemStand", "m_queuedItem")]
+        [InlineData("items.armor-attach", "ArmorStand", "UpdateAttach")]
+        [InlineData("items.armor-queue", "ArmorStand", "m_queuedItem")]
+        public void AMissingStandMemberCostsOnlyThatStand(string entryId, string type, string name)
+        {
+            Assert.Equal(NeedKind.Optional, Assert.Single(Catalog.Main.Find(entryId).Needs, n => n.Service == ServiceCatalog.Items).Kind);
+            foreach (string path in new[] { Managed, Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Managed)), "server") })
+            {
+                using var view = new CecilView(path);
+                var owner = view.FindTypeDefinition(Assemblies.Valheim, type);
+                owner.Methods.Cast<Mono.Cecil.IMemberDefinition>().Concat(owner.Fields).Single(m => m.Name == name).Name = "RenamedMember";
+
+                var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+                Assert.Equal(entryId, Assert.Single(report.Results, r => r.IsFailure).Entry.Id);
+                var items = report.Services.Single(s => s.Service == ServiceNames.Items);
+                Assert.Equal(ServiceState.Degraded, items.State);
+                Assert.Equal(entryId, Assert.Single(items.Failures).EntryId);
+            }
+        }
 
         [Fact]
         public void FixedContactDependenciesCannotTakeDownOrdinaryThrows()

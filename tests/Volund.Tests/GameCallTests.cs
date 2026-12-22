@@ -534,6 +534,80 @@ public class GameCallTests : IDisposable
         Assert.Contains("Allow", Calls("Volund.ItemSession", "WorldMerge"));
     }
 
+    [Theory]
+    [InlineData("items.stand-attach", "StandOccupied", "StandQueue")]
+    [InlineData("items.armor-attach", "ArmorOccupied", "ArmorQueue")]
+    public void EachStandAsksTheSplitRuleInPlaceOfItsOwnCheckForAnItem(string id, string occupied, string queue)
+    {
+        using var hooks = new HitHooks();
+        var hook = Assert.Single(hooks.Installed(), p => p.Target.Id == id);
+        Assert.Contains("Transpiler", hook.Kind);
+        var asks = Assert.Single(HitHooks.Inserted(hook.Method));
+        var body = asks.Body;
+        Instruction Binding(string name) => Assert.Single(body.Instructions,
+            i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference f && f.Name == name && f.DeclaringType.Name == "ItemBindings");
+        var gate = Assert.Single(body.ExceptionHandlers);
+        Assert.Equal("Exception", gate.CatchType.Name);
+        Assert.Contains(body.Instructions.SkipWhile(i => i != gate.HandlerStart), i => i.Operand is MethodReference { Name: "Fault" });
+        Assert.False(GateRules.Caught(asks, Binding(occupied)));
+        Assert.True(GateRules.Caught(asks, Binding(queue)));
+        var rule = Assert.Single(body.Instructions, i => i.Operand is MethodReference { Name: "MaySplit" });
+        Assert.True(GateRules.Caught(asks, rule));
+        Assert.Equal(Code.Ldc_I4_1, rule.Previous.OpCode.Code);
+    }
+
+    [Fact]
+    public void DroppingAPartOfAStackAsksTheSameSplitDecisionAsAStand()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        Assert.Contains(dll.GetType("Volund.Items").Methods.Single(m => m.Name == "GroundSplit").Body.Instructions,
+            i => i.Operand is MethodReference { Name: "MaySplit" });
+    }
+
+    [Theory]
+    [InlineData("ItemStand")]
+    [InlineData("ArmorStand")]
+    public void AStandThatLooksTakenWritesNothingAndForgetsItsQueuedItem(string type)
+    {
+        using var game = ModuleDefinition.ReadModule(Path.Combine(RegistryTests.Managed, "assembly_valheim.dll"));
+        var code = game.GetType(type).Methods.Single(m => m.Name == "UpdateAttach").Body.Instructions;
+        int Call(string name) => code.IndexOf(code.First(i => i.Operand is MethodReference m && m.Name == name));
+        var occupied = Assert.Single(code, i => i.Operand is MethodReference { Name: "HaveAttachment" });
+        int at = code.IndexOf(occupied);
+        Assert.True(Call("IsOwner") < Call("CancelInvoke") && Call("CancelInvoke") < Call("ContainsItem") && Call("ContainsItem") < at);
+        foreach (string write in new[] { "Clone", "Set", "SaveToZDO", "RemoveOneItem" }) Assert.True(at < Call(write), write);
+        Assert.Contains(occupied.Next.OpCode.Code, new[] { Code.Brtrue, Code.Brtrue_S });
+        var taken = (Instruction)occupied.Next.Operand;
+        Assert.Equal(new[] { Code.Ldarg_0, Code.Ldnull, Code.Stfld }, new[] { taken, taken.Next, taken.Next.Next }.Select(i => i.OpCode.Code));
+        Assert.Equal("m_queuedItem", ((FieldReference)taken.Next.Next.Operand).Name);
+    }
+
+    [Fact]
+    public void AStandHookThatCannotBeInstalledCostsOnlyThatStand()
+    {
+        var kit = new Testing.ItemsKit();
+        kit.Session.Health = new ItemBoundary();
+        Assert.Equal(ItemResult.Ok, kit.Session.Register(new Source("test", "stand"), 1, out var schema));
+        var bag = kit.Bag(1);
+        foreach (int off in new[] { 1, 2 })
+        {
+            string id = off == 1 ? "items.stand-attach" : "items.armor-attach";
+            ItemBoundary.SwitchOff(id, "installing the hook on " + id, new InvalidOperationException("other mod"));
+            var status = Api.GetStatus(ServiceNames.Items);
+            Assert.Equal(ServiceState.Degraded, status.State);
+            Assert.Equal(off, status.Failures.Count);
+            Assert.Equal(id, status.Failures.Last().EntryId);
+            Assert.Contains(id, _log.Last());
+        }
+        bag.Capture(schema, bag.Add(1), out var captured);
+        Assert.Equal(ItemResult.Ok, kit.Session.Commit(Guid.NewGuid(), captured, "value"));
+
+        using var dll = CallbackDisciplineTests.Volund();
+        var installs = dll.GetType("Volund.Items").Methods.Single(m => m.Name == "InstallStand");
+        Assert.Equal(2, installs.Body.Instructions.Count(i => i.Operand is MethodReference { Name: "get_Resolved" }));
+        Assert.Contains(HitHooks.Closures(installs), m => m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "SwitchOff" }));
+    }
+
     [Fact]
     public void OnlyAQuestionWithACountAsksForEveryFreeCell()
     {

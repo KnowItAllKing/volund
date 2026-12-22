@@ -249,7 +249,8 @@ namespace Volund
         /// accepts keeping the destination payload. Without a merge callback, stacks merge only when their stored values are
         /// identical. Two drops on the ground merge only when their custom data is equal, and then a merge callback is asked
         /// for that pair too. Split receives the payload and the number of units leaving the stack (split off, or consumed by a
-        /// partial Commit); returning true accepts copying the payload to them. Without a split callback, splits are allowed.
+        /// partial Commit); returning true accepts copying the payload to them. An item stand or armor stand that takes one unit
+        /// of a larger stack asks it for that unit: when it refuses, the stand stays empty and the stack keeps the unit. Without a split callback, splits are allowed.
         /// Equip receives the payload and a slot: the game passes <c>equip</c>, the kit the slot the test names. Returning
         /// false from equip vetoes the attempt. A callback that throws vetoes too. Callbacks can run more than once per
         /// operation. An item keeps a record whose schema is not registered, but that schema's callbacks and upgrade policy
@@ -607,6 +608,8 @@ namespace Volund
 
         internal bool WorldMerge(Dictionary<string,string> from,Dictionary<string,string> to) =>
             !Ready || !(from.Keys.Any(ManagedKey) || to.Keys.Any(ManagedKey)) || Equal(from,to) && Allow(from,to,1);
+        internal bool MaySplit(Dictionary<string,string> data, int stack, int leaving) =>
+            leaving >= stack || Allow(data,null,leaving);
         private static bool ManagedKey(string key) => key.StartsWith("volund.item/",StringComparison.Ordinal);
 
         internal bool Allow(Dictionary<string,string> from, Dictionary<string,string> to, int count)

@@ -331,7 +331,16 @@ namespace Volund
             foreach (var target in new[] { I.Add,I.AddAt })
                 if (Hooks.Transpiler(ServiceCatalog.Items,target,PatchMethod(nameof(AddEdges))) == null)
                     throw new InvalidOperationException("Inventory allocation hook failed");
+            InstallStand(I.StandAttach,I.StandQueue,nameof(StandEdge));
+            InstallStand(I.ArmorAttach,I.ArmorQueue,nameof(ArmorEdge));
             Session.Enabled = true;
+        }
+
+        private static void InstallStand(MethodDependency attach, FieldDependency queue, string rewrite)
+        {
+            if (attach.Resolved == null || queue.Resolved == null) return;
+            Hooks.Transpiler(ServiceCatalog.Items,attach,PatchMethod(rewrite),
+                error => ItemBoundary.SwitchOff(attach.Id,"installing the hook on " + attach.Id,error));
         }
 
         internal static void InstallEquipCompletion()
@@ -444,8 +453,54 @@ namespace Volund
         }
 
         private static bool GroundSplit(Humanoid __instance, D item, int amount) =>
-            !Session.Ready || item == null || __instance != Player || amount >= B.Stack.Get(item) ||
-            Session.Allow(B.Custom.Get(item),null,amount);
+            !Session.Ready || item == null || __instance != Player ||
+            Session.MaySplit(B.Custom.Get(item),B.Stack.Get(item),amount);
+
+        private static IEnumerable<CodeInstruction> StandEdge(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCheck(instructions,I.StandOccupied,nameof(StandTaken));
+        private static IEnumerable<CodeInstruction> ArmorEdge(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCheck(instructions,I.ArmorOccupied,nameof(ArmorTaken));
+
+        private static IEnumerable<CodeInstruction> ReplaceCheck(IEnumerable<CodeInstruction> instructions, MethodDependency occupied, string replacement)
+        {
+            var code = instructions.ToList();
+            int check = Checking.HealthRewrite.CallIndex(code,i => i.Calls((MethodInfo)occupied.Resolved),occupied,1);
+            code[check].opcode = OpCodes.Call;
+            code[check].operand = PatchMethod(replacement);
+            return code;
+        }
+
+        private static bool StandTaken(ItemStand stand)
+        {
+            if (B.StandOccupied.Call(stand)) return true;
+            try
+            {
+                if (!Session.Ready) return false;
+                var item = B.StandQueue.Get(stand);
+                return !Session.MaySplit(B.Custom.Get(item),B.Stack.Get(item),1);
+            }
+            catch (Exception error)
+            {
+                Fault("asking the split rule for an item stand",error);
+                return false;
+            }
+        }
+
+        private static bool ArmorTaken(ArmorStand stand, int slot)
+        {
+            if (B.ArmorOccupied.Call(stand,slot)) return true;
+            try
+            {
+                if (!Session.Ready) return false;
+                var item = B.ArmorQueue.Get(stand);
+                return !Session.MaySplit(B.Custom.Get(item),B.Stack.Get(item),1);
+            }
+            catch (Exception error)
+            {
+                Fault("asking the split rule for an armor stand",error);
+                return false;
+            }
+        }
 
         private sealed class Craft
         {

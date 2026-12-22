@@ -186,6 +186,18 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency ArmorOccupied = Declare.Method("items.armoroccupied",
             "Read the current attachment before decoding its record.", Game, "ArmorStand", "HaveAttachment", Scope.Instance, "bool", new[] { "int" }, Needs);
 
+        internal static readonly MethodDependency StandAttach = Declare.Method("items.stand-attach",
+            "Ask the split rule before an item stand takes one unit of a stack.", Game, "ItemStand", "UpdateAttach", Scope.Instance, "void", new string[0], Optional);
+
+        internal static readonly FieldDependency StandQueue = Declare.Field("items.stand-queue",
+            "Identify the stack an item stand is about to take from.", Game, "ItemStand", "m_queuedItem", Scope.Instance, "ItemDrop+ItemData", Optional);
+
+        internal static readonly MethodDependency ArmorAttach = Declare.Method("items.armor-attach",
+            "Ask the split rule before an armor stand takes one unit of a stack.", Game, "ArmorStand", "UpdateAttach", Scope.Instance, "void", new string[0], Optional);
+
+        internal static readonly FieldDependency ArmorQueue = Declare.Field("items.armor-queue",
+            "Identify the stack an armor stand is about to take from.", Game, "ArmorStand", "m_queuedItem", Scope.Instance, "ItemDrop+ItemData", Optional);
+
         internal static readonly MethodDependency Zdo = Declare.Method("items.zdo",
             "Read the current attachment before decoding its record.", Game, "ZNetView", "GetZDO", Scope.Instance, "ZDO", new string[0], Needs);
 

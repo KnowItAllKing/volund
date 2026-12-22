@@ -30,6 +30,8 @@ namespace Volund.Game
         internal static readonly GameField<ArmorStand, ZNetView> ArmorView = Bind.Field<ArmorStand, ZNetView>(I.ArmorView);
         internal static readonly GameMethod<Func<ItemStand, bool>> StandOccupied = Bind.Method<Func<ItemStand, bool>>(I.StandOccupied);
         internal static readonly GameMethod<Func<ArmorStand, int, bool>> ArmorOccupied = Bind.Method<Func<ArmorStand, int, bool>>(I.ArmorOccupied);
+        internal static readonly GameField<ItemStand, D> StandQueue = Bind.Field<ItemStand, D>(I.StandQueue);
+        internal static readonly GameField<ArmorStand, D> ArmorQueue = Bind.Field<ArmorStand, D>(I.ArmorQueue);
         internal static readonly GameMethod<Func<ZNetView, ZDO>> Zdo = Bind.Method<Func<ZNetView, ZDO>>(I.Zdo);
         internal static readonly GameStaticField<int[]> ArmorKeys = Bind.StaticField<int[]>(I.ArmorKeys);
         internal static readonly GameField<D, Map> Custom = Bind.Field<D, Map>(I.Custom);

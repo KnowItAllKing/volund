@@ -87,6 +87,33 @@ namespace Volund.Tests
             Assert.Contains(missing.Entry.Id, motion.Summary);
         }
 
+        [Theory]
+        [InlineData("character.zanim", "Character", "m_zanim")]
+        [InlineData("zsyncanimation.get-hash", "ZSyncAnimation", "GetHash")]
+        [InlineData("zsyncanimation.set-float", "ZSyncAnimation", "SetFloat")]
+        [InlineData("zsyncanimation.set-bool", "ZSyncAnimation", "SetBool")]
+        [InlineData("animator.forward-speed", "Character", "forward_speed")]
+        [InlineData("animator.sideway-speed", "Character", "sideway_speed")]
+        [InlineData("animator.turn-speed", "Character", "turn_speed")]
+        [InlineData("animator.on-ground", "Character", "onGround")]
+        public void MissingPartOfADrivenCreaturesStateLeavesBodiesUsable(string entryId, string type, string name)
+        {
+            Assert.Equal(NeedKind.Optional, Catalog.Main.Find(entryId).Needs.Single(n => n.Service == ServiceCatalog.Bodies).Kind);
+            using var view = new CecilView(Managed);
+            var owner = view.FindTypeDefinition(Assemblies.Valheim, type);
+            foreach (var member in owner.Methods.Cast<Mono.Cecil.IMemberDefinition>().Concat(owner.Fields).Where(m => m.Name == name))
+                member.Name = "RenamedMember";
+            foreach (var text in owner.Methods.Where(m => m.HasBody).SelectMany(m => m.Body.Instructions).Where(i => name.Equals(i.Operand)))
+                text.Operand = "renamed";
+
+            var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+            Assert.Equal(entryId, Assert.Single(report.Results, r => r.IsFailure).Entry.Id);
+            var bodies = report.Services.Single(s => s.Service == ServiceNames.Bodies);
+            Assert.Equal(ServiceState.Degraded, bodies.State);
+            Assert.True(bodies.IsUsable);
+            Assert.Equal(entryId, Assert.Single(bodies.Failures).EntryId);
+        }
+
         [Fact]
         public void StatusDamageEntriesAreOptionalForHealth()
         {

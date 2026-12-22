@@ -66,6 +66,26 @@ namespace Volund.Game
             Bind.Method<Func<Collision, ContactPoint[], int>>(M.CollisionGetContacts);
         private static readonly ContactPoint[] ContactBuffer = new ContactPoint[32];
 
+        private static readonly GameField<Character, ZSyncAnimation> Animation = Bind.Field<Character, ZSyncAnimation>(M.ZAnim);
+        private static readonly GameMethod<Func<string, int>> Hash = Bind.Method<Func<string, int>>(M.AnimatorGetHash);
+        private static readonly GameMethod<Action<ZSyncAnimation, int, float>> SetFloat =
+            Bind.Method<Action<ZSyncAnimation, int, float>>(M.AnimatorSetFloat);
+        private static readonly GameMethod<Action<ZSyncAnimation, int, bool>> SetBool =
+            Bind.Method<Action<ZSyncAnimation, int, bool>>(M.AnimatorSetBool);
+        private static int? _forwardSpeed, _sidewaySpeed, _turnSpeed, _onGround;
+
+        private static void ReadParameterIds()
+        {
+            _forwardSpeed = ParameterId(M.ForwardSpeed, M.AnimatorSetFloat);
+            _sidewaySpeed = ParameterId(M.SidewaySpeed, M.AnimatorSetFloat);
+            _turnSpeed = ParameterId(M.TurnSpeedParam, M.AnimatorSetFloat);
+            _onGround = ParameterId(M.OnGround, M.AnimatorSetBool);
+        }
+
+        private static int? ParameterId(NamedKeyDependency parameter, MethodDependency setter) =>
+            M.AnimatorGetHash.Resolved != null && setter.Resolved != null && MotionDriver.Usable(parameter)
+                ? Hash.Call(parameter.Key) : (int?)null;
+
         internal static void Install()
         {
             if (!Api.IsUsable(ServiceNames.Bodies)) return;
@@ -104,6 +124,7 @@ namespace Volund.Game
             if (creature == null) return null;
             var lease = creature.Subject.Claim(source, step, ended);
             if (lease == null) return null;
+            ReadParameterIds();
             Held[character] = creature;
             ByAI[creature.AI] = creature;
             return lease;
@@ -182,6 +203,7 @@ namespace Volund.Game
             private readonly Rigidbody _body;
             private readonly ZNetView _view;
             private readonly ZDO _zdo;
+            private readonly ZSyncAnimation _animation;
             private bool _drove;
             private int _contacts;
             private Vector3 _contact, _steepest;
@@ -207,6 +229,7 @@ namespace Volund.Game
                 _body = Body.Get(character);
                 _view = View.Get(character);
                 _zdo = _view == null ? null : ViewData.Call(_view);
+                _animation = M.ZAnim.Resolved == null ? null : Animation.Get(character);
                 Subject = new BodySubject(this, Callbacks.Guard, VolundPlugin.Warn);
             }
 
@@ -260,6 +283,16 @@ namespace Volund.Game
                 Move.Set(_character, Vector3.zero);
                 Velocity.Set(_body, v);
                 _drove = true;
+                RestAnimation();
+            }
+
+            private void RestAnimation()
+            {
+                if (_animation == null) return;
+                if (_forwardSpeed.HasValue) SetFloat.Call(_animation, _forwardSpeed.Value, 0f);
+                if (_sidewaySpeed.HasValue) SetFloat.Call(_animation, _sidewaySpeed.Value, 0f);
+                if (_turnSpeed.HasValue) SetFloat.Call(_animation, _turnSpeed.Value, 0f);
+                if (_onGround.HasValue) SetBool.Call(_animation, _onGround.Value, Ground.Call(_character));
             }
 
             public void End(bool successor)

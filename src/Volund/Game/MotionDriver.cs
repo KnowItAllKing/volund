@@ -572,7 +572,7 @@ namespace Volund.Game
             s_wSkateGliding = Usable(MotionDependencies.SkateGliding);
         }
 
-        private static bool Usable(NamedKeyDependency d)
+        internal static bool Usable(NamedKeyDependency d)
         {
             Checking.EntryResult r = VolundPlugin.Check?.ResultFor(d);
             return r == null || (r.Outcome != Checking.EntryOutcome.Missing && r.Outcome != Checking.EntryOutcome.Changed);

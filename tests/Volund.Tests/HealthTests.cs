@@ -717,15 +717,24 @@ public class LethalWriteTests
 
     private KillReport ReadKill() => LethalHit.TryRead(_record, out var lethal) ? _ledger.Report(lethal) : null;
 
+    private void ForgetDeath()
+    {
+        _record = "";
+        _ledger.Recover();
+    }
+
     /// <summary>The write in the game's ApplyDamage with Volund's steps around it; the prefix and postfix are another mod's.</summary>
-    private Guid Hit(float amount, Func<float, float> prefix = null, Action postfix = null)
+    private Guid Hit(float amount, Func<float, float> prefix = null, Action postfix = null, long player = 0)
     {
         var id = Guid.NewGuid();
-        string whileAlive = _health > 0 ? _record : null;
+        float before = _health;
+        if (before > 0) LethalWrite.DropEarlierDeath(this, _record, t => t.ForgetDeath());
         _health = Math.Max(0, prefix == null ? _health - amount : prefix(_health - amount));
         postfix?.Invoke();
-        if (!LethalWrite.Records(whileAlive, _health, _record)) return id;
-        _record = Record(id);
+        if (before > 0 && LethalWrite.Records(_health, _record)) _record = Record(id);
+        if (!(_health < before)) return id;
+        _ledger.Add(player, default, ContributionKind.Hit, "", "", "", 0, before - _health);
+        if (_record != Record(id)) return id;
         _ledger.Freeze(id, new Volund.Contracts.ObjectKey(1, 1), 0, 0, 0, default);
         if (ReadKill() is { } report) _reports.Add(report);
         return id;
@@ -763,12 +772,16 @@ public class LethalWriteTests
     }
 
     [Fact]
-    public void ARecordLeftFromAnEarlierLifeIsReplaced()
+    public void ALifeAfterARecordedDeathHasAReportOfItsOwnHits()
     {
-        _record = Record(Guid.NewGuid());
-        var id = Hit(1000);
-        Assert.Equal(id, Assert.Single(_reports).KillId);
-        Assert.Equal(id, ReadKill().KillId);
+        var first = Hit(1000, player: 1);
+        _health = 100;
+        Hit(60, player: 2);
+        Assert.Empty(_record);
+        var second = Hit(60, player: 3);
+        Assert.Equal(new[] { first, second }, _reports.Select(r => r.KillId));
+        Assert.Equal(new[] { (2L, 60f, 1), (3L, 40f, 1) }, _reports[1].Contributions.Select(c => (c.PlayerId, c.Damage, c.Count)));
+        Assert.Equal(second, ReadKill().KillId);
     }
 
     [Fact]
@@ -779,8 +792,7 @@ public class LethalWriteTests
             _health = 50;
             Hit(1000);
             _health = 50;
-            _record = "";
-            _ledger.Recover();
+            ForgetDeath();
             _health = 0;
         });
         Assert.Equal(2, _reports.Count);

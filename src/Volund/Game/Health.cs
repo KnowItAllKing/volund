@@ -524,16 +524,16 @@ namespace Volund
         {
             int write = Anchor(code, D.SetHealth);
             var before = generator.DeclareLocal(typeof(float));
-            var record = generator.DeclareLocal(typeof(string));
-            code.InsertRange(write + 1, new[] { new CodeInstruction(OpCodes.Ldloc, record), new CodeInstruction(OpCodes.Ldarg_0),
+            var wasAlive = generator.DeclareLocal(typeof(bool));
+            code.InsertRange(write + 1, new[] { new CodeInstruction(OpCodes.Ldloc, wasAlive), new CodeInstruction(OpCodes.Ldarg_0),
                 new CodeInstruction(OpCodes.Ldarg_1), CodeInstruction.Call(typeof(Health), nameof(RecordDeath)), new CodeInstruction(OpCodes.Ldloc, before),
                 new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldarg_1),
                 CodeInstruction.Call(typeof(Health), nameof(RecordDecrease)) });
             code.InsertRange(write, new[] { new CodeInstruction(OpCodes.Ldarg_0), new CodeInstruction(OpCodes.Ldarg_1),
                 CodeInstruction.Call(typeof(Health), nameof(ClampWrite)), new CodeInstruction(OpCodes.Ldarg_0),
                 CodeInstruction.Call(typeof(Health), nameof(BeforeDecrease)), new CodeInstruction(OpCodes.Stloc, before),
-                new CodeInstruction(OpCodes.Ldarg_0), CodeInstruction.Call(typeof(Health), nameof(RecordWhileAlive)),
-                new CodeInstruction(OpCodes.Stloc, record) });
+                new CodeInstruction(OpCodes.Ldarg_0), CodeInstruction.Call(typeof(Health), nameof(AliveBeforeWrite)),
+                new CodeInstruction(OpCodes.Stloc, wasAlive) });
             var totalMethod = Bind.Resolved<MethodInfo>(D.Total);
             int total = HealthAnchors.ScaledTotal(code.Count, i => code[i].Calls(totalMethod),
                 i => code[i].opcode == OpCodes.Stloc_1);
@@ -568,26 +568,37 @@ namespace Volund
                 });
         }
 
-        private static string RecordWhileAlive(Character target)
+        private static bool AliveBeforeWrite(Character target)
         {
-            try { return Api.IsUsable(ServiceNames.Health) && Ready(target) ? OwnDeathRecord(target) : null; }
+            try
+            {
+                if (!Api.IsUsable(ServiceNames.Health) || !Ready(target)) return false;
+                LethalWrite.DropEarlierDeath(target, OwnDeathRecord(target), ForgetDeath);
+                return true;
+            }
             catch (Exception e)
             {
                 HealthBoundary.Fault("checking lethal damage", e);
-                return null;
+                return false;
             }
         }
 
+        private static readonly Action<Character> ForgetDeath = c =>
+        {
+            Write.Call(Zdo.Call(View.Get(c)), DeathKey, "");
+            RecoverCredit(c);
+        };
+
         private static string OwnDeathRecord(Character c) => Read.Call(Zdo.Call(View.Get(c)), DeathKey, "");
 
-        private static void RecordDeath(string whileAlive, Character c, HitData hit)
+        private static void RecordDeath(bool wasAlive, Character c, HitData hit)
         {
             try { Delivery(c, hit).Applied = true; }
             catch (Exception e) { HealthBoundary.Fault("marking a hit as applied", e); }
-            if (whileAlive == null || !Api.IsUsable(ServiceNames.Health)) return;
+            if (!wasAlive || !Api.IsUsable(ServiceNames.Health)) return;
             try
             {
-                if (Owned(c) && LethalWrite.Records(whileAlive, Hp.Call(c), OwnDeathRecord(c))) WriteDeath(c, hit);
+                if (Owned(c) && LethalWrite.Records(Hp.Call(c), OwnDeathRecord(c))) WriteDeath(c, hit);
             }
             catch (Exception e) { HealthBoundary.Fault("recording lethal damage", e); }
         }
@@ -622,12 +633,7 @@ namespace Volund
             ServiceGate.TryRun(ServiceNames.Health, "clearing an earlier death", () =>
             {
                 if (!Owned(__instance) || Hp.Call(__instance) <= 0) return;
-                var view = View.Get(__instance);
-                if (DeathRecord(view).Length != 0)
-                {
-                    Write.Call(Zdo.Call(view), DeathKey, "");
-                    RecoverCredit(__instance);
-                }
+                LethalWrite.DropEarlierDeath(__instance, OwnDeathRecord(__instance), ForgetDeath);
             });
         }
 

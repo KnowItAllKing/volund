@@ -126,25 +126,37 @@ public class HealthAnchorTests
         Assert.Equal(new[]
         {
             "Ldloc", "Ldarg_0", "Ldarg_1", "RecordDeath", "Ldloc", "Ldarg_0", "Ldarg_1", "RecordDecrease",
-            "Ldarg_0", "Ldarg_1", "ClampWrite", "Ldarg_0", "BeforeDecrease", "Stloc", "Ldarg_0", "RecordWhileAlive", "Stloc",
+            "Ldarg_0", "Ldarg_1", "ClampWrite", "Ldarg_0", "BeforeDecrease", "Stloc", "Ldarg_0", "AliveBeforeWrite", "Stloc",
         }, put);
-        Assert.Equal(new[] { "Single", "String" }, rewrite.Where(i => i.OpCode == OpCodes.Ldtoken && i.Next.Next.Operand is MethodReference { Name: "DeclareLocal" })
+        Assert.Equal(new[] { "Single", "Boolean" }, rewrite.Where(i => i.OpCode == OpCodes.Ldtoken && i.Next.Next.Operand is MethodReference { Name: "DeclareLocal" })
             .Select(i => ((TypeReference)i.Operand).Name));
         string Signature(string name)
         {
             var method = health.Methods.Single(m => m.Name == name);
             return method.ReturnType.Name + "(" + string.Join(",", method.Parameters.Select(p => p.ParameterType.Name)) + ")";
         }
-        Assert.Equal("String(Character)", Signature("RecordWhileAlive"));
-        Assert.Equal("Void(String,Character,HitData)", Signature("RecordDeath"));
-        Assert.Contains(health.Methods.Single(m => m.Name == "RecordDeath").Body.Instructions,
-            i => i.Operand is MethodReference { Name: "Records", DeclaringType.Name: "LethalWrite" });
+        Assert.Equal("Boolean(Character)", Signature("AliveBeforeWrite"));
+        Assert.Equal("Void(Boolean,Character,HitData)", Signature("RecordDeath"));
+    }
+
+    [Fact]
+    public void AnEarlierDeathIsForgottenBeforeTheNextWriteAndOnRecovery()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var all = health.NestedTypes.SelectMany(t => t.Methods).Concat(health.Methods).Where(m => m.HasBody).ToList();
+        bool Forgets(MethodDefinition m) => m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "DropEarlierDeath" }) &&
+            m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "ForgetDeath" });
+        Assert.Equal(new[] { "AliveBeforeWrite", "ClearOnRecovery" }, all.Where(Forgets)
+            .Select(m => m.Name.StartsWith('<') ? m.Name.Substring(1, m.Name.IndexOf('>') - 1) : m.Name).OrderBy(n => n, StringComparer.Ordinal));
+        var forget = Assert.Single(all, m => m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "RecoverCredit" }));
+        Assert.Contains(forget.Body.Instructions, i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "Write" });
     }
 
     [Theory]
-    [InlineData("RecordWhileAlive")]
+    [InlineData("AliveBeforeWrite")]
     [InlineData("RecordDeath")]
-    public void AnOrdinaryHitsDeathCheckAllocatesNothing(string name)
+    public void TheTwoDeathChecksAllocateNothingThemselves(string name)
     {
         using var dll = CallbackDisciplineTests.Volund();
         Assert.DoesNotContain(dll.GetType("Volund.Health").Methods.Single(m => m.Name == name).Body.Instructions,

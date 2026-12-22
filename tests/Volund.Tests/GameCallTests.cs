@@ -184,6 +184,20 @@ public class GameCallTests : IDisposable
     }
 
     [Fact]
+    public void AHealsGainIsReadWhoeverOwnsTheTargetByThen()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var heal = Assert.Single(ForgivingCalls(dll), c => c.Method.Name.Contains("TryHeal"));
+        var after = heal.Method.Body.Instructions.SkipWhile(i => i != heal.Call).Skip(1).Select(i => i.Operand)
+            .OfType<MethodReference>().Select(m => m.Name).ToList();
+        Assert.Contains("Present", after);
+        Assert.DoesNotContain("Owned", after);
+        Assert.DoesNotContain("Ready", after);
+        Assert.DoesNotContain(dll.GetType("Volund.Health").Methods.Single(m => m.Name == "Present").Body.Instructions,
+            i => i.Operand is FieldReference { Name: "Owner" });
+    }
+
+    [Fact]
     public void ACallThatThrowsEveryTimeIsWrittenOnceUntilItsCountIsDue()
     {
         double now = 0;

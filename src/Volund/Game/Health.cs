@@ -62,7 +62,8 @@ namespace Volund
         private static readonly GameMethod<Action<ZDO,string,string>> Write = Bind.Method<Action<ZDO,string,string>>(D.Write);
         private static readonly GameMethod<Func<ZDO,string,string,string>> Read = Bind.Method<Func<ZDO,string,string,string>>(D.Read);
 
-        private static bool Owned(ZNetView view) => view && Valid.Call(view) && Owner.Call(view);
+        private static bool Present(ZNetView view) => view && Valid.Call(view);
+        private static bool Owned(ZNetView view) => Present(view) && Owner.Call(view);
         private static bool Owned(object subject) => subject is Character c && c && Owned(View.Get(c));
         private static bool Ready(object subject) => Owned(subject) && !Dead.Call((Character)subject) && Hp.Call((Character)subject) > 0;
         private static readonly DamageDeliveries<Character,HitData> Deliveries = new DamageDeliveries<Character,HitData>();
@@ -171,7 +172,7 @@ namespace Volund
         /// <summary>Return observed HP gain and distinguish an unavailable provider from a refused heal.
         /// <see cref="HealthSubmission.Submitted"/> can come with a gain of 0, for example when the payment refuses or the
         /// target is at full health. An exception from the game or another mod costs that heal and leaves the service on;
-        /// the gain is what the target really gained. If <paramref name="tryPay"/> had accepted before such an exception, it
+        /// the gain is what the target really gained, also when its owner changed during the heal. If <paramref name="tryPay"/> had accepted before such an exception, it
         /// has paid: a gain of 0 with Submitted is the sign to give the payment back.</summary>
         public static float TryHeal(Character target, float amount, Source cause, out HealthSubmission status,
             HealScaling scaling = HealScaling.Respect, bool showText = false, Func<float,bool> tryPay = null)
@@ -198,7 +199,7 @@ namespace Volund
                     GameCalls.Try(ServiceNames.Health, "Character.Heal", () => heal(target, amount, showText));
                 }
                 finally { pendingHeal = previous; }
-                return Owned(target) ? Math.Max(0, Hp.Call(target) - before) : 0f;
+                return target && Present(View.Get(target)) ? Math.Max(0, Hp.Call(target) - before) : 0f;
             }, 0f);
             status = outcome;
             return gained;

@@ -6,6 +6,7 @@ namespace Volund
     internal sealed class RuleAnswer
     {
         internal bool Refused;
+        internal bool PassedOver;
     }
 
     internal sealed class StackSearch<T> where T : class
@@ -22,13 +23,14 @@ namespace Volund
             foreach (var match in matches) if (ReferenceEquals(match,named)) _named = match;
         }
 
-        internal IEnumerable<T> InOrder(RuleAnswer named)
+        internal IEnumerable<T> InOrder(RuleAnswer answer)
         {
             if (_patched)
             {
                 if (_named == null) yield break;
                 yield return _named;
-                if (!named.Refused) yield break;
+                if (!answer.Refused) yield break;
+                answer.PassedOver = true;
             }
             foreach (var match in _matches) if (!ReferenceEquals(match,_named)) yield return match;
         }
@@ -42,14 +44,14 @@ namespace Volund
         internal bool Fits { get; private set; }
         internal static readonly PickupPlan<T> Refused = new PickupPlan<T>(1,new StackSearch<T>(Array.Empty<T>()),null,null,0);
 
-        internal PickupPlan(int count, StackSearch<T> search, Func<T,int> space, Func<T,bool> accepts, long emptyRoom)
+        internal PickupPlan(int count, StackSearch<T> search, Func<T,int> space, Func<T,bool,bool> accepts, long emptyRoom)
         {
             var answer = new RuleAnswer();
             foreach (var candidate in search.InOrder(answer))
             {
                 int units = Math.Min(count,space(candidate));
                 if (units <= 0) continue;
-                answer.Refused = !accepts(candidate);
+                answer.Refused = !accepts(candidate,answer.PassedOver);
                 if (answer.Refused) continue;
                 _allocations.Enqueue((candidate,units));
                 count -= units;

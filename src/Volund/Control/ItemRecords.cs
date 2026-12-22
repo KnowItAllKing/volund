@@ -190,7 +190,7 @@ namespace Volund
         internal abstract void Changed();
         internal virtual Action Listeners => null;
         internal virtual void AfterChanged() { }
-        internal abstract IEnumerable<object> Candidates(object source, RuleAnswer named);
+        internal abstract IEnumerable<object> Candidates(object source, RuleAnswer answer);
         internal abstract int Room(object target);
         internal abstract object PrepareReturn(object template, object freed);
         internal abstract void Insert(object prepared);
@@ -447,7 +447,7 @@ namespace Volund
                         var extras = source ? secondExtra : firstExtra;
                         if (extras != null) foreach (var pair in extras) Publish(projected,pair.Key,pair.Value);
                     }
-                    answer.Refused = !Allow(first.Bag.Data(returnTemplate.Template),projected,1);
+                    answer.Refused = !MayJoin(first.Bag.Data(returnTemplate.Template),projected,answer.PassedOver);
                     if (answer.Refused) continue;
                     mergeData = data;
                     mergeRevision = revision;
@@ -613,15 +613,19 @@ namespace Volund
             !Ready || !(from.Keys.Any(ManagedKey) || to.Keys.Any(ManagedKey)) || Equal(from,to) && Allow(from,to,1);
         internal bool MaySplit(Dictionary<string,string> data, int stack, int leaving) =>
             leaving >= stack || Allow(data,null,leaving);
+        internal bool MayJoin(Dictionary<string,string> from, Dictionary<string,string> to, bool passedOver) =>
+            (!passedOver || SameForeignData(from,to)) && Allow(from,to,1);
         private static bool ManagedKey(string key) => key.StartsWith("volund.item/",StringComparison.Ordinal);
+        private static bool SameForeignData(Dictionary<string,string> from, Dictionary<string,string> to) =>
+            from.Keys.Concat(to.Keys).Where(key => !ManagedKey(key)).All(key =>
+                from.TryGetValue(key,out var left) && to.TryGetValue(key,out var right) && left == right);
 
         internal bool Allow(Dictionary<string,string> from, Dictionary<string,string> to, int count)
         {
             if (!Ready) return false;
             var keys = from.Keys.Concat(to?.Keys ?? Enumerable.Empty<string>()).Distinct().ToArray();
             if (!keys.Any(ManagedKey)) return true;
-            if (to != null && keys.Any(k => !ManagedKey(k) &&
-                (!from.TryGetValue(k,out var left) || !to.TryGetValue(k,out var right) || left != right))) return false;
+            if (to != null && !SameForeignData(from,to)) return false;
             foreach (string key in keys.Where(ManagedKey))
             {
                 if (Guard.InCallback) return false;

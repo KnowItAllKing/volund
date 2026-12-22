@@ -44,7 +44,7 @@ namespace Volund.Testing.Tests
         private const string Key = "volund.item/test/r";
 
         private static PickupPlan<ItemsKit.Stack> Plan(ItemsKit kit, ItemsKit.Inventory bag, ItemsKit.Stack source, int count, int cells) =>
-            new PickupPlan<ItemsKit.Stack>(count,new StackSearch<ItemsKit.Stack>(bag.Stacks),s => s.Limit - s.Count,s => kit.Session.Allow(source.CustomData,s.CustomData,1),
+            new PickupPlan<ItemsKit.Stack>(count,new StackSearch<ItemsKit.Stack>(bag.Stacks),s => s.Limit - s.Count,(s,_) => kit.Session.Allow(source.CustomData,s.CustomData,1),
                 PickupPlan<ItemsKit.Stack>.EmptyRoom(cells > 0,cells,source.Limit));
 
         [Theory]
@@ -427,6 +427,82 @@ namespace Volund.Testing.Tests
             Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),edited,"value",returnTemplate:returned));
             Assert.Equal(order,string.Join(",",asked));
             Assert.Equal(counts,Counts(bag));
+        }
+
+        private static (ItemsKit Kit, ItemsKit.Inventory Bag, ItemRecord Schema, ItemsKit.Stack Other, ItemsKit.Stack Named, ItemsKit.Stack Unit)
+            KeptApart(string unitData, string otherData)
+        {
+            var kit = new ItemsKit();
+            kit.Session.Register(new Source("test","r"),1,out var schema,ownedKeys:new[]{"legacy"});
+            var bag = kit.Bag(5);
+            var other = bag.Add(5);
+            var named = bag.Add(5);
+            var unit = kit.Bag(1).Add(1);
+            named.CustomData[Key] = "1:R";
+            if (unitData != null) unit.CustomData["foreign"] = unitData;
+            if (otherData != null) other.CustomData["foreign"] = otherData;
+            bag.PatchedSearch = _ => named;
+            return (kit,bag,schema,other,named,unit);
+        }
+
+        private static void Return(ItemsKit kit, ItemsKit.Inventory bag, ItemRecord schema, ItemsKit.Stack unit)
+        {
+            var blade = bag.Add(1);
+            blade.Kind = "blade";
+            bag.Capture(schema,blade,out var edited);
+            bag.PrepareReturn(schema,unit,null,out var returned);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),edited,"value",returnTemplate:returned));
+        }
+
+        [Theory]
+        [InlineData(null,"Y",false)]
+        [InlineData("Y",null,false)]
+        [InlineData("Y","Z",false)]
+        [InlineData("Y","Y",true)]
+        [InlineData(null,null,true)]
+        public void AStackAnotherModsSearchPassedOverTakesOnlyEqualForeignData(string unitData, string otherData, bool joins)
+        {
+            var (_,bag,_,other,named,unit) = KeptApart(unitData,otherData);
+            Assert.True(bag.Pickup(unit));
+            Assert.Equal((joins ? 6 : 5,5),(other.Count,named.Count));
+            Assert.Equal(joins ? 2 : 3,bag.Stacks.Count);
+
+            var (kit,returnBag,schema,returnOther,returnNamed,returnUnit) = KeptApart(unitData,otherData);
+            Return(kit,returnBag,schema,returnUnit);
+            Assert.Equal((joins ? 6 : 5,5),(returnOther.Count,returnNamed.Count));
+            Assert.Equal(joins ? 3 : 4,returnBag.Stacks.Count);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void OnlyAPassedOverStackIsHeldToEqualForeignData(bool named)
+        {
+            var (kit,bag,schema,other,_,unit) = KeptApart(null,"Y");
+            bag.PatchedSearch = named ? _ => other : null;
+            Assert.True(bag.Pickup(unit));
+            Assert.Equal(6,other.Count);
+            Return(kit,bag,schema,kit.Bag(1).Add(1));
+            Assert.Equal(7,other.Count);
+        }
+
+        [Theory]
+        [InlineData("before",false)]
+        [InlineData("after",true)]
+        public void AReturnedUnitIsComparedWithWhatTheEditLeaves(string unitData, bool joins)
+        {
+            var (kit,bag,schema,other,_,unit) = KeptApart(null,null);
+            var blade = bag.Add(1);
+            blade.Kind = "blade";
+            other.CustomData["legacy"] = "before";
+            unit.CustomData["legacy"] = unitData;
+            bag.Capture(schema,blade,out var first);
+            bag.Capture(schema,other,out var second);
+            bag.PrepareReturn(schema,unit,null,out var returned);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),first,"value",second,null,1,returned,
+                secondKeys:new() { ["legacy"] = "after" }));
+            Assert.Equal(joins ? 5 : 4,other.Count);
+            Assert.Equal(joins ? 3 : 4,bag.Stacks.Count);
         }
 
         [Fact]

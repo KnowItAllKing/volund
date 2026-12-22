@@ -45,7 +45,7 @@ namespace Volund.Testing
                 internal override bool Owned => Inventory.Owned;
                 internal override bool Contains(object item) => Inventory._stacks.Contains((Stack)item);
                 internal override object Revision(object item) => (((Stack)item).Position,((Stack)item).Kind);
-                internal override IEnumerable<object> Candidates(object source, RuleAnswer named) => Inventory.Search((Stack)source).InOrder(named);
+                internal override IEnumerable<object> Candidates(object source, RuleAnswer answer) => Inventory.Search((Stack)source).InOrder(answer);
                 internal override int Room(object item) => ((Stack)item).Limit - ((Stack)item).Count;
                 internal override int Count(object item) => ((Stack)item).Count;
                 internal override bool Equipped(object item) => ((Stack)item).Equipped;
@@ -200,7 +200,7 @@ namespace Volund.Testing
                 if (!Owned || ground.Count < 1 || _stacks.Contains(ground)) return false;
                 int cell = FreeCell();
                 var plan = new PickupPlan<Stack>(ground.Count,Search(ground),
-                    s => s.Limit - s.Count,s => _session.Allow(ground.CustomData,s.CustomData,1),
+                    s => s.Limit - s.Count,(s,passedOver) => _session.MayJoin(ground.CustomData,s.CustomData,passedOver),
                     PickupPlan<Stack>.EmptyRoom(_stacks.Count < Capacity && InGrid(cell),1,ground.Limit));
                 if (!plan.Fits) return false;
                 var merged = new List<Stack>();

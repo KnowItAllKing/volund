@@ -214,8 +214,8 @@ namespace Volund
                 B.Stack.Set((D)item, count);
                 if (count == 0) _publish.Remove((D)item);
             }
-            internal override IEnumerable<object> Candidates(object item, RuleAnswer named) =>
-                Search(_bag,(D)item,Matches(_bag,(D)item).ToArray(),CustomFinder()).InOrder(named);
+            internal override IEnumerable<object> Candidates(object item, RuleAnswer answer) =>
+                Search(_bag,(D)item,Matches(_bag,(D)item).ToArray(),CustomFinder()).InOrder(answer);
             internal override int Room(object target) => Space((D)target);
             internal override object PrepareReturn(object template, object freed)
             {
@@ -643,7 +643,8 @@ namespace Volund
                 return PickupPlan<D>.Refused;
             }
             long emptyRoom = PickupPlan<D>.EmptyRoom(ValidCell(bag,cell,null),cells,B.Max.Get(B.Shared.Get(source)));
-            return new PickupPlan<D>(count,search,Space,target => Session.Allow(B.Custom.Get(source),B.Custom.Get(target),1),emptyRoom);
+            return new PickupPlan<D>(count,search,Space,
+                (target,passedOver) => Session.MayJoin(B.Custom.Get(source),B.Custom.Get(target),passedOver),emptyRoom);
         }
         private static void CanAdd(Inventory __instance,D item,int stack,ref bool __result)
         {

@@ -642,6 +642,8 @@ public class GameCallTests : IDisposable
         Assert.Contains(candidates.Body.Instructions, i => i.Operand is MethodReference { Name: "InOrder" });
         Assert.Contains(HitHooks.Closures(items.Methods.Single(m => m.Name == "Search")), m => m.Body.Instructions.Any(i =>
             i.Operand is FieldReference { Name: "Find", DeclaringType.Name: "ItemBindings" }));
+        Assert.Contains(HitHooks.Closures(items.Methods.Single(m => m.Name == "Plan")), m => m.Body.Instructions.Any(i =>
+            i.OpCode == OpCodes.Ldarg_2 && i.Next.Operand is MethodReference { Name: "MayJoin" }));
     }
 
     [Fact]

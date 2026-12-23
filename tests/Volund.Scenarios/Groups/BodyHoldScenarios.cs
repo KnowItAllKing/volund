@@ -46,6 +46,7 @@ namespace Volund.Scenarios.Groups
         {
             Host(r, "rebuild", ctx => Rebuild(ctx, false), 180f);
             Host(r, "expiry", Expiry);
+            Host(r, "pause", Pause);
             Host(r, "save-load", ctx => ReloadHost(ctx, false), 180f);
             Host(r, "sleep", Sleep);
             r.Explicit(Local + "pause-locomotion", PauseGaps, PauseLocomotion);
@@ -362,28 +363,36 @@ namespace Volund.Scenarios.Groups
             ctx.Fail("Cannot assert pause recovery without " + PauseGaps);
         }
 
-        private static bool FindFollowLane(TestContext ctx, out Vector3 start, out Vector3 goal)
+        internal static bool FindFollowLane(TestContext ctx, out Vector3 start, out Vector3 goal)
         {
-            for (int degrees = 0; degrees < 360; degrees += 30)
-            {
-                start = Creatures.Beside(ctx, 16f, degrees);
-                goal = Creatures.Beside(ctx, 25f, degrees);
-                float height = start.y;
-                bool level = true;
-                for (int distance = 17; distance <= 25; distance++)
-                {
-                    float next = distance == 25 ? goal.y : Creatures.Beside(ctx, distance, degrees).y;
-                    if (Mathf.Abs(next - height) > .05f)
-                    {
-                        level = false;
-                        break;
-                    }
-                    height = next;
-                }
-                if (level) return true;
-            }
+            const int bearings = 36, nearest = 8, farthest = 33, metres = 9;
+            const float half = .6f, steepest = .3f, steepestAcross = .5f, aboveWater = .5f;
+            float dry = ZoneSystem.instance.m_waterLevel + aboveWater;
+            float least = float.PositiveInfinity, bearing = 0f;
             start = goal = default;
-            return false;
+            for (int k = 0; k < bearings; k++)
+            {
+                float degrees = 360f / bearings * k;
+                var ground = Enumerable.Range(nearest, farthest - nearest + 1).Select(distance =>
+                {
+                    var at = Creatures.Beside(ctx, distance, degrees);
+                    bool clear = BodiesScenarios.Blocker(at, half, out float height, out float rise) == null;
+                    return clear && rise <= steepestAcross && height >= dry ? new Vector3(at.x, height, at.z) : (Vector3?)null;
+                }).ToArray();
+                for (int first = 0; first + metres < ground.Length; first++)
+                {
+                    float step = Enumerable.Range(first, metres).Max(i => ground[i] is Vector3 here && ground[i + 1] is Vector3 next
+                        ? Mathf.Abs(next.y - here.y) : float.PositiveInfinity);
+                    if (step > steepest || step >= least) continue;
+                    least = step;
+                    bearing = degrees;
+                    start = ground[first].Value;
+                    goal = ground[first + metres].Value;
+                }
+            }
+            if (float.IsInfinity(least)) return false;
+            ctx.Log(FormattableString.Invariant($"lane of {metres} m from {start} to {goal}, bearing {bearing:0}, largest step {least:0.###} m in a metre"));
+            return true;
         }
 
         private static Vector3 Horizontal(Vector3 value) => new Vector3(value.x, 0f, value.z);
@@ -394,7 +403,7 @@ namespace Volund.Scenarios.Groups
             ctx.Log("Pause locomotion ending by " + end);
             if (!FindFollowLane(ctx, out Vector3 start, out Vector3 goal))
             {
-                ctx.Fail("Cannot observe native locomotion without a level follow lane near home");
+                ctx.Fail("Cannot observe native locomotion without a dry, clear and gentle follow lane near home");
                 yield break;
             }
             Character creature = null;
@@ -746,6 +755,47 @@ namespace Volund.Scenarios.Groups
             ctx.Assert(Note(fixture.Data) == null, "raw note absent one frame after the deadline, before Serialize");
             ctx.AssertEqual(Holds.Read(fixture.Key, new List<HoldObservation>()), 0, "no observation after expiry");
             ctx.AssertEqual(OtherByteArrays(fixture.Data), baseline, "no library byte-array field left besides the removed note");
+        }
+
+        private static IEnumerator Pause(TestContext ctx)
+        {
+            const double seconds = 6;
+            const float pausedSeconds = 14f;
+            using var scope = Scope.Open(ctx);
+            yield return Open(ctx, scope);
+            if (ctx.Failed) yield break;
+            var problems = LogCapture.VolundProblems(scope);
+            Fixture fixture = null;
+            yield return Spawn(ctx, found => fixture = found);
+            if (fixture == null) yield break;
+            var trace = Watch(scope, fixture);
+            trace.Request(seconds);
+            yield return Committed(ctx, trace);
+            if (ctx.Failed) yield break;
+            yield return Waits.Until(ctx, () => trace.Writes.Count != 0 && trace.Writes.Last().World - trace.Writes[0].World >= 1, 4,
+                "the hold wrote for a second");
+            if (ctx.Failed) yield break;
+
+            scope.Undo("unpause the game", ValheimGame.Unpause);
+            ValheimGame.Pause();
+            yield return Waits.Until(ctx, () => ValheimGame.IsPaused() && Time.timeScale == 0f, 5, "the game is paused");
+            if (ctx.Failed) yield break;
+            int writes = trace.Writes.Count;
+            double? world = Observe.WorldTime;
+            ctx.Assert(world < trace.Deadline && !trace.Finished, "the pause began before the deadline, with the hold alive");
+            yield return Waits.Never(ctx, () => !ValheimGame.IsPaused() || trace.Outcomes.Count != 1 || trace.Writes.Count != writes ||
+                Observe.WorldTime != world, pausedSeconds, "no ending, no write and no world time while the game is paused");
+            ctx.Log($"after the pause: {trace.Outcomes.Count} outcomes, {trace.Writes.Count - writes} new writes, world time {world:R} then {Observe.WorldTime:R}");
+            if (ctx.Failed) yield break;
+
+            ValheimGame.Unpause();
+            yield return Waits.Until(ctx, () => trace.Writes.Count > writes, 2, "the hold writes again after the pause");
+            yield return Waits.Until(ctx, () => trace.Finished, (float)seconds + 2, "the hold ended after the pause");
+            if (ctx.Failed) yield break;
+            yield return Waits.Never(ctx, () => trace.Outcomes.Count != 2, 3, "no outcome after the ending");
+            EndedAtDeadline(ctx, trace);
+            LastWrite(ctx, trace, trace.Deadline);
+            ctx.AssertEqual(string.Join(" | ", problems.Lines), "", "Volund warnings and errors");
         }
 
         private static readonly Source OutageSource = new Source("volund.test", "hold-outage");

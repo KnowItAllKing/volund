@@ -157,4 +157,151 @@ public partial class BodyHoldTests
         Assert.InRange(s.Kit.Elapsed - committed, 13.8, 14.2);
         Assert.Equal((1, 0), (s.Debits, s.Refunds));
     }
+
+    private const string DeadlineReached = "Deadline reached", NoEndHeard = "No ending heard from the server";
+
+    private static void RunPaused(NetKit kit, double seconds, Func<bool> until = null)
+    {
+        const float frame = .02f;
+        for (double end = kit.Elapsed + seconds; kit.Elapsed < end && until?.Invoke() != true;)
+        {
+            kit.Step(frame);
+            kit.JumpWorldTime(-frame);
+        }
+    }
+
+    private static double LastAnswer(Setup s) => s.Kit.Trace.Last(e =>
+        e.Kind == "receive" && e.To == s.Payer.Peer && Message(e)?.Op == HoldOp.Committed).Time;
+
+    private static void OnlyCommitted(Setup s) => Assert.Equal(HoldOutcomeKind.Committed, Assert.Single(s.Outcomes));
+
+    private static void EndedOnce(Setup s, string reason)
+    {
+        s.Kit.RunUntil(() => false, 3);
+        Assert.Equal(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended }, s.Outcomes);
+        Assert.Equal(reason, s.Results[1].Reason);
+        Assert.Equal((1, 0), (s.Debits, s.Refunds));
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(false, 9.9)]
+    [InlineData(true, 1)]
+    [InlineData(true, 9.9)]
+    public void ATicketOfAPausedWorldWaitsForItsServersEnding(bool payerIsServer, double pausedAfter)
+    {
+        var kit = new NetKit(payerIsServer ? 0 : 2);
+        var server = kit.Server.Holds.Register(Source, new Rules());
+        var clients = kit.Clients.Select(c => c.Holds.Register(Source, new Rules())).ToArray();
+        var scope = payerIsServer ? server : clients[1];
+        var body = kit.Spawn("body", default, payerIsServer ? kit.Server : kit.Clients[0]);
+        Assert.True(kit.RunUntilServerHas(body));
+        Assert.True(kit.RunUntil(() => kit.Server.Ready.Count == kit.Clients.Count, 2));
+        var reports = new List<HoldEnding>();
+        server.OperationEnded += reports.Add;
+        var outcomes = new List<HoldOutcome>();
+        int debits = 0, refunds = 0;
+        scope.Request(body.Key, new byte[] { 1 }, 10, () => { debits++; return true; }, _ => refunds++, outcomes.Add);
+        Assert.True(kit.RunUntil(() => outcomes.Count == 1, 3));
+        double deadline = outcomes[0].Deadline;
+        Assert.True(kit.RunUntil(() => kit.WorldTime >= deadline - 10 + pausedAfter, 10));
+
+        RunPaused(kit, 15);
+        Assert.Empty(reports);
+        Assert.Equal(HoldOutcomeKind.Committed, Assert.Single(outcomes).Kind);
+
+        Assert.True(kit.RunUntil(() => reports.Count == 1 || outcomes.Count == 2, 10));
+        Assert.Single(reports);
+        kit.RunUntil(() => false, 5);
+        Assert.Equal(new[] { HoldOutcomeKind.Committed, HoldOutcomeKind.Ended }, outcomes.Select(o => o.Kind));
+        Assert.Equal((deadline, DeadlineReached), (outcomes[1].Deadline, outcomes[1].Reason));
+        Assert.Equal((1, 0), (debits, refunds));
+    }
+
+    [Fact]
+    public void AFrozenProcessHearsTheAnswerOnItsWayBeforeItEndsATicket()
+    {
+        var s = new Setup();
+        s.Kit.Link(s.Payer, s.Kit.Server).Delay = s.Kit.Link(s.Kit.Server, s.Payer).Delay = .05;
+        s.Start();
+        int Questions() => s.Kit.Trace.Count(e => e.Kind == "send" && e.From == s.Payer.Peer && Message(e)?.Op == HoldOp.Query);
+        int asked = Questions();
+        Assert.True(s.Kit.RunUntil(() => Questions() > asked, 2));
+        s.Kit.Elapsed += 15;
+        s.Kit.RunUntil(() => false, 3);
+        OnlyCommitted(s);
+        Assert.True(s.Kit.RunUntil(() => s.Outcomes.Count == 2, 8));
+        EndedOnce(s, DeadlineReached);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AServerThatFallsSilentAroundAPauseStillEndsTheTicket(bool duringThePause)
+    {
+        var s = new Setup();
+        s.Start();
+        RunPaused(s.Kit, 15);
+        if (!duringThePause) s.Kit.RunUntil(() => false, 2);
+        OnlyCommitted(s);
+        double heard = LastAnswer(s);
+        s.Kit.Link(s.Kit.Server, s.Payer).Disconnected = true;
+        if (duringThePause) RunPaused(s.Kit, 6, () => s.Outcomes.Count == 2);
+        else s.Kit.RunUntil(() => s.Outcomes.Count == 2, 6);
+        Assert.InRange(s.Kit.Elapsed - heard, 3.9, 4.2);
+        EndedOnce(s, NoEndHeard);
+    }
+
+    [Fact]
+    public void AReleaseThatIsNeverAnsweredStillEndsTheTicket()
+    {
+        var s = new Setup();
+        var ticket = s.Start();
+        double committed = s.Kit.Elapsed;
+        s.Kit.Link(s.Kit.Server, s.Payer).Disconnected = true;
+        Assert.True(s.PayerScope.Release(ticket.Id));
+        Assert.True(s.Kit.RunUntil(() => s.Outcomes.Count == 2, 20));
+        Assert.InRange(s.Kit.Elapsed - committed, 13.8, 14.2);
+        EndedOnce(s, NoEndHeard);
+    }
+
+    [Theory]
+    [InlineData(5, 12)]
+    [InlineData(15, 15)]
+    public void AConnectionLostAfterAPauseEndsTheTicketAtItsFirstBound(double paused, double endsAfter)
+    {
+        var s = new Setup();
+        s.Start();
+        double committed = s.Kit.Elapsed;
+        RunPaused(s.Kit, paused);
+        OnlyCommitted(s);
+        s.Kit.Disconnect(s.Payer);
+        Assert.True(s.Kit.RunUntil(() => s.Outcomes.Count == 2, 10));
+        Assert.InRange(s.Kit.Elapsed - committed, endsAfter - .2, endsAfter + .2);
+        EndedOnce(s, "Server connection ended");
+    }
+
+    [Fact]
+    public void QuestionsFromBeforeALostConnectionDoNotCount()
+    {
+        var s = new Setup();
+        s.Start();
+        double committed = s.Kit.Elapsed;
+        var toPayer = s.Kit.Link(s.Kit.Server, s.Payer);
+        RunPaused(s.Kit, 5);
+        toPayer.Disconnected = true;
+        RunPaused(s.Kit, 4);
+        s.Kit.Disconnect(s.Payer);
+        RunPaused(s.Kit, 2.5);
+        toPayer.Disconnected = false;
+        s.Kit.Connect(s.Payer);
+        RunPaused(s.Kit, 1, () => s.Payer.Ready.Count > 0);
+        Assert.NotEmpty(s.Payer.Ready);
+        double rejoined = s.Kit.Elapsed;
+        Assert.True(rejoined - committed < 11.8);
+        toPayer.Disconnected = true;
+        RunPaused(s.Kit, 6, () => s.Outcomes.Count == 2);
+        Assert.InRange(s.Kit.Elapsed - rejoined, 2.9, 3.2);
+        EndedOnce(s, NoEndHeard);
+    }
 }

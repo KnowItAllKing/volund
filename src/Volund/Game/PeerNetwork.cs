@@ -19,14 +19,16 @@ namespace Volund
         public static bool IsServer => Game.PeerNetwork.Instance.Available && Game.PeerNetwork.Instance.Protocol.IsServer;
         /// <summary>Local session ID, or zero outside a world or while the peer channel is unavailable.</summary>
         public static long Local => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Local : 0;
-        /// <summary>Direct connections that announced the matching channel protocol. Empty while the peer channel is unavailable.</summary>
+        /// <summary>Direct connections that announced the matching channel protocol. One whose socket has closed stays listed until
+        /// <see cref="Left"/>. Empty while the peer channel is unavailable.</summary>
         public static IReadOnlyList<long> Ready => Game.PeerNetwork.Instance.Available ? Game.PeerNetwork.Instance.Protocol.Ready : Array.Empty<long>();
         /// <summary>True when this machine may send to <paramref name="peer"/> now, with its current connection: itself (on a
         /// client, once its server connection is ready); a direct connection that announced the matching protocol; on a
         /// client, another client only once the server has told this client that client joined, a round trip after both are
         /// ready on the server. A send to that client before then returns <see cref="SendResult.NoPeerSupport"/>, or
-        /// <see cref="SendResult.NotConnected"/> while this client has no server connection. False, with a default
-        /// connection, when the peer channel is unavailable.</summary>
+        /// <see cref="SendResult.NotConnected"/> while this client has no server connection. A connection whose socket has
+        /// closed answers true until <see cref="Left"/>, but a send to it returns <see cref="SendResult.NotConnected"/>.
+        /// False, with a default connection, when the peer channel is unavailable.</summary>
         public static bool TryConnection(long peer, out PeerConnection connection)
         {
             connection = default;
@@ -34,14 +36,16 @@ namespace Volund
         }
         /// <summary>A connection became available for channels: a direct connection, or on a client another client the
         /// server announced. Delivered during Volund Update, so the connection may have left already; a send on it then
-        /// returns <see cref="SendResult.NotConnected"/>.</summary>
+        /// returns <see cref="SendResult.NotConnected"/>. When the peer ID of a live connection changes, the new ID joins
+        /// a second after the old one left.</summary>
         public static event Action<PeerConnection> Joined
         {
             add => Game.PeerNetwork.Instance.Protocol.Listen(true, value, true);
             remove => Game.PeerNetwork.Instance.Protocol.Listen(true, value, false);
         }
-        /// <summary>A matching connection left, including another client the server reported gone. Delivered during Volund
-        /// Update.</summary>
+        /// <summary>A matching connection left, including another client the server reported gone, or its peer ID changed.
+        /// Delivered during Volund Update. A connection whose socket has closed leaves once the game has removed it; until
+        /// then sends to it return <see cref="SendResult.NotConnected"/>.</summary>
         public static event Action<PeerConnection> Left
         {
             add => Game.PeerNetwork.Instance.Protocol.Listen(false, value, true);
@@ -73,7 +77,8 @@ namespace Volund
         /// client's own counts.</summary>
         public static PeerChannelCounters Counters => Game.PeerNetwork.Instance.Protocol.Counters;
         /// <summary>Look up the socket identity and client reports for a live remote connection on the server. False on a
-        /// client, for this machine's own ID, and until the game has finished the connection's handshake.</summary>
+        /// client, for this machine's own ID, until the game has finished the connection's handshake, and once the
+        /// connection's socket has closed, even before <see cref="Left"/>.</summary>
         public static bool TryIdentify(long peer, out PeerIdentity who)
         {
             PeerIdentity value = default;
@@ -82,7 +87,8 @@ namespace Volund
             who = value;
             return found;
         }
-        /// <summary>Read identity only while this observed server-side connection still owns its route.</summary>
+        /// <summary>Read identity only while this observed server-side connection still owns its route and its socket is
+        /// open.</summary>
         public static bool TryIdentify(PeerConnection connection, out PeerIdentity who)
         {
             who = default;
@@ -90,7 +96,8 @@ namespace Volund
             return network.Protocol.IsCurrent(connection) && network.HasRoute(connection.Peer) && TryIdentify(connection.Peer, out who);
         }
         /// <summary>Use the game's admin check. On backends that take the list ID from the client, this answer has the same assurance as the game's own admin system.
-        /// While the <c>admin-list-guard</c> service is unavailable, remote answers are false. This machine's own ID
+        /// While the <c>admin-list-guard</c> service is unavailable, remote answers are false. A connection whose socket
+        /// has closed answers false. This machine's own ID
         /// answers true only on a server with a local player. Use a Volund ID from <see cref="ChannelMessage.Sender"/>
         /// or <see cref="PeerConnection"/>. Never pass a routed call's sender because the game forwards it unchecked.
         /// The <see cref="IsAdmin(PeerConnection)"/> overload is safe against peer ID reuse.</summary>
@@ -101,7 +108,8 @@ namespace Volund
         public static bool IsAdmin(PeerConnection connection) => Game.PeerNetwork.Instance.IsAdmin(connection);
         /// <summary>Ask the server whether this machine is an admin. The callback runs on a later Volund update with the
         /// answer, or with null when none came within five real seconds, the session changed or Volund shut down. On the
-        /// server the answer is true. <paramref name="answered"/> must not be null.</summary>
+        /// server the answer is true. <paramref name="answered"/> must not be null. Throws
+        /// <see cref="ServiceUnavailableException"/> while the peer channel is unusable.</summary>
         public static void AskAdmin(Action<bool?> answered)
         {
             Api.Require(ServiceNames.PeerChannel);
@@ -119,7 +127,8 @@ namespace Volund
     public static class Channels
     {
         /// <summary>Open one channel for this source. The channel is named by the source's GUID and name; priority is
-        /// ignored. Throws <see cref="System.ArgumentException"/> when that name is already open or too long for the
+        /// ignored. Throws <see cref="ServiceUnavailableException"/> while the peer channel is unusable,
+        /// <see cref="System.ArgumentException"/> when that name is already open or too long for the
         /// 512-byte channel key, and <see cref="System.ArgumentOutOfRangeException"/> when <paramref name="maxBytes"/> is
         /// outside 0 to 8,192. Opened inside a Volund callback, it receives from when the callback returns. Dispose before
         /// reusing its name.</summary>
@@ -129,10 +138,11 @@ namespace Volund
             return Game.PeerNetwork.Instance.Protocol.Open(owner, maxBytes, received);
         }
         /// <summary>Open one channel for this source with optional kept-send settings. The channel is named by the source's
-        /// GUID and name; priority is ignored. Throws <see cref="System.ArgumentException"/> when that name is already open
-        /// or too long for the 512-byte channel key, and <see cref="System.ArgumentOutOfRangeException"/> when
-        /// <paramref name="maxBytes"/> is outside 0 to 8,192. Opened inside a Volund callback, it receives from when the
-        /// callback returns. Dispose before reusing its name.</summary>
+        /// GUID and name; priority is ignored. Throws <see cref="ServiceUnavailableException"/> while the peer channel is
+        /// unusable, <see cref="System.ArgumentException"/> when that name is already open or too long for the 512-byte
+        /// channel key, and <see cref="System.ArgumentOutOfRangeException"/> when <paramref name="maxBytes"/> is outside 0 to
+        /// 8,192. Opened inside a Volund callback, it receives from when the callback returns. Dispose before reusing its
+        /// name.</summary>
         public static Channel Open(Source owner, int maxBytes, Action<ChannelMessage> received, ChannelOptions options)
         {
             Api.Require(ServiceNames.PeerChannel);
@@ -178,6 +188,7 @@ namespace Volund.Game
         private readonly GameMethod<Func<ZNet, bool>> server = Bind.Method<Func<ZNet, bool>>(D.Server);
         private readonly GameMethod<Func<ZNet, List<ZNetPeer>>> peers = Bind.Method<Func<ZNet, List<ZNetPeer>>>(BodyDependencies.Peers);
         private readonly GameMethod<Func<ZNetPeer, bool>> ready = Bind.Method<Func<ZNetPeer, bool>>(D.Ready);
+        private readonly GameMethod<Func<ZRpc, bool>> open = Bind.Method<Func<ZRpc, bool>>(D.RpcConnected);
         private readonly GameField<ZNetPeer, ZRpc> rpc = Bind.Field<ZNetPeer, ZRpc>(BodyDependencies.Connection);
         private readonly GameField<ZNetPeer, long> id = Bind.Field<ZNetPeer, long>(BodyDependencies.PeerId);
         private readonly GameStaticField<Player> localPlayer = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
@@ -205,7 +216,7 @@ namespace Volund.Game
         private PeerNetwork()
         {
             Protocol = new PeerProtocol(this, Callbacks.Guard);
-            connected = new PeerTable<ZNetPeer, ZRpc>(p => ready.Call(p), p => id.Get(p), p => rpc.Get(p), Link);
+            connected = new PeerTable<ZNetPeer, ZRpc>(p => ready.Call(p), c => open.Call(c), p => id.Get(p), p => rpc.Get(p), Link);
         }
         public double Now => clock.Elapsed.TotalSeconds;
         public bool Available => ReferenceEquals(this, Instance) && Api.IsUsable(ServiceNames.PeerChannel);
@@ -279,7 +290,7 @@ namespace Volund.Game
         {
             return ServiceGate.Run(ServiceNames.PeerChannel, "sending frame", () =>
             {
-                if (world == null || !ReferenceEquals(net.Get(), world) || !connected.TryGet(peer, out var connection) ||
+                if (world == null || !ReferenceEquals(net.Get(), world) || !connected.TryGetOpen(peer, out var connection) ||
                     !ReferenceEquals(BodyPeers.Route(world, peer), connection)) return false;
                 invoke.Call(connection, Rpc, new object[] { package(frame) });
                 return true;
@@ -302,7 +313,7 @@ namespace Volund.Game
             {
                 var current = net.Get();
                 return current != null && server.Call(current)
-                    ? peers.Call(current).Where(p => ready.Call(p)).Select(Identify).ToArray()
+                    ? peers.Call(current).Where(p => connected.IsReadyAndOpen(p)).Select(Identify).ToArray()
                     : null;
             }, null);
 
@@ -320,11 +331,11 @@ namespace Volund.Game
         private bool InServerWorld => Protocol.IsServer && world != null && ReferenceEquals(net.Get(), world);
 
         private ZNetPeer FindReady(long number) => InServerWorld
-            ? peers.Call(world).Find(candidate => id.Get(candidate) == number && ready.Call(candidate))
+            ? peers.Call(world).Find(candidate => id.Get(candidate) == number && connected.IsReadyAndOpen(candidate))
             : null;
 
         internal bool HasRoute(long number) => ServiceGate.Run(ServiceNames.PeerChannel, "checking connection generation", () =>
-            world != null && connected.TryGet(number, out var actual) && ReferenceEquals(BodyPeers.Route(world, number), actual), false);
+            world != null && connected.TryGetOpen(number, out var actual) && ReferenceEquals(BodyPeers.Route(world, number), actual), false);
 
         public int QueuedBytes(long peer) => ServiceGate.Run(ServiceNames.PeerChannel, "checking outbound socket queue", () =>
         {

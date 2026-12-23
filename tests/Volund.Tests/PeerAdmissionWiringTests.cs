@@ -93,6 +93,32 @@ public class PeerAdmissionWiringTests
         Assert.True(storeAt < peersAt && peersAt < reconcileAt, "the server number must be stored before the peer loop");
     }
 
+    [Fact]
+    public void OnlyTheFrameHandlerReadsTheConnectionTableWithoutAskingTheSocket()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var network = dll.GetType("Volund.Game.PeerNetwork");
+        var code = network.Methods.Concat(network.NestedTypes.SelectMany(t => t.Methods)).Where(m => m.HasBody)
+            .SelectMany(m => m.Body.Instructions.Select(i => (Method: Source(m), Text: Describe(i)))).ToList();
+        string[] Methods(string text) => code.Where(c => c.Text == text).Select(c => c.Method).Distinct().Order().ToArray();
+
+        Assert.Equal(new[] { "HasRoute", "Transmit" }, Methods("callvirt PeerTable`2::TryGetOpen"));
+        Assert.Equal(new[] { "ConnectedCharacters", "FindReady" }, Methods("callvirt PeerTable`2::IsReadyAndOpen"));
+        Assert.Equal(new[] { "Link" }, Methods("callvirt PeerTable`2::TryGet"));
+        Assert.Equal(new[] { ".ctor" }, Methods("ldfld PeerNetwork.ready"));
+        Assert.Equal(new[] { ".ctor" }, Methods("ldfld PeerNetwork.open"));
+        Assert.Equal(new[] { ".ctor" }, Methods("ldsfld NetDependencies.RpcConnected"));
+        Assert.DoesNotContain(code, c => c.Text.EndsWith("::IsConnected") || c.Text.EndsWith("::IsReady"));
+        Assert.Equal(new[] { ".ctor", "HasRoute", "Link", "Tick", "Transmit", "ConnectedCharacters", "FindReady" }.Order(),
+            code.Where(c => c.Text.EndsWith("ld PeerNetwork.connected")).Select(c => c.Method).Distinct().Order());
+    }
+
+    private static string Source(MethodDefinition method)
+    {
+        int end = method.Name.StartsWith('<') ? method.Name.IndexOf('>') : -1;
+        return end > 1 ? method.Name[1..end] : method.Name;
+    }
+
     private static int LocalIndex(Instruction i) => i.OpCode.Code switch
     {
         Code.Stloc_0 or Code.Ldloc_0 => 0,

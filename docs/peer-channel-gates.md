@@ -41,7 +41,7 @@ Rules for every run:
    - The client's `ToServer(bytes)` returns `Sent`. The server sees `Sender` equal to the client's ID, `Connection` equal to the handle from the server's `Joined`, and `FromServer == false`.
    - The server's `ToPeer(clientId, bytes)` returns `Sent`. The client sees `Sender` equal to the server's peer ID and `FromServer == true`.
    - The server's `ToAll(bytes, out var destinations)` returns `Sent`, with one entry: the client's ID mapped to `Sent`. On the client, `ToAll` returns `Unavailable`.
-   - A frame larger than 8,128 bytes cannot pass the server. A frame is the payload plus the channel key plus 11 bytes, and 8 more for a relay. The client's self-relay of such a frame is refused on the client with `TooLarge`, because the server could never forward it, and `peerRelayDrops` does not change. The server's direct `ToPeer` of the same payload returns `RateLimited`.
+   - A frame larger than 8,128 bytes cannot pass the server. A frame is the payload plus the channel key plus 11 bytes, and 8 more for a relay. The client's self-relay of such a frame is refused on the client with `TooLarge`, because the server could never forward it, and `peerRelayDrops` does not change. The server's direct `ToPeer` of the same payload returns `TooLarge`, and its `ToAll` returns `TooLarge` with no destinations.
    - The client sends 250 one-byte frames to the server in one frame. The server's handler receives at most 200 of them in any trailing second, and `peerRateDrops` rises by the number not delivered.
    - With a channel key under 100 bytes, the client sends ten 8,000-byte payloads to the server in one frame. The server admits at most 65,536 bytes in any trailing second, so eight arrive and `peerRateDrops` rises by two.
    - Two seconds later, the client sends 150 one-byte self-relays in one frame. At most 100 come back in any trailing second, and `peerRelayDrops` rises by the rest.
@@ -68,14 +68,22 @@ Rules for every run:
    - After `Left`, the server's handler never receives a message whose `Connection` equals the old handle. Every message after the rejoin carries the new handle.
    - If the client rejoins under the same peer ID, the numeric `ToPeer(clientId, bytes)` reaches the new connection while the old handle still returns `NotConnected`.
 
-7. **`server.channel.queue-yield`**
+7. **`server.channel.closed-socket`**
+   - The client is on the server's admin list. It arms a job on the server, which runs one second later from the server's own every-frame step, outside any Volund callback. The job first waits up to 10 s for the server's queue to the client to fall below 2,048 bytes. The whole job is one call, so no game update runs in between.
+   - Control, with the socket open: `Peers.TryIdentify` returns true with a platform account, `Peers.IsAdmin` returns true, a plain `ToPeer` returns `Sent` or `Queued`, and a first grant by connection in a control scope returns `Applied`.
+   - The server then closes the client's socket with `m_rpc.GetSocket().Close()`. The row asserts that the game still lists the peer, that the peer's RPC is not connected, and that `Left` has not fired. It logs the closed socket's host name.
+   - `Peers.TryIdentify` by handle and by number, and `Peers.IsAdmin`, return false. A plain and a kept `ToPeer` return `NotConnected`. In a second scope, a first grant by connection and one by subject return `Refused`, neither callback runs and there is no record.
+   - The client rejoins and reads the result. `Left` fired once for the old handle. `OnSent` and `OnDropped` never ran.
+   - A first grant by the new connection in the second scope returns `Applied`, and the client's `RequestOwn` returns its bytes at revision 1.
+
+8. **`server.channel.queue-yield`**
    - A test-only server plugin calls `ToPeer(clientId, payload)` with 4,096-byte payloads every frame for 30 s. Before each call it reads the socket queue with `GetSendQueueSize()`.
      - Each call that returns `Sent` was made while the queue plus the frame was at most 8,128 bytes. Each call that would pass 8,128 bytes returns `RateLimited`.
      - Record the world-sync bytes sent to that client per second with and without the flood. World sync keeps sending in every round during the flood, and a creature moving near the client keeps updating on the client.
    - The client then runs into a dense area. While world sync fills the queue, the plugin's sends return `RateLimited`, and they return `Sent` again once the queue drains. Self-relays sent by the client during that time are dropped and counted in `peerRelayDrops`.
    - A server handler throws on every message while the client sends 20 messages a second for 10 s. The server log has at most 11 handler warnings for that channel, at most one per second. `peerWarningsSuppressed` rises by 200 minus the number of warnings logged.
 
-8. **`server.channel.join-queue`**
+9. **`server.channel.join-queue`**
    - Needs the test tool's read-only server query `send_queue`: a per-frame sample of each peer's send-queue size since its join. Until the tool has it, the scenario is registered explicit-only with the missing part "send_queue query".
    - The client rejoins, so world sync fills its queue on the server. From its spawn, it asks the server for a direct 64-byte `ToPeer` every 0.1 s until one returns `Sent`.
    - Record the time from the spawn to that first `Sent` frame and to its arrival on the client, and how many attempts returned `RateLimited` first.
@@ -91,11 +99,19 @@ Rules for every run:
      - on the server, no line saying `net.object-sync` was switched off after a fault, and `net.object-sync` ok in the self-check report.
    - The row measures and asserts only that the data came. Compare it with the off-game kit's model of the game (`NetKit`'s default refill mode) at 153,600 B/s, a 0.1 s round trip and 50 fps. In the model, 70% of frames during a sync have no room for a 200-byte frame, the longest stretch without room is 0.16 s, and a reply waits at most 0.26 s. A trace with no gaps during the sync means the kit's model is kinder than the game.
 
+10. **`server.peers.identity-changed`**
+   - The server subscribes to `Peers.IdentityChanged` and, at that moment, reads the client's identity. If the server already knows it, the reading gives the client's player ID and character. If not, an event for this connection comes within 10 s.
+   - The client's player dies, and the row holds the respawn. Within 10 s the server reads player ID 0 for the connection. The respawn is then let go, and within 15 s the server reads the same player ID with the new character.
+   - Every event names this connection.
+   - An identity known at the subscription raises no event of its own: the first event is the one with ID 0. Otherwise every event before the death carries the player's ID, and there is at least one.
+   - No event comes between the death and the first one with ID 0, which comes within 12 s of the death. Record how many events carry ID 0.
+   - After them comes one event with the player's ID and the new character. It is the last one, and no other event names that character.
+
 ## Two clients
 
 These need a second account and cannot run today.
 
-9. **`pair.channel.relay`**
+11. **`pair.channel.relay`**
    - Clients A and B both join.
    - When A joins, B's `Joined` fires once for A, and A's fires once for B.
    - A's `ToPeer(B, bytes)` returns `Sent`. On B, `Sender == A`, `FromServer == false`, `Connection` equals the handle B received from `Joined` for A, and the payload is equal byte for byte.
@@ -114,6 +130,8 @@ These need a second account and cannot run today.
 | `server.channel.admin` | one client on a dedicated server | yes |
 | `server.channel.vanilla-peer` | one client on a dedicated server | yes |
 | `server.channel.relog` | one client on a dedicated server | no |
+| `server.channel.closed-socket` | one client on a dedicated server | yes |
 | `server.channel.queue-yield` | one client on a dedicated server | no |
 | `server.channel.join-queue` | one client on a dedicated server | no |
+| `server.peers.identity-changed` | one client on a dedicated server | no |
 | `pair.channel.relay` | two clients | no |

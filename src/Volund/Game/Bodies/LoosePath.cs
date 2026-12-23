@@ -104,19 +104,22 @@ namespace Volund.Game
             private Collider _support;
             private float _readyUntil;
             private bool _singleZone, _singleReady;
-            public void Prepare(N start, N end, float margin, float depth)
+            public void Prepare(N start, N end, float margin, float depth) => Gather(new CorridorGather(start, end, margin, depth));
+
+            private void Gather(CorridorGather gather)
             {
-                _gathered = new CorridorGather(start, end, margin, depth);
-                var a = Unity(start);
-                var b = Unity(end);
+                _gathered = gather;
+                float margin = gather.Margin, depth = gather.Depth;
+                var a = Unity(gather.Start);
+                var b = Unity(gather.End);
                 _region = new Bounds(a, Vector3.zero);
                 _region.Encapsulate(b);
                 _region.Encapsulate(a + Vector3.down * depth);
                 _region.Encapsulate(b + Vector3.down * depth);
                 _region.Expand(2 * margin);
                 ++_overlaps;
-                _count = B.Nearby.Call(a - Vector3.up * (depth / 2), b - Vector3.up * (depth / 2),
-                    margin + depth / 2, _candidates, CorridorMask | (_supportLayers & ~Terrain), QueryTriggerInteraction.Collide);
+                _count = B.Nearby.Call(Unity(gather.AxisStart), Unity(gather.AxisEnd), gather.Radius, _candidates,
+                    CorridorMask | (_supportLayers & ~Terrain), QueryTriggerInteraction.Collide);
                 _hasStatic = false;
                 for (int i = 0; i < _count; ++i)
                 {
@@ -217,7 +220,7 @@ namespace Volund.Game
             private bool Surface(N p, float depth, out RaycastHit hit)
             {
                 ++_rays;
-                int count = B.Ground.Call(Unity(p) + Vector3.up * .04f, Vector3.down, _hits, depth + .04f,
+                int count = B.Ground.Call(Unity(p) + Vector3.up * CorridorGather.RayLift, Vector3.down, _hits, depth + CorridorGather.RayLift,
                     _supportLayers & ~(Water | Characters), QueryTriggerInteraction.Ignore);
                 hit = default;
                 if (count == _hits.Length) return false;
@@ -243,15 +246,15 @@ namespace Volund.Game
                     var min = info.Bounds.min;
                     var max = info.Bounds.max;
                     if (point.X >= min.x && point.X <= max.x && point.Z >= min.z && point.Z <= max.z &&
-                        point.Y + .04f >= min.y && point.Y - depth <= max.y) return true;
+                        point.Y + CorridorGather.RayLift >= min.y && point.Y - depth <= max.y) return true;
                 }
                 return false;
             }
 
             public bool DrySupport(N p, float depth, out float height)
             {
-                if (_prepared && _count < _candidates.Length && !HasStaticAt(p, depth) && _map != null && _terrain != null &&
-                    _terrain.enabled && _terrain.gameObject.activeInHierarchy && _terrain.sharedMesh != null)
+                if (_prepared && _count < _candidates.Length && _gathered.CoversRay(p, depth) && !HasStaticAt(p, depth) &&
+                    _map != null && _terrain != null && _terrain.enabled && _terrain.gameObject.activeInHierarchy && _terrain.sharedMesh != null)
                 {
                     var local = Unity(p) - _terrain.transform.position;
                     float x = local.x / _mapScale + _mapWidth * .5f, z = local.z / _mapScale + _mapWidth * .5f;
@@ -265,7 +268,7 @@ namespace Volund.Game
                             (1 - x - z) * B.Vertex.Call(_map, ix, iz) + x * east + z * north :
                             (x + z - 1) * B.Vertex.Call(_map, ix + 1, iz + 1) + (1 - z) * east + (1 - x) * north;
                         height = h + _terrain.transform.position.y;
-                        bool reachable = height <= p.Y + .04f && height >= p.Y - depth;
+                        bool reachable = height <= p.Y + CorridorGather.RayLift && height >= p.Y - depth;
                         if (!reachable && _trace != null) Trace(BodyObstacle.Drop, "terrain height", _terrain, TraceDistance(p));
                         return reachable;
                     }
@@ -316,6 +319,7 @@ namespace Volund.Game
                         high = Mathf.Max(high, h);
                     }
                 if (!(low >= strip.max.y - depth && high <= strip.min.y + .04f && high - low <= .5f * _mapScale)) return false;
+                if (!_gathered.CoversStrip(start, end, radius, low)) return false;
                 strip.Encapsulate(new Vector3(strip.center.x, low, strip.center.z));
                 for (int i = 0; i < _count; ++i)
                 {
@@ -329,7 +333,7 @@ namespace Volund.Game
             public float LiquidLevel(N p)
             {
                 var at = Unity(p);
-                if (_prepared && _count < _candidates.Length && _region.Contains(at))
+                if (_prepared && _count < _candidates.Length && _gathered.Covers(p, 0))
                 {
                     float level = -10000;
                     for (int i = 0; i < _count; ++i)
@@ -357,10 +361,10 @@ namespace Volund.Game
             private BodyObstacle Clearance(N p, N landing, float footprint, float clearance, BodyDeparture departure, bool includeSolids)
             {
                 float radius = footprint + clearance;
-                if (!_prepared || !_region.Contains(Unity(p)) || !_region.Contains(Unity(landing)))
-                    Prepare(p, landing, radius, 0);
-                else if (_gathered.TryWiden(radius, out var wider))
-                    Prepare(wider.Start, wider.End, wider.Margin, wider.Depth);
+                var alone = CorridorGather.Alone(p, landing, radius);
+                if (!_prepared) Gather(alone);
+                else if (_gathered.MustGather(p, landing, radius, out var next)) Gather(next);
+                if (_count == _candidates.Length && !_gathered.Is(alone)) Gather(alone);
                 if (_count == _candidates.Length)
                 {
                     if (_trace != null) Trace(BodyObstacle.Solid, "clearance buffer full", null, TraceDistance(p));

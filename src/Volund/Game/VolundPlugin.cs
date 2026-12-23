@@ -139,6 +139,7 @@ namespace Volund.Game
         {
             _check?.FlushPendingWrite();
             _check?.WriteStatusChanges();
+            GameCalls.Warnings.WriteDue();
             if (!ServiceGate.TryRun(ServiceNames.PeerChannel, "updating peer connections", () => PeerNetwork.Instance.Tick()))
             {
                 PeerNetwork.Instance.Protocol.ExpireQueries();

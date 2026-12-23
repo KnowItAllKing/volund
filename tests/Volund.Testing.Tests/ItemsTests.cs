@@ -119,6 +119,44 @@ namespace Volund.Testing.Tests
             Assert.Equal(src.CustomData,restored.CustomData);
         }
 
+        [Fact]
+        public void AnUnregisteredRecordStaysOnItsItem()
+        {
+            const string key = "volund.item/absent/charge";
+            var roomy = kit.Bag(4);
+            var stack = roomy.Add(3);
+            stack.CustomData[key] = "1:lit";
+            var part = roomy.Split(stack,1);
+            Assert.Equal("1:lit",part.CustomData[key]);
+            Assert.False(roomy.Merge(part,roomy.Add(1)));
+            Assert.True(roomy.Merge(part,stack));
+            var chest = kit.Bag(1);
+            Assert.True(roomy.Transfer(stack,chest));
+            chest.Load(chest.Save());
+            Assert.Equal(3,chest.Stacks[0].Count);
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source("absent","charge"),1,out var charge));
+            Assert.Equal(ItemResult.Ok,chest.Capture(charge,chest.Stacks[0],out var kept));
+            Assert.Equal("lit",kept.Value);
+        }
+
+        [Fact]
+        public void AnUpgradeKeepsAnUnregisteredRecordWithoutItsCompanionKeys()
+        {
+            const string key = "volund.item/absent/charge", companion = "absent.companion";
+            var forge = kit.Bag(1);
+            var stack = forge.Add(1);
+            stack.CustomData[key] = "1:lit";
+            stack.CustomData[companion] = "blue";
+            var saved = forge.Save();
+            Assert.True(forge.Upgrade(stack));
+            Assert.Equal(new Dictionary<string,string> { [key] = "1:lit" },forge.Stacks[0].CustomData);
+
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source("absent","charge"),1,out _,ownedKeys:new[]{companion}));
+            forge.Load(saved);
+            Assert.True(forge.Upgrade(forge.Stacks[0]));
+            Assert.Equal(new Dictionary<string,string> { [key] = "1:lit", [companion] = "blue" },forge.Stacks[0].CustomData);
+        }
+
         [Theory]
         [InlineData("move", ItemResult.Stale)]
         [InlineData("metadata", ItemResult.Stale)]
@@ -267,6 +305,226 @@ namespace Volund.Testing.Tests
             if (!veto) Assert.Empty(events);
             else Assert.Equal((ItemEventKind.Unequipped,original.Identity,"right"),
                 events.Select(e => (e.Kind,e.Identity,e.Slot)).Single());
+        }
+
+        private static readonly string[] IllFormed = { "\uD800", "\uDC00", "edge\uD800", "\uDC00\uD800" };
+        private const string Emoji = "\uD83D\uDE00";
+
+        private static void WritesStrictly(string text)
+        {
+            using var writer = new BinaryWriter(new MemoryStream(), new System.Text.UTF8Encoding(false, true));
+            writer.Write(text);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void IllFormedPayloadsAreInvalidAndChangeNothing(int index)
+        {
+            string text = IllFormed[index];
+            kit.Session.Register(new Source("sample","kept"),1,out var kept,ownedKeys:new[]{"companion"});
+            bag.Capture(kept,stones,out var keptSource);
+            bag.PrepareReturn(record,stones,"old",out var displaced);
+            var before = bag.Save();
+            var id = Guid.NewGuid();
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,weapon,text));
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,weapon,"1",source,text,1));
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,weapon,text,source,null,2,displaced));
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,keptSource,"1",firstKeys:new(){["companion"]=text}));
+            Assert.Equal(ItemResult.Invalid,kit.Session.Commit(id,weapon,"1",keptSource,null,secondKeys:new(){["companion"]=text}));
+            Assert.Equal(before,bag.Save());
+            Assert.Equal(2,stones.Count);
+            Assert.Equal(0,bag.Notifications);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(id,weapon,"1",source,null,2,displaced));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void IllFormedTextIsInvalidBeforeAnySplitCallback(bool allowed)
+        {
+            int asked = 0;
+            kit.Session.Register(new Source("sample","counted"),1,out var counted,split:(_,_) => { asked++; return allowed; },ownedKeys:new[]{"companion"});
+            bag.Capture(counted,stones,out var plain);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),plain,"1"));
+            bag.Capture(counted,stones,out var paying);
+            bag.Capture(counted,blade,out var target);
+            foreach (var text in IllFormed)
+            {
+                var companion = new Dictionary<string,string> { ["companion"] = text };
+                Assert.Equal(ItemResult.Invalid,kit.Session.Commit(Guid.NewGuid(),target,text,paying,"1",1));
+                Assert.Equal(ItemResult.Invalid,kit.Session.Commit(Guid.NewGuid(),target,"1",paying,text,1));
+                Assert.Equal(ItemResult.Invalid,kit.Session.Commit(Guid.NewGuid(),target,"1",paying,"1",1,firstKeys:companion));
+                Assert.Equal(ItemResult.Invalid,kit.Session.Commit(Guid.NewGuid(),target,"1",paying,"1",1,secondKeys:companion));
+            }
+            Assert.Equal(0,asked);
+            Assert.Equal(allowed ? ItemResult.Ok : ItemResult.Refused,kit.Session.Commit(Guid.NewGuid(),target,"1",paying,"1",1));
+            Assert.Equal(1,asked);
+        }
+
+        [Fact]
+        public void ASpentOperationIsAlreadyCommittedWhateverItsText()
+        {
+            kit.Session.Register(new Source("sample","kept"),1,out var kept,ownedKeys:new[]{"companion"});
+            bag.Capture(kept,blade,out var target);
+            bag.Capture(kept,stones,out var paying);
+            var id = Guid.NewGuid();
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(id,target,"1"));
+            foreach (var text in IllFormed)
+            {
+                var companion = new Dictionary<string,string> { ["companion"] = text };
+                Assert.Equal(ItemResult.AlreadyCommitted,kit.Session.Commit(id,target,text));
+                Assert.Equal(ItemResult.AlreadyCommitted,kit.Session.Commit(id,target,"1",paying,text));
+                Assert.Equal(ItemResult.AlreadyCommitted,kit.Session.Commit(id,target,"1",firstKeys:companion));
+                Assert.Equal(ItemResult.AlreadyCommitted,kit.Session.Commit(id,target,"1",paying,secondKeys:companion));
+            }
+        }
+
+        [Fact]
+        public void AnEmojiPayloadIsStoredAndSaves()
+        {
+            kit.Session.Register(new Source("sample","kept"),1,out var kept,ownedKeys:new[]{"companion"});
+            bag.Capture(kept,blade,out var keptBlade);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),keptBlade,Emoji,firstKeys:new(){["companion"]=Emoji}));
+            bag.Capture(record,blade,out var captured);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),captured,Emoji));
+            Assert.Equal(ItemResult.Ok,bag.PrepareReturn(record,stones,Emoji,out _));
+            foreach (var pair in blade.CustomData) { WritesStrictly(pair.Key); WritesStrictly(pair.Value); }
+            bag.Load(bag.Save());
+            Assert.Equal(ItemResult.Ok,bag.Capture(record,bag.Stacks[0],out var loaded));
+            Assert.Equal(Emoji,loaded.Value);
+            Assert.Equal(Emoji,bag.Stacks[0].CustomData["companion"]);
+        }
+
+        [Fact]
+        public void PreparingAnIllFormedReturnIsInvalid()
+        {
+            foreach (var text in IllFormed)
+            {
+                Assert.Equal(ItemResult.Invalid,bag.PrepareReturn(record,stones,text,out var output));
+                Assert.Null(output);
+            }
+        }
+
+        [Fact]
+        public void AnIllFormedEquipmentPayloadIsInvalid()
+        {
+            blade.Equipped = true;
+            bag.Capture(record,blade,out var worn);
+            var before = bag.Save();
+            foreach (var text in IllFormed)
+                Assert.Equal(ItemResult.Invalid,new EquipmentEdit(new[] { worn },new[] { text }).Commit());
+            Assert.Equal(before,bag.Save());
+            Assert.Equal(ItemResult.Ok,new EquipmentEdit(new[] { worn },new[] { Emoji }).Commit());
+            Assert.Equal(ItemResult.Ok,bag.Capture(record,blade,out var paid));
+            Assert.Equal(Emoji,paid.Value);
+        }
+
+        [Fact]
+        public void IllFormedRegistrationTextIsInvalid()
+        {
+            foreach (var text in IllFormed)
+            {
+                Assert.Equal(ItemResult.Invalid,kit.Session.Register(new Source(text,"name"),1,out var byGuid));
+                Assert.Null(byGuid);
+                Assert.Equal(ItemResult.Invalid,kit.Session.Register(new Source("guid",text),1,out var byName));
+                Assert.Null(byName);
+                Assert.Equal(ItemResult.Invalid,kit.Session.Register(new Source("guid","keys"),1,out var byKey,ownedKeys:new[]{text}));
+                Assert.Null(byKey);
+            }
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source(Emoji,Emoji),1,out _,ownedKeys:new[]{Emoji}));
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source("guid","keys"),1,out _));
+        }
+
+        private sealed class Provider : ItemSession.IHealth
+        {
+            internal readonly List<string> Faults = new(), Forgiven = new();
+            public bool Usable => Faults.Count == 0;
+            public void Fault(Exception error) => Faults.Add(error.Message);
+            public void Forgive(string place, Exception error) => Forgiven.Add(place + ": " + error.Message);
+        }
+
+        private static Action ThrowsOnce()
+        {
+            bool thrown = false;
+            return () =>
+            {
+                if (thrown) return;
+                thrown = true;
+                throw new InvalidOperationException("other mod");
+            };
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ANoticeThatThrowsLeavesTheEditDoneAndItemsRuled(bool equipment)
+        {
+            var health = new Provider();
+            kit.Session.Health = health;
+            var asked = new List<string>();
+            Assert.Equal(ItemResult.Ok,kit.Session.Register(new Source("sample","rule"),1,out var rule,
+                merge: (_,_) => { asked.Add("merge"); return false; },equip: (_,_) => { asked.Add("equip"); return false; },
+                upgrade: UpgradePolicy.Refuse));
+            var chest = kit.Bag(3);
+            ItemsKit.Stack first = chest.Add(1),second = chest.Add(1);
+            first.Equipped = equipment;
+            chest.Capture(rule,first,out var item);
+            byte[] saved = null;
+            chest.BeforeListeners = ThrowsOnce();
+            chest.Listeners = () => saved = chest.Save();
+
+            var operation = Guid.NewGuid();
+            var edit = equipment ? new EquipmentEdit(new[] { item },new[] { "done" }) : null;
+            ItemResult Commit() => equipment ? edit.Commit() : kit.Session.Commit(operation,item,"done");
+            Assert.Equal(ItemResult.Ok,Commit());
+            Assert.Equal(new[] { "Inventory.Changed: other mod" },health.Forgiven);
+            Assert.Empty(health.Faults);
+            Assert.Equal(chest.Save(),saved);
+            Assert.Equal(1,chest.FollowUps);
+            Assert.Equal(ItemResult.AlreadyCommitted,Commit());
+            first.Equipped = false;
+            Assert.Equal(ItemResult.Ok,chest.Capture(rule,first,out item));
+            Assert.Equal("done",item.Value);
+
+            Assert.False(chest.Merge(first,second));
+            Assert.False(chest.TryEquip(first,"right"));
+            Assert.False(chest.Upgrade(first));
+            Assert.Equal(new[] { "merge","equip" },asked);
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),item,"next"));
+            Assert.Single(health.Forgiven);
+            Assert.Equal(2,chest.FollowUps);
+        }
+
+        [Fact]
+        public void AListenerThatThrowsDoesNotKeepTheOthersFromRunning()
+        {
+            var health = new Provider();
+            kit.Session.Health = health;
+            var told = new List<string>();
+            void Broken() => throw new InvalidOperationException("other mod");
+            bag.Listeners = () => told.Add("first");
+            bag.Listeners += Broken;
+            bag.Listeners += () => told.Add("last");
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),weapon,"done"));
+            Assert.Equal(new[] { "first","first","last" },told);
+            Assert.Equal(1,bag.FollowUps);
+            Assert.Empty(health.Faults);
+            Assert.Equal(2,health.Forgiven.Count);
+            Assert.Contains(nameof(Broken),health.Forgiven[1]);
+        }
+
+        [Fact]
+        public void ANoticeThatThrowsWithoutListenersIsOneFailedCall()
+        {
+            var health = new Provider();
+            kit.Session.Health = health;
+            bag.BeforeListeners = ThrowsOnce();
+            Assert.Equal(ItemResult.Ok,kit.Session.Commit(Guid.NewGuid(),weapon,"done"));
+            Assert.Single(health.Forgiven);
+            Assert.Empty(health.Faults);
         }
 
         [Fact]

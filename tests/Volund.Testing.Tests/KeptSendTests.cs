@@ -105,13 +105,13 @@ public class KeptSendTests
         Assert.Equal(SendResult.NotConnected, server.ToPeer(99999, One));
         Assert.Equal(SendResult.NoPeerSupport, server.ToPeer(mismatch.Peer, One));
 
-        Assert.Equal(SendResult.RateLimited, server.ToPeer(good.Peer, new byte[8192]));
-        Assert.Equal(1, kit.Server.QueueRefusals);
+        Assert.Equal(SendResult.TooLarge, server.ToPeer(good.Peer, new byte[8192]));
+        Assert.Equal(0, kit.Server.QueueRefusals);
 
         for (int i = 0; i < 200; i++) Assert.Equal(SendResult.Queued, server.ToServer(One));
         Assert.Equal(SendResult.RateLimited, server.ToServer(One));
         Assert.Equal(1, kit.Server.RateDrops);
-        Assert.Equal(1, kit.Server.QueueRefusals);
+        Assert.Equal(0, kit.Server.QueueRefusals);
 
         kit.Link(kit.Server, good).QueuedBytes = 10240;
         Assert.Equal(SendResult.Sent, client.ToPeer(good.Peer, One));
@@ -123,6 +123,90 @@ public class KeptSendTests
         for (int i = 0; i < 4; i++) kit.Step();
         Assert.Empty(seen);
         Assert.Equal(0, kit.Server.KeptDrops);
+    }
+
+    private const int LargestPayload = Volund.Net.PeerProtocol.QueueLimit - SourceFrameOverhead;
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void AServerFrameThatCanNeverPassIsTooLargeAndTheLargestOneThatCanPasses(double keepSeconds)
+    {
+        var kit = Ready(2, options: new NetKitOptions { ClientVersions = new[] { Volund.Net.PeerProtocol.Version, 99 } }, expectedReady: 1);
+        var client = kit.Clients[0];
+        var seen = new List<ChannelMessage>();
+        var drops = new List<KeptSendDrop>();
+        using var server = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = keepSeconds, OnDropped = drops.Add });
+        using var recv = client.Open(Source, 8192, seen.Add);
+        Assert.Equal(8128, kit.Server.Protocol.FrameSize(server, LargestPayload));
+        var link = kit.Link(kit.Server, client);
+
+        foreach (int queued in new[] { 0, 10240 })
+        {
+            link.QueuedBytes = queued;
+            Assert.Equal(SendResult.TooLarge, server.ToPeer(client.Peer, new byte[LargestPayload + 1]));
+        }
+        Assert.Equal(SendResult.NotConnected, server.ToPeer(99999, new byte[LargestPayload + 1]));
+        Assert.Equal(SendResult.NoPeerSupport, server.ToPeer(kit.Clients[1].Peer, new byte[LargestPayload + 1]));
+        Assert.Equal(0, server.Kept);
+        Assert.Equal(0, kit.Server.QueueRefusals);
+
+        link.QueuedBytes = 0;
+        Assert.Equal(SendResult.Sent, server.ToPeer(client.Peer, new byte[LargestPayload]));
+        for (int i = 0; i < 4; i++) kit.Step();
+        Assert.Equal(LargestPayload, Assert.Single(seen).Payload.Length);
+        Assert.Empty(drops);
+        Assert.Equal(0, kit.Server.QueueRefusals);
+    }
+
+    [Fact]
+    public void APerSendKeptFrameThatCanNeverPassIsTooLargeAndReplacesNothing()
+    {
+        var kit = Ready();
+        var client = kit.Clients[0];
+        var drops = new List<KeptSendDrop>();
+        using var server = kit.Server.Open(Source, 8192, _ => { }, new ChannelOptions { KeepSeconds = 5, OnDropped = drops.Add });
+        var connection = kit.Server.Protocol.Connection(client.Peer);
+        kit.Link(kit.Server, client).QueuedBytes = 10240;
+        Assert.Equal(SendResult.Queued, server.ToPeer(connection, One, 5, "state"));
+        Assert.Equal(SendResult.TooLarge, server.ToPeer(connection, new byte[LargestPayload + 1], 2, "state"));
+        Assert.Equal(1, server.Kept);
+        Assert.Equal(SendResult.Queued, server.ToPeer(connection, new byte[LargestPayload], 2, "state"));
+        Assert.Equal(1, server.Kept);
+        Assert.Equal(SendResult.NotConnected, server.ToPeer(default(PeerConnection), new byte[LargestPayload + 1], 2));
+        kit.Step();
+        Assert.Equal(KeptDropReason.Replaced, Assert.Single(drops).Reason);
+        Assert.Equal(0, kit.Server.QueueRefusals);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void ABroadcastThatCanNeverPassIsTooLargeWithNoDestinations(int clients)
+    {
+        var kit = Ready(clients);
+        using var server = kit.Server.Open(Source, 8192, _ => { });
+        Assert.Equal(SendResult.TooLarge, server.ToAll(new byte[LargestPayload + 1], out var destinations));
+        Assert.Empty(destinations);
+        Assert.Equal(SendResult.TooLarge, server.ToAll(new byte[LargestPayload + 1]));
+        Assert.Equal(0, kit.Server.QueueRefusals);
+        Assert.Equal(SendResult.Sent, server.ToAll(new byte[LargestPayload], out destinations));
+        Assert.Equal(clients, destinations.Count);
+    }
+
+    [Fact]
+    public void TheServersOwnLoopbackAndAClientsSendToTheServerTakeAFullPayload()
+    {
+        var kit = Ready();
+        var client = kit.Clients[0];
+        var atServer = new List<ChannelMessage>();
+        using var server = kit.Server.Open(Source, 8192, atServer.Add);
+        using var sender = client.Open(Source, 8192, _ => { });
+        Assert.Equal(SendResult.Queued, server.ToServer(new byte[8192]));
+        Assert.Equal(SendResult.Queued, server.ToPeer(kit.Server.Peer, new byte[8192]));
+        Assert.Equal(SendResult.Sent, sender.ToServer(new byte[8192]));
+        for (int i = 0; i < 4; i++) kit.Step();
+        Assert.Equal(new[] { 8192, 8192, 8192 }, atServer.Select(m => m.Payload.Length));
     }
 
     [Fact]

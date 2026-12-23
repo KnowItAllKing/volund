@@ -317,8 +317,8 @@ namespace Volund.Net
             double holdUntil = world.Now + HoldSeconds;
             foreach (long player in recipients)
             {
-                if (destinations.TryGetValue(player, out var connection) && connection != default) Send(connection, player, payload, holdUntil, kill);
-                else Hold((player, payload, holdUntil, kill));
+                if (!destinations.TryGetValue(player, out var connection) || !TrySend(connection, player, payload, holdUntil, kill))
+                    Hold((player, payload, holdUntil, kill));
             }
         }
         private void Hold((long Player, byte[] Bytes, double Until, KillSends Kill) entry)
@@ -341,13 +341,14 @@ namespace Volund.Net
             }
             return destinations;
         }
-        private void Send(PeerConnection connection, long player, byte[] payload, double holdUntil, KillSends kill)
+        private bool TrySend(PeerConnection connection, long player, byte[] payload, double holdUntil, KillSends kill)
         {
-            if (!peers.IsCurrent(connection) || kill.Sent.Contains(connection)) return;
+            if (kill.Sent.Contains(connection)) return true;
             var result = notice.ToPeer(connection, payload);
             if (result == SendResult.Sent || result == SendResult.Queued) kill.Sent.Add(connection);
             else if (result == SendResult.RateLimited && retries.Count < 1024)
                 retries.Enqueue((connection, player, payload, world.Now + 5, holdUntil, kill));
+            return result != SendResult.NotConnected;
         }
         private void Retry()
         {
@@ -355,14 +356,17 @@ namespace Volund.Net
             for (int i = retries.Count; i > 0; i--)
             {
                 var r = retries.Dequeue();
-                if (r.Until <= world.Now || r.Kill.Sent.Contains(r.Peer)) continue;
-                if (!peers.IsCurrent(r.Peer) || !destinations.TryGetValue(r.Player, out var only) || only != r.Peer)
+                if (r.Kill.Sent.Contains(r.Peer)) continue;
+                var result = destinations.TryGetValue(r.Player, out var only) && only == r.Peer
+                    ? notice.ToPeer(r.Peer, r.Bytes) : SendResult.NotConnected;
+                if (result == SendResult.NotConnected)
                 {
                     if (r.HoldUntil > world.Now) Hold((r.Player, r.Bytes, r.HoldUntil, r.Kill));
-                    continue;
                 }
-                var result = notice.ToPeer(r.Peer, r.Bytes);
-                if (result == SendResult.RateLimited) retries.Enqueue(r);
+                else if (result == SendResult.RateLimited)
+                {
+                    if (r.Until > world.Now) retries.Enqueue(r);
+                }
                 else if (result == SendResult.Sent || result == SendResult.Queued) r.Kill.Sent.Add(r.Peer);
             }
         }
@@ -376,8 +380,8 @@ namespace Volund.Net
             for (int i = 0; i < held.Count; i++)
             {
                 var h = held[i];
-                if (destinations.TryGetValue(h.Player, out var connection) && connection != default) Send(connection, h.Player, h.Bytes, h.Until, h.Kill);
-                else held[kept++] = h;
+                if (!destinations.TryGetValue(h.Player, out var connection) || !TrySend(connection, h.Player, h.Bytes, h.Until, h.Kill))
+                    held[kept++] = h;
             }
             held.RemoveRange(kept, held.Count - kept);
         }

@@ -25,6 +25,12 @@ namespace Volund
         private static string s_splitFault;
         private static Hook s_splitHook;
 
+        private static void InstallRoutedEnd(Service s)
+        {
+            if (Hooks.Finalizer(s, D.RpcDamage, Patch(nameof(EndRouted)),
+                failure: e => SwitchSplitOff("installing the end of a routed hit", e)) != null) InstallSplit(s);
+        }
+
         private static void InstallSplit(Service s)
         {
             var missing = new Dependency[] { D.SplitFire, D.SplitSpirit, D.SplitPoison, D.TakenRate, D.PlayerDamageRate, D.GameInstance,
@@ -34,9 +40,8 @@ namespace Volund
                 SwitchSplitOff("installing the status-damage stage", new DependencyUnavailableException(missing, "it did not pass the start-up self-check."));
                 return;
             }
-            Action<Exception> off = e => SwitchSplitOff("installing the status-damage stage", e);
-            if (Hooks.Finalizer(s, D.RpcDamage, Patch(nameof(EndRouted)), failure: off) != null)
-                s_splitHook = Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(SplitIL)), off);
+            s_splitHook = Hooks.Transpiler(s, D.RpcDamage, Patch(nameof(SplitIL)),
+                e => SwitchSplitOff("installing the status-damage stage", e));
         }
 
         private static void RemoveSplitBeforeItsCheckpoint()
@@ -108,12 +113,21 @@ namespace Volund
             float total = offered.Total;
             if (!(total > 0)) return;
             var payment = delivery.SplitPayment ??= new DamageDelivery();
-            float after = Rules.RunSplitTotal(Cause(c, hit, delivery), offered, Ready, payment);
-            if (after == 0 && Ready(c) && payment.PaymentAccepted) payment.Applied = true;
-            if (after == total) return;
-            boxed = channels;
-            foreach (var part in parts) part.SetValue(boxed, DamageSplit.Scale((float)part.GetValue(boxed), after, total));
-            channels = (HitData.DamageTypes)boxed;
+            payment.BeginStage();
+            try
+            {
+                float after = Rules.RunSplitTotal(Cause(c, hit, delivery), offered, Ready, payment, delivery);
+                if (after == 0 && Ready(c) && payment.PaymentAccepted) payment.Applied = true;
+                if (after == total) return;
+                boxed = channels;
+                foreach (var part in parts) part.SetValue(boxed, DamageSplit.Scale((float)part.GetValue(boxed), after, total));
+                channels = (HitData.DamageTypes)boxed;
+            }
+            catch
+            {
+                payment.LoseStage();
+                throw;
+            }
         }
 
         private static float DamageRate(Character c)
@@ -129,18 +143,13 @@ namespace Volund
             return effect is SE_Poison poison ? Math.Max(0, Remaining.Get(poison)) : 0;
         }
 
-        private static void SplitReached(Character c, HitData hit)
+        private static void EndRouted(Character __instance, HitData hit, DamageDelivery __state, Exception __exception)
         {
-            if (hit != null && Deliveries.TryGetValue(c, out var hits) && hits.TryGetValue(hit, out var delivery) && delivery.SplitPayment != null)
-                delivery.SplitPayment.Applied = true;
-        }
-
-        private static void EndRouted(Character __instance, HitData hit, Exception __exception)
-        {
-            if (hit == null || !Deliveries.TryGetValue(__instance, out var hits) || !hits.TryGetValue(hit, out var delivery) ||
-                delivery.SplitPayment == null) return;
-            if (__exception != null) delivery.SplitPayment.Applied = false;
-            delivery.SplitPayment.Settle(Callbacks.Guard, VolundPlugin.Warn);
+            try
+            {
+                if (hit != null) Deliveries.EndRouted(__instance, hit, __state, __exception != null, Callbacks.Guard, VolundPlugin.Warn);
+            }
+            catch (Exception e) { HealthBoundary.Fault("settling status damage", e); }
         }
     }
 }

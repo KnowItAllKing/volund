@@ -5,23 +5,140 @@ public class HealthKitTests
     private static readonly Source Source = new("test", "health");
 
     [Fact]
-    public void NestedVanillaHitLandsWithoutReenteringAndReplayCannotDebit()
+    public void NestedVanillaHitLandsWithoutReenteringAndTheSameIdentityIsANewHitOnceItEnded()
     {
         var kit = new HealthKit();
-        int calls = 0;
+        var ids = new List<Guid>();
         var receipts = new List<bool>();
         var id = new object();
-        kit.Intercept(Source, DamageStage.Final, (_, _) =>
+        kit.Intercept(Source, DamageStage.Final, (cause, _) =>
         {
-            calls++;
+            ids.Add(cause.HitId);
             kit.Hit("Impact", 3);
             return DamageChange.Paid(2, () => true, receipts.Add);
         });
         Assert.Equal(2, kit.Hit("Impact", 8, identity: id));
-        Assert.Equal(0, kit.Hit("Impact", 8, identity: id));
         Assert.Equal(95, kit.Health);
-        Assert.Equal(1, calls);
-        Assert.Equal(new[] { true }, receipts);
+        Assert.Equal(2, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(90, kit.Health);
+        Assert.Equal(2, ids.Distinct().Count());
+        Assert.Equal(2, ids.Count);
+        Assert.Equal(new[] { true, true }, receipts);
+    }
+
+    [Theory]
+    [InlineData(DamageStage.BeforeResistance, true)]
+    [InlineData(DamageStage.BeforeResistance, false)]
+    [InlineData(DamageStage.Final, true)]
+    [InlineData(DamageStage.Final, false)]
+    public void TheSameIdentityFromInsideItsOwnHitIsBlocked(DamageStage stage, bool direct)
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var nested = new List<float>();
+        kit.Intercept(Source, stage, (_, _) =>
+        {
+            nested.Add(kit.Hit("Impact", 3, direct: direct, identity: id));
+            return DamageChange.Keep;
+        });
+        Assert.Equal(8, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(8, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(84, kit.Health);
+        Assert.Equal(new[] { 0f, 0f }, nested);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheSameIdentityFromInsideItsSplitIsBlocked(bool direct)
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var nested = new List<float>();
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (_, _) =>
+        {
+            nested.Add(kit.Hit("Impact", 3, direct: direct, identity: id));
+            return DamageChange.Keep;
+        });
+        Assert.Equal(new DamageSplit(10, 0, 0), kit.SplitHit("Impact", new DamageSplit(10, 0, 0), identity: id));
+        Assert.Equal(new[] { 0f }, nested);
+        Assert.Equal(8, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(92, kit.Health);
+    }
+
+    [Fact]
+    public void AHitBlockedInsideItsSplitLeavesEveryStageToTheRealOne()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var asked = new List<DamageStage>();
+        foreach (var stage in new[] { DamageStage.BeforeResistance, DamageStage.Final })
+            kit.Intercept(Source, stage, (_, _) => { asked.Add(stage); return DamageChange.Keep; });
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (_, _) => { kit.Hit("Impact", 3, identity: id); return DamageChange.Keep; });
+        kit.SplitHit("Impact", new DamageSplit(10, 0, 0), identity: id);
+        Assert.Empty(asked);
+        Assert.Equal(8, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(new[] { DamageStage.BeforeResistance, DamageStage.Final }, asked);
+    }
+
+    [Fact]
+    public void TheSameIdentityFromInsideItsReceiptIsBlocked()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var nested = new List<float>();
+        kit.Intercept(Source, DamageStage.Final, (_, amount) => DamageChange.Paid(amount / 2, () => true,
+            _ => nested.Add(kit.Hit("Impact", 30, identity: id))));
+        Assert.Equal(4, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(new[] { 0f }, nested);
+        Assert.Equal(4, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(92, kit.Health);
+    }
+
+    [Fact]
+    public void ARuleThatPaysToStopAHitPaysForEachHitOfOneIdentity()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        int paid = 0;
+        var receipts = new List<bool>();
+        kit.Intercept(Source, DamageStage.Final, (_, _) => DamageChange.Paid(0, () => { paid++; return true; }, receipts.Add));
+        Assert.Equal(0, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(0, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(100, kit.Health);
+        Assert.Equal(2, paid);
+        Assert.Equal(new[] { true, true }, receipts);
+    }
+
+    [Fact]
+    public void AnIdentityAbsorbedBeforeItLandedIsRuledAgain()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var ids = new List<Guid>();
+        kit.Intercept(Source, DamageStage.BeforeResistance, (cause, _) =>
+        {
+            ids.Add(cause.HitId);
+            return ids.Count == 1 ? DamageChange.Replace(0) : DamageChange.Keep;
+        });
+        Assert.Equal(0, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(8, kit.Hit("Impact", 8, identity: id));
+        Assert.Equal(2, ids.Distinct().Count());
+    }
+
+    [Fact]
+    public void EachHitOfOneIdentityHasItsOwnCreditAndOneKill()
+    {
+        var kit = new HealthKit { Victim = new Volund.Contracts.ObjectKey(1, 1) };
+        var id = new object();
+        CreditTag Tag(long player) => new(player, new Source("test", "credit"), "mark" + player);
+        Assert.Equal(60, kit.HitWithCredit("Impact", 60, Tag(1), identity: id));
+        Assert.Equal(40, kit.HitWithCredit("Impact", 60, Tag(2), identity: id));
+        var kill = kit.Kill;
+        Assert.Equal(new[] { (1L, "mark1", 60f), (2L, "mark2", 40f) }, kill.Contributions.Select(c => (c.PlayerId, c.Marker, c.Damage)));
+        Assert.Equal(0, kit.HitWithCredit("Impact", 60, Tag(3), identity: id));
+        Assert.Equal(kill.KillId, kit.Kill.KillId);
+        Assert.Equal(2, kit.Kill.Contributions.Count);
     }
 
     [Theory]
@@ -156,11 +273,32 @@ public class HealthKitTests
         }
         kit.Intercept(Source, DamageStage.BeforeStatusDamage, Pay);
         kit.Intercept(new Source("test", "final"), DamageStage.Final, Pay);
-        Assert.Equal(new DamageSplit(20, 0, 0), kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
-        Assert.Equal(5, kit.Hit("EnemyHit", 10, identity: id));
-        Assert.Equal(2, debits);
-        Assert.Single(hitIds.Distinct());
-        Assert.Equal(default, kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
-        Assert.Equal(2, debits);
+        for (int hits = 1; hits <= 2; hits++)
+        {
+            Assert.Equal(new DamageSplit(20, 0, 0), kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
+            Assert.Equal(default, kit.SplitHit("EnemyHit", new DamageSplit(40, 0, 0), identity: id));
+            Assert.Equal(5, kit.Hit("EnemyHit", 10, identity: id));
+            Assert.Equal(2 * hits, debits);
+            Assert.Equal(hits, hitIds.Distinct().Count());
+        }
+    }
+
+    [Fact]
+    public void ASplitAfterAnAbsorbedHitBelongsToANewHit()
+    {
+        var kit = new HealthKit();
+        var id = new object();
+        var ids = new List<Guid>();
+        kit.Intercept(Source, DamageStage.BeforeStatusDamage, (cause, _) =>
+        {
+            ids.Add(cause.HitId);
+            return DamageChange.Keep;
+        });
+        kit.Intercept(new Source("test", "absorb"), DamageStage.BeforeResistance, (_, _) => DamageChange.Replace(0));
+        var offered = new DamageSplit(40, 0, 0);
+        Assert.Equal(offered, kit.SplitHit("EnemyHit", offered, identity: id));
+        Assert.Equal(0, kit.Hit("EnemyHit", 10, identity: id));
+        Assert.Equal(offered, kit.SplitHit("EnemyHit", offered, identity: id));
+        Assert.Equal(2, ids.Distinct().Count());
     }
 }

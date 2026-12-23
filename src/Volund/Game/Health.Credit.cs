@@ -64,7 +64,7 @@ namespace Volund
         private static ConditionalWeakTable<ZDO,VictimState> states = new ConditionalWeakTable<ZDO,VictimState>();
         private static ZNet creditWorld;
         private static readonly HashSet<VictimState> Pending = new HashSet<VictimState>();
-        private static readonly Dictionary<ZDO,(ObjectKey Key,double Expires)> received = new();
+        private static readonly ReceivedSummaries<ZDO> Received = new ReceivedSummaries<ZDO>();
         private static double nextSweep;
         [ThreadStatic] private static (Character Victim, CreditTag? Credit) routedCredit;
         private static double Now => Clock.Call(Net.Get());
@@ -99,8 +99,8 @@ namespace Volund
         /// the predicate reads, dispose the floor and register it again. If <paramref name="applies"/> throws, the subject
         /// counts as selected, and it is asked up to three times in all. Floors do not apply while health is unavailable.
         /// <paramref name="minimum"/> must be above zero and finite; a second floor with the same source is ignored with a
-        /// warning. Throws <see cref="InvalidOperationException"/> when floors are unavailable while the rest of health
-        /// works: the game
+        /// warning. Throws <see cref="ServiceUnavailableException"/> while health is unusable, and
+        /// <see cref="InvalidOperationException"/> when floors are unavailable while the rest of health works: the game
         /// members floors need did not check out (health is then degraded and its status names them), or floor
         /// hook installation or floor selection faulted earlier in the session and floors were switched off.
         /// </summary>
@@ -124,7 +124,7 @@ namespace Volund
         }
         private static bool FloorRun(string what, Action action)
         {
-            if (FloorsOff != null || !Api.IsUsable(ServiceNames.Health)) return false;
+            if (s_floorsFault != null || !s_floorsInstalled || !Api.IsUsable(ServiceNames.Health)) return false;
             try
             {
                 action();
@@ -191,19 +191,30 @@ namespace Volund
         private static float ClampWrite(float proposed, Character c, HitData hit)
         {
             if (!Floors.Any) return proposed;
-            float minimum = Delivery(c, hit).Floor;
-            return minimum > 0 ? Math.Max(proposed, minimum) : proposed;
+            try
+            {
+                float minimum = Delivery(c, hit).Floor;
+                return minimum > 0 ? Math.Max(proposed, minimum) : proposed;
+            }
+            catch (Exception e)
+            {
+                HealthBoundary.Fault("keeping a floor", e);
+                return proposed;
+            }
         }
 
         /// <summary>Submit direct damage with the caller's credit and the existing independent lethal marker. Returns true
         /// when the game call returned normally; <paramref name="status"/> is <see cref="HealthSubmission.Submitted"/> once
-        /// the game was called, even if that call threw.</summary>
+        /// the game was called, even if that call threw. Such an exception, the lethal marker and a <see cref="HitData"/>
+        /// that is applied again are handled as by
+        /// <see cref="TryDamage(Character, HitData, string, out HealthSubmission)"/>.</summary>
         public static bool TryDamage(Character target, HitData hit, string marker, CreditTag credit, out HealthSubmission status) =>
             SubmitCredit(target, hit, marker, credit, false, out status);
 
         /// <summary>Submit an owner-local routed hit carrying explicit credit. Returns true when the game call returned
         /// normally; <paramref name="status"/> is <see cref="HealthSubmission.Submitted"/> once the game was called, even if
-        /// that call threw.</summary>
+        /// that call threw. Such an exception is handled as by
+        /// <see cref="TryHit(Character, HitData, out HealthSubmission)"/>.</summary>
         public static bool TryHit(Character target, HitData hit, CreditTag credit, out HealthSubmission status) =>
             SubmitCredit(target, hit, null, credit, true, out status);
 
@@ -258,9 +269,12 @@ namespace Volund
             var frozen = ReadBytes.Call(data,CreditKey,null);
             if (frozen != null) return CreditLedger.Decode(frozen);
             var ledger = new CreditLedger();
-            CreditSummary.Decode(ReadBytes.Call(data,SummaryKey,null),Now).Inherit(ledger);
+            ReadSummary(data).Inherit(ledger);
             return ledger;
         }
+        private static CreditSummary ReadSummary(ZDO data) =>
+            Received.Read(data,CurrentKey(data),ReadBytes.Call(data,SummaryKey,null),Now);
+        private static ObjectKey CurrentKey(ZDO data) => PeerNetwork.Key(RecordId.Get(data));
 
         /// <summary>Read the report on the victim's owner, or the report copied to a corpse. On other machines the
         /// victim's own view gives no report, even after its death is recorded: read the corpse.</summary>
@@ -287,10 +301,10 @@ namespace Volund
                 creditWorld = world;
             }
             var data = Zdo.Call(View.Get(c));
-            received.Remove(data);
+            Received.TakeOver(data);
             var state = states.GetOrCreateValue(data);
             ushort revision = Revision.Get(data);
-            var key = PeerNetwork.Key(RecordId.Get(data));
+            var key = CurrentKey(data);
             if (state.Ledger == null || !ReferenceEquals(world, state.World) || state.Revision != revision || !key.Equals(state.Key))
             {
                 Pending.Remove(state);
@@ -298,11 +312,10 @@ namespace Volund
                 state.World = world;
                 state.Data = data;
                 state.Revision = revision;
-                var previous = ReadBytes.Call(data, SummaryKey, null);
-                state.Summary = CreditSummary.Decode(previous,Now);
+                state.Summary = ReadSummary(data);
                 state.Ledger = new CreditLedger();
                 state.Summary.Inherit(state.Ledger);
-                if (previous != null) Pending.Add(state);
+                if (ReadBytes.Call(data,SummaryKey,null) != null) Pending.Add(state);
             }
             return state;
         }
@@ -323,6 +336,7 @@ namespace Volund
                         WriteBytes.Call(state.Data,SummaryKey,bytes);
                 }
                 else if (RemoveSummary.Call(state.Data,summaryHash)) DataChanged.Call(state.Data);
+                Received.Forget(state.Data);
                 state.Summary.Published(elapsed);
             }
             if (state.Summary.Empty) Pending.Remove(state);
@@ -331,33 +345,31 @@ namespace Volund
 
         internal static void FlushCredit()
         {
-            if (Pending.Count == 0 && received.Count == 0) return;
+            if (Pending.Count == 0 && !Received.Any) return;
             double elapsed = Realtime.Elapsed.TotalSeconds;
             if (elapsed < nextSweep) return;
             nextSweep = elapsed + .2;
             var world = Net.Get();
             if (!world || !ReferenceEquals(creditWorld, world)) { ResetCredit(); return; }
             double now = Now;
-            foreach (var pair in received.ToArray())
-            {
-                if (pair.Value.Expires > now) continue;
-                received.Remove(pair.Key);
-                if (!PeerNetwork.Key(RecordId.Get(pair.Key)).Equals(pair.Value.Key)) continue;
-                if (RemoveSummary.Call(pair.Key,summaryHash) && OwnerId.Call(pair.Key) == LocalPeer.Call()) DataChanged.Call(pair.Key);
-            }
+            Received.Sweep(now,CurrentKey,ExpireSummary);
             foreach (var state in Pending.ToArray())
             {
                 if (world && ReferenceEquals(state.World, world) && Revision.Get(state.Data) == state.Revision &&
-                    PeerNetwork.Key(RecordId.Get(state.Data)).Equals(state.Key) && OwnerId.Call(state.Data) == LocalPeer.Call())
+                    CurrentKey(state.Data).Equals(state.Key) && OwnerId.Call(state.Data) == LocalPeer.Call())
                     Publish(state);
                 else Pending.Remove(state);
             }
+        }
+        private static void ExpireSummary(ZDO data)
+        {
+            if (RemoveSummary.Call(data,summaryHash) && OwnerId.Call(data) == LocalPeer.Call()) DataChanged.Call(data);
         }
         private static void ResetCredit()
         {
             creditWorld = null;
             Pending.Clear();
-            received.Clear();
+            Received.Clear();
             nextSweep = 0;
             states = new ConditionalWeakTable<ZDO,VictimState>();
         }
@@ -409,10 +421,14 @@ namespace Volund
         });
         private static void MarkTick(Character c, HitData hit, StatusEffect effect)
         {
-            var delivery = Delivery(c, hit);
-            delivery.StatusTick = true;
-            delivery.TickPlayer = ServiceGate.Run(CreditService, "reading the tick applier",
-                () => Owned(c) && effect ? State(c).Ledger.Applier(NameHash.Call(effect)) : 0L, 0L);
+            try
+            {
+                var delivery = Deliveries.Next(c, hit);
+                delivery.StatusTick = true;
+                delivery.TickPlayer = ServiceGate.Run(CreditService, "reading the tick applier",
+                    () => Owned(c) && effect ? State(c).Ledger.Applier(NameHash.Call(effect)) : 0L, 0L);
+            }
+            catch (Exception e) { HealthBoundary.Fault("marking a status tick", e); }
         }
 
         internal static void InstallCredit()
@@ -432,7 +448,7 @@ namespace Volund
         private static void BeforeReceive(ZDO __instance) => ServiceGate.TryRun(CreditService,"replacing the received summary",ClearReceivedSummary,__instance);
         private static void ClearReceivedSummary(ZDO __instance)
         {
-            received.Remove(__instance);
+            Received.Forget(__instance);
             RemoveSummary.Call(__instance,summaryHash);
         }
         private static void AfterReceive(ZDO __instance) => ServiceGate.TryRun(CreditService,"expiring received summaries",TrackReceivedSummary,__instance);
@@ -443,9 +459,7 @@ namespace Volund
             var world = Net.Get();
             if (!world) return;
             if (!ReferenceEquals(world,creditWorld)) { ResetCredit(); creditWorld = world; }
-            var summary = CreditSummary.Decode(bytes,Now);
-            if (summary.Empty) RemoveSummary.Call(__instance,summaryHash);
-            else received[__instance] = (PeerNetwork.Key(RecordId.Get(__instance)),summary.Expires);
+            if (!Received.Track(__instance,CurrentKey(__instance),bytes,Now)) RemoveSummary.Call(__instance,summaryHash);
         }
 
         private static bool HasTick(StatusEffect effect) =>

@@ -55,7 +55,9 @@ namespace Volund.Bodies
         void Prepare(Vector3 start, Vector3 end, float margin, float depth);
         /// <summary>Certify continuous dry support under the whole strip. Floor is a lower bound for clearance. Needs a
         /// prepared corridor and a terrain tile found by an earlier DrySupport on it; until then, or for a strip off that
-        /// tile, it returns false. On false, check support point by point.</summary>
+        /// tile, it returns false. It also returns false for a strip that the corridor does not cover, with the strip's
+        /// radius and from its top down to the lowest ground under it; a Clearance beyond the prepared corridor can replace
+        /// that corridor. On false, check support point by point.</summary>
         bool TryLandingFloor(Vector3 start, Vector3 end, float radius, float depth, out float floor);
     }
 

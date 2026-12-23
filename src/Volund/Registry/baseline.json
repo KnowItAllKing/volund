@@ -2695,6 +2695,45 @@
         "field Player.m_actionQueuePause"
       ]
     },
+    "items.armor-attach": {
+      "hash": "8990d4de081433b7014d4d72423c585458b7e89bf32d94a8fb353098c43be24f",
+      "instructions": 130,
+      "references": [
+        "call ArmorStand.HaveAttachment(int)",
+        "call EffectList.Create(UnityEngine.Vector3, UnityEngine.Quaternion, UnityEngine.Transform, float, int, ZDOID)",
+        "call Game.IncrementPlayerStat(PlayerStatType, float, bool)",
+        "call Game.get_instance()",
+        "call Humanoid.GetInventory()",
+        "call Humanoid.UnequipItem(ItemDrop+ItemData, bool)",
+        "call Inventory.ContainsItem(ItemDrop+ItemData)",
+        "call Inventory.RemoveOneItem(ItemDrop+ItemData)",
+        "call ItemDrop+ItemData.Clone()",
+        "call ItemDrop.SaveToZDO(ItemDrop+ItemData, ZDO, int)",
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call UnityEngine.Component.get_transform()",
+        "call UnityEngine.MonoBehaviour.CancelInvoke(string)",
+        "call UnityEngine.Object.get_name()",
+        "call UnityEngine.Object.op_Inequality(UnityEngine.Object, UnityEngine.Object)",
+        "call UnityEngine.Quaternion.get_identity()",
+        "call UnityEngine.Transform.get_position()",
+        "call ZDO.Set(int, int, bool)",
+        "call ZNetView.GetZDO()",
+        "call ZNetView.InvokeRPC(long, string, object[])",
+        "call ZNetView.IsOwner()",
+        "field ArmorStand.m_effects",
+        "field ArmorStand.m_nview",
+        "field ArmorStand.m_queuedItem",
+        "field ArmorStand.m_queuedSlot",
+        "field ArmorStand.s_itemKeyHashes",
+        "field ArmorStand.s_variantKeyHashes",
+        "field ItemDrop+ItemData.m_dropPrefab",
+        "field ItemDrop+ItemData.m_equipped",
+        "field ItemDrop+ItemData.m_stack",
+        "field ItemDrop+ItemData.m_variant",
+        "field Player.m_localPlayer",
+        "field ZNetView.Everybody"
+      ]
+    },
     "items.armoroccupied": {
       "hash": "e14fabd45451c4ea9dd4690e244fa4304d8dffcc88e27ca2e27d5d8c0d3de27a",
       "instructions": 17,
@@ -2809,12 +2848,46 @@
         "field Container.m_inventory"
       ]
     },
+    "items.container-load": {
+      "hash": "5ed5af363f99cedd00cbfebeac63e4aa2f14d9fe4736e6ceca041e72854e6a0d",
+      "instructions": 48,
+      "references": [
+        "call Container.UpdateRows()",
+        "call Inventory.Load(ZPackage)",
+        "call ZDO.GetByteArray(int, byte[])",
+        "call ZDO.get_DataRevision()",
+        "call ZNetView.GetZDO()",
+        "call ZPackage..ctor(byte[])",
+        "field Container.m_inUse",
+        "field Container.m_inventory",
+        "field Container.m_lastRevision",
+        "field Container.m_loading",
+        "field Container.m_nview",
+        "field ZDOVars.s_items"
+      ]
+    },
     "items.container-owner": {
       "hash": "37569537e10289f71a7d44ae13ebca2730176dd437930ff6b4b30d95fe183298",
       "instructions": 4,
       "references": [
         "call ZNetView.IsOwner()",
         "field Container.m_nview"
+      ]
+    },
+    "items.container-save": {
+      "hash": "1fc997f27f898df1f7b0c2f01dc71f5983b32fc1cb712c32f604897aeeb89f5e",
+      "instructions": 22,
+      "references": [
+        "call Inventory.Save(ZPackage)",
+        "call ZDO.Set(int, byte[])",
+        "call ZDO.get_DataRevision()",
+        "call ZNetView.GetZDO()",
+        "call ZPackage..ctor()",
+        "call ZPackage.GetArray()",
+        "field Container.m_inventory",
+        "field Container.m_lastRevision",
+        "field Container.m_nview",
+        "field ZDOVars.s_items"
       ]
     },
     "items.craft": {
@@ -3219,6 +3292,40 @@
         "field Inventory.m_width"
       ]
     },
+    "items.stand-attach": {
+      "hash": "588935fa7d347b26cc35c021e686c576be3a5daf058b0a1e9f00b9323493ce96",
+      "instructions": 105,
+      "references": [
+        "call Game.IncrementPlayerStat(PlayerStatType, float, bool)",
+        "call Game.get_instance()",
+        "call Humanoid.GetInventory()",
+        "call Humanoid.UnequipItem(ItemDrop+ItemData, bool)",
+        "call Inventory.ContainsItem(ItemDrop+ItemData)",
+        "call Inventory.RemoveOneItem(ItemDrop+ItemData)",
+        "call ItemDrop+ItemData.Clone()",
+        "call ItemDrop.SaveToZDO(ItemDrop+ItemData, ZDO, int)",
+        "call ItemStand.GetOrientation()",
+        "call ItemStand.HaveAttachment()",
+        "call StringExtensionMethods.GetStableHashCode(string)",
+        "call UnityEngine.MonoBehaviour.CancelInvoke(string)",
+        "call UnityEngine.Object.get_name()",
+        "call UnityEngine.Object.op_Inequality(UnityEngine.Object, UnityEngine.Object)",
+        "call ZDO.Set(int, int, bool)",
+        "call ZNetView.GetZDO()",
+        "call ZNetView.InvokeRPC(long, string, object[])",
+        "call ZNetView.IsOwner()",
+        "field ItemDrop+ItemData.m_dropPrefab",
+        "field ItemDrop+ItemData.m_equipped",
+        "field ItemDrop+ItemData.m_quality",
+        "field ItemDrop+ItemData.m_stack",
+        "field ItemDrop+ItemData.m_variant",
+        "field ItemStand.m_nview",
+        "field ItemStand.m_queuedItem",
+        "field Player.m_localPlayer",
+        "field ZDOVars.s_item",
+        "field ZNetView.Everybody"
+      ]
+    },
     "items.standoccupied": {
       "hash": "ca95406baf98a114d93bc325fc04d52f1680e3e3515f1c299299730bda03eb16",
       "instructions": 15,
@@ -3619,6 +3726,14 @@
       "references": [
         "call object.ToString()",
         "field ZPlayFabSocket.m_platformPlayerId"
+      ]
+    },
+    "net.rpc-connected": {
+      "hash": "cb18815fa404bc39c75b1bb07a33d91e9938ad1115cf513b34bca0e69f83dbf8",
+      "instructions": 4,
+      "references": [
+        "call ISocket.IsConnected()",
+        "field ZRpc.m_socket"
       ]
     },
     "net.rpc-invoke": {
@@ -4040,6 +4155,17 @@
         "call ZDO.GetSectorIndex()",
         "call ZDO.SetSector(ZoneSystem+SectorIndex, ZoneSystem+SectorIndex)",
         "field ZoneSystem.SectorZero"
+      ]
+    },
+    "records.key-value": {
+      "hash": "f01375ec8871500103271fb8ac5f720e69a08cfd0ac9b8e11d75f47a3586bbd4",
+      "instructions": 37,
+      "references": [
+        "call System.Enum.TryParse<GlobalKeys>(string, bool, ref !!0)",
+        "call string.IndexOf(char)",
+        "call string.Substring(int)",
+        "call string.Substring(int, int)",
+        "call string.ToLower()"
       ]
     },
     "records.local-player-id": {

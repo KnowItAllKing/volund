@@ -5,6 +5,9 @@ namespace Volund.Registry.Dependencies
         private static readonly Need[] Required = { Need.Required(ServiceCatalog.Health) };
         private static readonly Need[] FloorsOnly = { Need.Optional(ServiceCatalog.Health) };
         private static readonly Need[] SplitOnly = { Need.Optional(ServiceCatalog.Health) };
+        private static readonly Need[] TickOnly = { Need.Optional(ServiceCatalog.Health) };
+        private static readonly Need[] LastHealthOnly = { Need.Optional(ServiceCatalog.Health) };
+        private static readonly Need[] TombOnly = { Need.Optional(ServiceCatalog.Health) };
 
         internal static readonly MethodDependency LoadedCharacters = Declare.Method("health.loaded-characters","Select floors for already loaded characters.",
             Assemblies.Valheim,"Character","GetAllCharacters",Scope.Static,"System.Collections.Generic.List<Character>",System.Array.Empty<string>(),FloorsOnly);
@@ -32,23 +35,23 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency Stats = Declare.Method("health.tick.stats",
             "Identify status damage at its dispatch site.", Assemblies.Valheim, "SE_Stats", "UpdateStatusEffect",
-            Scope.Instance, "void", new[] { "float" }, Required);
+            Scope.Instance, "void", new[] { "float" }, TickOnly);
 
         internal static readonly MethodDependency Wet = Declare.Method("health.tick.wet",
             "Identify status damage at its dispatch site.", Assemblies.Valheim, "SE_Wet", "UpdateStatusEffect",
-            Scope.Instance, "void", new[] { "float" }, Required);
+            Scope.Instance, "void", new[] { "float" }, TickOnly);
 
         internal static readonly MethodDependency Poison = Declare.Method("health.tick.poison",
             "Identify status damage at its dispatch site.", Assemblies.Valheim, "SE_Poison", "UpdateStatusEffect",
-            Scope.Instance, "void", new[] { "float" }, Required);
+            Scope.Instance, "void", new[] { "float" }, TickOnly);
 
         internal static readonly MethodDependency Burning = Declare.Method("health.tick.burning",
             "Identify status damage at its dispatch site.", Assemblies.Valheim, "SE_Burning", "UpdateStatusEffect",
-            Scope.Instance, "void", new[] { "float" }, Required);
+            Scope.Instance, "void", new[] { "float" }, TickOnly);
 
         internal static readonly MethodDependency Smoke = Declare.Method("health.tick.smoke",
             "Identify status damage at its dispatch site.", Assemblies.Valheim, "SE_Smoke", "UpdateStatusEffect",
-            Scope.Instance, "void", new[] { "float" }, Required);
+            Scope.Instance, "void", new[] { "float" }, TickOnly);
 
         internal static readonly MethodDependency Apply = Declare.Method("health.apply",
             "Final damage and direct environmental hits.", Assemblies.Valheim, "Character", "ApplyDamage", Scope.Instance, "void",
@@ -86,6 +89,10 @@ namespace Volund.Registry.Dependencies
             "Cap paid healing at the current wound.", Assemblies.Valheim, "Character", "GetMaxHealth", Scope.Instance, "float",
             System.Array.Empty<string>(), Required);
 
+        internal static readonly FieldDependency LastHealth = Declare.Field("health.last-health",
+            "Let an admitted heal, or the first hit on a restored creature, be written when the game still remembers an older health.", Assemblies.Valheim, "Character",
+            "m_lastHealth", Scope.Instance, "float", LastHealthOnly);
+
         internal static readonly MethodDependency Heal = Declare.Method("health.heal",
             "Expose healing to ordinary heal observers.", Assemblies.Valheim, "Character", "Heal", Scope.Instance, "void",
             new[] { "float", "bool" }, Required);
@@ -116,11 +123,11 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency Tomb = Declare.Method("health.tomb",
             "Pair the tombstone with its source player.", Assemblies.Valheim, "Player", "CreateTombStone", Scope.Instance, "void",
-            System.Array.Empty<string>(), Required);
+            System.Array.Empty<string>(), TombOnly);
 
         internal static readonly MethodDependency SetupTomb = Declare.Method("health.setuptomb",
             "Locate the owner-initialized tombstone.", Assemblies.Valheim, "TombStone", "Setup", Scope.Instance, "void",
-            new[] { "string", "long" }, Required);
+            new[] { "string", "long" }, TombOnly);
 
         internal static readonly FieldDependency Kind = Declare.Field("health.kind",
             "Read the hit record.", Assemblies.Valheim, "HitData", "m_hitType", Scope.Instance, "HitData+HitType", Required);

@@ -55,6 +55,14 @@ namespace Volund.Game
         private static void EnterRoute(out bool __state) => __state = Current.Keys.Enter(true);
         private static void EnterLocalRoute(out bool __state) => __state = Current.Keys.Enter(false);
         private static void ExitRoute(bool __state) => Current.Keys.Restore(__state);
+        private delegate string ReadKey(string key, out string value, out GlobalKeys modifier);
+        private static readonly GameMethod<ReadKey> KeyValue = Bind.Method<ReadKey>(D.KeyValue);
+        private static string ModifierName(string key)
+        {
+            KeyValue.Call(key, out _, out var modifier);
+            string name = modifier.ToString();
+            return name != nameof(GlobalKeys.NonServerOption) && Enum.IsDefined(typeof(GlobalKeys), modifier) ? name : null;
+        }
         private static bool AllowKey(string __1)
         {
             try { return Current.Keys.Allows(__1, Current.Keys.Incoming); }

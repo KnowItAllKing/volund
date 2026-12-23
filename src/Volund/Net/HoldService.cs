@@ -94,6 +94,7 @@ namespace Volund.Net
             }
             if (entries.Count == 0) return delivered;
             var sent = renewals.ToPeer(owner.Peer, HoldRenewals.Encode(Peers.Server, World.WorldUid, entries));
+            if (sent == SendResult.NotConnected) return delivered;
             if (sent != SendResult.Sent && sent != SendResult.Queued) { delivered.Clear(); return delivered; }
             for (int i = 0; i < delivered.Count; i++)
             {
@@ -129,9 +130,11 @@ namespace Volund.Net
         internal int Count((bool Player, long Id) payer, PeerConnection from) => scopes.Values.Sum(s => s.Count(payer, from));
         internal int CountOwner(PeerConnection owner) => scopes.Values.Sum(s => s.CountOwner(owner));
         internal double LongestConfirm { get; private set; }
-        internal void Remove(Source scope)
+        internal void Remove(BodyHoldScope scope)
         {
-            if (scopes.Remove(scope, out var endpoint)) renewalScopes.Remove(endpoint.ScopeId);
+            if (!scopes.TryGetValue(scope.Source, out var registered) || registered != scope) return;
+            scopes.Remove(scope.Source);
+            renewalScopes.Remove(scope.ScopeId);
             probeInterval = scopes.Values.Select(s => s.ProbeInterval).DefaultIfEmpty(.25).Min();
         }
         internal void Stamp(HoldFrame f, PeerConnection to)

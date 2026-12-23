@@ -65,8 +65,9 @@ namespace Volund
 
         /// <summary>Claim a latch for a finite duration in seconds. Zero requests an immediate permanent latch; a negative,
         /// infinite or NaN duration is refused. The server caps a claim at 60 seconds and allows a connection at most 16 live
-        /// claims across all scopes. The key is 1 to 64 UTF-8 bytes, compared case-sensitively, and must be listed in or match
-        /// the server registration's <see cref="RecordOptions.ClientLatchKeys"/> or <see cref="RecordOptions.ClientLatchPrefixes"/>.
+        /// claims across all scopes. The key is well-formed text of 1 to 64 UTF-8 bytes, compared case-sensitively, and must
+        /// be listed in or match the server registration's <see cref="RecordOptions.ClientLatchKeys"/> or
+        /// <see cref="RecordOptions.ClientLatchPrefixes"/>.
         /// <paramref name="answered"/> must not be null (<see cref="ArgumentNullException"/>). It can run before this method
         /// returns, for an invalid key or a request that cannot be sent, or on a later update. Up to 128 requests can be
         /// pending; one with no answer gets <see cref="LatchState.NoAnswer"/> after five seconds and may still have taken

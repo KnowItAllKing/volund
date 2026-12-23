@@ -19,16 +19,16 @@ public class BodySubjectFaultCloseTests
     {
         var guard = new CallbackGuard(_ => { });
         MotionEnd? faultedReason = null;
-        var faulting = new BodySubject(new StubAdapter(), guard, _ => { });
-        var leaseA = faulting.Claim(new Source("example.body", "fault"), (_, _) => Vector3.Zero, r => faultedReason = r);
+        var faulting = new BodySubject(guard, _ => { });
+        var leaseA = faulting.Claim(new StubAdapter(), new Source("example.body", "fault"), (_, _) => Vector3.Zero, r => faultedReason = r);
         Assert.NotNull(leaseA);
         faulting.Close(MotionEnd.Faulted);
         Assert.False(leaseA.IsActive);
         Assert.Equal(MotionEnd.Faulted, faultedReason);
 
         MotionEnd? shutdownReason = null;
-        var closing = new BodySubject(new StubAdapter(), guard, _ => { });
-        var leaseB = closing.Claim(new Source("example.body", "close"), (_, _) => Vector3.Zero, r => shutdownReason = r);
+        var closing = new BodySubject(guard, _ => { });
+        var leaseB = closing.Claim(new StubAdapter(), new Source("example.body", "close"), (_, _) => Vector3.Zero, r => shutdownReason = r);
         Assert.NotNull(leaseB);
         closing.Close();
         Assert.False(leaseB.IsActive);

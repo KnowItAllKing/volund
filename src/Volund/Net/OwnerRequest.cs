@@ -11,19 +11,22 @@ namespace Volund
         /// <summary>The owner accepted the request.</summary>
         Admitted,
         /// <summary>The handler refused, or Volund refused for it: no handler is registered, the handler failed, or the
-        /// owner was overloaded. <see cref="OwnerAnswer.Reason"/> says which.</summary>
+        /// owner was overloaded. <see cref="OwnerAnswer.Reason"/> says which. A handler that failed may already have done part
+        /// of the work.</summary>
         Refused,
         /// <summary>No loaded owner could accept the request.</summary>
         OwnerChanged,
-        /// <summary>The original deadline expired.</summary>
+        /// <summary>The original deadline expired. The owner may have done the work and its answer been lost.</summary>
         NoAnswer,
-        /// <summary>The service, destination or request was unavailable.</summary>
+        /// <summary>The service, destination or request was unavailable. If the request had already been sent, the owner may
+        /// have done the work.</summary>
         Unavailable,
         /// <summary>A previously admitted effect stopped.</summary>
         Ended,
         /// <summary>The requesting connection exceeded its submission or active request budget.</summary>
         RateLimited,
-        /// <summary>The target owner connection left.</summary>
+        /// <summary>The target owner connection left. The owner may have done the work and its answer been lost with the
+        /// connection.</summary>
         OwnerLeft,
         /// <summary>The router stopped tracking an admitted effect.</summary>
         ListenerEnded

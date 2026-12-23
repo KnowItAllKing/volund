@@ -48,7 +48,8 @@ namespace Volund.Contracts
         public static Command Walk(Vector3 drift) =>
             new Command(Kinds.Walk, drift, BodyMode.EngineGravity, GameFriction, FallMode.Vanilla, MotionPose.Airborne);
 
-        /// <summary>Replace the native movement branch with this world-space velocity for one tick.</summary>
+        /// <summary>Replace the native movement branch with this world-space velocity for one tick. The movement of an attack,
+        /// dodge or emote animation during a drive is thrown away, not applied at release.</summary>
         public static Command Drive(Vector3 velocity, BodyMode body, float friction, FallMode fall, MotionPose pose) =>
             new Command(Kinds.Drive, velocity, body, friction, fall, pose);
 

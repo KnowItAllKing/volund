@@ -7,8 +7,8 @@ namespace Volund.Registry.Dependencies
             "Resolve the compact observer field once.", "assembly_utils", "StringExtensionMethods", "GetStableHashCode",
             Scope.Static, "int", new[] { "string" }, Required);
         internal static readonly MethodDependency Read = Declare.Method("holds.note-read",
-            "Inspect the observer field during object replication.", Assemblies.Valheim, "ZDO", "GetByteArray",
-            Scope.Instance, "byte[]", new[] { "int", "byte[]" }, Required);
+            "Inspect the observer field during object replication, and a chest's stored contents before a write.", Assemblies.Valheim, "ZDO", "GetByteArray",
+            Scope.Instance, "byte[]", new[] { "int", "byte[]" }, new[] { Need.Required(ServiceCatalog.BodyHolds), Need.Optional(ServiceCatalog.Items) });
         internal static readonly MethodDependency Remove = Declare.Method("holds.note-remove",
             "Delete the observer field without altering unrelated state.", Assemblies.Valheim, "ZDO", "RemoveByteArray",
             Scope.Instance, "bool", new[] { "int" }, Required);

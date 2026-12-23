@@ -34,7 +34,9 @@ namespace Volund.Testing
             internal string Slot;
         }
 
-        /// <summary>Scripted inventory with ownership checks and item-record operations.</summary>
+        /// <summary>Scripted inventory with ownership checks and item-record operations. Its own calls raise Equipped,
+        /// Unequipped, Split and Merged. It takes no observations, so Entered and Left are never raised, and an edit that adds
+        /// or removes a record raises nothing.</summary>
         public sealed class Inventory
         {
             private sealed class Storage : ItemBag
@@ -43,9 +45,10 @@ namespace Volund.Testing
                 internal Storage(Inventory inventory) => Inventory = inventory;
                 internal override object Identity => this;
                 internal override bool Owned => Inventory.Owned;
+                internal override bool StoredIsLive => Inventory.StoredIsLive;
                 internal override bool Contains(object item) => Inventory._stacks.Contains((Stack)item);
                 internal override object Revision(object item) => (((Stack)item).Position,((Stack)item).Kind);
-                internal override IEnumerable<object> Candidates(object source) => Inventory._stacks.FindAll(t => t.Kind == ((Stack)source).Kind);
+                internal override IEnumerable<object> Candidates(object source, RuleAnswer answer) => Inventory.Search((Stack)source).InOrder(answer);
                 internal override int Room(object item) => ((Stack)item).Limit - ((Stack)item).Count;
                 internal override int Count(object item) => ((Stack)item).Count;
                 internal override bool Equipped(object item) => ((Stack)item).Equipped;
@@ -56,7 +59,15 @@ namespace Volund.Testing
                     stack.Count = count;
                     if (count == 0) Inventory._stacks.Remove(stack);
                 }
-                internal override void Changed() => Inventory.Notifications++;
+                internal override void Changed()
+                {
+                    Inventory.Notifications++;
+                    Inventory.BeforeListeners?.Invoke();
+                    Inventory.Listeners?.Invoke();
+                    AfterChanged();
+                }
+                internal override System.Action Listeners => Inventory.Listeners;
+                internal override void AfterChanged() => Inventory.FollowUps++;
                 internal override object PrepareReturn(object template, object freed)
                 {
                     int cell = freed is Stack source ? source.Position : Inventory.FreeCell();
@@ -82,6 +93,12 @@ namespace Volund.Testing
             public bool Owned { get; set; } = true;
             /// <summary>Number of inventory change notifications delivered.</summary>
             public int Notifications { get; private set; }
+            internal bool StoredIsLive { get; set; } = true;
+            internal System.Action BeforeListeners, Listeners;
+            internal System.Func<Stack,Stack> PatchedSearch { get; set; }
+            private StackSearch<Stack> Search(Stack source) => new StackSearch<Stack>(_stacks.FindAll(s => s.Kind == source.Kind),
+                PatchedSearch == null ? (System.Func<Stack>)null : () => PatchedSearch(source));
+            internal int FollowUps;
             /// <summary>Stacks currently in the bag.</summary>
             public IReadOnlyList<Stack> Stacks => _stacks;
             internal Inventory(ItemSession session, int capacity)
@@ -104,8 +121,8 @@ namespace Volund.Testing
                 return stack;
             }
             /// <summary>Prepare a detached single item from the template and its record value. The template must not be null.
-            /// The copy keeps its custom data and gets value as its record, or loses it when value is null; a record of another
-            /// version returns UnknownVersion.</summary>
+            /// The copy keeps its custom data and gets value as its record, or loses it when value is null. A value that is not
+            /// well-formed text returns Invalid; a record of another version returns UnknownVersion.</summary>
             public ItemResult PrepareReturn(ItemRecord schema, Stack template, string value, out ReturnedItem output)
             {
                 var detached = Copy(template,1);
@@ -181,14 +198,15 @@ namespace Volund.Testing
                 _session.Notify(ItemEventKind.Split,part,part.CustomData,Cell(part));
                 return part;
             }
-            /// <summary>Plan and apply a pickup into compatible stacks and available cells.</summary>
+            /// <summary>Plan and apply a pickup into compatible stacks and available cells. False, moving nothing, when units need
+            /// a cell and the suggested one is taken or outside the grid.</summary>
             public bool Pickup(Stack ground)
             {
                 if (!Owned || ground.Count < 1 || _stacks.Contains(ground)) return false;
                 int cell = FreeCell();
-                var plan = new PickupPlan<Stack>(ground.Count,_stacks.Where(s => s.Kind == ground.Kind),
-                    s => s.Limit - s.Count,s => _session.Allow(ground.CustomData,s.CustomData,1),
-                    _stacks.Count < Capacity && InGrid(cell) ? ground.Limit : 0);
+                var plan = new PickupPlan<Stack>(ground.Count,Search(ground),
+                    s => s.Limit - s.Count,(s,passedOver) => _session.MayJoin(ground.CustomData,s.CustomData,passedOver),
+                    PickupPlan<Stack>.EmptyRoom(_stacks.Count < Capacity && InGrid(cell) && _stacks.All(s => s.Position != cell),1,ground.Limit));
                 if (!plan.Fits) return false;
                 var merged = new List<Stack>();
                 while (ground.Count > 0)
@@ -212,9 +230,10 @@ namespace Volund.Testing
                 return true;
             }
 
-            /// <summary>Whether the records permit two dropped stacks to merge: true when neither stack has a Volund item record,
-            /// or when their custom data is identical. No merge callback runs, and kind and capacity are not checked.</summary>
-            public bool WorldMergeAllowed(Stack from,Stack to) => ItemSession.WorldMerge(from.CustomData,to.CustomData);
+            /// <summary>Whether the records permit two dropped stacks to merge: true when neither stack has a Volund item record or
+            /// items is not usable, otherwise only when their custom data is identical and every registered merge callback
+            /// accepts. A callback that throws refuses. Kind and capacity are not checked.</summary>
+            public bool WorldMergeAllowed(Stack from,Stack to) => _session.WorldMerge(from.CustomData,to.CustomData);
 
             /// <summary>Replace the stack while applying the registered upgrade data rules.</summary>
             public bool Upgrade(Stack old)

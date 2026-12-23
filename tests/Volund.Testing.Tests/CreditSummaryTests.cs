@@ -71,6 +71,47 @@ public class CreditSummaryTests
         Assert.Null(s.Encode(70));
     }
 
+    [Theory]
+    [InlineData(3700u)]
+    [InlineData(uint.MaxValue)]
+    public void ASummaryDatedAheadCountsFromItsArrival(uint written)
+    {
+        var s = new CreditSummary();
+        s.Add(40,ContributionKind.Hit,written-7d,3);
+        s.Add(41,ContributionKind.Hit,written,4);
+        s.Effect(77,40,written-2d);
+        var bytes = s.Encode(written);
+        Assert.Equal(new[] { 93d, 100d },Rows(CreditSummary.Decode(bytes,100,100.5)).Select(r => r.LastAt));
+        Assert.Equal(new[] { 93d, 100d },Rows(CreditSummary.Decode(bytes,152,100.5)).Select(r => r.LastAt));
+        Assert.Equal(new[] { 100d },Rows(CreditSummary.Decode(bytes,153,100.5)).Select(r => r.LastAt));
+        Assert.Equal(160,CreditSummary.Decode(bytes,130,100.5).Expires);
+        Assert.False(CreditSummary.Decode(bytes,159,100.5).Empty);
+        Assert.True(CreditSummary.Decode(bytes,160,100.5).Empty);
+        var early = Rows(CreditSummary.Decode(bytes,3,3));
+        Assert.Equal(new[] { 0d, 3d },early.Select(r => r.LastAt));
+    }
+
+    [Fact]
+    public void AnHonestSummaryKeepsItsOwnSecondsHoweverLateItArrives()
+    {
+        var s = new CreditSummary();
+        s.Add(40,ContributionKind.Hit,95,3);
+        s.Add(41,ContributionKind.Hit,100,4);
+        foreach (double arrival in new[] { 100, 100.9, 130 })
+            Assert.Equal(new[] { 95d, 100d },Rows(CreditSummary.Decode(s.Encode(100),130,arrival)).Select(r => r.LastAt));
+    }
+
+    [Fact]
+    public void AnAgeOlderThanItsOwnSummaryIsStillRefusedWhateverTheArrival()
+    {
+        var s = new CreditSummary();
+        s.Add(40,ContributionKind.Hit,5,3);
+        var bytes = s.Encode(5);
+        bytes[^3] = 6;
+        Assert.True(CreditSummary.Decode(bytes,5,5).Empty);
+        Assert.True(CreditSummary.Decode(bytes,100,100).Empty);
+    }
+
     [Fact]
     public void QuietOwnerRemovesThePublishedValueWithoutAnotherHit()
     {

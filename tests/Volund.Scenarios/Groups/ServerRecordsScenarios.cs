@@ -31,6 +31,8 @@ namespace Volund.Scenarios.Groups
         private const string FixtureTag = "volund.test.records.fixture";
         private const string OrdinaryPiece = "wood_floor";
         private const string RoutedKeyRpc = "VolundRecordsTest_SetKey";
+        private const string RoutedClearModifierRpc = "VolundRecordsTest_ClearTeleportModifier";
+        private static readonly string[] TeleportSpellings = { "35", " teleportall", "noportals,eventrate" };
         private const string OracleRpc = "VolundRecordsTest_Oracle";
         private const string PingRpc = "VolundRecordsTest_Ping";
         private const string VolundSource = "Volund";
@@ -82,6 +84,8 @@ namespace Volund.Scenarios.Groups
             r.HostOnly("volund.records.local.no-save", "local host quit without save and reload");
             r.Scenario("volund.records.local.host-connection", RecordsLocalHostConnection, 90f);
             r.HostOnly("volund.records.local.host-connection", "host loopback PeerConnection grant");
+            r.Scenario("volund.records.local.unregistered", RecordsLocalUnregistered, 360f);
+            r.HostOnly("volund.records.local.unregistered", "local host records kept through a session without their scope");
             r.Scenario("volund.latch.local", LatchLocal, 180f);
             r.HostOnly("volund.latch.local", "local host latch persistence across save and reload");
 
@@ -490,6 +494,7 @@ namespace Volund.Scenarios.Groups
             {
                 s_routedRpcRegisteredOn = rpc;
                 rpc.Register<string>(RoutedKeyRpc, OnRoutedSetKey);
+                rpc.Register(RoutedClearModifierRpc, OnRoutedClearModifier);
             }
 
             TickOfflineJob();
@@ -500,6 +505,13 @@ namespace Volund.Scenarios.Groups
         {
             if (!s_allowRoutedKeyRpc || !Observe.IsServer || ZoneSystem.instance == null) return;
             ZoneSystem.instance.SetGlobalKey(key);
+        }
+
+        private static void OnRoutedClearModifier(long sender)
+        {
+            if (!Observe.IsServer || ZoneSystem.instance == null) return;
+            foreach (string key in TeleportSpellings) ZoneSystem.instance.RemoveGlobalKey(key);
+            ZoneSystem.instance.RemoveGlobalKey("teleportall");
         }
 
         private static void TickOfflineJob()
@@ -1337,6 +1349,13 @@ namespace Volund.Scenarios.Groups
             if (op == "set") { ZoneSystem.instance.SetGlobalKey(key); a.Put("ok", true); return null; }
             if (op == "remove") { ZoneSystem.instance.RemoveGlobalKey(key); a.Put("ok", true); return null; }
             if (op == "has") { a.Put("has", ZoneSystem.instance.GetGlobalKey(key)); return null; }
+            if (op == "modifier")
+            {
+                if (!Enum.TryParse(key, true, out GlobalKeys modifier)) return "unknown modifier: " + key;
+                a.Put("on", ZoneSystem.instance.GetGlobalKey(modifier));
+                a.Put("keys", string.Join("|", ZoneSystem.instance.GetGlobalKeys()));
+                return null;
+            }
             if (op == "allow-routed")
             {
                 bool on = key == "true";
@@ -1953,6 +1972,105 @@ namespace Volund.Scenarios.Groups
                 ctx.Assert(!dupCbRan, "AlreadyApplied callback does not run");
 
                 rec.Remove(subject);
+            }
+
+            CheckLocalLogsClean(ctx, logMark);
+        }
+
+        private static bool IsScopeOpen(Source source)
+        {
+            var service = typeof(ServerRecords).Assembly.GetType("Volund.Game.RecordService", throwOnError: true);
+            var current = AccessTools.Property(service, "Current").GetValue(null);
+            var open = (IEnumerable<RecordScope>)Field(service, "scopes").GetValue(current);
+            var name = Field(typeof(RecordScope), "scope");
+            return open.Any(s => (string)name.GetValue(s) == EncodedScope(source));
+        }
+
+        private static void CheckHeldWithoutScope(TestContext ctx, Source source, int expected, string when)
+        {
+            ctx.Assert(Api.GetStatus(ServiceNames.ServerRecords).IsUsable, "server-records usable " + when);
+            ctx.Assert(!IsScopeOpen(source), "no scope of that name is open " + when);
+            string encoded = EncodedScope(source);
+            var held = VehiclesInStorage().Where(v => v.GetString(ScopeKey, "") == encoded).ToList();
+            ctx.AssertEqual(held.Count, expected, "objects of the unregistered scope in storage " + when);
+            long session = ZDOMan.GetSessionID();
+            ctx.AssertEqual(held.Count(v => v.GetOwner() == session), expected, "of them kept by the loaded records " + when);
+        }
+
+        private static IEnumerator RecordsLocalUnregistered(TestContext ctx)
+        {
+            long logMark = s_log.Mark();
+            ctx.Assert(Api.GetStatus(ServiceNames.ServerRecords).IsUsable, "server-records usable before first write");
+            if (ctx.Failed) yield break;
+
+            long playerId = Player.m_localPlayer.GetPlayerID();
+            var character = RecordSubject.Character(playerId);
+            string token = RunToken();
+            var absent = ScopeSource("absent-" + token);
+            var neighbour = ScopeSource("neighbour-" + token);
+            Guid worldGrant = Guid.NewGuid(), characterGrant = Guid.NewGuid(), latestGrant = Guid.NewGuid();
+            byte[] worldBytes = { 21, 22, 23 }, characterBytes = { 31, 32 }, neighbourBytes = { 41 };
+
+            using (var scope = Scope.Open(ctx))
+            {
+                var rec = scope.Add("scope to be left out", ServerRecords.Register(absent));
+                ctx.Assert(rec.Ready, "scope is ready");
+                ctx.AssertEqual(rec.TryApply(RecordSubject.World, worldGrant, _ => worldBytes), RecordWrite.Applied, "world grant applied");
+                ctx.AssertEqual(rec.TryApply(character, characterGrant, _ => new byte[] { 30 }), RecordWrite.Applied, "first character grant applied");
+                ctx.AssertEqual(rec.TryApply(character, latestGrant, _ => characterBytes), RecordWrite.Applied, "second character grant applied");
+                ctx.AssertEqual(rec.TryLatch("k", playerId).State, LatchState.Latched, "latch taken");
+                ctx.Assert(IsScopeOpen(absent), "the check for an open scope sees this one");
+            }
+            if (ctx.Failed) yield break;
+
+            yield return ReloadLocalHost(ctx, saveOnLogout: true);
+            if (ctx.Failed) yield break;
+
+            CheckHeldWithoutScope(ctx, absent, 3, "after the first reload");
+            using (var scope = Scope.Open(ctx))
+            {
+                var rec = scope.Add("neighbour scope", ServerRecords.Register(neighbour));
+                yield return Waits.Until(ctx, () => rec.Ready, 10f, "neighbour scope is ready");
+                ctx.AssertEqual(rec.TryApply(RecordSubject.World, Guid.NewGuid(), _ => neighbourBytes), RecordWrite.Applied,
+                    "neighbour grant applied, so the next save writes the storage chunk again");
+            }
+            CheckHeldWithoutScope(ctx, absent, 3, "before the second save");
+            if (ctx.Failed) yield break;
+
+            yield return ReloadLocalHost(ctx, saveOnLogout: true);
+            if (ctx.Failed) yield break;
+
+            CheckHeldWithoutScope(ctx, absent, 3, "after the second reload");
+            using (var scope = Scope.Open(ctx))
+            {
+                var near = scope.Add("reloaded neighbour scope", ServerRecords.Register(neighbour));
+                var rec = scope.Add("scope registered again", ServerRecords.Register(absent));
+                yield return Waits.Until(ctx, () => near.Ready && rec.Ready, 10f, "both scopes are ready");
+                ctx.Assert(near.TryRead(RecordSubject.World, out var nearView) && BytesEqual(nearView.Bytes, neighbourBytes),
+                    "neighbour record is there, so the session without the scope was saved");
+
+                ctx.Assert(rec.TryRead(RecordSubject.World, out var world), "world record is there");
+                ctx.Assert(BytesEqual(world.Bytes, worldBytes), $"world payload as written ({Hex(world.Bytes)})");
+                ctx.AssertEqual(world.Revision, 1L, "world revision as written");
+                ctx.Assert(rec.TryRead(character, out var own), "character record is there");
+                ctx.Assert(BytesEqual(own.Bytes, characterBytes), $"character payload as written ({Hex(own.Bytes)})");
+                ctx.AssertEqual(own.Revision, 2L, "character revision as written");
+
+                int asked = 0;
+                byte[] Again(RecordView _) { asked++; return new byte[] { 99 }; }
+                ctx.AssertEqual(rec.TryApply(RecordSubject.World, worldGrant, Again), RecordWrite.AlreadyApplied, "world grant already applied");
+                ctx.AssertEqual(rec.TryApply(character, characterGrant, Again), RecordWrite.AlreadyApplied, "first character grant already applied");
+                ctx.AssertEqual(rec.TryApply(character, latestGrant, Again), RecordWrite.AlreadyApplied, "second character grant already applied");
+                ctx.AssertEqual(asked, 0, "callbacks run for spent grants");
+
+                var latch = rec.TryLatch("k", playerId + 1001L);
+                ctx.AssertEqual(latch.State, LatchState.AlreadyLatched, "latch still taken");
+                ctx.AssertEqual(latch.Holder, playerId, "latch holder as written");
+
+                rec.Remove(RecordSubject.World);
+                rec.Remove(character);
+                near.Remove(RecordSubject.World);
+                ZNet.instance.Save(sync: true);
             }
 
             CheckLocalLogsClean(ctx, logMark);
@@ -3367,6 +3485,10 @@ namespace Volund.Scenarios.Groups
             CheckLocalLogsClean(ctx, localMark);
         }
 
+        private static IEnumerator AskModifier(TestContext ctx, bool on, string when, float timeoutSeconds, Action<ServerReply> got = null) =>
+            AskPoll(ctx, new[] { "key-op", "modifier", "teleportall" }, r => r.Bool("on") == on,
+                $"server's TeleportAll {(on ? "on" : "off")} {when}", got ?? (_ => { }), timeoutSeconds);
+
         private static IEnumerator ServerWorldKeysProtect(TestContext ctx)
         {
             long localMark = s_log.Mark();
@@ -3402,6 +3524,14 @@ namespace Volund.Scenarios.Groups
 
             using (var scope = Scope.Open(ctx))
             {
+                scope.Undo("clear the teleport modifier on the server", () =>
+                    ZRoutedRpc.instance?.InvokeRoutedRPC(RoutedClearModifierRpc));
+                yield return AskModifier(ctx, false, "before the client sets it", 0f);
+                ZoneSystem.instance.SetGlobalKey("35");
+                yield return AskModifier(ctx, true, "after the client's '35' without protection", 5f);
+                yield return Ask(ctx, _ => { }, "key-op", "remove", "35");
+                yield return AskModifier(ctx, false, "after the server removed '35'", 5f);
+
                 ServerReply pHold = null, rHold = null;
                 yield return Ask(ctx, r => pHold = r, "protect-key", "volundtest.");
                 yield return Ask(ctx, r => rHold = r, "key-op", "allow-routed", "true");
@@ -3445,6 +3575,30 @@ namespace Volund.Scenarios.Groups
                     "server RemoveGlobalKey('volundtest.b') removes it on client");
                 yield return AskPoll(ctx, new[] { "key-op", "has", "volundtest.b" }, r => r.Bool("has") == false,
                     "server RemoveGlobalKey('volundtest.b') removes it on server", _ => { }, 5f);
+
+                ServerReply modifierHold = null;
+                yield return Ask(ctx, r => modifierHold = r, "protect-key", "teleportall");
+                if (modifierHold != null && modifierHold.Has("hold")) held.Add(modifierHold.Text("hold"));
+                foreach (string key in TeleportSpellings) ZoneSystem.instance.SetGlobalKey(key);
+                yield return ctx.WaitRealtime(2.2f);
+                yield return AskModifier(ctx, false, "after the client's protected spellings", 0f, r =>
+                {
+                    var keys = (r.Text("keys") ?? "").Split('|');
+                    foreach (string key in TeleportSpellings)
+                        ctx.Assert(!keys.Contains(key), $"client protected key '{key}' is not in the server's key list");
+                });
+
+                yield return Ask(ctx, _ => { }, "key-op", "set", "teleportall");
+                yield return AskModifier(ctx, true, "after the server set it under protection", 5f);
+                yield return Waits.Until(ctx, () => ZoneSystem.instance.GetGlobalKey(GlobalKeys.TeleportAll), 5f,
+                    "the server's teleportall is on at the client");
+                ZoneSystem.instance.RemoveGlobalKey("teleportall");
+                ZoneSystem.instance.RemoveGlobalKey("35");
+                yield return ctx.WaitRealtime(2.2f);
+                yield return AskModifier(ctx, true, "after the client's removes of 'teleportall' and '35'", 0f);
+                ctx.Assert(ZoneSystem.instance.GetGlobalKey(GlobalKeys.TeleportAll), "the client's removes leave teleportall on at the client");
+                yield return Ask(ctx, _ => { }, "key-op", "remove", "teleportall");
+                yield return AskModifier(ctx, false, "after the server removed it", 5f);
 
                 yield return Ask(ctx, _ => { }, "key-op", "remove", "plain.a");
                 yield return Ask(ctx, _ => { }, "key-op", "remove", "volundtest.c");

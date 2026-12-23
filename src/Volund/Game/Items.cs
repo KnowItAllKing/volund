@@ -24,11 +24,7 @@ namespace Volund
         private static readonly GameStaticField<Player> Local = Bind.StaticField<Player>(MotionDependencies.LocalPlayer);
         private static Player Player => Local.Get();
         private static readonly ConditionalWeakTable<D, Follow> Moves = new ConditionalWeakTable<D, Follow>();
-        private static ItemResult Fault(string operation, Exception error)
-        {
-            ServiceStates.Fault(ServiceNames.Items, operation, error);
-            return ItemResult.Unusable;
-        }
+        private static ItemResult Fault(string operation, Exception error) => ItemBoundary.Fault(operation, error);
         private sealed class Follow { internal D Next; }
 
         /// <summary>Read the record without changing the item or requiring ownership.</summary>
@@ -59,7 +55,8 @@ namespace Volund
             return drop ? Read(schema, B.Drop.Get(drop), out value) : ItemResult.Absent;
         }
 
-        /// <summary>Read a drop or item stand (-1) or armor stand slot. Supply the displayed prefab's item as a template.</summary>
+        /// <summary>Read a drop or item stand (-1) or armor stand slot. Supply the displayed prefab's item as a template.
+        /// Invalid when the game's load of the item from the object throws; the service stays on.</summary>
         public static ItemResult Read(ItemRecord schema, ZDO zdo, D template, int slot, out string value)
         {
             try { return ReadCore(schema, zdo, template, slot, out value); }
@@ -73,9 +70,9 @@ namespace Volund
             if (zdo == null || template == null) return ItemResult.Absent;
             D scratch = B.Clone.Call(template);
             B.Custom.Get(scratch).Clear();
-            try { B.Load.Call(scratch, zdo, slot); }
-            catch (System.IO.EndOfStreamException) { return ItemResult.Invalid; }
-            return Read(schema, scratch, out value);
+            var load = B.Load.Call;
+            var loaded = ItemBoundary.Load(() => load(scratch, zdo, slot));
+            return loaded == ItemResult.Ok ? Read(schema, scratch, out value) : loaded;
         }
 
         /// <summary>Read an occupied item stand using a detached copy of the supplied template.</summary>
@@ -124,7 +121,10 @@ namespace Volund
         /// <summary>Capture a compare-and-set snapshot in the local bag or the supplied container. Absent with a snapshot:
         /// the item is there without this record, and the snapshot can add one through Commit. Absent without one: no
         /// container was given and there is no local player. UnknownVersion also returns a snapshot, which cannot be edited.
-        /// Stale: the item is not in that inventory. Capture does not check ownership; Commit does.</summary>
+        /// Stale: the item is not in that inventory. Capture does not check ownership; Commit does. Nor does it check whether
+        /// the chest's stored contents are newer than its live list: Commit then answers Stale, also for a new capture, until
+        /// the game has read them, within about a second or once the chest is closed on this machine. Then capture again and
+        /// commit again.</summary>
         public static ItemResult Capture(ItemRecord schema, D item, out ItemRef snapshot, Container container = null)
         {
             try { return CaptureCore(schema, item, out snapshot, container); }
@@ -144,8 +144,8 @@ namespace Volund
 
         /// <summary>Snapshot a prefab or detached item and its returned payload before attempting a socket swap. The
         /// template must have a prefab (Invalid otherwise). The copy is unequipped, keeps the template's other custom data,
-        /// and gets <paramref name="value"/> as its record, or loses the record when value is null. A record of another
-        /// version returns UnknownVersion.</summary>
+        /// and gets <paramref name="value"/> as its record, or loses the record when value is null. A value that is not
+        /// well-formed text returns Invalid. A record of another version returns UnknownVersion.</summary>
         public static ItemResult PrepareReturn(ItemRecord schema, D template, string value, out ReturnedItem output)
         {
             try { return PrepareReturnCore(schema, template, value, out output); }
@@ -183,6 +183,7 @@ namespace Volund
             private readonly Player _player;
             private readonly Container _container;
             private readonly Inventory _bag;
+            private readonly bool _upgraded;
             private List<D> _publish;
             internal Bag(Player player, Container container)
             {
@@ -190,10 +191,16 @@ namespace Volund
                 _container = container;
                 _bag = container ? B.ContainerBag.Call(container) : B.PlayerBag.Call(player);
             }
+            internal Bag(Inventory upgraded)
+            {
+                _bag = upgraded;
+                _upgraded = true;
+            }
             internal override object Identity => _bag;
             internal override bool Owned => !ReferenceEquals(_container, null)
                 ? _container && B.ContainerOwner.Call(_container) && B.ContainerBag.Call(_container) == _bag
                 : _player && _player == Player && B.PlayerOwner.Call(_player) && B.PlayerBag.Call(_player) == _bag;
+            internal override bool StoredIsLive => ReferenceEquals(_container, null) || ShowsStored(_container);
             internal override bool Contains(object item) => B.List.Call(_bag).Contains((D)item);
             internal override object Revision(object item) =>
                 (B.Quality.Get((D)item), B.World.Get((D)item), B.Prefab.Get((D)item), B.Position.Get((D)item));
@@ -211,11 +218,8 @@ namespace Volund
                 B.Stack.Set((D)item, count);
                 if (count == 0) _publish.Remove((D)item);
             }
-            internal override IEnumerable<object> Candidates(object item)
-            {
-                var matches = Matches(_bag,(D)item).ToArray();
-                return CustomFinder() ? Confirmed(_bag,(D)item,matches) : matches;
-            }
+            internal override IEnumerable<object> Candidates(object item, RuleAnswer answer) =>
+                Search(_bag,(D)item,Matches(_bag,(D)item).ToArray(),CustomFinder()).InOrder(answer);
             internal override int Room(object target) => Space((D)target);
             internal override object PrepareReturn(object template, object freed)
             {
@@ -228,7 +232,9 @@ namespace Volund
                 return copy;
             }
             internal override void Insert(object prepared) => _publish.Add((D)prepared);
-            internal override void Changed() => B.Changed.Call(_bag, false, false);
+            internal override void Changed() => B.Changed.Call(_bag, _upgraded, false);
+            internal override Action Listeners => I.OnChanged.Resolved == null ? null : B.OnChanged.Get(_bag);
+            internal override void AfterChanged() => AfterInventory(_bag);
         }
 
         private static readonly (string name, GameField<Humanoid,D> field)[] Slots =
@@ -249,18 +255,24 @@ namespace Volund
 
         private static void Armour(D __instance, ref float __result)
         {
-            if (Fixed(__instance, out _, out var value)) __result = value;
+            try { if (Fixed(__instance, out _, out var value)) __result = value; }
+            catch (Exception error) { Fault("reading a fixed armour",error); }
         }
 
         private static void Weight(D __instance, int stackOverride, ref float __result)
         {
-            if (Fixed(__instance, out var unit, out _))
-                __result = unit * (stackOverride < 0 ? B.Stack.Get(__instance) : stackOverride);
+            try
+            {
+                if (Fixed(__instance, out var unit, out _))
+                    __result = unit * (stackOverride < 0 ? B.Stack.Get(__instance) : stackOverride);
+            }
+            catch (Exception error) { Fault("reading a fixed weight",error); }
         }
 
         private static void UnitWeight(D __instance, ref float __result)
         {
-            if (Fixed(__instance, out var value, out _)) __result = value;
+            try { if (Fixed(__instance, out var value, out _)) __result = value; }
+            catch (Exception error) { Fault("reading a fixed weight",error); }
         }
 
         private static string GridSlot(D item)
@@ -275,15 +287,9 @@ namespace Volund
             return null;
         }
 
-        private sealed class Health : ItemSession.IHealth
-        {
-            public bool Usable => Api.IsUsable(ServiceNames.Items);
-            public void Fault(Exception error) => ServiceStates.Fault(ServiceNames.Items, "inventory operation", error);
-        }
-
         internal static void Install()
         {
-            Session = new ItemSession(Callbacks.Guard) { Health = new Health() };
+            Session = new ItemSession(Callbacks.Guard) { Health = new ItemBoundary() };
             if (!Api.IsUsable(ServiceNames.Items)) return;
             void Hook(MethodDependency target, string name, bool prefix, bool finalizer = false)
             {
@@ -326,7 +332,64 @@ namespace Volund
             foreach (var target in new[] { I.Add,I.AddAt })
                 if (Hooks.Transpiler(ServiceCatalog.Items,target,PatchMethod(nameof(AddEdges))) == null)
                     throw new InvalidOperationException("Inventory allocation hook failed");
+            InstallChests();
+            InstallStand(I.StandAttach,I.StandQueue,nameof(StandEdge));
+            InstallStand(I.ArmorAttach,I.ArmorQueue,nameof(ArmorEdge));
             Session.Enabled = true;
+        }
+
+        private static void InstallStand(MethodDependency attach, FieldDependency queue, string rewrite)
+        {
+            if (attach.Resolved == null || queue.Resolved == null) return;
+            Hooks.Transpiler(ServiceCatalog.Items,attach,PatchMethod(rewrite),
+                error => ItemBoundary.SwitchOff(attach.Id,"installing the hook on " + attach.Id,error));
+        }
+
+        private static void InstallChests()
+        {
+            if (new Dependency[] { I.ContainerView,I.StoredItems,HoldDependencies.Read,I.ContainerLoad,I.ContainerSave }.Any(d => d.Resolved == null)) return;
+            var load = Hooks.Postfix(ServiceCatalog.Items,I.ContainerLoad,PatchMethod(nameof(AfterChestLoad)),
+                failure: error => IgnoreStored(I.ContainerLoad,"installing the hook on " + I.ContainerLoad.Id,error));
+            if (load == null) return;
+            var save = Hooks.Postfix(ServiceCatalog.Items,I.ContainerSave,PatchMethod(nameof(AfterChestSave)),
+                failure: error => IgnoreStored(I.ContainerSave,"installing the hook on " + I.ContainerSave.Id,error));
+            _followsChests = save != null;
+            if (save == null) load.Dispose();
+        }
+
+        private sealed class Contents { internal byte[] Bytes; }
+        private static readonly ConditionalWeakTable<Container,Contents> Shown = new ConditionalWeakTable<Container,Contents>();
+        private static bool _followsChests;
+
+        private static void IgnoreStored(Dependency part, string what, Exception error)
+        {
+            _followsChests = false;
+            ItemBoundary.SwitchOff(part.Id,what,error);
+        }
+
+        private static byte[] Stored(Container chest) =>
+            B.StoredBytes.Call(B.Zdo.Call(B.ContainerView.Get(chest)),B.StoredItems.Get(),null);
+
+        private static void AfterChestLoad(Container __instance, bool __result)
+        {
+            try { if (_followsChests && __result) Shown.GetOrCreateValue(__instance).Bytes = Stored(__instance); }
+            catch (Exception error) { IgnoreStored(I.ContainerLoad,"following a chest's load",error); }
+        }
+
+        private static void AfterChestSave(Container __instance)
+        {
+            try { if (_followsChests) Shown.GetOrCreateValue(__instance).Bytes = Stored(__instance); }
+            catch (Exception error) { IgnoreStored(I.ContainerSave,"following a chest's save",error); }
+        }
+
+        private static bool ShowsStored(Container chest)
+        {
+            try { return !_followsChests || !Shown.TryGetValue(chest,out var shown) || StoredBytes.Same(Stored(chest),shown.Bytes); }
+            catch (Exception error)
+            {
+                IgnoreStored(I.StoredItems,"reading a chest's stored contents",error);
+                return true;
+            }
         }
 
         internal static void InstallEquipCompletion()
@@ -375,11 +438,13 @@ namespace Volund
 
         private static void AfterEquipment(Humanoid __instance)
         {
-            if (Session.Ready && __instance == Player) _dirty = true;
+            try { if (Session.Ready && __instance == Player) _dirty = true; }
+            catch (Exception error) { Fault("following an equipment change",error); }
         }
         private static void AfterInventory(Inventory __instance)
         {
-            if (Session.Ready && Player && B.PlayerBag.Call(Player) == __instance) _dirty = true;
+            try { if (Session.Ready && Player && B.PlayerBag.Call(Player) == __instance) _dirty = true; }
+            catch (Exception error) { Fault("following an inventory change",error); }
         }
         private static bool OnEquip(Humanoid __instance, D item)
         {
@@ -433,12 +498,58 @@ namespace Volund
         private static bool WorldPair(ItemDrop destination, ItemDrop source)
         {
             if (!Session.Ready) return true;
-            return ItemSession.WorldMerge(B.Custom.Get(B.Drop.Get(source)),B.Custom.Get(B.Drop.Get(destination)));
+            return Session.WorldMerge(B.Custom.Get(B.Drop.Get(source)),B.Custom.Get(B.Drop.Get(destination)));
         }
 
         private static bool GroundSplit(Humanoid __instance, D item, int amount) =>
-            !Session.Ready || item == null || __instance != Player || amount >= B.Stack.Get(item) ||
-            Session.Allow(B.Custom.Get(item),null,amount);
+            !Session.Ready || item == null || __instance != Player ||
+            Session.MaySplit(B.Custom.Get(item),B.Stack.Get(item),amount);
+
+        private static IEnumerable<CodeInstruction> StandEdge(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCheck(instructions,I.StandOccupied,nameof(StandTaken));
+        private static IEnumerable<CodeInstruction> ArmorEdge(IEnumerable<CodeInstruction> instructions) =>
+            ReplaceCheck(instructions,I.ArmorOccupied,nameof(ArmorTaken));
+
+        private static IEnumerable<CodeInstruction> ReplaceCheck(IEnumerable<CodeInstruction> instructions, MethodDependency occupied, string replacement)
+        {
+            var code = instructions.ToList();
+            int check = Checking.HealthRewrite.CallIndex(code,i => i.Calls((MethodInfo)occupied.Resolved),occupied,1);
+            code[check].opcode = OpCodes.Call;
+            code[check].operand = PatchMethod(replacement);
+            return code;
+        }
+
+        private static bool StandTaken(ItemStand stand)
+        {
+            if (B.StandOccupied.Call(stand)) return true;
+            try
+            {
+                if (!Session.Ready) return false;
+                var item = B.StandQueue.Get(stand);
+                return !Session.MaySplit(B.Custom.Get(item),B.Stack.Get(item),1);
+            }
+            catch (Exception error)
+            {
+                Fault("asking the split rule for an item stand",error);
+                return false;
+            }
+        }
+
+        private static bool ArmorTaken(ArmorStand stand, int slot)
+        {
+            if (B.ArmorOccupied.Call(stand,slot)) return true;
+            try
+            {
+                if (!Session.Ready) return false;
+                var item = B.ArmorQueue.Get(stand);
+                return !Session.MaySplit(B.Custom.Get(item),B.Stack.Get(item),1);
+            }
+            catch (Exception error)
+            {
+                Fault("asking the split rule for an armor stand",error);
+                return false;
+            }
+        }
 
         private sealed class Craft
         {
@@ -528,9 +639,17 @@ namespace Volund
         }
         private static bool FactoryCell(Inventory __instance,ref Vector2i __result)
         {
-            if (_craft?.Creating != true || _craft.Bag != __instance) return true;
-            __result = _craft.Position;
-            return false;
+            try
+            {
+                if (_craft?.Creating != true || _craft.Bag != __instance) return true;
+                __result = _craft.Position;
+                return false;
+            }
+            catch (Exception error)
+            {
+                Fault("placing an upgraded item",error);
+                return true;
+            }
         }
         private static bool ValidCell(Inventory bag, Vector2i pos, D expected)
         {
@@ -547,13 +666,10 @@ namespace Volund
                 B.World.Get(i) == B.World.Get(source) && B.Name.Get(B.Shared.Get(i)) == name && B.SameType.Call(i,source));
         }
         private static bool CustomFinder() => Harmony.GetPatchInfo((MethodInfo)I.FreeStack.Resolved)?.Owners.Count > 0;
-        private static D[] Confirmed(Inventory bag,D source,D[] candidates)
-        {
-            var found = B.Find.Call(bag,B.Name.Get(B.Shared.Get(source)),B.Quality.Get(source),B.World.Get(source));
-            return found != null && Array.IndexOf(candidates,found) >= 0 ? new[]{found} : Array.Empty<D>();
-        }
+        private static StackSearch<D> Search(Inventory bag,D source,D[] matches,bool patched) => new StackSearch<D>(matches,
+            patched ? () => B.Find.Call(bag,B.Name.Get(B.Shared.Get(source)),B.Quality.Get(source),B.World.Get(source)) : (Func<D>)null);
 
-        private static PickupPlan<D> Plan(Inventory bag,D source,int count,Vector2i? requested,out Vector2i cell)
+        private static PickupPlan<D> Plan(Inventory bag,D source,int count,Vector2i? requested,bool everyCell,out Vector2i cell)
         {
             cell = default;
             if (!Session.Ready) return null;
@@ -562,16 +678,33 @@ namespace Volund
                 string name = B.Name.Get(B.Shared.Get(source));
                 if (!B.List.Call(bag).Any(target => B.Name.Get(B.Shared.Get(target)) == name && Managed(target))) return null;
             }
-            var candidates = Matches(bag,source).ToArray();
-            if (CustomFinder()) candidates = Confirmed(bag,source,candidates);
-            cell = requested ?? B.Slot.Call(bag,B.TopFirst.Call(bag,source));
-            int emptyRoom = ValidCell(bag,cell,null) ? B.Max.Get(B.Shared.Get(source)) : 0;
-            return new PickupPlan<D>(count,candidates,Space,target => Session.Allow(B.Custom.Get(source),B.Custom.Get(target),1),emptyRoom);
+            StackSearch<D> search;
+            int cells;
+            bool custom = CustomFinder();
+            var slot = B.Slot.Call;
+            var topFirst = B.TopFirst.Call;
+            try
+            {
+                search = Search(bag,source,Matches(bag,source).ToArray(),custom);
+                cell = requested ?? slot(bag,topFirst(bag,source));
+                cells = everyCell ? B.Empty.Call(bag) : 1;
+            }
+            catch (Exception error)
+            {
+                GameCalls.Forgive(ServiceNames.Items,"The inventory's search for a stack or a cell",error);
+                return PickupPlan<D>.Refused;
+            }
+            int stackSize = B.Max.Get(B.Shared.Get(source));
+            cells = PickupPlan<D>.CellsCounted(count,cells,stackSize,custom || Managed(source));
+            long emptyRoom = PickupPlan<D>.EmptyRoom(ValidCell(bag,cell,null),cells,stackSize);
+            return new PickupPlan<D>(count,search,Space,
+                (target,passedOver) => Session.MayJoin(B.Custom.Get(source),B.Custom.Get(target),passedOver),emptyRoom);
         }
         private static void CanAdd(Inventory __instance,D item,int stack,ref bool __result)
         {
-            if (__result && item != null)
-                __result = Plan(__instance,item,stack <= 0 ? B.Stack.Get(item) : stack,null,out _)?.Fits ?? true;
+            if (!__result || item == null) return;
+            try { __result = Plan(__instance,item,stack <= 0 ? B.Stack.Get(item) : stack,null,stack > 0,out _)?.Fits ?? true; }
+            catch (Exception error) { Fault("checking room for a pickup",error); }
         }
         private static void BeforeMove(Inventory __instance, Inventory fromInventory, D item, int amount, int x, int y, out bool __state)
         {
@@ -615,32 +748,45 @@ namespace Volund
             if (index < 0) return false;
             foreach (var pair in craft.Data) B.Custom.Get(item)[pair.Key] = pair.Value;
             B.Position.Set(item,pos);
-            var changed = B.Changed.Call;
+            var bag = new Bag(__instance);
+            bag.PrepareCommit(false);
             list[index] = item;
             craft.Creating = false;
             _craft = null;
             __result = true;
-            try { changed(__instance,true,false); }
-            catch (Exception error) { Fault("notifying the committed upgrade",error); }
+            Session.Announce(bag);
             return false;
         }
 
         private static bool BeginAddition(Inventory bag,D item,Vector2i? pos,out Addition state)
         {
-            state = new Addition { Bag = bag, Source = item, Previous = _addition };
-            _addition = state;
-            state.Plan = Plan(bag,item,B.Stack.Get(item),pos,out state.Cell);
-            return state.Plan == null || (Session.Ready && state.Plan.Fits);
+            state = null;
+            try
+            {
+                state = new Addition { Bag = bag, Source = item, Previous = _addition };
+                _addition = state;
+                state.Plan = Plan(bag,item,B.Stack.Get(item),pos,false,out state.Cell);
+                return state.Plan == null || (Session.Ready && state.Plan.Fits);
+            }
+            catch (Exception error)
+            {
+                Fault("planning a pickup",error);
+                return true;
+            }
         }
 
         private static void EndAdd(Addition __state)
         {
             if (__state == null) return;
-            _addition = __state.Previous;
-            if (!Session.Ready || __state.Counts.Count == 0 || !Player ||
-                !B.PlayerOwner.Call(Player) || B.PlayerBag.Call(Player) != __state.Bag) return;
-            foreach (var pair in __state.Counts)
-                if (B.Stack.Get(pair.Key) > pair.Value) Emit(ItemEventKind.Merged,pair.Key,"inventory");
+            try
+            {
+                _addition = __state.Previous;
+                if (!Session.Ready || __state.Counts.Count == 0 || !Player ||
+                    !B.PlayerOwner.Call(Player) || B.PlayerBag.Call(Player) != __state.Bag) return;
+                foreach (var pair in __state.Counts)
+                    if (B.Stack.Get(pair.Key) > pair.Value) Emit(ItemEventKind.Merged,pair.Key,"inventory");
+            }
+            catch (Exception error) { Fault("reporting merged stacks",error); }
         }
 
         private static IEnumerable<CodeInstruction> AddEdges(IEnumerable<CodeInstruction> instructions)
@@ -664,13 +810,26 @@ namespace Volund
             if (finds != 1) throw new InvalidOperationException("Expected a single automatic stack lookup");
         }
 
-        private static D PickTarget(Inventory bag,string name,int quality,float level)
+        private static D PickTarget(Inventory bag,string name,int quality,float level) =>
+            Planned(bag,out var target) ? target : B.Find.Call(bag,name,quality,level);
+
+        private static bool Planned(Inventory bag,out D target)
         {
-            var state = _addition;
-            if (state?.Bag != bag || state.Plan == null) return B.Find.Call(bag,name,quality,level);
-            var target = state.Plan.Next();
-            if (target != null && !state.Counts.ContainsKey(target)) state.Counts[target] = B.Stack.Get(target);
-            return target;
+            target = null;
+            try
+            {
+                var state = _addition;
+                if (state?.Bag != bag || state.Plan == null) return false;
+                target = state.Plan.Next();
+                if (target != null && !state.Counts.ContainsKey(target)) state.Counts[target] = B.Stack.Get(target);
+                return true;
+            }
+            catch (Exception error)
+            {
+                Fault("choosing a stack",error);
+                target = null;
+                return false;
+            }
         }
         private static Vector2i PickCell(Inventory bag,bool topFirst) =>
             _addition?.Bag == bag && _addition.Plan != null ? _addition.Cell : B.Slot.Call(bag,topFirst);
@@ -681,60 +840,26 @@ namespace Volund
             Session.Notify(kind, item, B.Custom.Get(item), slot == "inventory" ? GridSlot(item) : slot);
         }
 
-        private sealed class Observed
-        {
-            internal D Item;
-            internal string Slot;
-            internal string Grid;
-            internal Dictionary<string,string> Data;
-        }
-
-        private static Dictionary<Guid,Observed> _previous = new Dictionary<Guid,Observed>();
+        private static readonly ItemObserver Observer = new ItemObserver();
         private static bool _dirty = true;
         private static Player _observedPlayer;
         private static int _observedRevision;
         internal static void Observe()
         {
-            if (!Session.Ready || Session.Guard.InCallback || !Session.Records.Values.Any(r => r.Events != null)) return;
+            if (!Session.Ready || Session.Guard.InCallback || !Observer.Wanted(Session)) return;
             if (!_dirty && _observedPlayer == Player && _observedRevision == Session.RegistrationRevision) return;
             _observedRevision = Session.RegistrationRevision;
             _dirty = false;
             _observedPlayer = Player;
-            var current = new Dictionary<Guid,Observed>();
             var player = Player;
-            if (player && B.PlayerOwner.Call(player))
-            {
-                foreach (var item in B.List.Call(B.PlayerBag.Call(player)))
-                {
-                    var data = B.Custom.Get(item);
-                    if (!data.Keys.Any(Session.Records.ContainsKey)) continue;
-                    current[Session.Identify(item)] = new Observed { Item = item, Slot = Slot(player,item),
-                        Grid = GridSlot(item), Data = new Dictionary<string,string>(data) };
-                }
-            }
-            var old = _previous;
-            _previous = current;
-            foreach (var pair in old)
-            {
-                var before = pair.Value;
-                if (!current.TryGetValue(pair.Key, out var after))
-                    Session.Notify(ItemEventKind.Left,before.Item,before.Data,before.Grid);
-                if (before.Slot != null && after?.Slot != before.Slot)
-                    Session.Notify(ItemEventKind.Unequipped,before.Item,before.Data,before.Slot);
-            }
-            foreach (var pair in current)
-            {
-                var after = pair.Value;
-                if (!old.TryGetValue(pair.Key, out var before))
-                    Session.Notify(ItemEventKind.Entered,after.Item,after.Data,after.Grid);
-                if (after.Slot != null && before?.Slot != after.Slot)
-                    Session.Notify(ItemEventKind.Equipped,after.Item,after.Data,after.Slot);
-            }
+            var bag = player && B.PlayerOwner.Call(player) ? B.List.Call(B.PlayerBag.Call(player)) : new List<D>();
+            Observer.Observe(Session,bag.Where(item => B.Custom.Get(item).Keys.Any(Session.Records.ContainsKey))
+                .Select(item => new ObservedItem(item,Slot(player,item),GridSlot(item),B.Custom.Get(item))));
         }
         internal static void Shutdown()
         {
             Session.Enabled = false;
-            _previous.Clear();
+            Observer.Clear();
             _addition = null;
             _craft = null;
             _observedPlayer = null;

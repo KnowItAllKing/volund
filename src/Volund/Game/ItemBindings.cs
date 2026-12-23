@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Volund.Registry.Dependencies;
 using Shared = ItemDrop.ItemData.SharedData;
 using D = ItemDrop.ItemData;
 using Map = System.Collections.Generic.Dictionary<string,string>;
@@ -30,6 +31,8 @@ namespace Volund.Game
         internal static readonly GameField<ArmorStand, ZNetView> ArmorView = Bind.Field<ArmorStand, ZNetView>(I.ArmorView);
         internal static readonly GameMethod<Func<ItemStand, bool>> StandOccupied = Bind.Method<Func<ItemStand, bool>>(I.StandOccupied);
         internal static readonly GameMethod<Func<ArmorStand, int, bool>> ArmorOccupied = Bind.Method<Func<ArmorStand, int, bool>>(I.ArmorOccupied);
+        internal static readonly GameField<ItemStand, D> StandQueue = Bind.Field<ItemStand, D>(I.StandQueue);
+        internal static readonly GameField<ArmorStand, D> ArmorQueue = Bind.Field<ArmorStand, D>(I.ArmorQueue);
         internal static readonly GameMethod<Func<ZNetView, ZDO>> Zdo = Bind.Method<Func<ZNetView, ZDO>>(I.Zdo);
         internal static readonly GameStaticField<int[]> ArmorKeys = Bind.StaticField<int[]>(I.ArmorKeys);
         internal static readonly GameField<D, Map> Custom = Bind.Field<D, Map>(I.Custom);
@@ -42,8 +45,12 @@ namespace Volund.Game
         internal static readonly GameMethod<Func<Inventory, bool, Vector2i>> Slot = Bind.Method<Func<Inventory, bool, Vector2i>>(I.Slot);
         internal static readonly GameMethod<Func<Inventory, int, int, D>> At = Bind.Method<Func<Inventory, int, int, D>>(I.At);
         internal static readonly GameMethod<Action<Inventory, bool, bool>> Changed = Bind.Method<Action<Inventory, bool, bool>>(I.Changed);
+        internal static readonly GameField<Inventory, Action> OnChanged = Bind.Field<Inventory, Action>(I.OnChanged);
         internal static readonly GameMethod<Func<Container, Inventory>> ContainerBag = Bind.Method<Func<Container, Inventory>>(I.ContainerBag);
         internal static readonly GameMethod<Func<Container, bool>> ContainerOwner = Bind.Method<Func<Container, bool>>(I.ContainerOwner);
+        internal static readonly GameField<Container, ZNetView> ContainerView = Bind.Field<Container, ZNetView>(I.ContainerView);
+        internal static readonly GameStaticField<int> StoredItems = Bind.StaticField<int>(I.StoredItems);
+        internal static readonly GameMethod<Func<ZDO, int, byte[], byte[]>> StoredBytes = Bind.Method<Func<ZDO, int, byte[], byte[]>>(HoldDependencies.Read);
         internal static readonly GameMethod<Func<Humanoid, Inventory>> PlayerBag = Bind.Method<Func<Humanoid, Inventory>>(I.PlayerBag);
         internal static readonly GameMethod<Func<Character, bool>> PlayerOwner = Bind.Method<Func<Character, bool>>(I.PlayerOwner);
         internal static readonly GameField<Humanoid, D> Right = Bind.Field<Humanoid, D>(I.Right);

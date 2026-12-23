@@ -19,7 +19,9 @@ namespace Volund
         UnknownVersion,
         /// <summary>The provider or schema is unavailable on this thread.</summary>
         Unusable,
-        /// <summary>The item moved, disappeared or changed after capture.</summary>
+        /// <summary>The item moved, disappeared or changed after capture, or its chest's stored contents are newer than the
+        /// chest's live list. In the second case a new capture is refused too until the game has read them: within about a
+        /// second, or once the chest is closed on this machine.</summary>
         Stale,
         /// <summary>This machine no longer owns the inventory.</summary>
         ForeignOwner,
@@ -33,7 +35,7 @@ namespace Volund
         Full,
         /// <summary>The provider has already published this operation.</summary>
         AlreadyCommitted,
-        /// <summary>The request has an invalid key, ID, slot or operand.</summary>
+        /// <summary>The request has an invalid key, ID, slot or operand, or the game cannot load the item that was read.</summary>
         Invalid,
         /// <summary>A consumer callback is running.</summary>
         Busy,
@@ -113,16 +115,19 @@ namespace Volund
     /// <summary>Changes observed on the local player's own inventory and equipment; in the game, containers raise no
     /// events. Entered, Left, Equipped and Unequipped compare observations taken at Volund updates: a change undone
     /// between two observations is not reported, and the first observation after a schema registers or the local player
-    /// changes can report Entered for items already there.</summary>
+    /// changes can report Entered for items already there. These four are about your own record, in the version your
+    /// schema reads: another mod's record on the same item raises nothing for you, and neither does a changed payload.</summary>
     public enum ItemEventKind
     {
-        /// <summary>A recorded item appeared in the bag.</summary>
+        /// <summary>Your record appeared in the bag: an item came with it, or an edit added it to an item already there. A worn
+        /// item raises Equipped as well.</summary>
         Entered,
-        /// <summary>The recorded item left the bag.</summary>
+        /// <summary>Your record left the bag: its item left, or an edit removed it from an item that is still there. An item
+        /// that was worn raises Unequipped as well. The event carries the record's last observed payload and cell.</summary>
         Left,
-        /// <summary>The item entered the named equipment slot.</summary>
+        /// <summary>The item entered the named equipment slot, or your record was added while the item was worn there.</summary>
         Equipped,
-        /// <summary>The item left the named equipment slot.</summary>
+        /// <summary>The item left the named equipment slot, or your record was removed while the item was worn there.</summary>
         Unequipped,
         /// <summary>The new stack inherited the source record.</summary>
         Split,
@@ -179,6 +184,7 @@ namespace Volund
     {
         internal static bool InBounds(int x,int y,int width,int height) => x >= 0 && x < width && y >= 0 && y < height;
         internal abstract bool Owned { get; }
+        internal virtual bool StoredIsLive => true;
         internal abstract object Identity { get; }
         internal abstract bool Contains(object item);
         internal virtual object Revision(object item) => null;
@@ -188,7 +194,9 @@ namespace Volund
         internal virtual void PrepareCommit(bool inserting) { }
         internal abstract void SetCount(object item, int count);
         internal abstract void Changed();
-        internal abstract IEnumerable<object> Candidates(object source);
+        internal virtual Action Listeners => null;
+        internal virtual void AfterChanged() { }
+        internal abstract IEnumerable<object> Candidates(object source, RuleAnswer answer);
         internal abstract int Room(object target);
         internal abstract object PrepareReturn(object template, object freed);
         internal abstract void Insert(object prepared);
@@ -211,7 +219,7 @@ namespace Volund
 
         /// <summary>Validate every equipped snapshot before publishing any record. Retry is harmless. The snapshots must be
         /// distinct, captured while equipped, still equipped and unchanged, and in the same locally owned inventory. A null
-        /// payload removes that record.</summary>
+        /// payload removes that record. A payload that is not well-formed text returns Invalid and changes nothing.</summary>
         public ItemResult Commit() => Items[0]?.Schema.Session.CommitEquipment(this) ?? ItemResult.Invalid;
     }
 
@@ -228,7 +236,7 @@ namespace Volund
         internal Guid Identify(object item) => _identities.GetOrCreateValue(item).Id;
         internal void Follow(object from, object to) => _identities.GetOrCreateValue(to).Id = Identify(from);
 
-        internal interface IHealth { bool Usable { get; } void Fault(Exception error); }
+        internal interface IHealth { bool Usable { get; } void Fault(Exception error); void Forgive(string place, Exception error); }
         internal IHealth Health;
         internal bool Enabled;
         internal ItemSession(CallbackGuard guard) { Guard = guard; }
@@ -240,23 +248,28 @@ namespace Volund
             Register(source,version,out schema,merge,split,equip,events,null,UpgradePolicy.Carry);
 
         /// <summary>Register one schema on the session's thread, outside Volund callbacks (Busy there). Returns Invalid
-        /// unless <paramref name="source"/> is valid, <paramref name="version"/> is at least 1, no active schema has the same
-        /// plugin GUID and source name, and each companion key is nonempty, outside <c>volund.item/</c> and unclaimed by
-        /// another schema.
+        /// unless <paramref name="source"/> is valid and its GUID and name are well-formed text, <paramref name="version"/>
+        /// is at least 1, no active schema has the same plugin GUID and source name, and each companion key is nonempty,
+        /// well-formed text, outside <c>volund.item/</c> and unclaimed by another schema.
         /// Merge receives the source and destination payloads; either is null when that stack has no record. Returning true
         /// accepts keeping the destination payload. Without a merge callback, stacks merge only when their stored values are
-        /// identical. Split receives the payload and the number of units leaving the stack (split off, or consumed by a
-        /// partial Commit); returning true accepts copying the payload to them. Without a split callback, splits are allowed.
+        /// identical. Two drops on the ground merge only when their custom data is equal, and then a merge callback is asked
+        /// for that pair too. Split receives the payload and the number of units leaving the stack (split off, or consumed by a
+        /// partial Commit); returning true accepts copying the payload to them. An item stand or armor stand that takes one unit
+        /// of a larger stack asks it for that unit: when it refuses, the stand stays empty and the stack keeps the unit. Without a split callback, splits are allowed.
         /// Equip receives the payload and a slot: the game passes <c>equip</c>, the kit the slot the test names. Returning
         /// false from equip vetoes the attempt. A callback that throws vetoes too. Callbacks can run more than once per
-        /// operation.</summary>
+        /// operation. A merge, split or equip callback only decides: it must not change an item, a bag, a drop or a stand. Merge and
+        /// split are not asked about a record of another version: equal ones merge, and units leave the stack. An item keeps a record whose schema is not registered, but that schema's callbacks and upgrade policy
+        /// are not asked, and an upgrade keeps companion keys only for records whose schema is registered.</summary>
         public ItemResult Register(Source source, int version, out ItemRecord schema, Func<string,string,bool> merge = null,
             Func<string,int,bool> split = null, Func<string,string,bool> equip = null, Action<ItemEvent> events = null, string[] ownedKeys = null, UpgradePolicy upgrade = UpgradePolicy.Carry)
         {
             schema = null;
             if (!Ready) return ItemResult.Unusable;
             if (Guard.InCallback) return ItemResult.Busy;
-            if (!source.IsValid || version < 1 || !Enum.IsDefined(typeof(UpgradePolicy),upgrade)) return ItemResult.Invalid;
+            if (!source.IsValid || version < 1 || !Enum.IsDefined(typeof(UpgradePolicy),upgrade) ||
+                !WellFormed.Text(source.PluginGuid) || !WellFormed.Text(source.Name)) return ItemResult.Invalid;
             string key = "volund.item/" + Uri.EscapeDataString(source.PluginGuid) + "/" + Uri.EscapeDataString(source.Name);
             if (Records.ContainsKey(key)) return ItemResult.Invalid;
             schema = new ItemRecord(this, key, version, merge, split, equip, events);
@@ -265,7 +278,7 @@ namespace Volund
             {
                 foreach (string owned in ownedKeys)
                 {
-                    if (string.IsNullOrEmpty(owned) || owned.StartsWith("volund.item/",StringComparison.Ordinal) ||
+                    if (string.IsNullOrEmpty(owned) || !WellFormed.Text(owned) || owned.StartsWith("volund.item/",StringComparison.Ordinal) ||
                         Records.Values.Any(r => r.OwnedKeys.Contains(owned))) { schema = null; return ItemResult.Invalid; }
                     schema.OwnedKeys.Add(owned);
                 }
@@ -331,6 +344,7 @@ namespace Volund
         {
             output = null;
             if (!Ready || schema?.Session != this || !schema.Active) return ItemResult.Unusable;
+            if (!WellFormed.Text(value)) return ItemResult.Invalid;
             if (schema.Decode(data, out _) == ItemResult.UnknownVersion) return ItemResult.UnknownVersion;
             if (value == null) data.Remove(schema.Key);
             else data[schema.Key] = schema.Prefix + value;
@@ -343,6 +357,7 @@ namespace Volund
             if (!Ready || item?.Schema.Session != this || !item.Schema.Active) return ItemResult.Unusable;
             var bag = item.Bag;
             if (!bag.Owned) return ItemResult.ForeignOwner;
+            if (!bag.StoredIsLive) return ItemResult.Stale;
             if (!bag.Contains(item.Item) || bag.Count(item.Item) != item.Count || !Equals(bag.Revision(item.Item), item.Revision) ||
                 !Equal(bag.Data(item.Item), item.Data)) return ItemResult.Stale;
             bool equipped = bag.Equipped(item.Item);
@@ -366,7 +381,11 @@ namespace Volund
         /// <paramref name="allowEquippedDestination"/>. Each companion-key dictionary may hold only keys its operand's schema
         /// claimed (Refused otherwise); a null value removes the key. Consuming is refused when the second stack carries
         /// custom data other than its record and its schema's companion keys; consuming part of it also needs its split
-        /// callbacks' consent.</summary>
+        /// callbacks' consent. A payload or companion value that is not well-formed text, such as one with an unpaired
+        /// surrogate, returns Invalid before any callback is asked. A spent operation id still returns
+        /// AlreadyCommitted. A commit on a chest item answers Stale while the chest's stored contents are newer than its live
+        /// list, as just after the chest came from another machine. The game reads them within about a second; while the chest
+        /// is open on this machine it reads them only once it is closed. After that, capture again and commit again.</summary>
         public ItemResult Commit(Guid operation, ItemRef first, string value, ItemRef second = null,
             string secondValue = null, int consume = 0, ReturnedItem returnTemplate = null, bool allowEquippedDestination = false, Dictionary<string,string> firstKeys = null, Dictionary<string,string> secondKeys = null)
         {
@@ -385,6 +404,10 @@ namespace Volund
             if (Guard.InCallback) return ItemResult.Busy;
             if (operation == Guid.Empty || first == null) return ItemResult.Invalid;
             if (_done.Contains(operation)) return ItemResult.AlreadyCommitted;
+            var firstExtra = firstKeys?.ToArray();
+            var secondExtra = secondKeys?.ToArray();
+            if (!WellFormed.Text(value) || !WellFormed.Text(secondValue) || !WellValued(firstExtra) || !WellValued(secondExtra))
+                return ItemResult.Invalid;
             var result = Check(first,allowEquippedDestination);
             if (result != ItemResult.Ok) return result;
             if (consume < 0 || consume > (second?.Count ?? 0)) return ItemResult.InvalidCount;
@@ -404,8 +427,6 @@ namespace Volund
                 result = Check(second);
                 if (result != ItemResult.Ok) return result;
             }
-            var firstExtra = firstKeys?.ToArray();
-            var secondExtra = secondKeys?.ToArray();
             if (firstExtra != null && firstExtra.Any(p => !first.Schema.OwnedKeys.Contains(p.Key)) ||
                 secondExtra != null && (second == null || secondExtra.Any(p => !second.Schema.OwnedKeys.Contains(p.Key))))
                 return ItemResult.Refused;
@@ -417,7 +438,9 @@ namespace Volund
             if (returnTemplate != null)
             {
                 if (returnTemplate.Schema.Session != this || !returnTemplate.Schema.Active) return ItemResult.Unusable;
-                foreach (var target in returnTemplate.RequireOwnSlot ? Enumerable.Empty<object>() : first.Bag.Candidates(returnTemplate.Template))
+                var answer = new RuleAnswer();
+                foreach (var target in returnTemplate.RequireOwnSlot ? Enumerable.Empty<object>() :
+                    first.Bag.Candidates(returnTemplate.Template,answer))
                 {
                     bool source = target == second?.Item;
                     if (source && consume == second.Count || first.Bag.Room(target) + (source ? consume : 0) < 1) continue;
@@ -434,7 +457,8 @@ namespace Volund
                         var extras = source ? secondExtra : firstExtra;
                         if (extras != null) foreach (var pair in extras) Publish(projected,pair.Key,pair.Value);
                     }
-                    if (!Allow(first.Bag.Data(returnTemplate.Template),projected,1)) continue;
+                    answer.Refused = !MayJoin(first.Bag.Data(returnTemplate.Template),projected,answer.PassedOver);
+                    if (answer.Refused) continue;
                     mergeData = data;
                     mergeRevision = revision;
                     mergeTarget = target;
@@ -468,9 +492,33 @@ namespace Volund
             if (secondExtra != null) foreach (var p in secondExtra) Publish(secondData,p.Key,p.Value);
             if (mergeTarget != null) first.Bag.SetCount(mergeTarget, mergeCount - (mergeTarget == second?.Item ? consume : 0) + 1);
             if (returned != null) first.Bag.Insert(returned);
-            try { first.Bag.Changed(); }
-            catch (Exception e) { Health?.Fault(e); }
+            Announce(first.Bag);
             return ItemResult.Ok;
+        }
+
+        internal void Announce(ItemBag bag)
+        {
+            try { bag.Changed(); }
+            catch (Exception e)
+            {
+                Health?.Forgive("Inventory.Changed", e);
+                TellListeners(bag);
+            }
+        }
+
+        private void TellListeners(ItemBag bag)
+        {
+            try
+            {
+                foreach (Action listener in bag.Listeners?.GetInvocationList() ?? Array.Empty<Delegate>())
+                {
+                    try { listener(); }
+                    catch (Exception e)
+                    { Health?.Forgive($"Inventory.m_onChanged ({listener.Method.DeclaringType}.{listener.Method.Name})", e); }
+                }
+                bag.AfterChanged();
+            }
+            catch (Exception e) { Health?.Fault(e); }
         }
 
         internal ItemResult CommitEquipment(EquipmentEdit edit)
@@ -478,6 +526,7 @@ namespace Volund
             if (!Ready) return ItemResult.Unusable;
             if (Guard.InCallback) return ItemResult.Busy;
             if (edit.Published) return ItemResult.AlreadyCommitted;
+            if (!edit.Values.All(WellFormed.Text)) return ItemResult.Invalid;
             try
             {
                 var bag = edit.Items[0].Bag;
@@ -504,11 +553,13 @@ namespace Volund
                 for (int i = 0; i < data.Length; i++)
                     Publish(data[i], edit.Items[i].Schema.Key, wires[i]);
                 edit.Published = true;
-                try { bag.Changed(); } catch (Exception e) { Health?.Fault(e); }
+                Announce(bag);
                 return ItemResult.Ok;
             }
             catch (Exception e) { Health?.Fault(e); return ItemResult.Unusable; }
         }
+
+        private static bool WellValued(KeyValuePair<string,string>[] keys) => keys == null || keys.All(p => WellFormed.Text(p.Value));
 
         private static string Encode(ItemRef item, Dictionary<string,string> data, string value)
         {
@@ -542,12 +593,17 @@ namespace Volund
             if (!Ready || Guard.InCallback) return;
             foreach (var schema in Records.Values.ToArray())
             {
-                if (schema.Events == null || schema.Decode(data,out var value) != ItemResult.Ok) continue;
-                var change = new ItemEvent(kind, Identify(item), value, slot);
-                bool decision = schema.Events.Call(Guard, change, s => s.Active && s.Session.Ready, schema, out var error);
-                schema.Failed("event",error);
-                if (!decision) return;
+                if (schema.Decode(data,out var value) == ItemResult.Ok && !Raise(schema,kind,item,value,slot)) return;
             }
+        }
+
+        internal bool Raise(ItemRecord schema, ItemEventKind kind, object item, string value, string slot)
+        {
+            if (schema.Events == null) return true;
+            var change = new ItemEvent(kind, Identify(item), value, slot);
+            bool decision = schema.Events.Call(Guard, change, s => s.Active && s.Session.Ready, schema, out var error);
+            schema.Failed("event",error);
+            return decision;
         }
 
         internal bool UpgradeData(Dictionary<string,string> source, out Dictionary<string,string> carried)
@@ -568,17 +624,23 @@ namespace Volund
             return true;
         }
 
-        internal static bool WorldMerge(Dictionary<string,string> from,Dictionary<string,string> to) =>
-            !(from.Keys.Any(ManagedKey) || to.Keys.Any(ManagedKey)) || Equal(from,to);
+        internal bool WorldMerge(Dictionary<string,string> from,Dictionary<string,string> to) =>
+            !Ready || !(from.Keys.Any(ManagedKey) || to.Keys.Any(ManagedKey)) || Equal(from,to) && Allow(from,to,1);
+        internal bool MaySplit(Dictionary<string,string> data, int stack, int leaving) =>
+            leaving >= stack || Allow(data,null,leaving);
+        internal bool MayJoin(Dictionary<string,string> from, Dictionary<string,string> to, bool passedOver) =>
+            (!passedOver || SameForeignData(from,to)) && Allow(from,to,1);
         private static bool ManagedKey(string key) => key.StartsWith("volund.item/",StringComparison.Ordinal);
+        private static bool SameForeignData(Dictionary<string,string> from, Dictionary<string,string> to) =>
+            from.Keys.Concat(to.Keys).Where(key => !ManagedKey(key)).All(key =>
+                from.TryGetValue(key,out var left) && to.TryGetValue(key,out var right) && left == right);
 
         internal bool Allow(Dictionary<string,string> from, Dictionary<string,string> to, int count)
         {
             if (!Ready) return false;
             var keys = from.Keys.Concat(to?.Keys ?? Enumerable.Empty<string>()).Distinct().ToArray();
             if (!keys.Any(ManagedKey)) return true;
-            if (to != null && keys.Any(k => !ManagedKey(k) &&
-                (!from.TryGetValue(k,out var left) || !to.TryGetValue(k,out var right) || left != right))) return false;
+            if (to != null && !SameForeignData(from,to)) return false;
             foreach (string key in keys.Where(ManagedKey))
             {
                 if (Guard.InCallback) return false;

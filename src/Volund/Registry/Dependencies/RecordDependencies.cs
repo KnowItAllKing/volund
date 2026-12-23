@@ -111,6 +111,8 @@ namespace Volund.Registry.Dependencies
             Assemblies.Valheim, "ZRoutedRpc", "RPC_RoutedRPC", Scope.Instance, "void", new[] { "ZRpc", "ZPackage" }, Required);
         internal static readonly MethodDependency LocalRoute = Declare.Method("records.local-route", "Recognize server-originated changes during nested routed calls.",
             Assemblies.Valheim, "ZRoutedRpc", "InvokeRoutedRPC", Scope.Instance, "void", new[] { "long", "ZDOID", "string", "object[]" }, Required);
+        internal static readonly MethodDependency KeyValue = Declare.Method("records.key-value", "Read a world key as one of the game's modifiers.",
+            Assemblies.Valheim, "ZoneSystem", "GetKeyValue", Scope.Static, "string", new[] { "string", "out string", "out GlobalKeys" }, Required);
         internal static readonly MethodDependency SetKey = Declare.Method("records.set-key", "Guard incoming sets.",
             Assemblies.Valheim, "ZoneSystem", "RPC_SetGlobalKey", Scope.Instance, "void", new[] { "long", "string" }, Required);
         internal static readonly MethodDependency RemoveKey = Declare.Method("records.remove-key", "Guard incoming removes.",

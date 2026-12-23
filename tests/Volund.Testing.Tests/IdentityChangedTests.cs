@@ -226,4 +226,33 @@ public class IdentityChangedTests
         Assert.True(kit.RunUntil(() => raised == 1, 3));
         Assert.Contains(kit.Trace, t => t.Kind == "warning" && t.Data.Contains("listener fault"));
     }
+
+    [Fact]
+    public void AClosedConnectionStillListedIsNotIdentifiedAndRaisesNothing()
+    {
+        var (kit, seen) = Joined(.1);
+        var client = kit.Clients[0];
+        kit.Server.AdminList.Add(client.ReportedPlatformUser);
+        kit.RunUntil(() => false, 2);
+        Assert.Single(seen);
+        var connection = kit.Server.Protocol.Connection(client.Peer);
+        Assert.True(kit.Server.IsAdmin(connection));
+
+        client.SocketClosed = true;
+        client.ReportedPlayerId += 50;
+        kit.RunUntil(() => false, 3);
+        Assert.Single(seen);
+        Assert.True(kit.Server.Protocol.IsCurrent(connection));
+        Assert.False(kit.Server.TryIdentify(connection, out var who));
+        Assert.Equal(default, who);
+        Assert.False(kit.Server.TryIdentify(client.Peer, out _));
+        Assert.False(kit.Server.IsAdmin(connection));
+        Assert.False(kit.Server.IsAdmin(client.Peer));
+
+        kit.Relog(client);
+        kit.RunUntil(() => false, 2);
+        Assert.Equal(2, seen.Count);
+        Assert.Equal((kit.Server.Protocol.Connection(client.Peer), client.ReportedPlayerId),
+            (seen[1].Connection, seen[1].Who.ReportedPlayerId));
+    }
 }

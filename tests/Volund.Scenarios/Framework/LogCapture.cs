@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Bench.Harness;
 using BepInEx;
 using BepInEx.Logging;
@@ -41,6 +43,22 @@ namespace Volund.Scenarios.Framework
         }
 
         public void Dispose() { }
+    }
+
+    public static class ThrowWarnings
+    {
+        private const float RepeatSeconds = 60f, Slack = 5f;
+
+        /// <summary>Volund writes a place's first throw at once and counts a repeat until a minute after that place's last line.</summary>
+        public static IEnumerator One(TestContext ctx, LogCapture problems, string place)
+        {
+            if (problems.Lines.Count == 0) ctx.Log($"{place} threw in this game less than a minute ago; the row waits for its next line");
+            yield return Waits.Until(ctx, () => problems.Lines.Count != 0, RepeatSeconds + Slack, $"Volund's warning of the throw in {place}");
+            var lines = problems.Lines;
+            var expected = new Regex(Regex.Escape(place) + @" threw (\d+ more times?, the last time )?InvalidOperationException");
+            ctx.Assert(lines.Count == 1 && lines[0].StartsWith("Warning") && expected.IsMatch(lines[0]) && lines[0].Contains("the service stays on"),
+                "exactly one Volund warning, of the throw, and no error: " + string.Join(" / ", lines));
+        }
     }
 
     public static class LogFile

@@ -211,7 +211,8 @@ namespace Volund
         /// The game's walking or swimming branch is skipped this tick and the body gets <paramref name="velocity"/>.
         /// Collisions are still resolved by the physics engine. Volund turns the player as the skipped branch would, updates
         /// look direction and last position, and writes <paramref name="pose"/> to the synchronised animator when the player
-        /// has one. Out of swim depth, a Drive ends the game's swimming state at once, without the usual grace period. See
+        /// has one. The movement of an attack, dodge or emote animation during a drive is thrown away, not applied at release.
+        /// Out of swim depth, a Drive ends the game's swimming state at once, without the usual grace period. See
         /// <see cref="BodyMode"/> and <see cref="FallMode"/>; <paramref name="friction"/> is 0..1 or <see cref="GameFriction"/>.
         /// </summary>
         public static MotionCommand Drive(Vector3 velocity, BodyMode body, float friction, FallMode fall, MotionPose pose) =>

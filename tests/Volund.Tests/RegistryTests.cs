@@ -67,14 +67,15 @@ namespace Volund.Tests
         [InlineData("UpdateGroundContact", "character.update-ground-contact")]
         [InlineData("m_groundContact", "character.has-ground-contact")]
         [InlineData("m_groundContactNormal", "character.ground-contact-normal")]
-        public void RenamedLandingBindingIsReportedAndMotionRemainsUsable(string memberName, string entryId)
+        [InlineData("m_rootMotion", "character.root-motion")]
+        public void RenamedOptionalBindingIsReportedAndMotionRemainsUsable(string memberName, string entryId)
         {
             string managed = RegistryTests.Managed;
             if (!File.Exists(Path.Combine(managed, Assemblies.Valheim + ".dll"))) return;
             using var view = new CecilView(managed);
             var character = view.FindTypeDefinition(Assemblies.Valheim, "Character");
             var members = character.Methods.Cast<Mono.Cecil.IMemberDefinition>().Concat(character.Fields);
-            members.Single(m => m.Name == memberName).Name = "RenamedGroundContact";
+            members.Single(m => m.Name == memberName).Name = "RenamedMember";
 
             var report = OfflineChecker.Run(Catalog.Main, view, null, null);
             var missing = Assert.Single(report.Results, r => r.IsFailure);
@@ -86,6 +87,55 @@ namespace Volund.Tests
             Assert.Contains(missing.Entry.Id, motion.Summary);
         }
 
+        [Theory]
+        [InlineData("character.zanim", "Character", "m_zanim")]
+        [InlineData("character.last-attach-body", "Character", "m_lastAttachBody")]
+        [InlineData("zsyncanimation.get-hash", "ZSyncAnimation", "GetHash")]
+        [InlineData("zsyncanimation.set-float", "ZSyncAnimation", "SetFloat")]
+        [InlineData("zsyncanimation.set-bool", "ZSyncAnimation", "SetBool")]
+        [InlineData("animator.forward-speed", "Character", "forward_speed")]
+        [InlineData("animator.sideway-speed", "Character", "sideway_speed")]
+        [InlineData("animator.turn-speed", "Character", "turn_speed")]
+        [InlineData("animator.on-ground", "Character", "onGround")]
+        public void MissingPartOfADrivenCreaturesStateLeavesBodiesUsable(string entryId, string type, string name)
+        {
+            Assert.Equal(NeedKind.Optional, Catalog.Main.Find(entryId).Needs.Single(n => n.Service == ServiceCatalog.Bodies).Kind);
+            using var view = new CecilView(Managed);
+            var owner = view.FindTypeDefinition(Assemblies.Valheim, type);
+            foreach (var member in owner.Methods.Cast<Mono.Cecil.IMemberDefinition>().Concat(owner.Fields).Where(m => m.Name == name))
+                member.Name = "RenamedMember";
+            foreach (var text in owner.Methods.Where(m => m.HasBody).SelectMany(m => m.Body.Instructions).Where(i => name.Equals(i.Operand)))
+                text.Operand = "renamed";
+
+            var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+            Assert.Equal(entryId, Assert.Single(report.Results, r => r.IsFailure).Entry.Id);
+            var bodies = report.Services.Single(s => s.Service == ServiceNames.Bodies);
+            Assert.Equal(ServiceState.Degraded, bodies.State);
+            Assert.True(bodies.IsUsable);
+            Assert.Equal(entryId, Assert.Single(bodies.Failures).EntryId);
+        }
+
+        [Theory]
+        [InlineData("health.tick.stats", "SE_Stats", "UpdateStatusEffect")]
+        [InlineData("health.tick.wet", "SE_Wet", "UpdateStatusEffect")]
+        [InlineData("health.tick.poison", "SE_Poison", "UpdateStatusEffect")]
+        [InlineData("health.tick.burning", "SE_Burning", "UpdateStatusEffect")]
+        [InlineData("health.tick.smoke", "SE_Smoke", "UpdateStatusEffect")]
+        [InlineData("health.tomb", "Player", "CreateTombStone")]
+        [InlineData("health.setuptomb", "TombStone", "Setup")]
+        public void AMissingTickOrTombstoneMemberCostsOnlyItsPart(string entryId, string type, string name)
+        {
+            using var view = new CecilView(Managed);
+            foreach (var method in view.FindTypeDefinition(Assemblies.Valheim, type).Methods.Where(m => m.Name == name)) method.Name = "RenamedMember";
+
+            var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+            Assert.Equal(entryId, Assert.Single(report.Results, r => r.IsFailure).Entry.Id);
+            var health = report.Services.Single(s => s.Service == ServiceNames.Health);
+            Assert.Equal(ServiceState.Degraded, health.State);
+            Assert.Equal(entryId, Assert.Single(health.Failures).EntryId);
+            Assert.True(report.Services.Single(s => s.Service == ServiceNames.DamageCredit).IsUsable);
+        }
+
         [Fact]
         public void StatusDamageEntriesAreOptionalForHealth()
         {
@@ -95,7 +145,61 @@ namespace Volund.Tests
                 Assert.Equal(NeedKind.Optional, Catalog.Main.Find(id).Needs.Single(n => n.Service == ServiceCatalog.Health).Kind);
             var split = Assert.IsType<AssumptionDependency>(Catalog.Main.Find("health.assume.split"));
             Assert.Equal("volund.health.split.part", split.Scenario);
-            Assert.Equal(472, Catalog.Main.Entries.Count);
+            Assert.Equal(485, Catalog.Main.Entries.Count);
+        }
+
+        [Fact]
+        public void TheRememberedHealthIsOptionalForHealth() =>
+            Assert.Equal(NeedKind.Optional, Assert.Single(Catalog.Main.Find("health.last-health").Needs).Kind);
+
+        [Fact]
+        public void TheInventoryListenersAreOptionalForItems() =>
+            Assert.Equal(NeedKind.Optional, Assert.Single(Catalog.Main.Find("items.on-changed").Needs, n => n.Service == ServiceCatalog.Items).Kind);
+
+        [Theory]
+        [InlineData("items.prefab")]
+        [InlineData("items.shared")]
+        public void AReachFactorNeedsWhatNamesTheKindOfWeapon(string entryId) =>
+            Assert.Equal(NeedKind.Required, Assert.Single(Catalog.Main.Find(entryId).Needs, n => n.Service == ServiceCatalog.MeleeReach).Kind);
+
+        [Theory]
+        [InlineData("items.stand-attach", "ItemStand", "UpdateAttach")]
+        [InlineData("items.stand-queue", "ItemStand", "m_queuedItem")]
+        [InlineData("items.armor-attach", "ArmorStand", "UpdateAttach")]
+        [InlineData("items.armor-queue", "ArmorStand", "m_queuedItem")]
+        [InlineData("items.container-load", "Container", "Load")]
+        [InlineData("items.container-save", "Container", "Save")]
+        [InlineData("items.container-view", "Container", "m_nview")]
+        [InlineData("items.stored-items", "ZDOVars", "s_items")]
+        public void AMissingStandOrChestMemberCostsOnlyItsPart(string entryId, string type, string name)
+        {
+            Assert.Equal(NeedKind.Optional, Assert.Single(Catalog.Main.Find(entryId).Needs, n => n.Service == ServiceCatalog.Items).Kind);
+            foreach (string path in new[] { Managed, Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Managed)), "server") })
+            {
+                using var view = new CecilView(path);
+                var owner = view.FindTypeDefinition(Assemblies.Valheim, type);
+                owner.Methods.Cast<Mono.Cecil.IMemberDefinition>().Concat(owner.Fields).Single(m => m.Name == name).Name = "RenamedMember";
+
+                var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+                Assert.Equal(entryId, Assert.Single(report.Results, r => r.IsFailure).Entry.Id);
+                var items = report.Services.Single(s => s.Service == ServiceNames.Items);
+                Assert.Equal(ServiceState.Degraded, items.State);
+                Assert.Equal(entryId, Assert.Single(items.Failures).EntryId);
+            }
+        }
+
+        [Fact]
+        public void WithoutTheReadOfStoredBytesItemsStaysUsable()
+        {
+            using var view = new CecilView(Managed);
+            view.FindTypeDefinition(Assemblies.Valheim, "ZDO").Methods.Single(m => m.Name == "GetByteArray" &&
+                m.Parameters.Count == 2 && m.Parameters[0].ParameterType.Name == "Int32" && !m.Parameters[1].ParameterType.IsByReference).Name = "RenamedMember";
+
+            var report = OfflineChecker.Run(Catalog.Main, view, null, null);
+            var items = report.Services.Single(s => s.Service == ServiceNames.Items);
+            Assert.Equal(ServiceState.Degraded, items.State);
+            Assert.Equal("holds.note-read", Assert.Single(items.Failures).EntryId);
+            Assert.False(report.Services.Single(s => s.Service == ServiceNames.BodyHolds).IsUsable);
         }
 
         [Fact]

@@ -98,6 +98,7 @@ namespace Volund.Checking
         internal int ExitCode => AnyFailure ? ExitBroken : NeedsReview ? ExitBodyChanged : ExitOk;
 
         internal string Verdict => AnyFailure ? "broken" : NeedsReview ? "review" : "ok";
+        private bool Impaired => AnyFailure || Services.Any(s => s.State == ServiceState.Disabled || s.State == ServiceState.Degraded);
 
         internal List<Recheck> Rechecks()
         {
@@ -241,7 +242,7 @@ namespace Volund.Checking
             w.Prop("schema", SchemaVersion);
             w.Prop("mode", Mode);
             if (Role != null) w.Prop("role", Role);
-            w.Prop("verdict", Mode == "offline" ? Verdict : (AnyFailure ? "degraded" : "ok"));
+            w.Prop("verdict", Mode == "offline" ? Verdict : Impaired ? "degraded" : "ok");
             if (Mode == "offline") w.Prop("exitCode", ExitCode);
             w.Name("volund").BeginObject().Prop("version", VolundVersion).Prop("pluginGuid", PluginGuid).EndObject();
             w.Name("game");

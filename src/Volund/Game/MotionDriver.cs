@@ -71,6 +71,7 @@ namespace Volund.Game
         private static readonly GameStaticGetter<Vector3> s_gravity = Bind.StaticGetter<Vector3>(MotionDependencies.Gravity);
         private static readonly GameField<Character, Animator> s_animator = Bind.Field<Character, Animator>(DiagnosticsDependencies.Animator);
         private static readonly GameField<Character, Rigidbody> s_lastAttachBody = Bind.Field<Character, Rigidbody>(MotionDependencies.LastAttachBody);
+        private static readonly GameField<Character, Vector3> s_rootMotion = Bind.Field<Character, Vector3>(MotionDependencies.RootMotion);
 
         private const float SwimExitSeconds = 0.5f;
 
@@ -111,6 +112,7 @@ namespace Volund.Game
         private static MotionPose s_lastPose;
         private static double s_lastDriveTime = -1;
         private static Vector3 s_lastCommand;
+        private static StoredMovement s_storedMovement;
         private static HeldMomentum s_hold;
         internal static bool HoldingStill(Player player) => s_hold.Active && ReferenceEquals(player, s_player);
 
@@ -570,7 +572,7 @@ namespace Volund.Game
             s_wSkateGliding = Usable(MotionDependencies.SkateGliding);
         }
 
-        private static bool Usable(NamedKeyDependency d)
+        internal static bool Usable(NamedKeyDependency d)
         {
             Checking.EntryResult r = VolundPlugin.Check?.ResultFor(d);
             return r == null || (r.Outcome != Checking.EntryOutcome.Missing && r.Outcome != Checking.EntryOutcome.Changed);
@@ -718,7 +720,22 @@ namespace Volund.Game
             }
         }
 
-        private static bool UpdateWalkingPrefix(Character __instance, float dt) => Branch(__instance, MotionBranch.Walking, dt);
+        private static bool UpdateWalkingPrefix(Character __instance, float dt, bool __runOriginal)
+        {
+            if (!Branch(__instance, MotionBranch.Walking, dt)) return false;
+            if (__runOriginal && s_storedMovement.Take(__instance)) DropRootMotion(__instance);
+            return true;
+        }
+
+        private static void DropRootMotion(Character c)
+        {
+            if (MotionDependencies.RootMotion.Resolved == null) return;
+            try
+            {
+                s_rootMotion.Set(c, Vector3.zero);
+            }
+            catch (Exception e) { Fault("dropping the movement stored during a drive", e); }
+        }
 
         private static bool UpdateSwimmingPrefix(Character __instance, float dt) => Branch(__instance, MotionBranch.Swimming, dt);
 
@@ -878,6 +895,7 @@ namespace Volund.Game
             s_linearVelocity.Set(body, c.Velocity);
             if (c.HoldsMomentum) s_hold.Begin(Numerics(body.position), Numerics(before));
             s_velocityWritten = true;
+            s_storedMovement.Mark(p);
             if (material != null)
             {
                 float f = Mathf.Clamp01(c.Friction);

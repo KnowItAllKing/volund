@@ -4,36 +4,60 @@ using Volund.Control;
 
 namespace Volund.Bodies
 {
-    /// <summary>Experimental. One loaded incarnation of a non-player dynamic body. A replacement
-    /// view gets a different handle, including when it has the same network identity.</summary>
+    /// <summary>Experimental. One loaded incarnation of a non-player dynamic body, the same handle for each lease on it. A
+    /// replacement view gets a different handle, including when it has the same network identity.</summary>
     public sealed class BodySubject
     {
-        internal readonly IBodyAdapter Adapter;
         private readonly MotionArbiter _claims;
+        private bool _claiming;
 
-        internal BodySubject(IBodyAdapter adapter, CallbackGuard guard, Action<string> warn)
+        internal IBodyAdapter Adapter { get; private set; }
+
+        internal bool Closed => _claims.Closed;
+
+        internal BodySubject(CallbackGuard guard, Action<string> warn)
         {
-            Adapter = adapter;
-            _claims = new MotionArbiter((lease, reason, successor) => adapter.End(successor != null), warn, guard)
+            _claims = new MotionArbiter((lease, reason, successor) => EndAdapter(successor != null), warn, guard)
             {
-                Authority = subject => adapter.Authority,
+                Authority = subject => Adapter.Authority,
             };
         }
 
-        internal BodyLease Claim(Source source, Func<BodyFrame, float, Vector3> step, Action<MotionEnd> ended)
+        private void EndAdapter(bool successor)
+        {
+            var adapter = Adapter;
+            if (!successor && !_claiming) Adapter = null;
+            adapter.End(successor);
+        }
+
+        internal BodyLease Claim(IBodyAdapter adapter, Source source, Func<BodyFrame, float, Vector3> step, Action<MotionEnd> ended)
         {
             if (step == null) throw new ArgumentNullException(nameof(step));
+            if (_claims.Admitting) return null;
             var wrapped = new ConsumerFunc<BodyFrame, float, Vector3>(step);
-            Admission result = _claims.TryStart(this, source, ended, null, null,
-                core => core.Payload = new BodyLease(_claims, core, wrapped), out var lease);
-            return result == Admission.Admitted && _claims.Verify(lease) ? (BodyLease)lease.Payload : null;
+            if (_claims.Active == null) Adapter = adapter;
+            _claiming = true;
+            try
+            {
+                Admission result = _claims.TryStart(this, source, ended, null, null,
+                    core => core.Payload = new BodyLease(_claims, core, wrapped), out var lease);
+                return result == Admission.Admitted && _claims.Verify(lease) ? (BodyLease)lease.Payload : null;
+            }
+            finally
+            {
+                _claiming = false;
+                if (_claims.Active == null) Adapter = null;
+            }
         }
 
         /// <summary>Registers a refusal for the named claimant sources; null or an empty array applies it to every source.
         /// Return null to allow the claim. The gate is checked at admission, before each driven command and when a lease
         /// pauses locomotion; refusing a held lease ends it with MotionEnd.Blocked. After the callback Volund rechecks
         /// the claim: a transfer or shutdown during the callback, or the release of the lease being checked, cancels the
-        /// decision. Releasing the current holder while a new claim is checked does not.</summary>
+        /// decision. Releasing the current holder while a new claim is checked does not.
+        /// <para>The gate stays until you dispose it, also when no lease is left, so dispose it once it should no longer
+        /// refuse. It ends with the loaded body: when the body is unloaded, its view or network record is replaced, Volund
+        /// faults while moving it, or Volund shuts down. A body that is loaded again has no gate.</para></summary>
         public IDisposable Gate(Source owner, Source[] claimants, Func<BodySubject, string> refusal)
         {
             var gate = ClaimGates.Create(owner, this, claimants == null ? null : (Source[])claimants.Clone(),

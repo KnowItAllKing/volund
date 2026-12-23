@@ -210,6 +210,7 @@ namespace Volund
                     break;
                 case HoldOp.Committed:
                     if (t.Pending) t.EndBy = World.Now + Left(f, t.Frame.Seconds) + confirm;
+                    t.Asked = 0;
                     t.Frame.Deadline = f.Deadline;
                     Finish(t, f, HoldOutcomeKind.Committed);
                     break;
@@ -238,6 +239,8 @@ namespace Volund
 
         internal const string ServerGone = "Server connection ended";
         internal const string NoEndHeard = "No ending heard from the server";
+        private const int QuestionsUntilSilent = 3;
+        private bool Silent(HoldTicket t) => t.Asked > QuestionsUntilSilent || t.Asked == QuestionsUntilSilent && World.Now >= t.Next;
         private double Left(HoldFrame committed, double seconds)
         {
             double left = committed.Deadline - World.WorldTime;
@@ -273,6 +276,7 @@ namespace Volund
                 }
                 if (Peers.Server == 0 || Peers.Connection(Peers.Server).Peer == 0)
                 {
+                    t.Asked = 0;
                     if (t.Committed && World.Now >= t.EndBy)
                     {
                         var gone = t.Frame.Copy(HoldOp.Ended);
@@ -286,7 +290,7 @@ namespace Volund
                     Finish(t, t.Frame, t.Committed ? HoldOutcomeKind.Ended : HoldOutcomeKind.Aborted);
                     continue;
                 }
-                if (t.Committed && World.Now >= t.EndBy + confirm)
+                if (t.Committed && World.Now >= t.EndBy + confirm && Silent(t))
                 {
                     var unheard = t.Frame.Copy(HoldOp.Ended);
                     unheard.Reason = NoEndHeard;
@@ -299,8 +303,11 @@ namespace Volund
                 var request = t.Frame.Copy(op);
                 if (op != HoldOp.Request) request.Payload = Array.Empty<byte>();
                 channel.ToServer(request.Encode());
+                if (op != HoldOp.Request) t.Asked++;
             }
+            if (disposed) return;
             TickOwner();
+            if (disposed) return;
             if (Peers.IsServer) TickServer();
             if (closing && tickets.Count == 0 && operations.Count == 0 && emptyRecords.Count == 0) Close();
         }
@@ -326,7 +333,9 @@ namespace Volund
         /// committed at most S + 3P + C + 60 seconds after payment; a committed ticket when the server answers its release,
         /// or with no server connection at most the world seconds it had left at commit plus C after commit (S + C at
         /// most, 62 seconds at the defaults), at once on joining a different server, and, still connected to a server that
-        /// no longer answers for the hold, at most S + 2C after commit (64 seconds at the defaults).</item>
+        /// no longer answers for the hold, at most S + 2C after commit (64 seconds at the defaults) or about four seconds
+        /// after the server's last answer, whichever is later. Time for which the world's clock stood still, as in a paused
+        /// single-player game, comes on top.</item>
         /// </list>
         /// A host has both roles. While connected, a disposed payer's tickets are released and the server answers within
         /// about a round trip.</summary>
@@ -348,6 +357,7 @@ namespace Volund
 
         internal void Close()
         {
+            if (disposed) return;
             const string reason = "Body hold service stopped";
             disposed = true;
             foreach (var t in tickets.Values.ToArray())
@@ -374,7 +384,7 @@ namespace Volund
                 if (driver.Live != null) World.Remove(driver.Key, driver.Live.Id, publish: false);
             Reset(reason);
             channel.Dispose();
-            service.Remove(source);
+            service.Remove(this);
         }
     }
 }

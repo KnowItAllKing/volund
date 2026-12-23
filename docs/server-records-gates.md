@@ -109,6 +109,7 @@ The last section maps each part of the game adapter that only a game can exercis
     - The client's `SetGlobalKey("plain.a")` is present on both.
     - The server's own `SetGlobalKey("volundtest.b")` is present on both, including when it runs inside a routed call handler the client triggered.
     - The client's `RemoveGlobalKey("volundtest.b")` leaves it present. The server's removal removes it.
+    - The game's own modifier. As a control, before any protection, the client sets `35`, the server sees `TeleportAll` on, and the server removes the key. Then the server protects `teleportall`. The client's `35`, ` teleportall` and `noportals,eventrate` leave `TeleportAll` off on the server, and none of the three is in the server's list of keys. The server sets `teleportall` itself, and the client's removes of `teleportall` and `35` leave it on. The row removes all four keys on every way out.
     - Repeat the server-side changes on a listen host with the host player making them.
 
 16. **`server.records.oracle`**
@@ -197,6 +198,13 @@ The game saves the world by chunk and writes no chunk left without objects, even
     - The server's `Peers.TryIdentify` gives the client's own `Player.m_localPlayer.GetPlayerID()`, read from its character.
     - `TryApply(connection, ...)` with the client's live connection returns `Applied` and runs its callback. The server reads revision 1 under that player ID, and `RequestOwn` on the client returns the same bytes.
 
+## A session without the scope
+
+31. **`records.local.unregistered`** (single player or a listen host)
+    - In a new scope, write the world record once and the character's record twice, and take a latch. Save and reload the world.
+    - In that session nobody registers the scope. Server records is usable, no scope of that name is open, and the scope's three objects are in Storage, owned by `ZDOMan.GetSessionID()`, which only the loaded records set. A second scope writes a record, so the next save writes the storage chunk again. Save and reload.
+    - The second scope's record is there. Register the first scope: both payloads, revisions 1 and 2 and the latch's holder are as written, and each of the three grants answers `AlreadyApplied` without running its callback.
+
 ## What each scenario catches
 
 | What a broken or missing part removes or adds | Scenario |
@@ -238,3 +246,4 @@ The game saves the world by chunk and writes no chunk left without objects, even
 | the load log's byte and line limits | 19 |
 | the keeper that keeps the storage chunk from emptying | 28 |
 | an update to a record loaded from the save | 29 |
+| keeping the records and latches of a scope that is not registered | 31 |

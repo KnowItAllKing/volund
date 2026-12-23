@@ -39,12 +39,14 @@ public class HealthAnchorTests
             Assert.Contains(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "SwitchSplitOff");
             Assert.DoesNotContain(method.Body.Instructions, i => i.Operand is Mono.Cecil.MethodReference m && m.Name == "Fault");
         }
-        var install = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions.ToList();
-        int Hook(string name) => install.FindIndex(i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == name
-            && m.Parameters.Any(p => p.Name == "failure"));
-        Assert.InRange(Hook("Finalizer"), 0, Hook("Transpiler") - 1);
-        Assert.Contains(install, i => i.OpCode == OpCodes.Ldftn && ((MethodReference)i.Operand).Resolve().Body.Instructions
-            .Any(c => c.Operand is MethodReference m && m.Name == "SwitchSplitOff"));
+        foreach (var (name, hook) in new[] { ("InstallRoutedEnd", "Finalizer"), ("InstallSplit", "Transpiler") })
+        {
+            var install = health.Methods.Single(m => m.Name == name).Body.Instructions;
+            Assert.Contains(install, i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == hook
+                && m.Parameters.Any(p => p.Name == "failure"));
+            Assert.Contains(install, i => i.OpCode == OpCodes.Ldftn && ((MethodReference)i.Operand).Resolve().Body.Instructions
+                .Any(c => c.Operand is MethodReference m && m.Name == "SwitchSplitOff"));
+        }
         var hooks = dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == "Install");
         var handler = Assert.Single(hooks.Body.ExceptionHandlers, h => h.HandlerType == ExceptionHandlerType.Catch);
         var caught = new List<Instruction>();
@@ -54,6 +56,20 @@ public class HealthAnchorTests
         Assert.Contains(dll.GetType("Volund.Game.Hooks").Methods.Single(m => m.Name == Assert.IsType<MethodDefinition>(
                 caught[Call(m => m.DeclaringType.Name == "Hooks" && m.Name != "Install")].Operand).Name).Body.Instructions,
             i => i.Operand is MethodReference m && m.DeclaringType.Name == "Harmony" && m.Name == "Unpatch");
+    }
+
+    [Fact]
+    public void ARoutedHitEndsWhetherOrNotTheStageIsInstalled()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var end = health.Methods.Single(m => m.Name == "InstallRoutedEnd").Body.Instructions.ToList();
+        Assert.Contains(health.Methods.Single(m => m.Name == "Install").Body.Instructions, i => i.Operand is MethodReference { Name: "InstallRoutedEnd" });
+        Assert.Contains(end, i => Equals(i.Operand, "EndRouted"));
+        int finalizer = end.FindIndex(i => i.Operand is MethodReference { Name: "Finalizer", DeclaringType.Name: "Hooks" });
+        Assert.InRange(finalizer, 0, end.FindIndex(i => i.Operand is MethodReference { Name: "InstallSplit" }) - 1);
+        Assert.DoesNotContain(end.Take(finalizer), i => i.Operand is MethodReference { Name: "get_Resolved" or "FirstOrDefault" });
+        Assert.DoesNotContain(end.Take(finalizer), i => i.OpCode.FlowControl == FlowControl.Return);
     }
 
     [Fact]
@@ -67,10 +83,119 @@ public class HealthAnchorTests
         var install = health.Methods.Single(m => m.Name == "Install").Body.Instructions.ToList();
         int early = install.FindIndex(i => Equals(i.Operand, "EarlyIL"));
         Assert.True(install[early + 2].Operand is MethodReference first && first.DeclaringType.Name == "Hooks" && first.Name == "Transpiler");
-        Assert.InRange(early, 0, install.FindIndex(i => i.Operand is MethodReference m && m.Name == "InstallSplit") - 1);
+        Assert.InRange(early, 0, install.FindIndex(i => i.Operand is MethodReference m && m.Name == "InstallRoutedEnd") - 1);
         var stage = health.Methods.Single(m => m.Name == "InstallSplit").Body.Instructions;
         Assert.Contains(stage, i => i.Operand is MethodReference m && m.DeclaringType.Name == "Hooks" && m.Name == "Transpiler"
             && !m.Parameters.Any(p => p.Name == "priority"));
+    }
+
+    [Fact]
+    public void EveryStoredLethalMarkerIsTheAcceptedOne()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var stores = dll.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions)
+            .Where(i => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference f && f.DeclaringType.Name == "DamageDelivery" && f.Name == "Marker")
+            .ToList();
+        Assert.NotEmpty(stores);
+        Assert.All(stores, i => Assert.True(i.Previous.Operand is MethodReference m && m.DeclaringType.Name == "LethalMarkers" && m.Name == "Accept"));
+    }
+
+    [Fact]
+    public void ASubmittedHitLeavesTheMarkerAndCreditOfARunningOne()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        bool Stores(Instruction i, string field) => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference f && f.DeclaringType.Name == "DamageDelivery" && f.Name == field;
+        var code = Assert.Single(dll.GetTypes().Where(t => t.FullName.StartsWith("Volund.Health", StringComparison.Ordinal)).SelectMany(t => t.Methods),
+            m => m.HasBody && m.Body.Instructions.Any(i => Stores(i, "Marker"))).Body.Instructions.ToList();
+        int asked = code.FindIndex(i => i.Operand is MethodReference { Name: "get_InProgress" });
+        int marker = code.FindIndex(i => Stores(i, "Marker")), credit = code.FindIndex(i => Stores(i, "Credit"));
+        Assert.InRange(asked, 0, marker - 1);
+        Assert.Contains(code.Skip(asked).Take(marker - asked),
+            i => i.OpCode.FlowControl == FlowControl.Cond_Branch && code.IndexOf((Instruction)i.Operand) > Math.Max(marker, credit));
+    }
+
+    [Fact]
+    public void ALethalWriteIsJudgedByWhoLivedBeforeItAndWhatItStored()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var rewrite = health.Methods.Single(m => m.Name == "RewriteApply").Body.Instructions
+            .TakeWhile(i => !(i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "Total" })).ToList();
+        var put = rewrite.Select(i => i.Operand is FieldReference f && f.DeclaringType.Name == "OpCodes" ? f.Name : i.OpCode == OpCodes.Ldstr ? (string)i.Operand : null)
+            .Where(text => text != null).ToList();
+        Assert.Equal(new[]
+        {
+            "Ldloc", "Ldarg_0", "Ldarg_1", "RecordDeath", "Ldloc", "Ldarg_0", "Ldarg_1", "RecordDecrease",
+            "Ldarg_0", "Ldarg_1", "ClampWrite", "Ldarg_0", "BeforeDecrease", "Stloc", "Ldarg_0", "AliveBeforeWrite", "Stloc",
+        }, put);
+        Assert.Equal(new[] { "Single", "Boolean" }, rewrite.Where(i => i.OpCode == OpCodes.Ldtoken && i.Next.Next.Operand is MethodReference { Name: "DeclareLocal" })
+            .Select(i => ((TypeReference)i.Operand).Name));
+        string Signature(string name)
+        {
+            var method = health.Methods.Single(m => m.Name == name);
+            return method.ReturnType.Name + "(" + string.Join(",", method.Parameters.Select(p => p.ParameterType.Name)) + ")";
+        }
+        Assert.Equal("Boolean(Character)", Signature("AliveBeforeWrite"));
+        Assert.Equal("Void(Boolean,Character,HitData)", Signature("RecordDeath"));
+    }
+
+    [Fact]
+    public void ALethalWriteStoresItsRecordWhenTheVictimDied()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var record = health.Methods.Single(m => m.Name == "RecordDeath").Body.Instructions.ToList();
+        int asked = record.FindIndex(i => i.Operand is MethodReference { Name: "Records", DeclaringType.Name: "LethalWrite" });
+        int written = record.FindIndex(i => i.Operand is MethodReference { Name: "WriteDeath" });
+        Assert.InRange(asked, 0, written - 1);
+        Assert.Equal(OpCodes.Brfalse_S.FlowControl, record[asked + 1].OpCode.FlowControl);
+        Assert.True(record.IndexOf((Instruction)record[asked + 1].Operand) > written);
+        Assert.Contains(health.Methods.Single(m => m.Name == "WriteDeath").Body.Instructions, i => i.OpCode == OpCodes.Ldsfld &&
+            i.Operand is FieldReference { Name: "Write" });
+    }
+
+    [Fact]
+    public void AnEarlierDeathIsForgottenBeforeTheNextWriteAndOnRecovery()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var all = health.NestedTypes.SelectMany(t => t.Methods).Concat(health.Methods).Where(m => m.HasBody).ToList();
+        bool Forgets(MethodDefinition m) => m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "DropEarlierDeath" }) &&
+            m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "ForgetDeath" });
+        Assert.Equal(new[] { "AliveBeforeWrite", "ClearOnRecovery" }, all.Where(Forgets)
+            .Select(m => m.Name.StartsWith('<') ? m.Name.Substring(1, m.Name.IndexOf('>') - 1) : m.Name).OrderBy(n => n, StringComparer.Ordinal));
+        var before = all.Single(m => m.Name == "AliveBeforeWrite").Body.Instructions.ToList();
+        int dropped = before.FindIndex(i => i.Operand is MethodReference { Name: "DropEarlierDeath" });
+        Assert.Equal(FlowControl.Cond_Branch, before[dropped + 1].OpCode.FlowControl);
+        Assert.InRange(before.FindIndex(i => i.Operand is MethodReference { Name: "RememberHealth" }),
+            dropped + 2, before.IndexOf((Instruction)before[dropped + 1].Operand) - 1);
+        var forget = Assert.Single(all, m => m.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "RecoverCredit" }));
+        Assert.Contains(forget.Body.Instructions, i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference { Name: "Write" });
+    }
+
+    [Fact]
+    public void TheGamesHealAsksTheAdmissionBeforeItsWrite()
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        var health = dll.GetType("Volund.Health");
+        var rewrite = health.Methods.Single(m => m.Name == "RewriteHeal").Body.Instructions.ToList();
+        var put = rewrite.Select(i => i.Operand is FieldReference f && f.DeclaringType.Name == "OpCodes" ? f.Name : i.OpCode == OpCodes.Ldstr ? (string)i.Operand : null)
+            .Where(text => text != null).SkipWhile(text => text != "AdmitHeal");
+        Assert.Equal(new[] { "AdmitHeal", "Dup", "Starg_S", "Ldc_R4", "Bgt", "Ret" }, put);
+        Assert.Contains(rewrite, i => i.Operand is MethodReference { Name: "InsertRange" });
+        var admission = health.Methods.Single(m => m.Name == "AdmitHeal").Body.Instructions;
+        Assert.Contains(admission, i => i.Operand is MethodReference { Name: "AdmitHeal", DeclaringType.Name: "HealthBoundary" });
+        Assert.Contains(health.Methods.Single(m => m.Name == "HealIL").Body.Instructions, i => i.Operand is MethodReference { Name: "Rewrite" });
+    }
+
+    [Theory]
+    [InlineData("AliveBeforeWrite")]
+    [InlineData("RecordDeath")]
+    public void TheTwoDeathChecksAllocateNothingThemselves(string name)
+    {
+        using var dll = CallbackDisciplineTests.Volund();
+        Assert.DoesNotContain(dll.GetType("Volund.Health").Methods.Single(m => m.Name == name).Body.Instructions,
+            i => i.OpCode == OpCodes.Newobj || i.OpCode == OpCodes.Newarr || i.OpCode == OpCodes.Box);
     }
 
     [Fact]
@@ -126,10 +251,15 @@ public class HealthAnchorTests
         var end = dll.GetType("Volund.Health").Methods.Single(m => m.Name == "EndRouted");
         var thrown = Assert.Single(end.Parameters, p => p.Name == "__exception");
         Assert.Equal("System.Exception", thrown.ParameterType.FullName);
-        var code = end.Body.Instructions.ToList();
-        int clear = code.FindIndex(i => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference f && f.Name == "Applied" && i.Previous.OpCode == OpCodes.Ldc_I4_0);
-        int settle = code.FindIndex(i => i.Operand is MethodReference m && m.Name == "Settle");
-        Assert.InRange(clear, 0, settle - 1);
+        Assert.Contains(end.Body.Instructions, i => i.Operand is MethodReference { Name: "EndRouted", DeclaringType.Name: "DamageDeliveries`2" });
+
+        var deliveries = new DamageDeliveries<object, object>();
+        object victim = new(), hit = new();
+        var payment = deliveries.Get(victim, hit).SplitPayment = new DamageDelivery { Applied = true };
+        var answers = new List<bool>();
+        payment.Accepted(new ConsumerAction<bool>(answers.Add));
+        deliveries.EndRouted(victim, hit, null, true, new CallbackGuard(_ => { }), _ => { });
+        Assert.Equal(new[] { false }, answers);
     }
 
     [Fact]
@@ -205,6 +335,25 @@ public class HealthAnchorTests
             Assert.True(Calls(method, health.FullName, "Rewrite"), $"{name} bypasses Health.Rewrite");
         }
         Assert.True(Calls(health.Methods.Single(m => m.Name == "Rewrite"), "Volund.Checking.HealthRewrite", "Apply"));
+
+        using var hooks = new HitHooks();
+        var parts = hooks.Installed().Where(p => p.Kind == "Transpiler" && p.Method.DeclaringType.FullName == health.FullName &&
+            (p.Target.Id.StartsWith("health.tick.", StringComparison.Ordinal) || p.Target.Id == "health.tomb")).ToList();
+        Assert.Equal(new[] { "health.tick.burning", "health.tick.poison", "health.tick.smoke", "health.tick.stats", "health.tick.wet", "health.tomb" },
+            parts.Select(p => p.Target.Id).OrderBy(id => id, StringComparer.Ordinal));
+        foreach (var part in parts)
+        {
+            Assert.Contains(part.Method.Body.Instructions, i => i.OpCode == OpCodes.Ldsfld && i.Operand is FieldReference f &&
+                $"{f.DeclaringType.Name}.{f.Name}" == part.Target.Handle);
+            Assert.True(ReachesPart(part.Method, 3), $"{part.Method.Name} would turn all of health off");
+        }
+        var partHook = health.Methods.Single(m => m.Name == "InstallPart");
+        Assert.Contains(partHook.Body.Instructions, i => i.OpCode == OpCodes.Ldftn &&
+            Calls(((MethodReference)i.Operand).Resolve(), "Volund.Checking.HealthRewrite", "SwitchOff"));
+
+        static bool ReachesPart(MethodDefinition method, int depth) => !Calls(method, "Volund.Health", "Rewrite") &&
+            (Calls(method, "Volund.Health", "RewritePart") || depth > 0 && method.Body.Instructions.Any(i => i.OpCode == OpCodes.Call &&
+                i.Operand is MethodReference m && m.DeclaringType.FullName == "Volund.Health" && ReachesPart(m.Resolve(), depth - 1)));
 
         static bool Calls(MethodDefinition caller, string type, string name) => caller.Body.Instructions.Any(i =>
             i.OpCode == OpCodes.Call && i.Operand is MethodReference m && m.DeclaringType.FullName == type && m.Name == name);

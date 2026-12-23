@@ -10,6 +10,7 @@ namespace Volund.Registry.Dependencies
         private static readonly Need[] MotionOnly = { Need.Required(ServiceCatalog.Motion) };
         private static readonly Need[] MotionAndWind = { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Wind) };
         private static readonly Need[] MotionOptional = { Need.Optional(ServiceCatalog.Motion) };
+        private static readonly Need[] MotionAndBodiesOptional = { Need.Optional(ServiceCatalog.Motion), Need.Optional(ServiceCatalog.Bodies) };
 
         internal static readonly MethodDependency CustomFixedUpdate = Declare.Method("character.custom-fixed-update",
             "Per-tick entry for every character; watched because it decides who reaches UpdateMotion (owner only).",
@@ -164,8 +165,8 @@ namespace Volund.Registry.Dependencies
             Game, "Character", "m_nview", Scope.Instance, "ZNetView", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.Health), Need.Required(ServiceCatalog.Bodies), Need.Required(ServiceCatalog.LooseBodies), Need.Required(ServiceCatalog.PlayerContacts), Need.Required(ServiceCatalog.PlayerPose), Need.Required(ServiceCatalog.SurfaceFootprints), Need.Required(ServiceCatalog.OrientedPresentation), Need.Required(ServiceCatalog.TraversalInput), Need.Required(ServiceCatalog.PeerChannel), Need.Required(ServiceCatalog.TestInput) });
 
         internal static readonly FieldDependency ZAnim = Declare.Field("character.zanim",
-            "The synchronised animator: a driven player's pose is written here so other players see it.",
-            Game, "Character", "m_zanim", Scope.Instance, "ZSyncAnimation", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.PlayerPose) });
+            "The synchronised animator: the pose of a driven player or creature is written here so other players see it.",
+            Game, "Character", "m_zanim", Scope.Instance, "ZSyncAnimation", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.PlayerPose), Need.Optional(ServiceCatalog.Bodies) });
 
         internal static readonly FieldDependency MoveDir = Declare.Field("character.move-dir",
             "World-space movement input: read as steering by a controller, overwritten by test input.",
@@ -197,8 +198,12 @@ namespace Volund.Registry.Dependencies
             Game, "Character", "m_lastGroundTouch", Scope.Instance, "float", new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.SurfaceFootprints) });
 
         internal static readonly FieldDependency LastAttachBody = Declare.Field("character.last-attach-body",
-            "The ship the game anchors a standing player to (ship-local position kept in ApplyGroundForce, which a Drive skips); cleared while driven so the game takes a fresh anchor at release.",
-            Game, "Character", "m_lastAttachBody", Scope.Instance, "UnityEngine.Rigidbody", MotionOptional);
+            "The ship the game anchors a standing player or creature to (ship-local position kept in ApplyGroundForce, which a drive skips); cleared while driven so the game takes a fresh anchor at release.",
+            Game, "Character", "m_lastAttachBody", Scope.Instance, "UnityEngine.Rigidbody", MotionAndBodiesOptional);
+
+        internal static readonly FieldDependency RootMotion = Declare.Field("character.root-motion",
+            "Movement of attack, dodge and emote animations, stored until the walking step applies all of it; zeroed before the first walking step after a Drive, which skips that step.",
+            Game, "Character", "m_rootMotion", Scope.Instance, "UnityEngine.Vector3", MotionOptional);
 
         internal static readonly FieldDependency MaxAirAltitude = Declare.Field("character.max-air-altitude",
             "Highest point since leaving the ground: reset while driven so landing damage counts only from release.",
@@ -234,28 +239,28 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency AnimatorGetHash = Declare.Method("zsyncanimation.get-hash",
             "Turns an animator parameter name into the id the synchronised animator takes.",
-            Game, "ZSyncAnimation", "GetHash", Scope.Static, "int", new[] { "string" }, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.PlayerPose) });
+            Game, "ZSyncAnimation", "GetHash", Scope.Static, "int", new[] { "string" }, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.PlayerPose), Need.Optional(ServiceCatalog.Bodies) });
 
         internal static readonly MethodDependency AnimatorSetFloat = Declare.Method("zsyncanimation.set-float",
-            "Writes a float pose parameter for a driven player.",
-            Game, "ZSyncAnimation", "SetFloat", Scope.Instance, "void", new[] { "int", "float" }, MotionOnly);
+            "Writes a float pose parameter for a driven player or creature.",
+            Game, "ZSyncAnimation", "SetFloat", Scope.Instance, "void", new[] { "int", "float" }, new[] { Need.Required(ServiceCatalog.Motion), Need.Optional(ServiceCatalog.Bodies) });
 
         internal static readonly MethodDependency AnimatorSetBool = Declare.Method("zsyncanimation.set-bool",
-            "Writes a bool pose parameter for a driven player.",
-            Game, "ZSyncAnimation", "SetBool", Scope.Instance, "void", new[] { "int", "bool" }, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.PlayerPose) });
+            "Writes a bool pose parameter for a driven player or creature.",
+            Game, "ZSyncAnimation", "SetBool", Scope.Instance, "void", new[] { "int", "bool" }, new[] { Need.Required(ServiceCatalog.Motion), Need.Required(ServiceCatalog.PlayerPose), Need.Optional(ServiceCatalog.Bodies) });
 
         internal static readonly NamedKeyDependency ForwardSpeed = Declare.AnimatorParameter("animator.forward-speed",
-            "Zeroed while driven so the legs do not run in mid-air.", "forward_speed", AnimatorParameterType.Float, Game, "Character", MotionOptional);
+            "Zeroed while driven so the legs do not run in mid-air.", "forward_speed", AnimatorParameterType.Float, Game, "Character", MotionAndBodiesOptional);
         internal static readonly NamedKeyDependency SidewaySpeed = Declare.AnimatorParameter("animator.sideway-speed",
-            "Zeroed while driven.", "sideway_speed", AnimatorParameterType.Float, Game, "Character", MotionOptional);
+            "Zeroed while driven.", "sideway_speed", AnimatorParameterType.Float, Game, "Character", MotionAndBodiesOptional);
         internal static readonly NamedKeyDependency TurnSpeedParam = Declare.CreatureAnimatorParameter("animator.turn-speed",
-            "Carries the driven player's turning speed.", "turn_speed", AnimatorParameterType.Float, Game, "Character", MotionOptional);
+            "Carries the driven player's turning speed; zeroed on a driven creature.", "turn_speed", AnimatorParameterType.Float, Game, "Character", MotionAndBodiesOptional);
         internal static readonly NamedKeyDependency InWater = Declare.AnimatorParameter("animator.in-water",
             "Swim pose for a driven player in deep water.", "inWater", AnimatorParameterType.Bool, Game, "Character", MotionOptional);
         internal static readonly NamedKeyDependency Falling = Declare.AnimatorParameter("animator.falling",
             "Clear the falling animation while a controller supports the feet.", "falling", AnimatorParameterType.Bool, Game, "Character", MotionOptional);
         internal static readonly NamedKeyDependency OnGround = Declare.AnimatorParameter("animator.on-ground",
-            "Ground or airborne pose for a driven player.", "onGround", AnimatorParameterType.Bool, Game, "Character", MotionOptional);
+            "Ground or airborne pose for a driven player, or a driven creature with the player's animator.", "onGround", AnimatorParameterType.Bool, Game, "Character", MotionAndBodiesOptional);
         internal static readonly NamedKeyDependency Encumbered = Declare.AnimatorParameter("animator.encumbered",
             "Cleared while driven.", "encumbered", AnimatorParameterType.Bool, Game, "Character", MotionOptional);
         internal static readonly NamedKeyDependency Flying = Declare.CreatureAnimatorParameter("animator.flying",

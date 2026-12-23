@@ -5,14 +5,14 @@ namespace Volund.Registry.Dependencies
         private const string Game = Assemblies.Valheim;
         private static readonly Need[] Needs = { Need.Required(ServiceCatalog.Items) };
 
-        private static readonly Need[] FixedStats = { Need.Optional(ServiceCatalog.Items) };
+        private static readonly Need[] Optional = { Need.Optional(ServiceCatalog.Items) };
 
         internal static readonly MethodDependency Armour = Declare.Method("items.armour",
-            "Supply fixed armour even at a nonzero world level.", Game, "ItemDrop+ItemData", "GetArmor", Scope.Instance, "float", new[] { "int", "float" }, FixedStats);
+            "Supply fixed armour even at a nonzero world level.", Game, "ItemDrop+ItemData", "GetArmor", Scope.Instance, "float", new[] { "int", "float" }, Optional);
         internal static readonly MethodDependency Weight = Declare.Method("items.weight",
-            "Apply fixed unit weight to the requested stack.", Game, "ItemDrop+ItemData", "GetWeight", Scope.Instance, "float", new[] { "int" }, FixedStats);
+            "Apply fixed unit weight to the requested stack.", Game, "ItemDrop+ItemData", "GetWeight", Scope.Instance, "float", new[] { "int" }, Optional);
         internal static readonly MethodDependency UnitWeight = Declare.Method("items.unit-weight",
-            "Report the same fixed unit weight in item details.", Game, "ItemDrop+ItemData", "GetNonStackedWeight", Scope.Instance, "float", new string[0], FixedStats);
+            "Report the same fixed unit weight in item details.", Game, "ItemDrop+ItemData", "GetNonStackedWeight", Scope.Instance, "float", new string[0], Optional);
 
         internal static readonly MethodDependency SameType = Declare.Method("items.same-type",
             "Respect the targeted inventory merge test, including other mods' vetoes.", Game, "ItemDrop+ItemData", "IsSameType", Scope.Instance, "bool", new[] { "ItemDrop+ItemData" }, Needs);
@@ -52,7 +52,7 @@ namespace Volund.Registry.Dependencies
             "Capture upgrade policy before consuming ingredients.", Game, "InventoryGui", "DoCrafting", Scope.Instance, "void", new[] { "Player" }, Needs);
 
         internal static readonly FieldDependency Shared = Declare.Field("items.shared",
-            "Read the name used by world stacking, and the kind of weapon a reach factor is held on.", Game, "ItemDrop+ItemData", "m_shared",
+            "Read the name used by world stacking, and the kind of a weapon without a prefab for a reach factor.", Game, "ItemDrop+ItemData", "m_shared",
             Scope.Instance, "ItemDrop+ItemData+SharedData", new[] { Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.MeleeReach) });
 
         internal static readonly FieldDependency Name = Declare.Field("items.name",
@@ -65,7 +65,8 @@ namespace Volund.Registry.Dependencies
             "Revalidate world level before a write.", Game, "ItemDrop+ItemData", "m_worldLevel", Scope.Instance, "int", Needs);
 
         internal static readonly FieldDependency Prefab = Declare.Field("items.prefab",
-            "Revalidate the prefab before a write.", Game, "ItemDrop+ItemData", "m_dropPrefab", Scope.Instance, "UnityEngine.GameObject", Needs);
+            "Revalidate the prefab before a write, and name the kind of weapon a reach factor is held on.", Game, "ItemDrop+ItemData", "m_dropPrefab",
+            Scope.Instance, "UnityEngine.GameObject", new[] { Need.Required(ServiceCatalog.Items), Need.Required(ServiceCatalog.MeleeReach) });
 
         internal static readonly FieldDependency Custom = Declare.Field("items.custom",
             "Read and replace the complete item metadata dictionary.", Game, "ItemDrop+ItemData", "m_customData", Scope.Instance, "System.Collections.Generic.Dictionary<string,string>", Needs);
@@ -112,11 +113,26 @@ namespace Volund.Registry.Dependencies
         internal static readonly MethodDependency Changed = Declare.Method("items.changed",
             "Notify inventory observers after both writes.", Game, "Inventory", "Changed", Scope.Instance, "void", new[] { "bool", "bool" }, Needs);
 
+        internal static readonly FieldDependency OnChanged = Declare.Field("items.on-changed",
+            "Tell each inventory observer by itself after a notice that threw.", Game, "Inventory", "m_onChanged", Scope.Instance, "System.Action", Optional);
+
         internal static readonly MethodDependency ContainerBag = Declare.Method("items.container-bag",
             "Identify the current chest inventory.", Game, "Container", "GetInventory", Scope.Instance, "Inventory", new string[0], Needs);
 
         internal static readonly MethodDependency ContainerOwner = Declare.Method("items.container-owner",
             "Refuse writes after chest ownership changes.", Game, "Container", "IsOwner", Scope.Instance, "bool", new string[0], Needs);
+
+        internal static readonly MethodDependency ContainerLoad = Declare.Method("items.container-load",
+            "Remember the stored contents a chest's live list was read from.", Game, "Container", "Load", Scope.Instance, "bool", new string[0], Optional);
+
+        internal static readonly MethodDependency ContainerSave = Declare.Method("items.container-save",
+            "Remember the stored contents a chest's live list was written to.", Game, "Container", "Save", Scope.Instance, "void", new string[0], Optional);
+
+        internal static readonly FieldDependency ContainerView = Declare.Field("items.container-view",
+            "Read a chest's stored contents before a write.", Game, "Container", "m_nview", Scope.Instance, "ZNetView", Optional);
+
+        internal static readonly FieldDependency StoredItems = Declare.Field("items.stored-items",
+            "Read a chest's stored contents before a write.", Game, "ZDOVars", "s_items", Scope.Static, "int", Optional);
 
         internal static readonly MethodDependency PlayerBag = Declare.Method("items.player-bag",
             "Identify the local bag.", Game, "Humanoid", "GetInventory", Scope.Instance, "Inventory", new string[0], Needs);
@@ -182,6 +198,18 @@ namespace Volund.Registry.Dependencies
 
         internal static readonly MethodDependency ArmorOccupied = Declare.Method("items.armoroccupied",
             "Read the current attachment before decoding its record.", Game, "ArmorStand", "HaveAttachment", Scope.Instance, "bool", new[] { "int" }, Needs);
+
+        internal static readonly MethodDependency StandAttach = Declare.Method("items.stand-attach",
+            "Ask the split rule before an item stand takes one unit of a stack.", Game, "ItemStand", "UpdateAttach", Scope.Instance, "void", new string[0], Optional);
+
+        internal static readonly FieldDependency StandQueue = Declare.Field("items.stand-queue",
+            "Identify the stack an item stand is about to take from.", Game, "ItemStand", "m_queuedItem", Scope.Instance, "ItemDrop+ItemData", Optional);
+
+        internal static readonly MethodDependency ArmorAttach = Declare.Method("items.armor-attach",
+            "Ask the split rule before an armor stand takes one unit of a stack.", Game, "ArmorStand", "UpdateAttach", Scope.Instance, "void", new string[0], Optional);
+
+        internal static readonly FieldDependency ArmorQueue = Declare.Field("items.armor-queue",
+            "Identify the stack an armor stand is about to take from.", Game, "ArmorStand", "m_queuedItem", Scope.Instance, "ItemDrop+ItemData", Optional);
 
         internal static readonly MethodDependency Zdo = Declare.Method("items.zdo",
             "Read the current attachment before decoding its record.", Game, "ZNetView", "GetZDO", Scope.Instance, "ZDO", new string[0], Needs);

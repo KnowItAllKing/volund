@@ -568,6 +568,61 @@ public class RecordTests
     }
 
     [Fact]
+    public void ARebindSendsTheRecordOnceToTheNewAccountAndNothingToTheOldOne()
+    {
+        var kit = Network(2);
+        var a = kit.Clients[0];
+        var b = kit.Clients[1];
+        var scope = kit.Server.Records(Source);
+        var heardA = new List<RecordView>();
+        var heardB = new List<RecordView>();
+        a.Records(Source).OwnChanged += heardA.Add;
+        b.Records(Source).OwnChanged += heardB.Add;
+        Put(scope, Subject(a), 6);
+        Put(scope, Subject(a), 7);
+        Steps(kit);
+        Assert.Equal(2, Assert.Single(heardA).Revision);
+        b.ReportedPlayerId = a.ReportedPlayerId;
+        Assert.True(kit.RunUntilServerHasCharacter(b));
+        Steps(kit);
+        Assert.Empty(heardB);
+
+        Assert.True(scope.Rebind(a.ReportedPlayerId, b.PlatformUser));
+        Steps(kit, 100);
+        var view = Assert.Single(heardB);
+        Assert.Equal((Subject(a), 2L), (view.Subject, view.Revision));
+        Assert.Equal(new byte[] { 7 }, view.Bytes);
+        Assert.Single(heardA);
+    }
+
+    [Fact]
+    public void ARebindKeepsNothingForAnAccountThatJoinsLater()
+    {
+        var kit = Network(2);
+        var a = kit.Clients[0];
+        var b = kit.Clients[1];
+        var scope = kit.Server.Records(Source);
+        Put(scope, Subject(a), 7);
+        Steps(kit);
+        kit.Disconnect(b);
+        b.ReportedPlayerId = a.ReportedPlayerId;
+        Assert.True(scope.Rebind(a.ReportedPlayerId, b.PlatformUser));
+        Steps(kit);
+
+        kit.Connect(b);
+        var mirror = b.Records(Source);
+        var heard = new List<RecordView>();
+        mirror.OwnChanged += heard.Add;
+        Assert.True(kit.RunUntilServerHasCharacter(b));
+        Steps(kit, 100);
+        Assert.Empty(heard);
+        var view = Ask(kit, mirror)!.Value;
+        Assert.Equal(1, view.Revision);
+        Assert.Equal(new byte[] { 7 }, view.Bytes);
+        Assert.Empty(heard);
+    }
+
+    [Fact]
     public void ConnectionGrantRechecksTheIdentityAfterConsumerCodeAndRejectsAReusedPeerId()
     {
         var kit = new NetKit(1);
@@ -791,5 +846,63 @@ public class RecordTests
         link.QueuedBytes = 0;
         Assert.True(kit.RunUntil(() => changes == 2, 2));
         Assert.Equal(0, kit.Server.KeptDrops);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFirstGrantWhileTheSocketIsClosedBindsNothing(bool byConnection)
+    {
+        var kit = Network();
+        var client = kit.Clients[0];
+        using var server = kit.Server.Records(Source);
+        var subject = Subject(client);
+        string account = client.PlatformUser;
+        int calls = 0;
+        RecordWrite Write()
+        {
+            byte[] Change(RecordView _) { calls++; return new byte[] { 5 }; }
+            return byConnection ? server.TryApply(kit.Server.Protocol.Connection(client.Peer), Grant, Change)
+                : server.TryApply(subject, Grant, Change);
+        }
+
+        client.SocketClosed = true;
+        client.PlatformUser = "0";
+        Assert.True(kit.Server.Protocol.IsCurrent(kit.Server.Protocol.Connection(client.Peer)));
+        Assert.Equal(RecordWrite.Refused, Write());
+        Assert.Equal(0, calls);
+        Assert.Empty(server.Subjects);
+
+        client.PlatformUser = account;
+        kit.Relog(client);
+        Steps(kit);
+        Assert.True(kit.RunUntilServerHasCharacters());
+        Assert.Equal(RecordWrite.Applied, Write());
+        Assert.Equal(1, calls);
+        Assert.True(server.TryRead(kit.Server.Protocol.Connection(client.Peer), Grant, out var view, out bool applied));
+        Assert.Equal((5, true), (view.Bytes[0], applied));
+    }
+
+    [Fact]
+    public void ABoundRecordTakesAGrantBySubjectWhileTheSocketIsClosed()
+    {
+        var kit = Network();
+        var client = kit.Clients[0];
+        using var server = kit.Server.Records(Source);
+        var subject = Subject(client);
+        Assert.Equal(RecordWrite.Applied, Put(server, subject, 1));
+        string account = client.PlatformUser;
+
+        client.SocketClosed = true;
+        client.PlatformUser = "0";
+        Assert.Equal(RecordWrite.Applied, Put(server, subject, 2));
+        Assert.Equal(RecordWrite.Refused, server.TryApply(kit.Server.Protocol.Connection(client.Peer), Grant, _ => new byte[] { 3 }));
+
+        client.PlatformUser = account;
+        kit.Relog(client);
+        Steps(kit);
+        Assert.True(kit.RunUntilServerHasCharacters());
+        Assert.True(server.TryRead(kit.Server.Protocol.Connection(client.Peer), out var view));
+        Assert.Equal(2, view.Bytes[0]);
     }
 }

@@ -19,6 +19,7 @@ namespace Volund.Game
     {
         private static readonly Dictionary<Character, Creature> Held = new Dictionary<Character, Creature>();
         private static readonly Dictionary<BaseAI, Creature> ByAI = new Dictionary<BaseAI, Creature>();
+        private static readonly BodySubjects Subjects = new BodySubjects(Callbacks.Guard, VolundPlugin.Warn);
         private static bool _installed;
         private static readonly GameField<Character, Rigidbody> Body = Bind.Field<Character, Rigidbody>(M.Body);
         private static readonly GameField<Character, ZNetView> View = Bind.Field<Character, ZNetView>(M.NView);
@@ -66,6 +67,27 @@ namespace Volund.Game
             Bind.Method<Func<Collision, ContactPoint[], int>>(M.CollisionGetContacts);
         private static readonly ContactPoint[] ContactBuffer = new ContactPoint[32];
 
+        private static readonly GameField<Character, Rigidbody> DeckAnchor = Bind.Field<Character, Rigidbody>(M.LastAttachBody);
+        private static readonly GameField<Character, ZSyncAnimation> Animation = Bind.Field<Character, ZSyncAnimation>(M.ZAnim);
+        private static readonly GameMethod<Func<string, int>> Hash = Bind.Method<Func<string, int>>(M.AnimatorGetHash);
+        private static readonly GameMethod<Action<ZSyncAnimation, int, float>> SetFloat =
+            Bind.Method<Action<ZSyncAnimation, int, float>>(M.AnimatorSetFloat);
+        private static readonly GameMethod<Action<ZSyncAnimation, int, bool>> SetBool =
+            Bind.Method<Action<ZSyncAnimation, int, bool>>(M.AnimatorSetBool);
+        private static int? _forwardSpeed, _sidewaySpeed, _turnSpeed, _onGround;
+
+        private static void ReadParameterIds()
+        {
+            _forwardSpeed = ParameterId(M.ForwardSpeed, M.AnimatorSetFloat);
+            _sidewaySpeed = ParameterId(M.SidewaySpeed, M.AnimatorSetFloat);
+            _turnSpeed = ParameterId(M.TurnSpeedParam, M.AnimatorSetFloat);
+            _onGround = ParameterId(M.OnGround, M.AnimatorSetBool);
+        }
+
+        private static int? ParameterId(NamedKeyDependency parameter, MethodDependency setter) =>
+            M.AnimatorGetHash.Resolved != null && setter.Resolved != null && MotionDriver.Usable(parameter)
+                ? Hash.Call(parameter.Key) : (int?)null;
+
         internal static void Install()
         {
             if (!Api.IsUsable(ServiceNames.Bodies)) return;
@@ -81,7 +103,8 @@ namespace Volund.Game
         /// authority check, a held claim ends with <see cref="MotionEnd.Blocked"/> if one of these conditions persists, the
         /// creature is still owned here and the service is still usable. A true answer does not evaluate claim gates or rule
         /// out a same-source duplicate.</summary>
-        public static bool CanClaim(Character character, Source source) => Resolve(character)?.Subject.CanClaim(source) == true;
+        public static bool CanClaim(Character character, Source source) =>
+            Resolve(character) is Creature creature && (creature.Subject == null || creature.Subject.CanClaim(source));
 
         /// <summary>Measures the owned body without reserving or mutating it.</summary>
         public static bool TryMeasure(Character character, out BodyFrame frame)
@@ -102,8 +125,11 @@ namespace Volund.Game
         {
             var creature = Resolve(character);
             if (creature == null) return null;
-            var lease = creature.Subject.Claim(source, step, ended);
+            var subject = creature.LoadedSubject;
+            var lease = subject.Claim(creature, source, step, ended);
             if (lease == null) return null;
+            ReadParameterIds();
+            creature.Subject = subject;
             Held[character] = creature;
             ByAI[creature.AI] = creature;
             return lease;
@@ -172,16 +198,19 @@ namespace Volund.Game
             foreach (var c in Held.Values.ToArray()) c.Subject.Close();
             Held.Clear();
             ByAI.Clear();
+            Subjects.Forget();
         }
 
         private sealed class Creature : IBodyAdapter, IBodyLocomotion
         {
             internal readonly BaseAI AI;
-            internal readonly BodySubject Subject;
+            internal BodySubject Subject;
+            internal BodySubject LoadedSubject => Subject ?? Subjects.For(_character, _view, _zdo);
             private readonly Character _character;
             private readonly Rigidbody _body;
             private readonly ZNetView _view;
             private readonly ZDO _zdo;
+            private readonly ZSyncAnimation _animation;
             private bool _drove;
             private int _contacts;
             private Vector3 _contact, _steepest;
@@ -207,7 +236,7 @@ namespace Volund.Game
                 _body = Body.Get(character);
                 _view = View.Get(character);
                 _zdo = _view == null ? null : ViewData.Call(_view);
-                Subject = new BodySubject(this, Callbacks.Guard, VolundPlugin.Warn);
+                _animation = M.ZAnim.Resolved == null ? null : Animation.Get(character);
             }
 
             private bool Owns => _installed && !Callbacks.Guard.ShutdownPending && _character != null && _body != null &&
@@ -260,6 +289,17 @@ namespace Volund.Game
                 Move.Set(_character, Vector3.zero);
                 Velocity.Set(_body, v);
                 _drove = true;
+                if (M.LastAttachBody.Resolved != null) DeckAnchor.Set(_character, null);
+                RestAnimation();
+            }
+
+            private void RestAnimation()
+            {
+                if (_animation == null) return;
+                if (_forwardSpeed.HasValue) SetFloat.Call(_animation, _forwardSpeed.Value, 0f);
+                if (_sidewaySpeed.HasValue) SetFloat.Call(_animation, _sidewaySpeed.Value, 0f);
+                if (_turnSpeed.HasValue) SetFloat.Call(_animation, _turnSpeed.Value, 0f);
+                if (_onGround.HasValue) SetBool.Call(_animation, _onGround.Value, Ground.Call(_character));
             }
 
             public void End(bool successor)

@@ -6,6 +6,8 @@ namespace Volund.Net
 {
     internal sealed class ProtectedKeys
     {
+        private readonly Func<string, string> readModifier;
+        internal ProtectedKeys(Func<string, string> readModifier = null) => this.readModifier = readModifier ?? (_ => null);
         internal bool Incoming { get; private set; }
         internal bool AllowRoute<T>(T candidate, Func<T, bool> filterLocal) => Incoming || filterLocal(candidate);
         internal bool Enter(bool incoming)
@@ -30,7 +32,13 @@ namespace Volund.Net
             registrations.Add(registration);
             return registration;
         }
-        internal bool Allows(string key, bool incoming) => !incoming || key == null ||
-            !registrations.Any(r => key.ToLower().StartsWith(r.Prefix, StringComparison.Ordinal));
+        internal bool Allows(string key, bool incoming)
+        {
+            if (!incoming || key == null || registrations.Count == 0) return true;
+            string text = key.ToLower();
+            if (registrations.Any(r => text.StartsWith(r.Prefix, StringComparison.Ordinal))) return false;
+            string modifier = readModifier(key);
+            return modifier == null || !registrations.Any(r => modifier.StartsWith(r.Prefix, StringComparison.OrdinalIgnoreCase));
+        }
     }
 }

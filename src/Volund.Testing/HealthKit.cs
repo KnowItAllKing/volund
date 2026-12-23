@@ -8,10 +8,7 @@ namespace Volund.Testing
     /// <summary>Drive one owner-local target through the same ranked rules and payment guard used in game.</summary>
     public sealed class HealthKit
     {
-        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery> _deliveries =
-            new System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery>();
-        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery> _splitPayments =
-            new System.Runtime.CompilerServices.ConditionalWeakTable<object,DamageDelivery>();
+        private readonly DamageDeliveries<HealthKit,object> _deliveries = new DamageDeliveries<HealthKit,object>();
         private readonly CallbackGuard _guard;
         private readonly DamageRules _rules;
         private readonly HealthFloors _floors;
@@ -37,6 +34,7 @@ namespace Volund.Testing
                 get => Read(SummaryKey);
                 set => Write(SummaryKey,value);
             }
+            internal abstract CreditSummary ReadSummary(double now);
             internal LethalHit Lethal
             {
                 get
@@ -123,8 +121,9 @@ namespace Volund.Testing
         {
             if (record?.Corpse is byte[] frozen) return CreditLedger.Decode(frozen).Read(into);
             if (Owned) return OwnerLedger.Read(into);
-            return CreditSummary.Decode(record != null ? record.Published : _published,WorldTime).Read(into);
+            return ReplicatedSummary().Read(into);
         }
+        private CreditSummary ReplicatedSummary() => record?.ReadSummary(WorldTime) ?? CreditSummary.Decode(_published,WorldTime);
         internal byte[] Frozen() => Kill == null ? null : CreditLedger.EncodeFrozen(Kill);
         /// <summary>Register an owner health floor. Each peer asks <paramref name="applies"/> once for each creature object,
         /// when the floor is registered (for creatures already loaded) or when the creature loads, and keeps the answer for
@@ -185,7 +184,7 @@ namespace Volund.Testing
         public void TransferToNewOwner()
         {
             _ledger = new CreditLedger();
-            _summary = CreditSummary.Decode(_published,WorldTime);
+            _summary = ReplicatedSummary();
             _summary.Inherit(_ledger);
         }
         /// <summary>Warnings emitted by the guarded callbacks.</summary>
@@ -229,7 +228,9 @@ namespace Volund.Testing
 
         private bool Ready(object subject) => ReferenceEquals(this, subject) && Owned && Exists && Health > 0;
 
-        /// <summary>One incoming hit. Supply the retained fraction after base-game resistance/shields, or skip the early stage for a direct tick.</summary>
+        /// <summary>One incoming hit. Supply the retained fraction after base-game resistance/shields, or skip the early stage for a direct tick.
+        /// The same <paramref name="identity"/> stands for the same hit object: while its hit runs, another call with it does
+        /// nothing, and once that hit has ended the next call is a new hit with a new ID, as in the game.</summary>
         public float Hit(string kind, float amount, float retained = 1, bool direct = false, object attacker = null, bool statusTick = false, object identity = null)
         {
             return HitWithCredit(kind, amount, null, retained, direct, attacker, statusTick, identity);
@@ -237,7 +238,7 @@ namespace Volund.Testing
 
         /// <summary>Simulate a hit with the attacker's observed player ID and the status effect hash when applicable. Only
         /// <paramref name="attacker"/> gives the hit an attacker; <paramref name="contributor"/> only sets the recorded
-        /// contributor key.</summary>
+        /// contributor key. The same <paramref name="identity"/> is handled as by <see cref="Hit"/>.</summary>
         public float HitWithCredit(string kind, float amount, CreditTag? credit, float retained = 1, bool direct = false,
             object attacker = null, bool statusTick = false, object identity = null, long attackerPlayerId = 0,
             ObjectKey contributor = default, string skill = "", int effect = 0)
@@ -245,13 +246,19 @@ namespace Volund.Testing
             if (!Ready(this) || credit.HasValue && (!CreditEnabled || !credit.Value.Fits) || !CreditLedger.Fits(skill, 32)) return 0;
             if (_floors.Any) _floors.Minimum(this, Ready);
             if (!Ready(this)) return 0;
-            var delivery = identity == null ? new DamageDelivery() : _deliveries.GetValue(identity, _ => new DamageDelivery());
+            var delivery = identity == null ? new DamageDelivery() : _deliveries.Next(this, identity);
+            if (delivery.InProgress) return 0;
             long player = credit?.PlayerId ?? (statusTick && CreditEnabled ? OwnerLedger.Applier(effect) : attackerPlayerId);
             var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, null, statusTick,
                 CreditEnabled ? skill : "", CreditEnabled ? player : 0);
             if (!direct && attacker != null && players.TryGetValue(attacker, out var named)) attackerFlags.Add(named.Name);
             if (!direct) amount = _rules.Run(DamageStage.BeforeResistance, cause, amount, Ready, delivery);
-            if (!(amount > 0) || !Ready(this) || !delivery.BeginApply()) return 0;
+            if (!(amount > 0) || !Ready(this) || !delivery.BeginApply())
+            {
+                delivery.EndUnbegun();
+                if (delivery.Ended) delivery.SplitPayment = null;
+                return 0;
+            }
             try
             {
                 if (cause.IsFall)
@@ -298,6 +305,7 @@ namespace Volund.Testing
             }
             finally
             {
+                delivery.SplitPayment = null;
                 delivery.Settle(_guard, Warnings.Add);
             }
         }
@@ -307,8 +315,9 @@ namespace Volund.Testing
         /// the rules, on the scale of <paramref name="offered"/>, with <see cref="DamageSplit.PoisonRemaining"/> unchanged,
         /// or default when the target is not ready before or after the rules. The game's burning, spirit and poison calls
         /// receive each part divided by the victim's damage-taken rate, capped at <see cref="float.MaxValue"/>. The cause is built as <see cref="HitWithCredit"/>
-        /// builds it. The same <paramref name="identity"/> shares the hit's ID with <see cref="Hit"/> but keeps its own
-        /// payment, as in the game, and a second split for it offers nothing. An offer with no fire, spirit or poison returns
+        /// builds it. A split and the next <see cref="Hit"/> with the same <paramref name="identity"/> are one hit with one ID,
+        /// each with its own payment, as in the game. A second split before that hit has ended offers nothing; one after it
+        /// belongs to a new hit. An offer with no fire, spirit or poison returns
         /// at once and runs no rule, so a later split for the same identity still runs, as in the game. Receipts settle when
         /// this call returns and report true when the target is still ready after the rules, so the kit cannot model a
         /// change of owner during the hit's <see cref="DamageStage.Final"/>, which in game settles a partly paid receipt
@@ -321,14 +330,14 @@ namespace Volund.Testing
                 if (!(part >= 0) || float.IsInfinity(part)) throw new ArgumentOutOfRangeException(nameof(offered));
             if (!Ready(this) || credit.HasValue && (!CreditEnabled || !credit.Value.Fits) || !CreditLedger.Fits(skill, 32)) return default;
             if (!(offered.Total > 0)) return offered;
-            var delivery = identity == null ? new DamageDelivery() : _deliveries.GetValue(identity, _ => new DamageDelivery());
-            var payment = identity == null ? new DamageDelivery() : _splitPayments.GetValue(identity, _ => new DamageDelivery());
+            var delivery = identity == null ? new DamageDelivery() : _deliveries.Next(this, identity);
+            var payment = delivery.SplitPayment ??= new DamageDelivery();
             long player = credit?.PlayerId ?? attackerPlayerId;
             var cause = new DamageCause(this, attacker, kind, 0, attacker != null, delivery.Id, null, false,
                 CreditEnabled ? skill : "", CreditEnabled ? player : 0);
             try
             {
-                var after = _rules.RunSplit(cause, offered, Ready, payment);
+                var after = _rules.RunSplit(cause, offered, Ready, payment, delivery);
                 if (!Ready(this)) return default;
                 payment.Applied = true;
                 return after;
